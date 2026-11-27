@@ -1,0 +1,820 @@
+import { F1CarModel } from './carModel.js';
+import { wrapS } from '../track/trackSpline.js';
+
+// Exact shared Interlagos physical envelope matching player's F1Physics car
+const AI_MASS = 798;              // kg
+const AI_G = 9.81;                // m/s²
+const AI_RHO = 1.13;              // kg/m³ (São Paulo 780 m altitude)
+const AI_CLA = 4.35 * 1.42;       // 6.177 m² ground-effect downforce area
+const AI_CDA = 0.88 * 1.42;       // 1.2496 m² base drag area
+const AI_CDA_DRS = 0.62 * 1.42;   // 0.8804 m² DRS-open drag area
+const AI_CRR = 0.014;             // rolling resistance coefficient
+const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
+
+// Per-difficulty physical tuning: keeps braking points & straight-line engine feel matched to player,
+// while separating lap pace naturally via corner commitment, slight braking margin & power deployment!
+export const AI_DIFFICULTY = {
+  rookie: { name: 'Rookie', label: 'Rookie (~1:25)', desc: 'Relaxed corner pace',     mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 515000, vCap: 86.0 },
+  club:   { name: 'Club',   label: 'Club (~1:17)',   desc: 'Balanced GP competition', mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 575000, vCap: 90.0 },
+  pro:    { name: 'Pro',    label: 'Pro (~1:11)',    desc: 'Real Interlagos race pace', mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 615000, vCap: 92.5 },
+  legend: { name: 'Legend', label: 'Legend (~1:07)', desc: 'F1 qualifying pole pace', mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 650000, vCap: 94.5 },
+};
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Realistic physics-constrained AI F1 rivals following the minimum-curvature racing line */
+export class AIRivalManager {
+  constructor(scene, track, carbonMap, extraOpts = {}) {
+    this.track = track;
+    this.scene = scene;
+    this.visible = true;
+    this.difficulty = 'club'; // balanced competitive default (~1:16-1:19 Interlagos laps!)
+
+    // 9 diverse F1 rival cars (10-car field with player!) with broadcast 3-letter codes & team names
+    const specs = [
+      { code: 'VER', team: 'Cobalt Racing',   livery: 'cobalt',   s: 36,   relPace: 1.025, compound: 'soft',   dotColor: '#3b82f6' },
+      { code: 'LEC', team: 'Scuderia Rosso',  livery: 'crimson',  s: 88,   relPace: 1.015, compound: 'soft',   dotColor: '#ef4444' },
+      { code: 'NOR', team: 'Papaya GP',       livery: 'papaya',   s: 155,  relPace: 1.005, compound: 'medium', dotColor: '#ff7700' },
+      { code: 'RUS', team: 'Silver Arrow',    livery: 'silver',   s: 520,  relPace: 0.998, compound: 'medium', dotColor: '#cbd5e1' },
+      { code: 'ALO', team: 'Aston Verde',     livery: 'aston',    s: 1080, relPace: 0.988, compound: 'medium', dotColor: '#14b8a6' },
+      { code: 'GAS', team: 'Alpine Bleu',     livery: 'alpine',   s: 1690, relPace: 0.978, compound: 'hard',   dotColor: '#f472b6' },
+      { code: 'ALB', team: 'Grove Racing',    livery: 'williams', s: 2310, relPace: 0.968, compound: 'hard',   dotColor: '#38bdf8' },
+      { code: 'MAG', team: 'Apex Haas',       livery: 'haas',     s: 3040, relPace: 0.956, compound: 'soft',   dotColor: '#f8fafc' },
+      { code: 'BOR', team: 'Sauber Brasil',   livery: 'sauber',   s: 3880, relPace: 0.945, compound: 'medium', dotColor: '#4ade80' },
+    ];
+    this.defaultSpecs = specs;
+
+    // Precompute racing-line curvature & per-difficulty physics-matched speed profiles
+    // so every difficulty preserves authentic F1 braking boards & straight-line aero/power behavior!
+    this.lineCurv = this._computeRacingLineCurvature();
+    this.speedTables = {};
+    for (const key of Object.keys(AI_DIFFICULTY)) {
+      this.speedTables[key] = this._computeRealisticSpeedProfile(AI_DIFFICULTY[key]);
+    }
+    this.speedTable = this.speedTables[this.difficulty];
+
+    this.cars = specs.map((sp) => {
+      const model = new F1CarModel(carbonMap, { livery: sp.livery, isAI: true, ...extraOpts });
+      model.setCompound(sp.compound);
+      scene.add(model.root);
+      const startIdx = Math.floor((sp.s / track.totalLength) * track.count) % track.count;
+      return {
+        model,
+        code: sp.code,
+        team: sp.team,
+        compound: sp.compound,
+        s: sp.s,
+        speed: this.speedTable[startIdx] * sp.relPace,
+        relPace: sp.relPace,
+        dotColor: sp.dotColor,
+        avoidOffset: 0,
+        avoidVel: 0,
+        // Rigid-body contact spin & lateral slide disturbance state
+        spinAngle: 0,
+        spinVel: 0,
+        latKnockVel: 0,
+        contactThrottleHold: 0,
+        yaw: null,
+        pitch: 0,
+        roll: 0,
+        spin: 0,
+        steerVisual: 0,
+        worldX: 0,
+        worldZ: 0,
+        // Standing-start Grand Prix race telemetry
+        gridSlot: 0,
+        gridLat: 0,
+        gridHold: false,
+        launchDelay: 0,
+        launchElapsed: 99,
+        startRaceDist: -999,
+        raceDist: sp.s,
+        finished: false,
+        finishTime: 0,
+        bestLap: 0,
+      };
+    });
+    this.raceTargetDist = Infinity;
+    this.raceClock = 0;
+  }
+
+  /** Arrange all 9 AI cars into authentic staggered F1 starting grid boxes around the player's grid slot (0=P1 .. 9=P10) */
+  setupStandingGrid(playerSlot = 4, totalLaps = 5) {
+    const total = this.track.totalLength;
+    const clampedPlayer = Math.max(0, Math.min(9, Math.round(playerSlot)));
+    this.raceTargetDist = totalLaps * total;
+    this.raceClock = 0;
+    this.setVisible(true);
+
+    let aiIdx = 0;
+    for (let slot = 0; slot < 10 && aiIdx < this.cars.length; slot++) {
+      if (slot === clampedPlayer) continue;
+      const c = this.cars[aiIdx++];
+      const backDist = 14 + slot * 8.0; // exact match with painted staggered white grid boxes!
+      const gs = wrapS(total - backDist, total);
+      const sp = this.track.sampleSmoothAtS(gs);
+      const gridLat = slot % 2 === 0 ? -2.2 : 2.2;
+
+      c.gridSlot = slot;
+      c.gridLat = gridLat;
+      c.s = gs;
+      c.speed = 0;
+      c.gridHold = true;
+      // Slight natural human reaction-time spread (0.14s .. 0.35s) for lively T1 Senna S starts!
+      c.launchDelay = 0.14 + (((slot * 37 + aiIdx * 13) % 10) / 9) * 0.21;
+      c.launchElapsed = 0;
+      c.startRaceDist = -backDist;
+      c.raceDist = -backDist;
+      c.finished = false;
+      c.finishTime = 0;
+      c.avoidOffset = gridLat - sp.racingLine;
+      c.avoidVel = 0;
+      c.spinAngle = 0;
+      c.spinVel = 0;
+      c.latKnockVel = 0;
+      c.contactThrottleHold = 0;
+      c.steerVisual = 0;
+
+      const x = sp.x + sp.rx * gridLat;
+      const y = sp.y + sp.ry * gridLat;
+      const z = sp.z + sp.rz * gridLat;
+      c.worldX = x;
+      c.worldZ = z;
+      c.yaw = Math.atan2(sp.fx, sp.fz);
+      c.pitch = -Math.asin(sp.fy);
+      c.roll = -sp.bank;
+      c.model.root.position.set(x, y, z);
+      c.model.root.rotation.order = 'YXZ';
+      c.model.root.rotation.y = c.yaw;
+      c.model.root.rotation.x = c.pitch;
+      c.model.root.rotation.z = c.roll;
+      if (c.model.drsFlap) c.model.drsFlap.rotation.x = 0;
+      if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = 0.26;
+      if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = 0.36;
+      if (c.model.sidewallBlurMat) {
+        c.model.sidewallBlurMat.opacity = 0;
+        c.model.sidewallMat.opacity = 1;
+      }
+      for (let w = 0; w < 4; w++) {
+        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = 0;
+        c.model.brakeDiscMats[w].emissiveIntensity = 0;
+      }
+      c.model.rainLightMat.emissiveIntensity = 1.4;
+    }
+  }
+
+  /** Spread AI rivals back into rolling Track Day lapping positions */
+  setupRollingPack() {
+    const total = this.track.totalLength;
+    this.raceTargetDist = Infinity;
+    this.raceClock = 0;
+    this.cars.forEach((c, i) => {
+      const spSpec = this.defaultSpecs[i];
+      c.s = spSpec.s;
+      const startIdx = Math.floor((c.s / total) * this.track.count) % this.track.count;
+      c.speed = this.speedTable[startIdx] * c.relPace;
+      c.gridHold = false;
+      c.launchDelay = 0;
+      c.launchElapsed = 99;
+      c.startRaceDist = -999;
+      c.raceDist = c.s;
+      c.finished = false;
+      c.finishTime = 0;
+      c.avoidOffset = 0;
+      c.avoidVel = 0;
+      c.spinAngle = 0;
+      c.spinVel = 0;
+      c.latKnockVel = 0;
+      c.contactThrottleHold = 0;
+      c.yaw = null;
+    });
+  }
+
+  /** Release standing-start clutch hold on all 9 AI cars when the 5 red FIA lights go out! */
+  releaseGrid() {
+    this.raceClock = 0;
+    for (const c of this.cars) {
+      c.gridHold = false;
+      c.launchElapsed = 0;
+    }
+  }
+
+  _computeRacingLineCurvature() {
+    const n = this.track.count;
+    const linePts = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = this.track.points[i];
+      const r = this.track.rights[i];
+      const off = this.track.racingLineOffset[i];
+      linePts[i] = [p.x + r.x * off, p.z + r.z * off];
+    }
+    const curv = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = linePts[(i - 1 + n) % n];
+      const b = linePts[i];
+      const c = linePts[(i + 1) % n];
+      const v1x = b[0] - a[0], v1z = b[1] - a[1];
+      const v2x = c[0] - b[0], v2z = c[1] - b[1];
+      const l1 = Math.hypot(v1x, v1z) || 1;
+      const l2 = Math.hypot(v2x, v2z) || 1;
+      const cross = (v1x * v2z - v1z * v2x) / (l1 * l2);
+      curv[i] = cross / (0.5 * (l1 + l2));
+    }
+    return curv;
+  }
+
+  /** Exact player-matched longitudinal net acceleration (power / traction / aero drag / slipstream / rolling / hill slope) */
+  _calcNetAccel(v, slope, drsOpen, powerW, tractionCapG = 1.32, slipstream = 0) {
+    const vEff = Math.max(10.5, v);
+    const q = 0.5 * AI_RHO * v * v;
+    const fDrive = Math.min(powerW / vEff, AI_MASS * AI_G * tractionCapG);
+    const cdEff = (drsOpen ? AI_CDA_DRS : AI_CDA) * (1 - 0.15 * slipstream);
+    const fDrag = q * cdEff;
+    const fRoll = AI_CRR * (AI_MASS * AI_G + q * AI_CLA);
+    const fGrade = AI_MASS * AI_G * slope;
+    return Math.max(0.35, (fDrive - fDrag - fRoll - fGrade) / AI_MASS);
+  }
+
+  /** Exact player-matched aero-assisted carbon-ceramic braking deceleration (300->80 km/h in ~75.5 m @ scale=1.0) */
+  _calcBrakeDecel(v, slope, brakeScale = 1.0) {
+    const brakeG = Math.min(5.08, 2.22 + (v * v) * 0.00090) * brakeScale;
+    return Math.max(15.0, brakeG * AI_G + AI_G * slope);
+  }
+
+  _computeRealisticSpeedProfile(cfg = AI_DIFFICULTY.club) {
+    const n = this.track.count;
+    const stepLen = this.track.totalLength / n;
+    const vTable = new Float64Array(n);
+
+    // 1. Speed-dependent aero lateral grip limit (same Cl*A = 6.18 m² ground-effect curve as player!)
+    const muLat = AI_BASE_MU * cfg.muScale;
+
+    for (let i = 0; i < n; i++) {
+      const absK = Math.max(0.00035, Math.abs(this.lineCurv[i]));
+      // Solve m * v^2 * k = mu * (m*g + 0.5*rho*clA*v^2)
+      const denom = AI_MASS * absK - 0.5 * muLat * AI_RHO * AI_CLA;
+      let cornerV = denom > 0.05 ? Math.sqrt((muLat * AI_MASS * AI_G) / denom) : cfg.vCap;
+      const bankBonus = 1 + Math.abs(this.track.points[i].bank) * 0.65;
+      cornerV *= bankBonus;
+      vTable[i] = Math.min(cfg.vCap, Math.max(19.5, cornerV));
+    }
+
+    // 2. Forward power-, aero-drag-, rolling-, DRS-, AND hill-slope-limited acceleration pass
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < n; i++) {
+        const nextI = (i + 1) % n;
+        const v = Math.max(11, vTable[i]);
+        const slope = this.track.tangents[i].y;
+        const drsOpen = this.track.isInDrsZone(this.track.sValues[i]) && v > 54;
+        const aMax = this._calcNetAccel(v, slope, drsOpen, cfg.powerW, 1.32);
+        const vNextMax = Math.sqrt(v * v + 2 * aMax * stepLen);
+        if (vTable[nextI] > vNextMax) vTable[nextI] = vNextMax;
+      }
+    }
+
+    // 3. Backward aero-dependent braking pass matched to player's F1Physics stopping curve (~3.1G -> ~5.2G!)
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const nextV = vTable[(i + 1) % n];
+        const slope = this.track.tangents[i].y;
+        const decel = this._calcBrakeDecel(nextV, slope, cfg.brakeScale);
+        const maxEntry = Math.sqrt(nextV * nextV + 2 * decel * stepLen);
+        if (vTable[i] > maxEntry) vTable[i] = maxEntry;
+      }
+    }
+
+    return vTable;
+  }
+
+  setDifficulty(diffKey) {
+    if (AI_DIFFICULTY[diffKey]) {
+      this.difficulty = diffKey;
+      this.speedTable = this.speedTables[diffKey];
+    }
+  }
+
+  estimateLapTimeSec(diffKey = this.difficulty) {
+    const tbl = this.speedTables[diffKey] || this.speedTable;
+    const stepLen = this.track.totalLength / this.track.count;
+    let totalT = 0;
+    for (let i = 0; i < this.track.count; i++) {
+      totalT += stepLen / Math.max(10, tbl[i]);
+    }
+    return totalT;
+  }
+
+  setVisible(flag) {
+    this.visible = flag;
+    for (const c of this.cars) c.model.root.visible = flag;
+  }
+
+  /** World-space linear velocity (vx, vz) of an AI rival including lateral steering & knockback slide */
+  getCarWorldVelocity(c) {
+    const sp = this.track.sampleSmoothAtS(c.s);
+    const latV = (c.avoidVel || 0) + (c.latKnockVel || 0);
+    return {
+      vx: sp.fx * c.speed + sp.rx * latV,
+      vz: sp.fz * c.speed + sp.rz * latV,
+    };
+  }
+
+  /**
+   * Apply equal-mass 2D rigid-body collision impulse (jx, jz) at lever arm (rX, rZ)
+   * plus immediate positional separation (sepX, sepZ) so multi-substep ticks never double-hit!
+   */
+  applyContactImpulse(c, jx, jz, rX, rZ, sepX, sepZ, impactSpeed = 0) {
+    const total = this.track.totalLength;
+    const sp = this.track.sampleSmoothAtS(c.s);
+
+    // 1. Linear momentum change projected into track-local forward & lateral axes (m = 798 kg)
+    const dvx = jx / AI_MASS;
+    const dvz = jz / AI_MASS;
+    const dvFwd = dvx * sp.fx + dvz * sp.fz;
+    const dvRgt = dvx * sp.rx + dvz * sp.rz;
+    c.speed = Math.max(0, Math.min(102, c.speed + dvFwd));
+    c.latKnockVel = Math.max(-18, Math.min(18, (c.latKnockVel || 0) + dvRgt));
+
+    // 2. Angular momentum change: Y-up torque tau = (r x J).y = rZ * jx - rX * jz (Iz = 1040 kg·m²)
+    const tauY = rZ * jx - rX * jz;
+    const dOmega = tauY / 1040;
+    c.spinVel = Math.max(-6.4, Math.min(6.4, (c.spinVel || 0) + dOmega));
+
+    // 3. Human reaction throttle lift so the AI never keeps bulldozing straight into a car it just tapped!
+    if (impactSpeed > 0.6 || dvFwd < -0.8) {
+      const hold = Math.min(1.05, 0.24 + Math.max(impactSpeed, -dvFwd) * 0.048);
+      c.contactThrottleHold = Math.max(c.contactThrottleHold || 0, hold);
+    }
+
+    // 4. Immediate positional separation in track & world space
+    const sepFwd = sepX * sp.fx + sepZ * sp.fz;
+    const sepRgt = sepX * sp.rx + sepZ * sp.rz;
+    c.s = wrapS(c.s + sepFwd, total);
+    c.raceDist += sepFwd;
+    const inPitSpan = c.s >= 4158 || c.s <= 217;
+    const minLatBound = inPitSpan ? -(sp.hw + 0.14) : -(sp.hw + 2.8);
+    const maxLatBound = sp.hw + 2.8;
+    const nextLat = Math.max(minLatBound, Math.min(maxLatBound, sp.racingLine + c.avoidOffset + sepRgt));
+    c.avoidOffset = nextLat - sp.racingLine;
+    c.worldX += sepX;
+    c.worldZ += sepZ;
+  }
+
+  update(dt, timeSec, playerPhys = null) {
+    if (!this.visible) return;
+    const n = this.track.count;
+    const total = this.track.totalLength;
+    const diffCfg = AI_DIFFICULTY[this.difficulty] || AI_DIFFICULTY.club;
+    const tbl = this.speedTables[this.difficulty] || this.speedTable;
+    if (this.cars.some((c) => !c.gridHold)) {
+      this.raceClock += dt;
+    }
+
+    // Pre-project player velocity along track forward for accurate closing-speed braking awareness
+    let playerFwdSpeed = 0;
+    if (playerPhys) {
+      const pSp = this.track.sampleAtS(playerPhys.trackS);
+      playerFwdSpeed = Math.max(0, playerPhys.vx * pSp.fx + playerPhys.vz * pSp.fz);
+    }
+
+    for (const c of this.cars) {
+      // Hold AI stationary in its staggered white grid box while the 5 red FIA starting lights are counting down!
+      if (c.gridHold) {
+        c.model.rainLightMat.emissiveIntensity = Math.sin(timeSec * 12 + c.gridSlot) > 0 ? 2.4 : 0.6;
+        continue;
+      }
+
+      c.launchElapsed += dt;
+      c.contactThrottleHold = Math.max(0, (c.contactThrottleHold || 0) - dt);
+
+      // Smooth interpolated target speed from physics-matched per-difficulty speed table
+      const fIdx = (c.s / total) * n;
+      const i0 = Math.floor(fIdx) % n;
+      const i1 = (i0 + 1) % n;
+      const frac = fIdx - Math.floor(fIdx);
+      const baseV = tbl[i0] * (1 - frac) + tbl[i1] * frac;
+      // Keep straight-line/braking-entry speed realistic across driver spread (avoid scaling braking points early!)
+      const isBrakingSlope = tbl[i1] < tbl[i0] - 0.12;
+      const paceFactor = isBrakingSlope ? (0.55 + 0.45 * c.relPace) : c.relPace;
+      let targetV = c.finished ? Math.min(34, baseV * 0.52) : baseV * paceFactor;
+
+      const spPre = this.track.sampleAtS(c.s);
+      const myLatPre = spPre.racingLine + c.avoidOffset;
+      const baseBrakeDecel = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * 0.96);
+
+      // Forward-looking kinematic braking, slipstream tow & traffic awareness (checks player AND AI up to 56 m!)
+      // Eliminates constant rear-ending AND lets AI cars draft you/each other down Reta Oposta & Subida dos Boxes!
+      let followBraking = false;
+      let aiSlipstream = 0;
+      const applyFollowLimit = (aheadS, aheadLat, aheadSpeed) => {
+        let dsAhead = aheadS - c.s;
+        if (dsAhead < 0) dsAhead += total;
+        if (dsAhead <= 0.4 || dsAhead >= 56) return;
+        const latGap = Math.abs(myLatPre - aheadLat);
+        // Compute slipstream tow inside 6..46 m wake cone (even while starting to pull out!)
+        if (dsAhead >= 6.0 && dsAhead <= 46.0 && aheadSpeed > 22 && latGap < 2.65) {
+          const longW = 1 - smoothstep(15, 46, dsAhead);
+          const latW = 1 - smoothstep(0.9, 2.65, latGap);
+          const w = longW * latW * Math.min(1, (aheadSpeed - 18) / 36);
+          if (w > aiSlipstream) aiSlipstream = w;
+        }
+        if (latGap >= 2.95) return; // clearly alongside in adjacent lane — free to overtake!
+        const overlap = 1 - smoothstep(1.90, 2.95, latGap);
+        const clearGap = dsAhead - 5.35; // 4.96 m car length + 0.39 m nose-to-diffuser margin
+        const safeGap = 2.0 + Math.min(11.5, c.speed * 0.14);
+        let vFollow;
+        if (clearGap > safeGap) {
+          vFollow = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * baseBrakeDecel * (clearGap - safeGap)));
+        } else if (clearGap > 0.35) {
+          vFollow = Math.max(0, aheadSpeed * (0.74 + 0.26 * (clearGap / safeGap)));
+        } else {
+          // Right behind gearbox — check up firmly instead of bulldozing forward!
+          vFollow = Math.max(0, aheadSpeed - 4.8);
+        }
+        const blendedCap = vFollow * overlap + targetV * (1 - overlap);
+        if (blendedCap < targetV) {
+          targetV = blendedCap;
+          if (targetV < c.speed - 0.6) followBraking = true;
+        }
+      };
+
+      if (playerPhys) {
+        applyFollowLimit(playerPhys.trackS, playerPhys.trackLat, playerFwdSpeed);
+      }
+      for (const other of this.cars) {
+        if (other === c) continue;
+        const oSp = this.track.sampleAtS(other.s);
+        applyFollowLimit(other.s, oSp.racingLine + other.avoidOffset, other.speed);
+      }
+      // Subtle extra top-speed ceiling when pulling cleanly in a slipstream tow on a straight (not braking!)
+      if (!followBraking && !isBrakingSlope && aiSlipstream > 0.08 && !c.finished) {
+        targetV += aiSlipstream * 3.4;
+      }
+
+      const drsOpenNow = !followBraking && c.contactThrottleHold <= 0 &&
+        Math.abs(c.spinAngle || 0) < 0.15 &&
+        this.track.isInDrsZone(c.s) && c.speed > 54 && targetV >= c.speed - 0.5;
+      const prevSpeed = c.speed;
+
+      // Update rigid-body spin disturbance & driver recovery
+      const slipSin = Math.abs(Math.sin(c.spinAngle || 0));
+      if (Math.abs(c.spinAngle || 0) > 1e-4 || Math.abs(c.spinVel || 0) > 1e-4) {
+        c.spinAngle += c.spinVel * dt;
+        while (c.spinAngle > Math.PI) c.spinAngle -= Math.PI * 2;
+        while (c.spinAngle < -Math.PI) c.spinAngle += Math.PI * 2;
+        // Let hard impacts genuinely carry through a realistic F1 spin before driver catches & straightens!
+        const isHardSpin = Math.abs(c.spinVel) > 1.30 || Math.abs(c.spinAngle) > 0.72;
+        const dampRate = isHardSpin ? 1.80 : 4.4;
+        const alignK = isHardSpin ? 1.35 : 9.8;
+        c.spinVel += (-c.spinAngle * alignK) * dt;
+        c.spinVel *= Math.exp(-dampRate * dt);
+        if (Math.abs(c.spinAngle) < 0.008 && Math.abs(c.spinVel) < 0.025) {
+          c.spinAngle = 0;
+          c.spinVel = 0;
+        }
+      }
+
+      if (c.launchElapsed < c.launchDelay) {
+        c.speed = 0;
+      } else {
+        // Authentic F1Physics longitudinal acceleration (power / drag / rolling / hill slope + clutch spool off grid!)
+        const launchT = c.launchElapsed - c.launchDelay;
+        const clutchSpool = launchT < 0.55 ? (0.50 + 0.50 * smoothstep(0, 0.55, launchT)) : 1.0;
+        const startSpread = launchT < 2.8 ? (0.94 + (c.relPace - 0.945) * 1.15) : 1.0;
+        const driverPowerW = diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * startSpread;
+        const baseTractionG = launchT < 2.8 ? 1.12 : 1.26;
+        const tractionCapG = baseTractionG * clutchSpool * startSpread;
+        let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
+        if (c.contactThrottleHold > 0 || slipSin > 0.24) {
+          // Lift throttle while recovering from contact or sliding sideways!
+          maxAccel = 0;
+        }
+        // Full emergency braking headroom when avoiding a slower car right ahead
+        const brakeMult = followBraking ? 1.14 : 1.04;
+        const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult);
+        const rate = targetV > c.speed ? maxAccel : maxBrake;
+        c.speed += Math.sign(targetV - c.speed) * Math.min(Math.abs(targetV - c.speed), rate * dt);
+
+        // Sideways tire scrub dramatically decelerates a spinning / sliding car
+        if (slipSin > 0.08) {
+          const scrubDecel = slipSin * (12.0 + c.speed * 0.22);
+          c.speed = Math.max(0, c.speed - scrubDecel * dt);
+        }
+      }
+      const decelNow = (prevSpeed - c.speed) / Math.max(1e-4, dt);
+      c.decelNow = decelNow;
+
+      const prevDist = c.raceDist;
+      const stepDist = c.speed * dt;
+      c.s = wrapS(c.s + stepDist, total);
+      c.raceDist += stepDist;
+      if (!c.finished && Number.isFinite(this.raceTargetDist) && c.raceDist >= this.raceTargetDist && stepDist > 1e-5) {
+        const overFrac = Math.max(0, Math.min(1, (this.raceTargetDist - prevDist) / stepDist));
+        c.finished = true;
+        c.finishTime = Math.max(0.1, this.raceClock - dt * (1 - overFrac));
+      }
+      c.spin += (c.speed / 0.36) * dt;
+
+      // Hold each car straight inside its staggered white grid lane for the first 48 m after launch,
+      // then gently ease onto the Turn 1 racing line between 48 m and 225 m (ZERO sideways darting off the line!).
+      const spNow = this.track.sampleAtS(c.s);
+      const distSinceLaunch = c.raceDist - c.startRaceDist;
+      const gridBlend = distSinceLaunch < 225 ? (1 - smoothstep(48, 225, distSinceLaunch)) : 0;
+      const avoidAuthority = distSinceLaunch < 145 ? smoothstep(48, 145, distSinceLaunch) : 1.0;
+      let desiredAvoid = (c.gridLat - spNow.racingLine) * gridBlend;
+      const safeEdge = Math.max(2.0, spNow.hw - 1.55);
+      const isDisturbed = Math.abs(c.latKnockVel || 0) > 0.12 || Math.abs(c.spinAngle || 0) > 0.06 || c.contactThrottleHold > 0;
+      const canShiftLaterally = avoidAuthority > 0.01 && c.launchElapsed >= 2.2 && c.speed >= 18;
+
+      // Early slipstream & passing awareness (starts moving smoothly out from 44 m back instead of 10 m!)
+      if (playerPhys && canShiftLaterally) {
+        let dsAhead = playerPhys.trackS - c.s; // positive = player is AHEAD of AI
+        if (dsAhead > total * 0.5) dsAhead -= total;
+        if (dsAhead < -total * 0.5) dsAhead += total;
+        if (dsAhead > -11 && dsAhead < 44) {
+          const closing = dsAhead > 0 ? (c.speed > playerFwdSpeed - 2.0 || dsAhead < 18) : true;
+          const sepLat = (spNow.racingLine + c.avoidOffset) - playerPhys.trackLat;
+          if (closing && Math.abs(sepLat) < 3.15) {
+            const prox = dsAhead >= 0
+              ? (1 - smoothstep(10, 44, dsAhead))
+              : Math.max(0, 1 + dsAhead / 11);
+            const roomRight = safeEdge - playerPhys.trackLat;
+            const roomLeft = playerPhys.trackLat - (-safeEdge);
+            const passDir = Math.abs(sepLat) > 0.72 ? Math.sign(sepLat) : (roomRight >= roomLeft ? 1 : -1);
+            const targetLat = Math.max(-safeEdge, Math.min(safeEdge, playerPhys.trackLat + passDir * 3.15));
+            const dodgeAvoid = (targetLat - spNow.racingLine) * Math.min(1, prox * 1.15);
+            desiredAvoid = desiredAvoid * (1 - avoidAuthority) + dodgeAvoid * avoidAuthority;
+          }
+        }
+      }
+
+      // Clean AI-to-AI passing (begins pulling out smoothly from 40 m back, including around spun cars!)
+      if (canShiftLaterally) {
+        const myLat = spNow.racingLine + c.avoidOffset;
+        for (const other of this.cars) {
+          if (other === c) continue;
+          let dsAhead = other.s - c.s; // positive = other car is AHEAD of c
+          if (dsAhead > total * 0.5) dsAhead -= total;
+          if (dsAhead < -total * 0.5) dsAhead += total;
+          const faster = c.speed > other.speed + 0.5 || (c.speed > other.speed - 0.8 && c.relPace > other.relPace);
+          if (dsAhead > -8 && dsAhead < 40 && faster) {
+            const otherLat = spNow.racingLine + other.avoidOffset;
+            if (Math.abs(otherLat - myLat) >= 2.95) continue; // already clear in adjacent lane!
+            const blend = dsAhead > 0
+              ? (1 - smoothstep(10, 40, dsAhead))
+              : Math.max(0, 1 + dsAhead / 8);
+            const roomRight = safeEdge - otherLat;
+            const roomLeft = otherLat - (-safeEdge);
+            const passDir = Math.abs(myLat - otherLat) > 0.75 ? Math.sign(myLat - otherLat) : (roomRight >= roomLeft ? 1 : -1);
+            const targetLat = Math.max(-safeEdge, Math.min(safeEdge, otherLat + passDir * 2.95));
+            const passOffset = (targetLat - spNow.racingLine) * Math.min(1, blend * 1.15) * avoidAuthority;
+            if (Math.abs(passOffset) > Math.abs(desiredAvoid)) desiredAvoid = passOffset;
+          }
+        }
+      }
+
+      const maxShift = Math.max(2.0, safeEdge);
+      desiredAvoid = Math.max(-maxShift, Math.min(maxShift, desiredAvoid));
+
+      // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap (<= ~4.9 deg!)
+      // Guarantees cars cannot crab-walk sideways at standstill or low speed!
+      if (distSinceLaunch <= 48 && !isDisturbed) {
+        // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
+        c.avoidOffset = c.gridLat - spNow.racingLine;
+        c.avoidVel = 0;
+      } else {
+        const speedLatFactor = Math.max(0, Math.min(1, (c.speed - 4) / 30));
+        // Weaken line-return spring while sliding sideways so post-crash slides play out naturally
+        const recoverFactor = Math.max(0.22, 1 - slipSin * 0.85);
+        const kSpring = 3.6 * speedLatFactor * speedLatFactor * recoverFactor;
+        const cDamp = 2.0 * Math.sqrt(Math.max(0.25, kSpring));
+        const aLat = (desiredAvoid - c.avoidOffset) * kSpring - c.avoidVel * cDamp;
+        c.avoidVel += aLat * dt;
+        const maxLatVel = c.speed * 0.085; // max ~4.9° lateral path angle per meter traveled
+        if (c.avoidVel > maxLatVel) c.avoidVel = maxLatVel;
+        else if (c.avoidVel < -maxLatVel) c.avoidVel = -maxLatVel;
+        c.avoidOffset += c.avoidVel * dt;
+      }
+
+      // Integrate lateral contact knockback / slide momentum damped by tire scrub, bounded inside barriers
+      if (Math.abs(c.latKnockVel || 0) > 1e-4) {
+        c.avoidOffset += c.latKnockVel * dt;
+        c.latKnockVel *= Math.exp(-3.4 * dt);
+        const inPitSpan = c.s >= 4158 || c.s <= 217;
+        const leftWallLat = inPitSpan ? -(spNow.hw + 0.14) : -(spNow.hw + 2.8);
+        const rightWallLat = spNow.hw + 2.8;
+        const curLat = spNow.racingLine + c.avoidOffset;
+        if (curLat > rightWallLat) {
+          c.avoidOffset = rightWallLat - spNow.racingLine;
+          c.latKnockVel = -Math.abs(c.latKnockVel) * 0.22;
+        } else if (curLat < leftWallLat) {
+          c.avoidOffset = leftWallLat - spNow.racingLine;
+          c.latKnockVel = Math.abs(c.latKnockVel) * 0.22;
+        }
+        if (Math.abs(c.latKnockVel) < 0.03) c.latKnockVel = 0;
+      }
+      const dAvoidDs = c.speed > 3.5 ? Math.max(-0.09, Math.min(0.09, c.avoidVel / c.speed)) : 0;
+
+      // C1-continuous cubic Catmull-Rom position & symmetric centered tangent -> eliminates 7 Hz 10m polygon vertex snaps!
+      const halfSpan = 2.6;
+      const sp = this.track.sampleSmoothAtS(c.s);
+      const spBack = this.track.sampleSmoothAtS(c.s - halfSpan);
+      const spAhead = this.track.sampleSmoothAtS(c.s + halfSpan);
+      const latLimit = isDisturbed ? (sp.hw + 2.8) : (sp.hw - 1.25);
+      const clampLat = (val) => Math.max(-latLimit, Math.min(latLimit, val));
+      const lat = clampLat(sp.racingLine + c.avoidOffset);
+      const latB = clampLat(spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan);
+      const latA = clampLat(spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan);
+
+      const x = sp.x + sp.rx * lat;
+      const y = sp.y + sp.ry * lat;
+      const z = sp.z + sp.rz * lat;
+      c.worldX = x;
+      c.worldY = y;
+      c.worldZ = z;
+
+      const bx = spBack.x + spBack.rx * latB;
+      const bz = spBack.z + spBack.rz * latB;
+      const ax = spAhead.x + spAhead.rx * latA;
+      const az = spAhead.z + spAhead.rz * latA;
+      const pathYaw = Math.atan2(ax - bx, az - bz);
+      const targetYaw = pathYaw + (c.spinAngle || 0);
+      const targetPitch = -Math.asin(sp.fy);
+      const targetRoll = -sp.bank;
+
+      if (c.yaw === null) {
+        c.yaw = targetYaw;
+        c.pitch = targetPitch;
+        c.roll = targetRoll;
+      } else if (Math.abs(c.spinAngle || 0) > 0.02 || Math.abs(c.spinVel || 0) > 0.08) {
+        // Direct crisp yaw during rigid-body spins so rotation is immediate and lag-free!
+        c.yaw = targetYaw;
+        const angAlpha = 1 - Math.exp(-16 * dt);
+        c.pitch += (targetPitch - c.pitch) * angAlpha;
+        c.roll += (targetRoll - c.roll) * angAlpha;
+      } else {
+        let dy = targetYaw - c.yaw;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        // Fast exponential angular filter damps any remaining micro-kink without cornering lag
+        const angAlpha = 1 - Math.exp(-16 * dt);
+        c.yaw += dy * angAlpha;
+        c.pitch += (targetPitch - c.pitch) * angAlpha;
+        c.roll += (targetRoll - c.roll) * angAlpha;
+      }
+
+      c.model.root.position.set(x, y, z);
+      c.model.root.rotation.order = 'YXZ';
+      c.model.root.rotation.y = c.yaw;
+      c.model.root.rotation.x = c.pitch;
+      c.model.root.rotation.z = c.roll;
+
+      // Crossfade sharp Pirelli sidewall lettering -> smooth high-speed blur ring on rivals too!
+      if (c.model.sidewallBlurMat) {
+        const blurFrac = Math.max(0, Math.min(1, (c.speed - 10) / 22));
+        c.model.sidewallBlurMat.opacity = blurFrac;
+        c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
+      }
+
+      // Visually counter-steer front wheels into a spin, or follow racing-line curvature normally!
+      const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
+      const targetSteer = Math.abs(c.spinAngle || 0) > 0.08
+        ? Math.max(-0.42, Math.min(0.42, -c.spinAngle * 0.65))
+        : Math.max(-0.34, Math.min(0.34, curvNow * 4.4));
+      c.steerVisual += (targetSteer - c.steerVisual) * Math.min(1, dt * 10);
+
+      const drsOpen = drsOpenNow;
+      if (c.model.drsFlap) {
+        c.model.drsFlap.rotation.x = drsOpen ? -0.46 : 0;
+      }
+      if (c.model.frontFlap2 && c.model.frontFlap3) {
+        c.model.frontFlap2.rotation.x = drsOpen ? 0.09 : 0.26;
+        c.model.frontFlap3.rotation.x = drsOpen ? 0.11 : 0.36;
+      }
+      const braking = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;
+      for (let w = 0; w < 4; w++) {
+        c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
+        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -c.steerVisual;
+        c.model.brakeDiscMats[w].emissiveIntensity = braking ? 3.2 : 0;
+      }
+      c.model.rainLightMat.emissiveIntensity = braking && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
+    }
+  }
+}
+
+/** Records player's lap and plays back a translucent hologram of their Best Lap! */
+export class GhostCar {
+  constructor(scene, carbonMap) {
+    this.model = new F1CarModel(carbonMap, { ghost: true });
+    this.model.root.visible = false;
+    scene.add(this.model.root);
+
+    this.recording = [];
+    this.bestFrames = null;
+    this.sessionBestFrames = null;
+    this.sampleAccum = 0;
+  }
+
+  /** Clear active recording and current-race ghost so a new race starts clean with no stale ghost */
+  resetSession() {
+    this.recording = [];
+    this.sessionBestFrames = null;
+    this.sampleAccum = 0;
+    this.model.root.visible = false;
+  }
+
+  hide() {
+    this.model.root.visible = false;
+  }
+
+  recordFrame(dt, lapTime, phys) {
+    this.sampleAccum += dt;
+    if (this.sampleAccum < 0.08) return; // 12.5 Hz smooth interpolation
+    this.sampleAccum = 0;
+    if (this.recording.length < 3600) {
+      this.recording.push({
+        t: lapTime,
+        x: phys.x,
+        y: phys.y,
+        z: phys.z,
+        yaw: phys.yaw,
+        rp: phys.roadPitch,
+        rb: phys.roadBank,
+      });
+    }
+  }
+
+  commitLap(isNewAllTimeBest, isNewSessionBest = isNewAllTimeBest) {
+    if (this.recording.length > 20) {
+      if (isNewAllTimeBest) this.bestFrames = this.recording;
+      if (isNewSessionBest) this.sessionBestFrames = this.recording;
+    }
+    this.recording = [];
+    this.sampleAccum = 0;
+  }
+
+  /** Export quantized compact flat array for localStorage (~28-40 KB per Interlagos lap) */
+  exportBestFrames() {
+    if (!this.bestFrames || this.bestFrames.length < 20) return null;
+    const out = [];
+    for (let i = 0; i < this.bestFrames.length; i++) {
+      const f = this.bestFrames[i];
+      out.push([
+        Math.round(f.t * 100) / 100,
+        Math.round(f.x * 100) / 100,
+        Math.round(f.y * 100) / 100,
+        Math.round(f.z * 100) / 100,
+        Math.round(f.yaw * 1000) / 1000,
+        Math.round(f.rp * 1000) / 1000,
+        Math.round(f.rb * 1000) / 1000,
+      ]);
+    }
+    return out;
+  }
+
+  /** Restore persisted ghost lap frames from localStorage */
+  importBestFrames(arr) {
+    if (!Array.isArray(arr) || arr.length < 20) {
+      this.bestFrames = null;
+      return;
+    }
+    this.bestFrames = arr.map((r) => ({
+      t: Number(r[0]) || 0,
+      x: Number(r[1]) || 0,
+      y: Number(r[2]) || 0,
+      z: Number(r[3]) || 0,
+      yaw: Number(r[4]) || 0,
+      rp: Number(r[5]) || 0,
+      rb: Number(r[6]) || 0,
+    }));
+  }
+
+  updatePlayback(lapTime, useSessionOnly = false) {
+    const frames = useSessionOnly ? this.sessionBestFrames : (this.bestFrames || this.sessionBestFrames);
+    if (!frames || frames.length < 2) {
+      this.model.root.visible = false;
+      return;
+    }
+    this.model.root.visible = true;
+    let i = Math.min(frames.length - 2, Math.floor(lapTime / 0.08));
+    while (i > 0 && frames[i].t > lapTime) i--;
+    while (i < frames.length - 2 && frames[i + 1].t < lapTime) i++;
+    const a = frames[i];
+    const b = frames[i + 1];
+    const f = Math.max(0, Math.min(1, (lapTime - a.t) / Math.max(1e-4, b.t - a.t)));
+    this.model.root.position.set(
+      a.x + (b.x - a.x) * f,
+      a.y + (b.y - a.y) * f + 0.02,
+      a.z + (b.z - a.z) * f
+    );
+    this.model.root.rotation.order = 'YXZ';
+    let dy = b.yaw - a.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    this.model.root.rotation.y = a.yaw + dy * f;
+    this.model.root.rotation.x = -(a.rp + (b.rp - a.rp) * f);
+    this.model.root.rotation.z = -(a.rb + (b.rb - a.rb) * f);
+  }
+}

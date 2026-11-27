@@ -1,0 +1,1107 @@
+import { COMPOUNDS } from '../physics/f1Physics.js';
+import { SECTORS } from '../track/interlagosData.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const RPM_ARC_LEN = 353.26;
+const PEDAL_ARC_LEN = 95.12;
+
+function formatLapTime(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '--:--.---';
+  const m = Math.floor(sec / 60);
+  const rem = sec - m * 60;
+  const s = Math.floor(rem);
+  const ms = Math.floor((rem - s) * 1000);
+  return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function formatSector(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '--.---';
+  return sec.toFixed(3);
+}
+
+function tempToColor(temp) {
+  // Cold blue (<72°C) -> Optimal green (86-106°C) -> Hot amber (115°C) -> Overheated red (>124°C)
+  if (temp < 72) return '#38bdf8';
+  if (temp < 84) return '#2dd4bf';
+  if (temp < 107) return '#00e676';
+  if (temp < 119) return '#ffd000';
+  return '#ff2236';
+}
+
+function gearLabel(g) {
+  if (g === -1) return 'R';
+  if (g === 0) return 'N';
+  if (g >= 1 && g <= 8) return String(g);
+  return '';
+}
+
+export class TelemetryHUD {
+  constructor(track) {
+    this.track = track;
+    this.root = document.getElementById('hud');
+    this.minimalMode = false;
+
+    // Top-left Timing Tower & Proximity refs
+    this.elPos = document.getElementById('hud-pos');
+    this.elLap = document.getElementById('hud-lap');
+    this.elLapTotal = document.getElementById('hud-lap-total');
+    this.elModeBadge = document.getElementById('hud-mode-badge');
+    this.elLapTime = document.getElementById('hud-laptime');
+    this.elDelta = document.getElementById('hud-delta');
+    this.elBest = document.getElementById('hud-best');
+    this.elGamepad = document.getElementById('hud-gamepad');
+    this.elSec = [
+      document.getElementById('sec-1'),
+      document.getElementById('sec-2'),
+      document.getElementById('sec-3'),
+    ];
+    this.elProxRow = document.getElementById('proximity-row');
+    this.elProxAheadDot = document.getElementById('prox-ahead-dot');
+    this.elProxAheadCode = document.getElementById('prox-ahead-code');
+    this.elProxAheadGap = document.getElementById('prox-ahead-gap');
+    this.elProxBehindDot = document.getElementById('prox-behind-dot');
+    this.elProxBehindCode = document.getElementById('prox-behind-code');
+    this.elProxBehindGap = document.getElementById('prox-behind-gap');
+    this.elProxOtTag = document.getElementById('prox-ot-tag');
+
+    this.elLapHistory = document.getElementById('lap-history');
+    this._renderedHistoryVersion = -1;
+    this.elCornerId = document.getElementById('hud-corner-id');
+    this.elCornerName = document.getElementById('hud-corner-name');
+    this.elCornerGear = document.getElementById('hud-corner-gear');
+    this.elCornerNote = document.getElementById('hud-corner-note');
+    this.elToast = document.getElementById('hud-toast');
+    this.elElev = document.getElementById('hud-elev');
+    this.elCamName = document.getElementById('hud-cam-name');
+    this.elHudBtn = document.getElementById('btn-hud-mode');
+    this.elCompound = document.getElementById('hud-compound-tag');
+    this.elMfdAccent = document.getElementById('mfd-accent');
+    this._lastCompoundId = '';
+
+    // Bottom-right F1 2026 Halo-Arc Speedometer & Power Unit refs
+    this.elGear = document.getElementById('hud-gear');
+    this.elGearPrev = document.getElementById('hud-gear-prev');
+    this.elGearNext = document.getElementById('hud-gear-next');
+    this.elSpeed = document.getElementById('hud-speed');
+    this.elRpm = document.getElementById('hud-rpm');
+    this.elSlipFlag = document.getElementById('hud-slip-flag');
+    this.arcRpm = document.getElementById('arc-rpm');
+    this.arcAeroHalo = document.getElementById('arc-aero-halo');
+    this.barBrake = document.getElementById('bar-brake');
+    this.barThrottle = document.getElementById('bar-throttle');
+    this.pillDrs = document.getElementById('pill-drs');
+    this.pillErs = document.getElementById('pill-ers');
+    this.pillOt = document.getElementById('pill-ot');
+    this.barErs = document.getElementById('bar-ers');
+    this.elErsPct = document.getElementById('hud-ers-pct');
+    this.elErsRec = document.getElementById('ers-flow-rec');
+    this.elErsDep = document.getElementById('ers-flow-dep');
+
+    // MFD Balance & Telemetry refs
+    this.elBalanceState = document.getElementById('hud-balance-state');
+    this.elBalanceBar = document.getElementById('hud-balance-bar');
+    this.elLatG = document.getElementById('hud-latg');
+    this.elLongG = document.getElementById('hud-longg');
+    this.elBeta = document.getElementById('hud-beta');
+    this.elDf = document.getElementById('hud-df');
+    this.elSurf = document.getElementById('hud-surf');
+    this.elWake = document.getElementById('hud-wake');
+    this.elPenalty = document.getElementById('hud-penalty');
+    this.elFlagBanner = document.getElementById('flag-banner');
+    this.elFlagDetail = document.getElementById('flag-detail');
+    this.radarCanvas = document.getElementById('radar-canvas');
+    this.radarCtx = this.radarCanvas ? this.radarCanvas.getContext('2d') : null;
+    this.elStandingsTower = document.getElementById('standings-tower');
+    this.elStandingsRows = document.getElementById('st-rows');
+    this.elTowerBtn = document.getElementById('btn-tower');
+    this._towerAccum = 0;
+
+    // Performance Profiler refs (collapsed by default, press F or click FPS pill)
+    this.elFps = document.getElementById('hud-fps');
+    this.elFpsBtn = document.getElementById('btn-fps-toggle');
+    this.elPerfPanel = document.getElementById('perf-panel');
+    this.elFrameMs = document.getElementById('hud-framems');
+    this.elFpsLow = document.getElementById('hud-fpslow');
+    this.elSimMs = document.getElementById('hud-simms');
+    this.elGpuInfo = document.getElementById('hud-gpuinfo');
+    this.fpsCanvas = document.getElementById('fps-canvas');
+    this.fpsCtx = this.fpsCanvas ? this.fpsCanvas.getContext('2d') : null;
+    this.frameMsHistory = new Float32Array(88);
+    this.frameMsHead = 0;
+    this.frameMsCount = 0;
+    this._perfTextTick = 0;
+    this.elSpeedRush = document.getElementById('speed-rush');
+    this.elAeroGlow = document.getElementById('aero-glow');
+    this.elBoostGlow = document.getElementById('boost-glow');
+    this.elSpeedoBox = document.querySelector('.speedo-dial-box');
+    this.elBottomCenter = document.querySelector('.hud-bottomcenter');
+
+    // Tire schematic cells
+    this.tireEls = ['fl', 'fr', 'rl', 'rr'].map((id) => {
+      const cell = document.getElementById(`tire-${id}`);
+      return {
+        temp: cell.querySelector('.tire-temp'),
+        vis: cell.querySelector('.tire-vis'),
+        load: cell.querySelector('.tire-load-fill'),
+        ring: cell.querySelector('.tire-slip-ring'),
+        slip: cell.querySelector('.tire-slip'),
+        life: cell.querySelector('.tire-life'),
+        wearFill: cell.querySelector('.tire-wear-bar i'),
+      };
+    });
+
+    // Build 15 curved SVG shift LEDs along the top crown of the Halo-Arc dial (228° -> 312°)
+    const ledWrap = document.getElementById('rpm-leds');
+    this.rpmLeds = [];
+    if (ledWrap) {
+      const cx = 142;
+      const cy = 126;
+      const rLed = 109;
+      for (let i = 0; i < 15; i++) {
+        const deg = 228 + (i / 14) * 84;
+        const rad = (deg * Math.PI) / 180;
+        const dot = document.createElementNS(SVG_NS, 'circle');
+        dot.setAttribute('cx', (cx + Math.cos(rad) * rLed).toFixed(2));
+        dot.setAttribute('cy', (cy + Math.sin(rad) * rLed).toFixed(2));
+        dot.setAttribute('r', '2.55');
+        dot.setAttribute('fill', 'rgba(255,255,255,0.14)');
+        ledWrap.appendChild(dot);
+        this.rpmLeds.push(dot);
+      }
+    }
+
+    // Minimap static pre-render
+    this.mmCanvas = document.getElementById('minimap-canvas');
+    this.mmCtx = this.mmCanvas.getContext('2d');
+    this._bakeMinimapBase();
+
+    // G-G Friction Circle Canvas
+    this.ggCanvas = document.getElementById('gg-canvas');
+    this.ggCtx = this.ggCanvas.getContext('2d');
+    this.ggHistory = [];
+
+    this.toastTimer = 0;
+  }
+
+  _projectToMinimap(x, z) {
+    const b = this.track.bounds;
+    const pad = 18;
+    const w = this.mmCanvas.width - pad * 2;
+    const h = this.mmCanvas.height - pad * 2;
+    const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+    const ox = (w - (b.maxX - b.minX) * (w / span)) * 0.5;
+    const oz = (h - (b.maxZ - b.minZ) * (h / span)) * 0.5;
+    return [
+      pad + ox + (x - b.minX) * (w / span),
+      pad + oz + (z - b.minZ) * (h / span),
+    ];
+  }
+
+  _bakeMinimapBase() {
+    const off = document.createElement('canvas');
+    off.width = this.mmCanvas.width;
+    off.height = this.mmCanvas.height;
+    const ctx = off.getContext('2d');
+    const pts = this.track.points;
+
+    // Dark drop-halo outer border so the floating borderless circuit stays razor-sharp against bright sky & foliage
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const [mx, my] = this._projectToMinimap(p.x, p.z);
+      if (i === 0) ctx.moveTo(mx, my);
+      else ctx.lineTo(mx, my);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(6, 9, 15, 0.84)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 6.2;
+    ctx.stroke();
+
+    // Sector-colored inner ribbon (S1 emerald, S2 F1 gold, S3 cyan)
+    const secColors = ['#00e676', '#ffd000', '#00d8ff'];
+    for (let si = 0; si < 3; si++) {
+      const sec = SECTORS[si];
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= pts.length; i++) {
+        const s = this.track.sValues[i % pts.length];
+        if (s >= sec.start && s <= sec.end) {
+          const p = pts[i % pts.length];
+          const [mx, my] = this._projectToMinimap(p.x, p.z);
+          if (!started) { ctx.moveTo(mx, my); started = true; }
+          else ctx.lineTo(mx, my);
+        }
+      }
+      ctx.strokeStyle = secColors[si];
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+    }
+
+    // Start/Finish checkered tick
+    const p0 = pts[0];
+    const [sx, sy] = this._projectToMinimap(p0.x, p0.z);
+    ctx.fillStyle = '#e10600';
+    ctx.fillRect(sx - 5.5, sy - 2.2, 11, 4.4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(sx - 4, sy - 1.2, 8, 2.4);
+
+    // High-contrast S/F & T1 callouts with dark shadow halo
+    ctx.font = '800 8.5px -apple-system, sans-serif';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(6, 9, 15, 0.9)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.strokeText('S/F', sx - 21, sy + 3);
+    ctx.fillText('S/F', sx - 21, sy + 3);
+    const pT1 = this.track.sampleAtS(328);
+    const [t1x, t1y] = this._projectToMinimap(pT1.x, pT1.z);
+    ctx.strokeText('T1', t1x - 10, t1y + 9);
+    ctx.fillText('T1', t1x - 10, t1y + 9);
+
+    this.mmBase = off;
+  }
+
+  showToast(text, duration = 2.0) {
+    this.elToast.textContent = text;
+    this.elToast.classList.add('show');
+    this.toastTimer = duration;
+  }
+
+  setVisible(v) {
+    this.root.classList.toggle('hidden', !v);
+    if (!v) {
+      if (this.elAeroGlow) this.elAeroGlow.style.opacity = '0';
+      if (this.elBoostGlow) this.elBoostGlow.style.opacity = '0';
+    }
+  }
+
+  togglePerfPanel() {
+    if (!this.elPerfPanel) return false;
+    const hidden = this.elPerfPanel.classList.toggle('hidden');
+    if (this.elFpsBtn) this.elFpsBtn.classList.toggle('active', !hidden);
+    return !hidden;
+  }
+
+  toggleStandingsTower(force = null) {
+    if (!this.elStandingsTower) return false;
+    const show = force === null ? this.elStandingsTower.classList.contains('hidden') : Boolean(force);
+    this.elStandingsTower.classList.toggle('hidden', !show);
+    if (this.elTowerBtn) this.elTowerBtn.classList.toggle('active', show);
+    this._towerAccum = 1; // force instant render
+    return show;
+  }
+
+  toggleMinimalMode(force = null) {
+    this.minimalMode = force === null ? !this.minimalMode : Boolean(force);
+    this.root.classList.toggle('hud-minimal', this.minimalMode);
+    if (this.elHudBtn) {
+      this.elHudBtn.classList.toggle('active', this.minimalMode);
+      this.elHudBtn.textContent = this.minimalMode ? 'MIN' : 'HUD';
+    }
+    return this.minimalMode;
+  }
+
+  _computeProximity(phys, aiCars, race = null) {
+    const active = Boolean(aiCars && aiCars.visible && aiCars.cars && aiCars.cars.length > 0);
+    if (!active) {
+      return {
+        active: false, pos: 0, totalCars: 1,
+        aheadGap: Infinity, behindGap: Infinity,
+        aheadColor: '', behindColor: '', aheadCode: '', behindCode: '',
+        inOvertakeWindow: false,
+      };
+    }
+
+    const total = this.track.totalLength;
+    const isRace = Boolean(race && race.isRace);
+    const pDist = isRace ? race.playerRaceDist : (phys.trackS + 80) % total;
+    let aheadCount = 0;
+    let minAheadDist = Infinity;
+    let minBehindDist = Infinity;
+    let aheadColor = '#94a3b8';
+    let behindColor = '#94a3b8';
+    let aheadCode = '';
+    let behindCode = '';
+    let aheadSpd = 55;
+    let behindSpd = 55;
+
+    for (let i = 0; i < aiCars.cars.length; i++) {
+      const c = aiCars.cars[i];
+      if (isRace) {
+        const diff = c.raceDist - pDist;
+        if (diff > 0.05) {
+          aheadCount++;
+          if (diff < minAheadDist) {
+            minAheadDist = diff;
+            aheadColor = c.dotColor || '#38bdf8';
+            aheadCode = c.code || '';
+            aheadSpd = c.speed || 55;
+          }
+        } else {
+          const bwd = -diff;
+          if (bwd < minBehindDist) {
+            minBehindDist = bwd;
+            behindColor = c.dotColor || '#94a3b8';
+            behindCode = c.code || '';
+            behindSpd = c.speed || 55;
+          }
+        }
+      } else {
+        const cProg = (c.s + 80) % total;
+        if (cProg > pDist) aheadCount++;
+
+        const fwd = (c.s - phys.trackS + total) % total;
+        if (fwd > 0.5 && fwd < total * 0.5) {
+          if (fwd < minAheadDist) {
+            minAheadDist = fwd;
+            aheadColor = c.dotColor || '#38bdf8';
+            aheadCode = c.code || '';
+            aheadSpd = c.speed || 55;
+          }
+        } else if (fwd >= total * 0.5) {
+          const bwd = total - fwd;
+          if (bwd < minBehindDist) {
+            minBehindDist = bwd;
+            behindColor = c.dotColor || '#94a3b8';
+            behindCode = c.code || '';
+            behindSpd = c.speed || 55;
+          }
+        }
+      }
+    }
+
+    const vPlayer = Math.abs(phys.speed || 0);
+    const aheadGap = Number.isFinite(minAheadDist) ? minAheadDist / Math.max(36, vPlayer, aheadSpd) : Infinity;
+    const behindGap = Number.isFinite(minBehindDist) ? minBehindDist / Math.max(36, vPlayer, behindSpd) : Infinity;
+    const inOvertakeWindow = aheadGap <= 1.0 && minAheadDist > 1.5;
+
+    return {
+      active: true,
+      pos: aheadCount + 1,
+      totalCars: aiCars.cars.length + 1,
+      aheadGap,
+      behindGap,
+      aheadColor,
+      behindColor,
+      aheadCode,
+      behindCode,
+      inOvertakeWindow,
+    };
+  }
+
+  update(dt, timeSec, phys, timing, aiCars, camName, usingGamepad, fps, perf = null, race = null) {
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.elToast.classList.remove('show');
+    }
+
+    // Live Race Position & 2026 Overtake Proximity (< 1.0s to rival ahead!)
+    const prox = this._computeProximity(phys, aiCars, race);
+    if (this.elPos) {
+      this.elPos.textContent = prox.active ? `P${prox.pos}` : 'TT';
+      this.elPos.classList.toggle('leader', prox.active && prox.pos === 1);
+    }
+    if (this.elProxRow) {
+      this.elProxRow.classList.toggle('hidden', !prox.active);
+      if (prox.active) {
+        this.elProxAheadGap.textContent = Number.isFinite(prox.aheadGap) ? `+${prox.aheadGap.toFixed(1)}s` : 'LEAD';
+        if (this.elProxAheadCode) this.elProxAheadCode.textContent = Number.isFinite(prox.aheadGap) ? prox.aheadCode : '';
+        this.elProxAheadDot.style.background = Number.isFinite(prox.aheadGap) ? prox.aheadColor : '#00e676';
+        this.elProxBehindGap.textContent = Number.isFinite(prox.behindGap) ? `-${prox.behindGap.toFixed(1)}s` : '--.-s';
+        if (this.elProxBehindCode) this.elProxBehindCode.textContent = Number.isFinite(prox.behindGap) ? prox.behindCode : '';
+        this.elProxBehindDot.style.background = Number.isFinite(prox.behindGap) ? prox.behindColor : '#475569';
+        this.elProxOtTag.classList.toggle('armed', prox.inOvertakeWindow);
+        this.elProxOtTag.textContent = prox.inOvertakeWindow ? 'OT <1s' : 'OT';
+      }
+    }
+
+    // Timing & Sectors (display LAP X / N during Grand Prix race!)
+    if (race && race.isRace) {
+      const dispLap = Math.max(1, Math.min(race.totalLaps, race.displayLap || timing.lap));
+      this.elLap.textContent = String(dispLap);
+      if (this.elLapTotal) {
+        this.elLapTotal.textContent = ` / ${race.totalLaps}`;
+        this.elLapTotal.classList.remove('hidden');
+      }
+    } else {
+      this.elLap.textContent = String(timing.lap);
+      if (this.elLapTotal) this.elLapTotal.classList.add('hidden');
+    }
+    this.elModeBadge.textContent = phys.setup.handling === 'pro' ? 'PRO SIM' : 'SIM-FUN';
+    this.elLapTime.textContent = formatLapTime(timing.lapTime);
+    this.elBest.textContent = formatLapTime(timing.bestLap);
+    this.elGamepad.textContent = usingGamepad ? '🎮 PAD' : 'KB';
+    this.elCamName.textContent = camName;
+    this.elElev.textContent = `+${Math.round(phys.y)}m`;
+
+    if (Number.isFinite(timing.liveDelta)) {
+      const sign = timing.liveDelta >= 0 ? '+' : '';
+      this.elDelta.textContent = `${sign}${timing.liveDelta.toFixed(3)}`;
+      this.elDelta.className = `mono lap-delta ${timing.liveDelta <= -0.02 ? 'fast' : timing.liveDelta >= 0.02 ? 'slow' : 'neutral'}`;
+    } else {
+      this.elDelta.textContent = 'LIVE';
+      this.elDelta.className = 'mono lap-delta neutral';
+    }
+
+    for (let i = 0; i < 3; i++) {
+      const val = timing.lastSectors[i];
+      const best = timing.bestSectors[i];
+      const pill = this.elSec[i];
+      pill.querySelector('strong').textContent = formatSector(val);
+      pill.classList.remove('purple', 'green', 'yellow');
+      if (val > 0) {
+        if (best > 0 && val <= best + 0.001) pill.classList.add('purple');
+        else pill.classList.add('yellow');
+      }
+    }
+
+    // Recent completed laps comparison list (updates only when a new lap finishes!)
+    const hv = timing.historyVersion || 0;
+    if (this.elLapHistory && hv !== this._renderedHistoryVersion) {
+      this._renderedHistoryVersion = hv;
+      const list = timing.recentLaps || [];
+      this.elLapHistory.classList.toggle('hidden', list.length === 0);
+      if (list.length > 0) {
+        this.elLapHistory.innerHTML = list
+          .map((item) => {
+            const isBest = Math.abs(item.time - timing.bestLap) < 0.0005;
+            const diffStr = isBest ? 'BEST ★' : `+${(item.time - timing.bestLap).toFixed(3)}`;
+            return `<div class="lap-hist-row${isBest ? ' best' : ''}">` +
+              `<span class="lap-hist-num mono">L${item.lap}</span>` +
+              `<span class="lap-hist-time mono">${formatLapTime(item.time)}</span>` +
+              `<span class="lap-hist-diff mono">${diffStr}</span>` +
+              `</div>`;
+          })
+          .join('');
+      }
+    }
+
+    // Current Interlagos corner info
+    const corner = this.track.getCornerAtS(phys.trackS);
+    this.elCornerId.textContent = corner.id;
+    this.elCornerName.textContent = corner.name;
+    this.elCornerGear.textContent = `G${corner.gear}`;
+    this.elCornerNote.textContent = corner.note;
+
+    // Pirelli-style Compound Ring Badge & MFD top accent color
+    const comp = COMPOUNDS[phys.setup.compound] || COMPOUNDS.soft;
+    if (comp.id !== this._lastCompoundId) {
+      this._lastCompoundId = comp.id;
+      const letter = comp.id === 'soft' ? 'S' : comp.id === 'medium' ? 'M' : 'H';
+      this.elCompound.innerHTML = `<i class="comp-ring">${letter}</i> ${comp.label}`;
+      this.elCompound.className = `compound-tag ${comp.id}`;
+      if (this.elMfdAccent) this.elMfdAccent.className = `mfd-accent ${comp.id}`;
+    }
+
+    // 4-Tire Dynamic Slip / Load / Temp Schematic
+    for (let i = 0; i < 4; i++) {
+      const w = phys.wheels[i];
+      const te = this.tireEls[i];
+      const col = tempToColor(w.temp);
+      te.temp.textContent = `${Math.round(w.temp)}°`;
+      te.vis.style.borderColor = w.lockup > 0.25 ? '#ffffff' : w.wheelspin > 0.16 ? '#fbbf24' : col;
+      const loadPct = Math.max(10, Math.min(100, (w.fz / 9500) * 100));
+      te.load.style.height = `${loadPct.toFixed(0)}%`;
+      te.load.style.background = col;
+      te.ring.style.opacity = Math.min(0.95, Math.max(w.lockup, w.wheelspin * 0.92, w.skidIntensity * 0.55)).toFixed(2);
+      const deg = Math.abs(w.alpha) * (180 / Math.PI);
+      const isAlert = w.lockup > 0.28 || w.wheelspin > 0.16;
+      te.slip.textContent = w.lockup > 0.28 ? 'LOCK!' : w.wheelspin > 0.16 ? ((phys.tcCut || 0) > 0.08 ? 'TC!' : 'SPIN!') : `${deg.toFixed(1)}°`;
+      te.slip.style.color = w.lockup > 0.28 ? '#ffffff' : isAlert ? '#fbbf24' : '';
+      if (te.life && te.wearFill) {
+        const lifePct = Math.round(Math.max(0, Math.min(100, (1 - (w.wear || 0)) * 100)));
+        te.life.textContent = `${lifePct}%`;
+        te.life.className = lifePct <= 35 ? 'tire-life mono crit' : lifePct <= 60 ? 'tire-life mono warn' : 'tire-life mono';
+        te.wearFill.style.width = `${lifePct}%`;
+        te.wearFill.style.background = lifePct <= 35 ? '#ff4d5e' : lifePct <= 60 ? '#fbbf24' : '#00e676';
+      }
+    }
+
+    // Understeer ◀ Neutral ▶ Oversteer Balance Rail
+    const b = phys.balanceIndex; // -1..+1
+    const absB = Math.abs(b);
+    this.elBalanceBar.style.width = `${(absB * 50).toFixed(1)}%`;
+    if (b < -0.14) {
+      this.elBalanceBar.style.left = `${(50 - absB * 50).toFixed(1)}%`;
+      this.elBalanceBar.style.background = 'linear-gradient(90deg, #0284c7, #38bdf8)';
+      this.elBalanceState.textContent = absB > 0.52 ? 'HEAVY US' : 'UNDERSTEER';
+      this.elBalanceState.className = 'balance-pill understeer';
+    } else if (b > 0.14) {
+      this.elBalanceBar.style.left = '50%';
+      this.elBalanceBar.style.background = 'linear-gradient(90deg, #fb923c, #ff2236)';
+      this.elBalanceState.textContent = absB > 0.52 ? 'SLIDE!' : 'OVERSTEER';
+      this.elBalanceState.className = 'balance-pill oversteer';
+    } else {
+      this.elBalanceBar.style.left = '50%';
+      this.elBalanceBar.style.width = '0%';
+      this.elBalanceState.textContent = 'NEUTRAL';
+      this.elBalanceState.className = 'balance-pill';
+    }
+
+    // Subtle radial high-speed edge sensation ramping above 205 km/h
+    if (this.elSpeedRush) {
+      const rush = Math.max(0, Math.min(1, (phys.speedKmh - 205) / 125));
+      this.elSpeedRush.style.opacity = (rush * 0.72).toFixed(2);
+    }
+
+    // Balanced peripheral screen-edge ambient glows: GREEN = Active Aero Straight Mode, BLUE = Boost / 350 kW Overtake!
+    if (this.elAeroGlow) {
+      const aeroPulse = phys.drsActive ? (0.80 + Math.sin(timeSec * 5.2) * 0.06) : 0;
+      this.elAeroGlow.style.opacity = aeroPulse.toFixed(2);
+    }
+    if (this.elBoostGlow) {
+      const baseB = phys.overtakeActive ? 0.88 : phys.ersActive ? 0.76 : 0;
+      const boostPulse = baseB > 0 ? (baseB + Math.sin(timeSec * 6.8) * 0.05) : 0;
+      this.elBoostGlow.style.opacity = Math.min(1, boostPulse).toFixed(2);
+    }
+    if (this.elSpeedoBox) {
+      this.elSpeedoBox.classList.toggle('is-aero', Boolean(phys.drsActive));
+      this.elSpeedoBox.classList.toggle('is-boost', Boolean(phys.ersActive));
+    }
+
+    // Gentle opacity soften in COCKPIT mode (speedo sits bottom-right clear of steering wheel!)
+    if (this.elBottomCenter) {
+      this.elBottomCenter.classList.toggle('cockpit-minimal', camName === 'COCKPIT');
+    }
+
+    // F1 2026 Halo-Arc Speedometer, Gear Strip & Curved Pedal Arcs
+    const g = phys.gear;
+    this.elGear.textContent = gearLabel(g) || 'N';
+    this.elGear.classList.toggle('is-reverse', g === -1);
+    if (this.elGearPrev) this.elGearPrev.textContent = g > 1 ? gearLabel(g - 1) : g === 1 ? 'N' : g === 0 ? 'R' : '';
+    if (this.elGearNext) this.elGearNext.textContent = g >= 0 && g < 8 ? gearLabel(g + 1) : g === -1 ? 'N' : '';
+    this.elSpeed.textContent = String(Math.round(phys.speedKmh));
+
+    const tcActive = (phys.tcCut || 0) > 0.08;
+    const rawSpin = (phys.wheelspinAmount || 0) > 0.18;
+    if (this.elSlipFlag) {
+      if (tcActive) {
+        this.elSlipFlag.className = 'dial-rpm-line mono flag-tc';
+        this.elSlipFlag.textContent = 'TC ACTIVE';
+      } else if (rawSpin) {
+        this.elSlipFlag.className = 'dial-rpm-line mono flag-spin';
+        this.elSlipFlag.textContent = 'WHEELSPIN';
+      } else {
+        this.elSlipFlag.className = 'dial-rpm-line mono';
+        if (!this.elSlipFlag.contains(this.elRpm)) {
+          this.elSlipFlag.innerHTML = '';
+          this.elSlipFlag.appendChild(this.elRpm);
+          const em = document.createElement('em');
+          em.textContent = ' RPM';
+          this.elSlipFlag.appendChild(em);
+        }
+        this.elRpm.textContent = String(Math.round(phys.rpm));
+      }
+    }
+
+    // Main 220° segmented RPM sweep arc (3,800 -> 12,800 RPM)
+    const arcFrac = Math.max(0, Math.min(1, (phys.rpm - 3800) / 9000));
+    const shiftFlash = phys.rpm > 12250 && Math.sin(timeSec * 36) > 0;
+    if (this.arcRpm) {
+      this.arcRpm.style.strokeDashoffset = (RPM_ARC_LEN * (1 - arcFrac)).toFixed(2);
+      this.arcRpm.style.stroke = shiftFlash ? '#c084fc' : 'url(#rpmGrad)';
+    }
+
+    // Curved Left Brake & Right Throttle outer arcs (fills bottom-to-top)
+    if (this.barBrake) {
+      this.barBrake.style.strokeDashoffset = (PEDAL_ARC_LEN * (1 - Math.max(0, Math.min(1, phys.brake)))).toFixed(2);
+    }
+    if (this.barThrottle) {
+      this.barThrottle.style.strokeDashoffset = (PEDAL_ARC_LEN * (1 - Math.max(0, Math.min(1, phys.throttle)))).toFixed(2);
+      this.barThrottle.style.stroke = tcActive ? '#fbbf24' : rawSpin ? '#ff5a1f' : '#00e676';
+    }
+
+    // 15 Curved Shift LEDs along top crown (flashes amber outer LEDs on TC, violet at redline!)
+    const rpmLedFrac = Math.max(0, Math.min(1, (phys.rpm - 7800) / 4800));
+    const lit = Math.round(rpmLedFrac * 15);
+    const tcLedFlash = tcActive && Math.sin(timeSec * 42) > -0.2;
+    for (let i = 0; i < this.rpmLeds.length; i++) {
+      let fill = 'rgba(255,255,255,0.14)';
+      if (tcLedFlash && (i < 2 || i >= 13)) fill = '#fbbf24';
+      else if (shiftFlash) fill = '#c084fc';
+      else if (i < lit) fill = i < 5 ? '#00e676' : i < 10 ? '#ff2236' : '#00d8ff';
+      this.rpmLeds[i].setAttribute('fill', fill);
+    }
+
+    // 2026 Active Aero (Straight Mode / DRS) halo & badge
+    if (phys.drsActive) {
+      this.pillDrs.className = 'sp-pill drs-on';
+      this.pillDrs.textContent = 'SM OPEN';
+      if (this.arcAeroHalo) {
+        this.arcAeroHalo.style.stroke = 'url(#aeroGrad)';
+        this.arcAeroHalo.style.strokeWidth = '3';
+      }
+    } else if (phys.drsAvailable) {
+      this.pillDrs.className = 'sp-pill drs-ready';
+      this.pillDrs.textContent = 'SM RDY';
+      if (this.arcAeroHalo) {
+        this.arcAeroHalo.style.stroke = 'rgba(255, 208, 0, 0.55)';
+        this.arcAeroHalo.style.strokeWidth = '2.4';
+      }
+    } else {
+      this.pillDrs.className = 'sp-pill drs-off';
+      this.pillDrs.textContent = 'CORNER';
+      if (this.arcAeroHalo) {
+        this.arcAeroHalo.style.stroke = phys.ersActive ? 'url(#boostGrad)' : 'rgba(255,255,255,0.08)';
+        this.arcAeroHalo.style.strokeWidth = phys.ersActive ? '2.8' : '1.8';
+      }
+    }
+
+    // 2026 Power Unit Split Deploy / Recharge Telemetry (Boost Mode vs 350 kW Overtake Override!)
+    const isRecharging = !phys.ersActive && (phys.brake > 0.05 || (phys.throttle < 0.06 && phys.speedKmh > 45)) && phys.ersEnergy < 0.999;
+    const ersPct = Math.round(Math.max(0, Math.min(1, phys.ersEnergy)) * 100);
+    if (phys.overtakeActive) {
+      this.pillErs.className = 'sp-pill ers-on';
+      this.pillErs.textContent = '350 KW';
+    } else if (phys.ersActive) {
+      this.pillErs.className = 'sp-pill ers-on';
+      this.pillErs.textContent = 'BOOST';
+    } else if (isRecharging) {
+      this.pillErs.className = 'sp-pill ers-rec';
+      this.pillErs.textContent = 'RECH';
+    } else {
+      this.pillErs.className = 'sp-pill ers-idle';
+      this.pillErs.textContent = 'ERS';
+    }
+    this.barErs.style.width = `${ersPct}%`;
+    this.barErs.classList.toggle('is-rec', isRecharging);
+    this.barErs.classList.toggle('is-dep', phys.ersActive);
+    if (this.elErsPct) this.elErsPct.textContent = `${ersPct}%`;
+    if (this.elErsRec) this.elErsRec.classList.toggle('active', isRecharging);
+    if (this.elErsDep) this.elErsDep.classList.toggle('active', phys.ersActive);
+
+    if (this.pillOt) {
+      const otReady = Boolean(phys.overtakeAvailable);
+      if (phys.overtakeActive) {
+        this.pillOt.className = 'sp-pill ot-on';
+        this.pillOt.textContent = 'OT ON';
+      } else if (otReady) {
+        this.pillOt.className = 'sp-pill ot-ready';
+        this.pillOt.textContent = 'OT <1s';
+      } else if (phys.overtakeLockReason) {
+        this.pillOt.className = 'sp-pill ot-off';
+        this.pillOt.textContent = phys.overtakeLockReason;
+      } else {
+        this.pillOt.className = 'sp-pill ot-off';
+        this.pillOt.textContent = 'OT';
+      }
+    }
+
+    // Telemetry numbers inside MFD footer
+    const latG = phys.ayFilt / 9.81;
+    const longG = phys.axFilt / 9.81;
+    this.elLatG.textContent = `${Math.abs(latG).toFixed(1)}G`;
+    this.elLongG.textContent = `${longG >= 0 ? '+' : ''}${longG.toFixed(1)}G`;
+    this.elBeta.textContent = `${(phys.beta * (180 / Math.PI)).toFixed(1)}°`;
+    this.elDf.textContent = `${Math.round(phys.downforceKg)} kg`;
+    this.elSurf.textContent = phys.currentSurface;
+    if (this.elWake) {
+      const slip = phys.slipstream || 0;
+      if (slip > 0.12 && phys.speedKmh > 75) {
+        const isDirty = (phys.dirtyAir || 0) > 0.22 && Math.abs(latG) > 1.4;
+        this.elWake.classList.remove('hidden');
+        this.elWake.classList.toggle('dirty', isDirty);
+        this.elWake.textContent = isDirty ? `DIRTY AIR -${Math.round(slip * 11)}%` : `TOW -${Math.round(slip * 17)}%`;
+      } else {
+        this.elWake.classList.add('hidden');
+      }
+    }
+
+    const fpsInt = Math.round(fps);
+    this.elFps.textContent = String(fpsInt);
+    this.elFps.style.color = fpsInt >= 55 ? '#00e676' : fpsInt >= 35 ? '#ffd000' : '#ff4d5e';
+
+    // Update extended frame-time & GPU/CPU diagnostic sparkline
+    if (perf) {
+      const fms = perf.frameMs;
+      this.frameMsHistory[this.frameMsHead] = fms;
+      this.frameMsHead = (this.frameMsHead + 1) % this.frameMsHistory.length;
+      if (this.frameMsCount < this.frameMsHistory.length) this.frameMsCount++;
+
+      this._perfTextTick++;
+      if (this._perfTextTick % 4 === 0 || this.frameMsCount < 5) {
+        if (this.elFrameMs) {
+          this.elFrameMs.textContent = `${perf.avgFrameMs.toFixed(1)} ms`;
+          this.elFrameMs.style.color = perf.avgFrameMs <= 18.2 ? '#00e676' : perf.avgFrameMs <= 28.5 ? '#ffd000' : '#ff4d5e';
+        }
+        if (this.elFpsLow) {
+          const low = Math.round(perf.low1Fps);
+          this.elFpsLow.textContent = `${low} FPS`;
+          this.elFpsLow.style.color = low >= 45 ? '#00e676' : low >= 28 ? '#ffd000' : '#ff4d5e';
+        }
+        if (this.elSimMs) {
+          this.elSimMs.textContent = `${perf.simMs.toFixed(2)} ms`;
+        }
+        if (this.elGpuInfo) {
+          const kTris = (perf.triangles / 1000).toFixed(0);
+          this.elGpuInfo.textContent = `${perf.calls} dc • ${kTris}kΔ`;
+        }
+      }
+      if (this.fpsCtx && (!this.elPerfPanel || !this.elPerfPanel.classList.contains('hidden'))) {
+        this._drawFpsGraph();
+      }
+    }
+
+    // Draw G-G Friction Circle (skip when MFD hidden in minimal broadcast mode!)
+    if (!this.minimalMode) {
+      this._drawGG(latG, longG, b);
+    }
+
+    // Penalty badge on timing tower header (+5s, +10s, etc.)
+    if (this.elPenalty) {
+      const pen = race && race.isRace ? (race.penaltySec || 0) : 0;
+      this.elPenalty.classList.toggle('hidden', pen <= 0);
+      if (pen > 0) this.elPenalty.textContent = `+${pen}s`;
+    }
+
+    // FIA Local Yellow Flag Banner when a rival car ahead (15..320 m) is spinning or stalled!
+    let yellowHazard = null;
+    if (aiCars && aiCars.visible && aiCars.cars && (!race || race.phase !== 'lights')) {
+      const total = this.track.totalLength;
+      let bestDs = 330;
+      for (let i = 0; i < aiCars.cars.length; i++) {
+        const c = aiCars.cars[i];
+        if (!c || c.gridHold || c.finished) continue;
+        const isSpun = Math.abs(c.spinAngle || 0) > 0.42 || (c.launchElapsed > 3.5 && c.speed < 7.0);
+        if (!isSpun) continue;
+        let ds = c.s - phys.trackS;
+        if (ds < 0) ds += total;
+        if (ds >= 12 && ds < bestDs) {
+          bestDs = ds;
+          yellowHazard = { code: c.code, dist: Math.round(ds) };
+        }
+      }
+    }
+    if (this.elFlagBanner) {
+      this.elFlagBanner.classList.toggle('hidden', !yellowHazard);
+      if (yellowHazard && this.elFlagDetail) {
+        this.elFlagDetail.textContent = `${yellowHazard.code} SPUN • ${yellowHazard.dist}m AHEAD`;
+      }
+    }
+
+    // Draw live Minimap dots, Blind-Spot Proximity Radar & Expandable P1-P10 Standings Tower (5 Hz)
+    this._drawMinimap(phys, aiCars, timeSec);
+    this._drawProximityRadar(phys, aiCars, race);
+    this._updateStandingsTower(dt, phys, timing, aiCars, race);
+  }
+
+  _updateStandingsTower(dt, phys, timing, aiCars, race) {
+    if (!this.elStandingsTower || !this.elStandingsRows || this.elStandingsTower.classList.contains('hidden')) return;
+    this._towerAccum += dt;
+    if (this._towerAccum < 0.18) return;
+    this._towerAccum = 0;
+
+    const total = this.track.totalLength;
+    const isRace = Boolean(race && race.isRace);
+    const inPit = Boolean(race && race.inPitLane);
+    const entries = [
+      {
+        code: 'YOU',
+        color: '#00e676',
+        compound: phys.setup.compound || 'soft',
+        dist: isRace ? race.playerRaceDist : (phys.trackS + 80) % total,
+        speed: Math.max(36, phys.speed || 55),
+        isPlayer: true,
+        inPit,
+        hasPB: Number.isFinite(timing.bestLap) && timing.bestLap < 90,
+      },
+    ];
+    if (aiCars && aiCars.visible && aiCars.cars) {
+      for (const c of aiCars.cars) {
+        entries.push({
+          code: c.code,
+          color: c.dotColor || '#94a3b8',
+          compound: c.compound || 'medium',
+          dist: isRace ? c.raceDist : (c.s + 80) % total,
+          speed: Math.max(36, c.speed || 55),
+          isPlayer: false,
+          inPit: false,
+          hasPB: false,
+        });
+      }
+    }
+    entries.sort((a, b) => b.dist - a.dist);
+    const leadDist = entries[0]?.dist || 0;
+
+    this.elStandingsRows.innerHTML = entries
+      .map((e, idx) => {
+        const l = e.compound === 'soft' ? 'S' : e.compound === 'medium' ? 'M' : 'H';
+        let gapTxt = 'LEAD';
+        let gapCls = 'st-gap mono lead';
+        if (e.inPit) {
+          gapTxt = 'IN PIT';
+          gapCls = 'st-gap mono pit';
+        } else if (idx > 0) {
+          // Use Interlagos average lap speed (56 m/s ≈ 202 km/h) so broadcast gaps stay strictly monotonic & jitter-free!
+          const gapSec = Math.max(0, (leadDist - e.dist) / 56.0);
+          gapTxt = `+${gapSec.toFixed(1)}s`;
+          gapCls = e.hasPB && e.isPlayer ? 'st-gap mono fl' : 'st-gap mono';
+        }
+        return (
+          `<div class="st-row${e.isPlayer ? ' player' : ''}${idx === 0 ? ' p1' : ''}">` +
+          `<span class="st-pos mono">P${idx + 1}</span>` +
+          `<span class="st-bar" style="background:${e.color}"></span>` +
+          `<span class="st-code">${e.code}</span>` +
+          `<span class="st-tyre ${e.compound}">${l}</span>` +
+          `<span class="${gapCls}">${gapTxt}</span>` +
+          `</div>`
+        );
+      })
+      .join('');
+  }
+
+  _drawFpsGraph() {
+    const ctx = this.fpsCtx;
+    const w = this.fpsCanvas.width;
+    const h = this.fpsCanvas.height;
+    const n = this.frameMsHistory.length;
+    const maxMs = 42;
+
+    ctx.clearRect(0, 0, w, h);
+
+    const y60 = h - (16.67 / maxMs) * h;
+    const y30 = h - (33.33 / maxMs) * h;
+    ctx.strokeStyle = 'rgba(0, 230, 118, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y60); ctx.lineTo(w, y60); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 208, 0, 0.25)';
+    ctx.beginPath(); ctx.moveTo(0, y30); ctx.lineTo(w, y30); ctx.stroke();
+
+    const barW = w / n;
+    for (let i = 0; i < this.frameMsCount; i++) {
+      const idx = (this.frameMsHead - this.frameMsCount + i + n) % n;
+      const ms = this.frameMsHistory[idx];
+      const bh = Math.max(1.5, Math.min(h - 1, (ms / maxMs) * h));
+      ctx.fillStyle = ms <= 18.2 ? '#00e676' : ms <= 28.5 ? '#ffd000' : '#ff2236';
+      ctx.fillRect((n - this.frameMsCount + i) * barW, h - bh, Math.max(1, barW - 0.35), bh);
+    }
+  }
+
+  _drawGG(latG, longG, balance) {
+    const ctx = this.ggCtx;
+    const w = this.ggCanvas.width;
+    const cx = w * 0.5;
+    const cy = w * 0.5;
+    const maxR = w * 0.44;
+    const scaleG = maxR / 5.0;
+
+    ctx.clearRect(0, 0, w, w);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+    ctx.lineWidth = 1;
+    for (const gRing of [1.6, 3.2, 4.8]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, gRing * scaleG, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, 5); ctx.lineTo(cx, w - 5);
+    ctx.moveTo(5, cy); ctx.lineTo(w - 5, cy);
+    ctx.stroke();
+
+    const px = Math.max(7, Math.min(w - 7, cx + latG * scaleG));
+    const py = Math.max(7, Math.min(w - 7, cy + longG * scaleG));
+    this.ggHistory.push([px, py]);
+    if (this.ggHistory.length > 22) this.ggHistory.shift();
+
+    for (let i = 1; i < this.ggHistory.length; i++) {
+      ctx.strokeStyle = `rgba(0, 216, 255, ${(i / this.ggHistory.length) * 0.55})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(this.ggHistory[i - 1][0], this.ggHistory[i - 1][1]);
+      ctx.lineTo(this.ggHistory[i][0], this.ggHistory[i][1]);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = balance < -0.25 ? '#38bdf8' : balance > 0.25 ? '#ff5a1f' : '#00e676';
+    ctx.beginPath();
+    ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  _drawMinimap(phys, aiCars, timeSec = 0) {
+    const ctx = this.mmCtx;
+    ctx.clearRect(0, 0, this.mmCanvas.width, this.mmCanvas.height);
+    ctx.drawImage(this.mmBase, 0, 0);
+
+    // AI Rival dots (team livery color-coded, pulsing yellow hazard ring when spun/stalled!)
+    if (aiCars && aiCars.visible) {
+      const fallback = ['#3b82f6', '#ef4444', '#ff7700', '#cbd5e1', '#14b8a6', '#f472b6', '#38bdf8', '#f8fafc', '#4ade80'];
+      aiCars.cars.forEach((c, i) => {
+        const [ax, ay] = this._projectToMinimap(c.worldX, c.worldZ);
+        const isSpun = !c.gridHold && !c.finished && (Math.abs(c.spinAngle || 0) > 0.42 || (c.launchElapsed > 3.5 && c.speed < 7.0));
+        if (isSpun) {
+          const pulse = 5.5 + Math.sin(timeSec * 14) * 2.0;
+          ctx.strokeStyle = 'rgba(255, 224, 51, 0.92)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(ax, ay, pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(5, 8, 14, 0.9)';
+        ctx.lineWidth = 1.3;
+        ctx.fillStyle = isSpun ? '#ffe033' : (c.dotColor || fallback[i % fallback.length]);
+        ctx.beginPath();
+        ctx.arc(ax, ay, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+
+    // Player car directional F1 chevron
+    const [px, py] = this._projectToMinimap(phys.x, phys.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-phys.yaw + Math.PI);
+    ctx.fillStyle = '#00ff7f';
+    ctx.strokeStyle = '#041d10';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(4.8, 4.8);
+    ctx.lineTo(0, 2);
+    ctx.lineTo(-4.8, 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Set proximity radar mode: 'off' | 'auto' (±14.5m fade-in) | 'on' (always visible) */
+  setRadarMode(mode) {
+    this.radarMode = mode === 'off' || mode === 'on' ? mode : 'auto';
+    if (this.radarMode === 'off' && this.radarCanvas) {
+      this.radarCanvas.style.opacity = '0';
+    }
+  }
+
+  /** Assetto-style blind-spot proximity radar (Off / Auto ±14.5m / Always On) */
+  _drawProximityRadar(phys, aiCars, race = null) {
+    if (!this.radarCanvas || !this.radarCtx) return;
+    const mode = this.radarMode || 'auto';
+    if (mode === 'off') {
+      this.radarCanvas.style.opacity = '0';
+      return;
+    }
+    const alwaysOn = mode === 'on';
+    const hasRivals = Boolean(aiCars && aiCars.visible && aiCars.cars && aiCars.cars.length);
+    if (!alwaysOn && (!hasRivals || (race && race.phase === 'lights'))) {
+      this.radarCanvas.style.opacity = '0';
+      return;
+    }
+
+    const sinY = Math.sin(phys.yaw), cosY = Math.cos(phys.yaw);
+    const fwdX = sinY, fwdZ = cosY;
+    const rgtX = -cosY, rgtZ = sinY;
+    const rangeM = 14.5;
+    const nearby = [];
+    let closest = Infinity;
+    let warnLeft = false, warnRight = false;
+
+    if (hasRivals) {
+      for (let i = 0; i < aiCars.cars.length; i++) {
+        const c = aiCars.cars[i];
+        if (!c) continue;
+        const dx = c.worldX - phys.x;
+        const dz = c.worldZ - phys.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > rangeM) continue;
+        const along = dx * fwdX + dz * fwdZ;   // + = rival ahead
+        const across = dx * rgtX + dz * rgtZ;  // + = rival to RIGHT
+        if (Math.abs(across) > 8.8) continue;
+        const overlap = Math.abs(along) < 5.5 && Math.abs(across) < 5.0;
+        if (overlap) {
+          if (across < 0) warnLeft = true;
+          else warnRight = true;
+        }
+        if (dist < closest) closest = dist;
+        nearby.push({ along, across, relYaw: phys.yaw - (c.yaw ?? phys.yaw), overlap, color: c.dotColor || '#fbbf24' });
+      }
+    }
+
+    if (!nearby.length && !alwaysOn) {
+      this.radarCanvas.style.opacity = '0';
+      return;
+    }
+
+    const fade = nearby.length
+      ? Math.max(alwaysOn ? 0.72 : 0.28, Math.min(0.92, 1 - (closest - 5.5) / (rangeM - 4.5)))
+      : 0.68;
+    this.radarCanvas.style.opacity = fade.toFixed(2);
+
+    const ctx = this.radarCtx;
+    const sz = this.radarCanvas.width;
+    const cx = sz * 0.5, cy = sz * 0.5;
+    const pxPerM = (sz * 0.44) / rangeM;
+
+    ctx.clearRect(0, 0, sz, sz);
+
+    // Subtle dark circular backdrop & concentric distance rings (5.5 m overlap / 12 m approach)
+    const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, sz * 0.48);
+    grad.addColorStop(0, 'rgba(6, 10, 18, 0.52)');
+    grad.addColorStop(0.78, 'rgba(6, 10, 18, 0.34)');
+    grad.addColorStop(1, 'rgba(6, 10, 18, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, sz * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1;
+    for (const rM of [5.5, 11.5]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rM * pxPerM, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Glowing side blind-spot arcs when a rival overlaps your rear wheels!
+    if (warnLeft) {
+      ctx.strokeStyle = '#ff2236';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, sz * 0.44, Math.PI * 0.72, Math.PI * 1.28);
+      ctx.stroke();
+    }
+    if (warnRight) {
+      ctx.strokeStyle = '#ff2236';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, sz * 0.44, -Math.PI * 0.28, Math.PI * 0.28);
+      ctx.stroke();
+    }
+
+    const carW = Math.max(7.2, 1.92 * pxPerM);
+    const carL = Math.max(18.5, 4.96 * pxPerM);
+    const drawCarBox = (x, y, ang, fill, stroke) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-carW * 0.5, -carL * 0.5, carW, carL, 2.2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Nearby rival silhouettes (red when wheel-to-wheel overlapping, amber when closing!)
+    for (const r of nearby) {
+      const rx = cx + r.across * pxPerM;
+      const ry = cy - r.along * pxPerM;
+      drawCarBox(
+        rx, ry, r.relYaw,
+        r.overlap ? 'rgba(255, 34, 54, 0.88)' : 'rgba(251, 191, 36, 0.80)',
+        r.overlap ? '#ffffff' : 'rgba(255, 255, 255, 0.55)'
+      );
+    }
+
+    // Player car silhouette at center
+    drawCarBox(cx, cy, 0, 'rgba(0, 230, 118, 0.86)', '#ffffff');
+  }
+}

@@ -1,0 +1,633 @@
+import * as THREE from 'three';
+import {
+  INTERLAGOS_SAMPLES,
+  TRACK_LENGTH,
+  CORNERS,
+  DRS_ZONES,
+  KERB_ZONES,
+  GRAVEL_ZONES,
+} from './interlagosData.js';
+
+export const SURFACE = {
+  RACING_LINE: 'RACING LINE',
+  ASPHALT: 'ASPHALT',
+  KERB: 'KERB',
+  RUNOFF: 'RUNOFF',
+  GRAVEL: 'GRAVEL',
+  GRASS: 'GRASS',
+};
+
+export function wrapS(s, total = TRACK_LENGTH) {
+  let r = s % total;
+  if (r < 0) r += total;
+  return r;
+}
+
+function inRangePeriodic(s, start, end, total) {
+  s = wrapS(s, total);
+  if (start <= end) return s >= start && s <= end;
+  return s >= start || s <= end;
+}
+
+export class TrackSpline {
+  constructor() {
+    this.raw = INTERLAGOS_SAMPLES;
+    this.count = this.raw.length;
+    this.points = [];
+    this.sValues = [];
+    this.tangents = [];
+    this.rights = [];
+    this.ups = [];
+    this.curvatures = []; // signed: negative = LEFT turn, positive = RIGHT turn
+    this.pitchRates = []; // d(dy/ds)/ds for crest/dip vertical g-force
+    this.racingLineOffset = []; // meters from center (- left, + right)
+
+    this._build();
+  }
+
+  _build() {
+    const n = this.count;
+    let accum = 0;
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, bank, hw] = this.raw[i];
+      this.points.push({ x, y, z, bank, hw });
+      this.sValues.push(accum);
+      const next = this.raw[(i + 1) % n];
+      accum += Math.hypot(next[0] - x, next[2] - z);
+    }
+    this.totalLength = accum;
+
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < n; i++) {
+      const prev = this.points[(i - 1 + n) % n];
+      const curr = this.points[i];
+      const next = this.points[(i + 1) % n];
+
+      const tx = next.x - prev.x;
+      const ty = next.y - prev.y;
+      const tz = next.z - prev.z;
+      const tangent = new THREE.Vector3(tx, ty, tz).normalize();
+
+      // Flat horizontal right vector: cross(tangent, worldUp)
+      // For forward=(0,0,1) South, right=(-1,0,0) West, left=(+1,0,0) East (inside CCW!)
+      const flatRight = new THREE.Vector3().crossVectors(tangent, worldUp).normalize();
+      const flatUp = new THREE.Vector3().crossVectors(flatRight, tangent).normalize();
+
+      // Apply road banking (positive bank lifts RIGHT side up, lowering LEFT inside)
+      const c = Math.cos(curr.bank);
+      const s = Math.sin(curr.bank);
+      const right = flatRight.clone().multiplyScalar(c).addScaledVector(flatUp, s).normalize();
+      const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
+
+      this.tangents.push(tangent);
+      this.rights.push(right);
+      this.ups.push(up);
+
+      // Horizontal signed curvature (negative = left turn, positive = right turn)
+      const v1x = curr.x - prev.x;
+      const v1z = curr.z - prev.z;
+      const v2x = next.x - curr.x;
+      const v2z = next.z - curr.z;
+      const l1 = Math.hypot(v1x, v1z) || 1;
+      const l2 = Math.hypot(v2x, v2z) || 1;
+      const cross = (v1x * v2z - v1z * v2x) / (l1 * l2);
+      const ds = 0.5 * (l1 + l2);
+      this.curvatures.push(cross / ds);
+
+      // Vertical curvature (crest < 0 unloads car, dip > 0 compresses car)
+      const slope1 = (curr.y - prev.y) / l1;
+      const slope2 = (next.y - curr.y) / l2;
+      this.pitchRates.push((slope2 - slope1) / ds);
+    }
+
+    // Compute TRUE 4th-Order Minimum-Curvature Optimal Racing Line via multi-stride biharmonic relaxation!
+    // Minimizes sum ||P_{i+1} - 2*P_i + P_{i-1}||^2 (bending energy / curvature^2) inside track margins.
+    // Produces authentic F1 outside-braking -> late inside-apex -> wide outside-exit across all 15 Interlagos turns!
+    const lat = new Float64Array(n);
+    const px = new Float64Array(n), pz = new Float64Array(n);
+    const rx = new Float64Array(n), rz = new Float64Array(n);
+    const limL = new Float64Array(n), limR = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      px[i] = this.points[i].x;
+      pz[i] = this.points[i].z;
+      rx[i] = this.rights[i].x;
+      rz[i] = this.rights[i].z;
+      const si = this.sValues[i];
+      // Kiss painted green-yellow-white apex kerbs closely (1.30m margin where kerbs exist, 1.56m on bare wall edges!)
+      const mL = this.hasKerbAt(si, -1) ? 1.30 : 1.56;
+      const mR = this.hasKerbAt(si,  1) ? 1.30 : 1.56;
+      limL[i] = Math.max(2.2, this.points[i].hw - mL);
+      limR[i] = Math.max(2.2, this.points[i].hw - mR);
+    }
+
+    const wLen = 0.004; // tiny 2nd-order tension prevents oscillation on long straights
+    for (const [stride, iters, omega] of [
+      [8, 220, 0.45],
+      [4, 280, 0.45],
+      [2, 360, 0.45],
+      [1, 750, 0.42],
+    ]) {
+      for (let it = 0; it < iters; it++) {
+        for (let i = 0; i < n; i++) {
+          const im2 = (i - 2 * stride + 4 * n) % n;
+          const im1 = (i - stride + 4 * n) % n;
+          const ip1 = (i + stride) % n;
+          const ip2 = (i + 2 * stride) % n;
+
+          const xM2 = px[im2] + rx[im2] * lat[im2], zM2 = pz[im2] + rz[im2] * lat[im2];
+          const xM1 = px[im1] + rx[im1] * lat[im1], zM1 = pz[im1] + rz[im1] * lat[im1];
+          const xP1 = px[ip1] + rx[ip1] * lat[ip1], zP1 = pz[ip1] + rz[ip1] * lat[ip1];
+          const xP2 = px[ip2] + rx[ip2] * lat[ip2], zP2 = pz[ip2] + rz[ip2] * lat[ip2];
+
+          const bx = (4 * (xM1 + xP1) - (xM2 + xP2)) / 6;
+          const bz = (4 * (zM1 + zP1) - (zM2 + zP2)) / 6;
+          const lx = 0.5 * (xM1 + xP1);
+          const lz = 0.5 * (zM1 + zP1);
+          const tx = bx * (1 - wLen) + lx * wLen;
+          const tz = bz * (1 - wLen) + lz * wLen;
+
+          const cx = px[i] + rx[i] * lat[i];
+          const cz = pz[i] + rz[i] * lat[i];
+          const pull = (tx - cx) * rx[i] + (tz - cz) * rz[i];
+          let v = lat[i] + pull * omega;
+          if (v > limR[i]) v = limR[i];
+          else if (v < -limL[i]) v = -limL[i];
+          lat[i] = v;
+        }
+      }
+    }
+
+    // Gentle 2-pass polish filter for C2-continuous steering transitions
+    let cur = Array.from(lat);
+    for (let p = 0; p < 2; p++) {
+      const nxt = new Array(n);
+      for (let i = 0; i < n; i++) {
+        nxt[i] = 0.25 * cur[(i - 1 + n) % n] + 0.5 * cur[i] + 0.25 * cur[(i + 1) % n];
+      }
+      cur = nxt;
+    }
+    this.racingLineOffset = cur;
+
+    // Bounding box for terrain & minimap
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of this.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    this.bounds = { minX, maxX, minZ, maxZ };
+  }
+
+  sampleAtS(sInput, out = null) {
+    const s = wrapS(sInput, this.totalLength);
+    const n = this.count;
+    // Uniform spacing makes O(1) index estimate super fast
+    let idx = Math.floor((s / this.totalLength) * n) % n;
+    while (idx < n - 1 && this.sValues[idx + 1] < s) idx++;
+    while (idx > 0 && this.sValues[idx] > s) idx--;
+
+    const nextIdx = (idx + 1) % n;
+    const s0 = this.sValues[idx];
+    const s1 = nextIdx === 0 ? this.totalLength : this.sValues[nextIdx];
+    const t = Math.max(0, Math.min(1, (s - s0) / Math.max(1e-5, s1 - s0)));
+
+    const p0 = this.points[idx];
+    const p1 = this.points[nextIdx];
+    const f0 = this.tangents[idx];
+    const f1 = this.tangents[nextIdx];
+    const r0 = this.rights[idx];
+    const r1 = this.rights[nextIdx];
+    const u0 = this.ups[idx];
+    const u1 = this.ups[nextIdx];
+
+    const res = out || {
+      s: 0,
+      x: 0, y: 0, z: 0,
+      fx: 0, fy: 0, fz: 1,
+      rx: -1, ry: 0, rz: 0,
+      ux: 0, uy: 1, uz: 0,
+      bank: 0,
+      hw: 7.2,
+      curvature: 0,
+      pitchRate: 0,
+      racingLine: 0,
+    };
+
+    res.s = s;
+    res.x = p0.x + (p1.x - p0.x) * t;
+    res.y = p0.y + (p1.y - p0.y) * t;
+    res.z = p0.z + (p1.z - p0.z) * t;
+
+    let fx = f0.x + (f1.x - f0.x) * t;
+    let fy = f0.y + (f1.y - f0.y) * t;
+    let fz = f0.z + (f1.z - f0.z) * t;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    res.fx = fx / fl; res.fy = fy / fl; res.fz = fz / fl;
+
+    let rx = r0.x + (r1.x - r0.x) * t;
+    let ry = r0.y + (r1.y - r0.y) * t;
+    let rz = r0.z + (r1.z - r0.z) * t;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    res.rx = rx / rl; res.ry = ry / rl; res.rz = rz / rl;
+
+    let ux = u0.x + (u1.x - u0.x) * t;
+    let uy = u0.y + (u1.y - u0.y) * t;
+    let uz = u0.z + (u1.z - u0.z) * t;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    res.ux = ux / ul; res.uy = uy / ul; res.uz = uz / ul;
+
+    res.bank = p0.bank + (p1.bank - p0.bank) * t;
+    res.hw = p0.hw + (p1.hw - p0.hw) * t;
+    res.curvature = this.curvatures[idx] + (this.curvatures[nextIdx] - this.curvatures[idx]) * t;
+    res.pitchRate = this.pitchRates[idx] + (this.pitchRates[nextIdx] - this.pitchRates[idx]) * t;
+    res.racingLine = this.racingLineOffset[idx] + (this.racingLineOffset[nextIdx] - this.racingLineOffset[idx]) * t;
+    return res;
+  }
+
+  /** C1-continuous cubic Catmull-Rom spline query with analytical tangent/right/up frame — eliminates 10m polygon kinks! */
+  sampleSmoothAtS(sInput) {
+    const s = wrapS(sInput, this.totalLength);
+    const n = this.count;
+    let idx = Math.floor((s / this.totalLength) * n) % n;
+    while (idx < n - 1 && this.sValues[idx + 1] < s) idx++;
+    while (idx > 0 && this.sValues[idx] > s) idx--;
+
+    const i0 = (idx - 1 + n) % n;
+    const i1 = idx;
+    const i2 = (idx + 1) % n;
+    const i3 = (idx + 2) % n;
+
+    const s1 = this.sValues[i1];
+    const s2 = i2 === 0 ? this.totalLength : this.sValues[i2];
+    const t = Math.max(0, Math.min(1, (s - s1) / Math.max(1e-5, s2 - s1)));
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const cr = (v0, v1, v2, v3) =>
+      0.5 * (2 * v1 + (-v0 + v2) * t + (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 + (-v0 + 3 * v1 - 3 * v2 + v3) * t3);
+    const dcr = (v0, v1, v2, v3) =>
+      0.5 * ((-v0 + v2) + 2 * (2 * v0 - 5 * v1 + 4 * v2 - v3) * t + 3 * (-v0 + 3 * v1 - 3 * v2 + v3) * t2);
+
+    const p0 = this.points[i0], p1 = this.points[i1], p2 = this.points[i2], p3 = this.points[i3];
+
+    let fx = dcr(p0.x, p1.x, p2.x, p3.x);
+    let fy = dcr(p0.y, p1.y, p2.y, p3.y);
+    let fz = dcr(p0.z, p1.z, p2.z, p3.z);
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+
+    // Flat horizontal right = normalize(cross(tangent, worldUp)) = normalize((-fz, 0, fx))
+    const hLen = Math.hypot(fx, fz) || 1;
+    const frx = -fz / hLen;
+    const frz = fx / hLen;
+    // flatUp = cross(flatRight, tangent)
+    const fux = -frz * fy;
+    const fuy = frz * fx - frx * fz;
+    const fuz = frx * fy;
+    const ful = Math.hypot(fux, fuy, fuz) || 1;
+
+    const bank = cr(p0.bank, p1.bank, p2.bank, p3.bank);
+    const cb = Math.cos(bank);
+    const sb = Math.sin(bank);
+    let rx = frx * cb + (fux / ful) * sb;
+    let ry = (fuy / ful) * sb;
+    let rz = frz * cb + (fuz / ful) * sb;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; ry /= rl; rz /= rl;
+
+    // Orthogonal up = cross(right, tangent)
+    let ux = ry * fz - rz * fy;
+    let uy = rz * fx - rx * fz;
+    let uz = rx * fy - ry * fx;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+
+    return {
+      s,
+      x: cr(p0.x, p1.x, p2.x, p3.x),
+      y: cr(p0.y, p1.y, p2.y, p3.y),
+      z: cr(p0.z, p1.z, p2.z, p3.z),
+      fx, fy: Math.max(-0.35, Math.min(0.35, fy)), fz,
+      rx, ry, rz,
+      ux, uy, uz,
+      bank,
+      hw: cr(p0.hw, p1.hw, p2.hw, p3.hw),
+      curvature: cr(this.curvatures[i0], this.curvatures[i1], this.curvatures[i2], this.curvatures[i3]),
+      pitchRate: cr(this.pitchRates[i0], this.pitchRates[i1], this.pitchRates[i2], this.pitchRates[i3]),
+      racingLine: cr(
+        this.racingLineOffset[i0],
+        this.racingLineOffset[i1],
+        this.racingLineOffset[i2],
+        this.racingLineOffset[i3]
+      ),
+    };
+  }
+
+  /** Project world (x, z) onto nearest centerline point; uses hintS for O(1) local search */
+  projectPoint(x, z, hintS = null) {
+    const n = this.count;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+
+    if (hintS !== null && Number.isFinite(hintS)) {
+      const center = Math.floor((wrapS(hintS, this.totalLength) / this.totalLength) * n) % n;
+      for (let d = -18; d <= 18; d++) {
+        const i = (center + d + n) % n;
+        const p = this.points[i];
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const dsq = dx * dx + dz * dz;
+        if (dsq < bestDistSq) {
+          bestDistSq = dsq;
+          bestIdx = i;
+        }
+      }
+    }
+
+    // Fallback full scan if far from hint (e.g. after teleport or huge spin)
+    if (bestDistSq > 1600) {
+      bestDistSq = Infinity;
+      for (let i = 0; i < n; i++) {
+        const p = this.points[i];
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const dsq = dx * dx + dz * dz;
+        if (dsq < bestDistSq) {
+          bestDistSq = dsq;
+          bestIdx = i;
+        }
+      }
+    }
+
+    // Refine along bestIdx -> bestIdx+1 and bestIdx-1 -> bestIdx
+    const prevIdx = (bestIdx - 1 + n) % n;
+    const nextIdx = (bestIdx + 1) % n;
+    let bestS = this.sValues[bestIdx];
+    let minSegD = Infinity;
+
+    for (const [iA, iB] of [[prevIdx, bestIdx], [bestIdx, nextIdx]]) {
+      const a = this.points[iA];
+      const b = this.points[iB];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lenSq));
+      const px = a.x + abx * t;
+      const pz = a.z + abz * t;
+      const dsq = (x - px) * (x - px) + (z - pz) * (z - pz);
+      if (dsq < minSegD) {
+        minSegD = dsq;
+        const sA = this.sValues[iA];
+        const sB = iB === 0 ? this.totalLength : this.sValues[iB];
+        bestS = wrapS(sA + (sB - sA) * t, this.totalLength);
+      }
+    }
+
+    // Refine onto the exact C1 cubic Catmull-Rom curve so physics kerbs & white lines align <1mm with visuals!
+    let sample = this.sampleSmoothAtS(bestS);
+    for (let it = 0; it < 2; it++) {
+      const ex = x - sample.x;
+      const ez = z - sample.z;
+      const horizSq = Math.max(0.25, sample.fx * sample.fx + sample.fz * sample.fz);
+      const stepS = Math.max(-4.0, Math.min(4.0, (ex * sample.fx + ez * sample.fz) / horizSq));
+      bestS = wrapS(bestS + stepS, this.totalLength);
+      sample = this.sampleSmoothAtS(bestS);
+    }
+    const dx = x - sample.x;
+    const dz = z - sample.z;
+    // Signed lateral distance: negative = LEFT (inside CCW), positive = RIGHT (outside CCW)
+    const lat = dx * sample.rx + dz * sample.rz;
+    const groundY = sample.y + lat * sample.ry;
+
+    return { sample, s: bestS, lat, groundY };
+  }
+
+  hasKerbAt(s, side) {
+    for (let i = 0; i < KERB_ZONES.length; i++) {
+      const k = KERB_ZONES[i];
+      if (k.side === side && inRangePeriodic(s, k.start, k.end, this.totalLength)) {
+        return k;
+      }
+    }
+    return null;
+  }
+
+  hasGravelAt(s, side, absOverEdge) {
+    for (let i = 0; i < GRAVEL_ZONES.length; i++) {
+      const g = GRAVEL_ZONES[i];
+      if (
+        g.side === side &&
+        inRangePeriodic(s, g.start, g.end, this.totalLength) &&
+        absOverEdge >= g.offset &&
+        absOverEdge <= g.offset + g.width
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns surface type, grip multiplier, rolling drag multiplier, and vertical bump height */
+  queryWheelSurface(x, z, hintS) {
+    const proj = this.projectPoint(x, z, hintS);
+    const { sample, s, lat } = proj;
+    const hw = sample.hw;
+    const absLat = Math.abs(lat);
+    const side = lat < 0 ? -1 : 1;
+
+    // Barrier lateral limit (keeps car inside circuit corridor)
+    const leftBarrier = -(hw + 12.5);
+    const rightBarrier = hw + (this.hasGravelAt(s, 1, 8.0) ? 21.5 : 13.5);
+
+    if (absLat <= hw) {
+      const distFromLine = Math.abs(lat - sample.racingLine);
+      if (distFromLine < 2.2) {
+        return {
+          ...proj,
+          surface: SURFACE.RACING_LINE,
+          grip: 1.03,
+          drag: 1.0,
+          bumpY: 0,
+          rumble: 0,
+          leftBarrier,
+          rightBarrier,
+        };
+      }
+      // Subtle marbles near very outside edge off-line
+      const nearEdge = absLat > hw - 1.0 ? 0.96 : 1.0;
+      return {
+        ...proj,
+        surface: SURFACE.ASPHALT,
+        grip: nearEdge,
+        drag: 1.0,
+        bumpY: 0,
+        rumble: 0,
+        leftBarrier,
+        rightBarrier,
+      };
+    }
+
+    const over = absLat - hw;
+    const kerb = this.hasKerbAt(s, side);
+    if (kerb && over <= kerb.width) {
+      // Realistic damped Interlagos sawtooth vertical profile every 0.85m along track (crisp tactile feel without pogo bounce!)
+      const saw = Math.sin((s / 0.85) * Math.PI * 2);
+      const env = Math.sin(Math.min(1, over / kerb.width) * Math.PI);
+      const lift = Math.max(0, 0.025 * env + 0.0065 * saw * (0.35 + 0.65 * env));
+      return {
+        ...proj,
+        surface: SURFACE.KERB,
+        grip: 0.88,
+        drag: 1.12,
+        bumpY: lift,
+        rumble: 0.65 + 0.35 * Math.abs(saw),
+        leftBarrier,
+        rightBarrier,
+      };
+    }
+
+    if (over <= 4.2) {
+      return {
+        ...proj,
+        surface: SURFACE.RUNOFF,
+        grip: 0.83,
+        drag: 1.25,
+        bumpY: -0.01,
+        rumble: 0.12,
+        leftBarrier,
+        rightBarrier,
+      };
+    }
+
+    if (this.hasGravelAt(s, side, over)) {
+      const ripple = 0.028 * Math.sin(s * 3.1 + lat * 4.7);
+      return {
+        ...proj,
+        surface: SURFACE.GRAVEL,
+        grip: 0.44,
+        drag: 7.5,
+        bumpY: -0.03 + ripple,
+        rumble: 0.85,
+        leftBarrier,
+        rightBarrier,
+      };
+    }
+
+    const grassBump = 0.025 * Math.sin(s * 1.9) * Math.cos(lat * 2.3);
+    return {
+      ...proj,
+      surface: SURFACE.GRASS,
+      grip: 0.43,
+      drag: 3.6,
+      bumpY: -0.03 + grassBump,
+      rumble: 0.45,
+      leftBarrier,
+      rightBarrier,
+    };
+  }
+
+  getCornerAtS(sInput) {
+    const s = wrapS(sInput, this.totalLength);
+    for (const c of CORNERS) {
+      if (s >= c.start && s <= c.end) return c;
+    }
+    if (s > 715 && s < 1315) {
+      return { id: 'SM 1', name: 'Reta Oposta', dir: 'S', gear: 8, speed: 335, note: 'Back straight — Active Aero Straight Mode (Tab)' };
+    }
+    if (s >= 4100 || s < 245) {
+      return { id: 'SM 2', name: 'Reta dos Boxes', dir: 'S', gear: 8, speed: 325, note: 'Main straight — Active Aero Straight Mode (Tab)' };
+    }
+    if (s >= 1645 && s < 1930) {
+      return { id: 'S2', name: 'Lago → Ferradura', dir: 'S', gear: 6, speed: 265, note: 'Climbing back up to the infield ridge' };
+    }
+    return { id: 'INFIELD', name: 'Interlagos Bowl', dir: 'S', gear: 5, speed: 220, note: 'Flow smoothly — set up the next apex' };
+  }
+
+  isInDrsZone(sInput) {
+    const s = wrapS(sInput, this.totalLength);
+    for (const z of DRS_ZONES) {
+      if (s >= z.start && s <= z.end) return true;
+    }
+    return false;
+  }
+
+  /** Compute an ambient bowl elevation strictly carved BELOW every nearby track, runoff & pit footprint */
+  sampleTerrainElevation(x, z) {
+    let wSum = 0;
+    let ySum = 0;
+    let minD2 = Infinity;
+    let nearestY = 20;
+    let lowestNearY = Infinity;
+    let pitMinD2 = Infinity;
+    let pitLowestY = Infinity;
+
+    for (let i = 0; i < this.count; i++) {
+      const p = this.points[i];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD2) {
+        minD2 = d2;
+        nearestY = p.y;
+      }
+      // Track lowest asphalt elevation within 62m so tight S-curves (Senna S!) never bridge across slopes!
+      if (d2 < 62 * 62 && p.y < lowestNearY) {
+        lowestNearY = p.y;
+      }
+      // Pit lane & Pit Complex corridor (s >= 4060 or s <= 285)
+      const s = this.sValues[i];
+      if (s >= 4060 || s <= 285) {
+        const r = this.rights[i];
+        const px = p.x + r.x * -22;
+        const pz = p.z + r.z * -22;
+        const pd2 = (x - px) * (x - px) + (z - pz) * (z - pz);
+        if (pd2 < pitMinD2) pitMinD2 = pd2;
+        if (pd2 < 45 * 45 && p.y < pitLowestY) pitLowestY = p.y;
+      }
+
+      if (i % 2 === 0) {
+        const w = 1 / (d2 + 1600);
+        wSum += w;
+        ySum += w * p.y;
+      }
+    }
+
+    const minD = Math.sqrt(minD2);
+    const smooth = (edge0, edge1, v) => {
+      const t = Math.max(0, Math.min(1, (v - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const blend = smooth(32, 115, minD);
+    let base = nearestY * (1 - blend) + (ySum / wSum) * blend;
+
+    // Gentle multi-octave rolling hills well outside the circuit corridor
+    const hills =
+      blend *
+      (Math.sin(x * 0.0068 + 0.6) * Math.cos(z * 0.0062 - 0.3) * 11.0 +
+        Math.sin((x * 0.7 - z * 0.6) * 0.0045) * 7.5 +
+        Math.cos(x * 0.015 + z * 0.013) * 2.4);
+
+    // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
+    const eastLake = x > 490 ? -smooth(490, 920, x) * 28.0 : 0;
+    const southLake = z > 690 ? -smooth(690, 1150, z) * 22.0 : 0;
+
+    let y = base + hills + eastLake + southLake;
+
+    // HARD CARVE under track, runoff, gravel traps & verges — guarantees ZERO bleed-through at S do Senna!
+    if (lowestNearY < Infinity) {
+      const carveY = lowestNearY - 1.65;
+      const carveBlend = smooth(29, 58, minD);
+      y = Math.min(y, carveY * (1 - carveBlend) + y * carveBlend);
+    }
+    // Flatten & depress under Pit Complex footprint so terrain NEVER pokes through pit floor or roof!
+    const pitD = Math.sqrt(pitMinD2);
+    if (pitLowestY < Infinity && pitD < 44) {
+      const pBlend = smooth(24, 44, pitD);
+      const pFloor = pitLowestY - 1.25;
+      y = Math.min(y, pFloor * (1 - pBlend) + y * pBlend);
+    }
+
+    return y;
+  }
+}

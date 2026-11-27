@@ -1,0 +1,1159 @@
+import { SURFACE, wrapS } from '../track/trackSpline.js';
+
+export const COMPOUNDS = {
+  // Real 18-inch low-profile F1 slicks: razor-sharp ~5.8°-6.6° peak slip angle & ~9.5%-11% longitudinal slip!
+  soft:   { id: 'soft',   label: 'C5 SOFT', peakMu: 2.08, peakAlpha: 0.102, peakKappa: 0.095, falloffE: 0.28, optTemp: 98,  wearRate: 1.0,  color: '#ff2e3a' },
+  medium: { id: 'medium', label: 'C4 MED',  peakMu: 1.98, peakAlpha: 0.108, peakKappa: 0.102, falloffE: 0.24, optTemp: 94,  wearRate: 0.65, color: '#ffd000' },
+  hard:   { id: 'hard',   label: 'C3 HARD', peakMu: 1.88, peakAlpha: 0.115, peakKappa: 0.110, falloffE: 0.20, optTemp: 90,  wearRate: 0.42, color: '#f1f5f9' },
+};
+
+// 8-speed F1 seamless-shift gearbox tuned for Interlagos (322 km/h base, 342 km/h DRS+ERS)
+const GEAR_RATIOS = [0, 3.15, 2.42, 1.94, 1.60, 1.35, 1.16, 1.01, 0.89];
+const FINAL_DRIVE = 3.55;
+const WHEEL_RADIUS = 0.36; // 18-inch F1 wheel outer radius (720mm diameter)
+const WHEEL_INERTIA_F = 2.4;
+const WHEEL_INERTIA_R = 4.8; // includes reflected gearbox/halfshaft inertia!
+
+// Exact peak-normalized Pacejka Magic Formula: hits 1.000 at u = 1.0 (NOT 2.17!)
+// For C = 1.48, E = 0.28: tan((pi/2)/C) = 1.790 -> x_peak ≈ 2.095!
+function magicNormalized(u, C = 1.48, E = 0.28) {
+  const B = 2.095;
+  const x = B * u;
+  return Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+export class F1Physics {
+  constructor(track) {
+    this.track = track;
+
+    // 2025/2026 Ground-Effect F1 Physical Parameters
+    this.mass = 798;        // kg
+    this.g = 9.81;
+    this.wheelbase = 3.60;  // m
+    this.a = 1.68;          // CG to front axle (m) -> ~53.3% rear static weight
+    this.b = 1.92;          // CG to rear axle (m)
+    this.halfTrackF = 0.83; // m
+    this.halfTrackR = 0.82; // m
+    this.cgHeight = 0.28;   // m
+    this.iz = 1040;         // Centralized carbon F1 monocoque yaw inertia kg*m^2 (zero rally pendulum!)
+    this.rho = 1.13;        // São Paulo 780m altitude slightly thinner air (~92% sea-level!)
+    this.refArea = 1.42;    // m^2
+
+    // Live tunable car setup (user-validated Interlagos F1 baseline!)
+    this.setup = {
+      handling: 'simfun',   // 'simfun' | 'pro'
+      compound: 'soft',     // 'soft' | 'medium' | 'hard'
+      frontWingPct: 45,     // 36..52% aero balance (higher = sharper turn-in / more oversteer)
+      brakeBiasPct: 58,     // 50..64% front brake torque bias (keeps fronts locking before rears!)
+      arbFrontPct: 54,      // 35..65% roll stiffness front share (higher = more stable rear)
+      diffLockPct: 60,      // 40..95% on-throttle rear diff lock
+      steerSensPct: 100,    // 40..180% steering sensitivity (keyboard ramp/rate & gamepad linearity)
+      tcLevel: 1,           // 0 OFF, 1 LOW, 2 MED
+      absLevel: 1,          // 0 OFF (Aero-Realistic), 1 LOW (default!)
+      gearbox: 'hybrid',    // 'hybrid' (Auto + Space override) | 'manual' (Space only)
+      tireWearRate: 1,      // 0 OFF, 1 REAL (~12L Soft cliff), 2 FAST (2x sprint strategy!)
+    };
+
+    this.wheels = [
+      this._makeWheel('FL',  this.a, -this.halfTrackF, true),
+      this._makeWheel('FR',  this.a,  this.halfTrackF, true),
+      this._makeWheel('RL', -this.b, -this.halfTrackR, false),
+      this._makeWheel('RR', -this.b,  this.halfTrackR, false),
+    ];
+
+    this.resetAtS(4282); // Start slightly behind Start/Finish line on grid P1!
+  }
+
+  _makeWheel(name, lx, lz, isFront) {
+    return {
+      name,
+      lx, // longitudinal offset from CG (+ front, - rear)
+      lz, // lateral offset from CG (- left, + right)
+      isFront,
+      omega: 0,
+      spinAngle: 0,
+      steerAngle: 0,
+      fz: 1960,
+      fx: 0,
+      fy: 0,
+      alpha: 0,      // slip angle rad
+      kappa: 0,      // longitudinal slip ratio
+      slipMag: 0,    // combined normalized slip
+      temp: 92,      // °C (starts warmed from tire blankets!)
+      wear: 0,       // 0 = brand new (100% life), 1 = completely worn (0% life)
+      brakeTemp: 180,// °C (glows > 550°C!)
+      lockup: 0,     // 0..1
+      wheelspin: 0,  // 0..1
+      skidIntensity: 0,
+      surface: SURFACE.ASPHALT,
+      rumble: 0,
+      bumpY: 0,
+      worldX: 0,
+      worldY: 0,
+      worldZ: 0,
+    };
+  }
+
+  resetAtS(sMeters, initialSpeedKmh = 0, latOffset = -1.6) {
+    const sample = this.track.sampleSmoothAtS(sMeters);
+    this.x = sample.x + sample.rx * latOffset;
+    this.z = sample.z + sample.rz * latOffset;
+    this.y = sample.y + sample.ry * latOffset;
+    this.yaw = Math.atan2(sample.fx, sample.fz);
+
+    const v = initialSpeedKmh / 3.6;
+    this.vx = Math.sin(this.yaw) * v;
+    this.vz = Math.cos(this.yaw) * v;
+    this.yawRate = 0;
+
+    // Local velocity & acceleration telemetry
+    this.vLong = v;
+    this.vLat = 0;
+    this.speed = v;
+    this.speedKmh = initialSpeedKmh;
+    this.axBody = 0;
+    this.ayBody = 0;
+    this.axFilt = 0;
+    this.ayFilt = 0;
+    this.beta = 0; // chassis sideslip angle (rad)
+
+    // Visual chassis suspension state
+    this.pitch = 0;
+    this.roll = 0;
+    this.heave = 0;
+    this.roadPitch = Math.asin(clamp(sample.fy, -0.4, 0.4));
+    this.roadBank = sample.bank;
+
+    // Powertrain state
+    this.gear = initialSpeedKmh > 10 ? this._idealGearForSpeed(v) : 1;
+    this.rpm = initialSpeedKmh > 10 ? this._rpmFromWheelSpeed(v / WHEEL_RADIUS, this.gear) : 4400;
+    this.turboBoost = 0;
+    this.prevTurboBoost = 0;
+    this.prevThrottle = 0;
+    this.boostLiftTimer = 0;
+    this.shiftCooldown = 0;
+    this.manualHoldTimer = 0;
+    this.upshiftTimer = 0;
+    this.downshiftTimer = 0;
+    this.backfireTimer = 0;
+    this.reverseHoldTimer = 0;
+    this.limiterCut = false;
+
+    // 2026 FIA Active Aero (Straight / Corner Mode), Boost Mode & Overtake Mode (<1.0s override!)
+    this.ersEnergy = 1.0; // 0..1
+    this.ersActive = false;
+    this.drsAvailable = false;       // Straight Mode zone available (ANY driver, NO <1s gap!)
+    this.drsActive = false;          // Straight Mode OPEN (both front & rear wing flaps flat!)
+    this.drsRequested = false;
+    this.drsRaceAllowed = true;      // Active Aero SM is open to all drivers on designated straights
+    this.drsLockReason = '';
+    this.overtakeAvailable = false;  // 2026 Overtake Mode armed (<1.0s behind car ahead, Lap 2+ in GP)
+    this.overtakeActive = false;     // True while deploying W inside Overtake Mode override!
+    this.overtakeLockReason = '';    // 'LAP 1' on GP Lap 1 before Overtake unlocks
+    this.ersDeployKw = 0;            // Live extra MGU-K deployment kW for telemetry/tests
+    this.launchQualityTimer = 0;
+    this.launchGripBonus = 0;
+    this.offWheelCount = 0;
+    this.slipstream = 0;        // 0..1 smoothed aerodynamic wake intensity
+    this.slipstreamTarget = 0;  // 0..1 raw geometric wake behind nearest car ahead
+    this.dirtyAir = 0;          // 0..1 cornering front-downforce wash intensity
+    this.avgTireWear = 0;
+    this.maxTireWear = 0;
+    this._cliffWarned = false;
+
+    // Controls
+    this.steerInput = 0;
+    this.steerAngle = 0; // road-wheel center angle rad
+    this.throttle = 0;
+    this.brake = 0;
+
+    // Balance telemetry: negative = UNDERSTEER, positive = OVERSTEER
+    this.balanceIndex = 0;
+    this.frontSlipDeg = 0;
+    this.rearSlipDeg = 0;
+    this.frontScrubAudio = 0;
+    this.rearHowlAudio = 0;
+    this.wheelspinAudio = 0;
+    this.wheelspinAmount = 0;
+    this.rearSpinSlipVel = 0;
+    this.rearSpinPan = 0;
+    this.tcCut = 0;
+    this.lockupAudio = 0;
+    this.gravelAudio = 0;
+    this.frontLoadPan = 0;
+    this.kerbRumbleAudio = 0;
+    this.kerbPan = 0;
+    this.kerbWheelFrac = 0;
+    this.sparkIntensity = 0;
+    this.downforceKg = 0;
+    this.barrierHit = 0;
+    this.offTrack = false;
+    this.currentSurface = SURFACE.ASPHALT;
+
+    // Track projection & lap timing state
+    this.trackS = wrapS(sMeters, this.track.totalLength);
+    this.prevTrackS = this.trackS;
+    this.trackLat = latOffset;
+
+    for (const w of this.wheels) {
+      w.omega = v / WHEEL_RADIUS;
+      w.alpha = 0;
+      w.kappa = 0;
+      w.slipMag = 0;
+      w.lockup = 0;
+      w.wheelspin = 0;
+      w.skidIntensity = 0;
+      w.temp = 93;
+      w.brakeTemp = 200;
+    }
+    this._updateWheelWorldPositions();
+  }
+
+  /** Fit a brand-new set of tires straight out of tire blankets (100% life, 92°C) */
+  resetTires(tempC = 92) {
+    for (const w of this.wheels) {
+      w.wear = 0;
+      w.temp = tempC;
+      w.lockup = 0;
+      w.wheelspin = 0;
+      w.skidIntensity = 0;
+    }
+    this.avgTireWear = 0;
+    this.maxTireWear = 0;
+    this._cliffWarned = false;
+  }
+
+  /**
+   * Compute aerodynamic slipstream / dirty-air wake intensity (0..1) from rival cars ahead.
+   * Expanding wake cone: 4.8 m -> 48 m behind lead car, widening from 1.7 m to 3.1 m half-width!
+   */
+  updateAeroWake(rivalCars, active = true) {
+    if (!active || !rivalCars || !rivalCars.length || this.speed < 18) {
+      this.slipstreamTarget = 0;
+      return;
+    }
+    const total = this.track.totalLength;
+    let bestWake = 0;
+    for (let i = 0; i < rivalCars.length; i++) {
+      const c = rivalCars[i];
+      if (!c || c.gridHold || c.speed < 14) continue;
+      let ds = c.s - this.trackS;
+      if (ds < 0) ds += total;
+      if (ds < 4.8 || ds > 48.0) continue;
+
+      const spC = this.track.sampleAtS(c.s);
+      const cLat = spC.racingLine + (c.avoidOffset || 0);
+      const latSep = Math.abs(this.trackLat - cLat);
+      const coneHalfW = 1.65 + (ds / 48.0) * 1.45;
+      if (latSep > coneHalfW * 1.45) continue;
+
+      // Longitudinal ramp-in & wake decay (peaks ~7..18 m right behind diffuser, tapers cleanly to 48 m)
+      const rampIn = clamp((ds - 4.8) / 2.7, 0, 1);
+      const tFade = clamp((ds - 15.0) / 33.0, 0, 1);
+      const longFade = 1 - tFade * tFade * (3 - 2 * tFade);
+      const sigma = coneHalfW * 0.56;
+      const latWeight = Math.exp(-0.5 * (latSep / sigma) * (latSep / sigma));
+      const leadSpdWeight = clamp((c.speed - 14) / 36, 0, 1);
+      const wake = rampIn * longFade * latWeight * leadSpdWeight;
+      if (wake > bestWake) bestWake = wake;
+    }
+    this.slipstreamTarget = clamp(bestWake, 0, 1);
+  }
+
+  /** Authentic Pirelli slick grip curve vs wear (0 = fresh, 0.65 = degradation cliff, 1 = carcass) */
+  _tireWearGripFactor(wear) {
+    const w = clamp(wear || 0, 0, 1);
+    if (w < 0.08) {
+      // Fresh mold-release scrub-in -> tiny +0.8% peak bite on early laps
+      return 1.0 + (w / 0.08) * 0.008;
+    }
+    if (w < 0.65) {
+      // Progressive stint degradation (~-10% grip across main stint life)
+      const t = (w - 0.08) / 0.57;
+      return 1.008 - t * 0.103;
+    }
+    // Pirelli thermal cliff past 65% wear (drops noticeably from 0.905 -> 0.720)
+    const c = (w - 0.65) / 0.35;
+    return 0.905 - (0.065 * c + 0.120 * c * c);
+  }
+
+  _idealGearForSpeed(v) {
+    for (let g = 1; g <= 8; g++) {
+      const rpm = this._rpmFromWheelSpeed(v / WHEEL_RADIUS, g);
+      if (rpm < 11800) return g;
+    }
+    return 8;
+  }
+
+  _rpmFromWheelSpeed(omegaAvg, gear) {
+    const gr = gear === -1 ? 2.85 : GEAR_RATIOS[clamp(gear, 1, 8)];
+    const ratio = gr * FINAL_DRIVE;
+    return clamp(Math.abs(omegaAvg) * ratio * (60 / (2 * Math.PI)), 4200, 13400);
+  }
+
+  _engineTorque(rpm, throttle) {
+    // 1.6L V6 Hybrid Turbo torque curve peaking around 8,800 - 11,800 RPM (~640 kW ICE)
+    const n = clamp((rpm - 4000) / 8600, 0, 1);
+    const shape = 0.62 + 0.42 * Math.sin(n * Math.PI * 0.88) - 0.14 * Math.max(0, (rpm - 12200) / 1000);
+    const maxIceNm = 535;
+    const boostMult = 0.72 + 0.28 * this.turboBoost;
+    const drive = maxIceNm * shape * boostMult * throttle;
+    const engineBrake = (1 - throttle) * (48 + 0.0045 * rpm);
+    return drive - engineBrake;
+  }
+
+  /** Step physics by fixed substep dt (recommended 1/240s) */
+  step(dt, controls) {
+    const compound = COMPOUNDS[this.setup.compound] || COMPOUNDS.soft;
+    const isPro = this.setup.handling === 'pro';
+
+    // 1. Condition driver controls
+    const rawThrottle = clamp(controls.throttle || 0, 0, 1);
+    const rawBrake = clamp(controls.brake || 0, 0, 1);
+    const rawSteer = clamp(controls.steer || 0, -1, 1); // -1 = LEFT, +1 = RIGHT
+    const usingGamepad = Boolean(controls.gamepad);
+
+    // Smooth pedal transients slightly for keyboard playability
+    const pedalRate = usingGamepad ? 28 : 14;
+    this.throttle += (rawThrottle - this.throttle) * Math.min(1, dt * pedalRate);
+    this.brake += (rawBrake - this.brake) * Math.min(1, dt * (usingGamepad ? 30 : 16));
+
+    // Authentic speed-curved F1 steering rack: ~20° at slow hairpin -> ~8.9° @ 120 km/h -> ~4.9° @ 215 km/h -> ~3.1° @ 310 km/h
+    const vAbs = Math.hypot(this.vx, this.vz);
+    const baseLock = clamp(0.35 / (1 + Math.pow(vAbs / 29, 1.55)), 0.052, 0.35);
+    // Unlock full physical rack travel when counter-steering out of a slide so snaps up to ~18° are genuinely catchable!
+    const counterSteering = rawSteer * this.beta > 0 && Math.abs(this.beta) > 0.06;
+    const rackLimit = counterSteering ? Math.max(baseLock, Math.min(0.36, Math.abs(this.beta) + 0.14)) : baseLock;
+    const maxLock = rackLimit * (usingGamepad || isPro ? 1.22 : 1.0);
+    const sens = clamp((this.setup.steerSensPct ?? 100) / 100, 0.40, 1.80);
+    const reversingSteer = rawSteer * this.steerInput < -0.02;
+    if (usingGamepad) {
+      // Scale gamepad non-linear center curve & filter rate by Steering Sensitivity (40% = gentle center, 180% = sharper)
+      const shaped = Math.sign(rawSteer) * Math.pow(Math.abs(rawSteer), 1 / Math.sqrt(sens));
+      const rate = (Math.abs(rawSteer) > 0.02 ? 24 : 26) * clamp(sens, 0.65, 1.45);
+      this.steerInput += (shaped - this.steerInput) * Math.min(1, dt * rate);
+      this._kbSteerHold = 0;
+    } else {
+      // Progressive dual-stage keyboard ramp scaled live by Steering Sensitivity slider (40%..180%, default 100%):
+      // micro-taps stay smooth & precise, holding ramps to full hairpin lock, and counter-steer stays responsive!
+      const pressing = Math.abs(rawSteer) > 0.02;
+      if (pressing) {
+        this._kbSteerHold = Math.min(1, (this._kbSteerHold || 0) + dt * (reversingSteer ? 7.5 : 4.8) * (0.55 + 0.45 * sens));
+      } else {
+        this._kbSteerHold = Math.max(0, (this._kbSteerHold || 0) - dt * 5.2 * (0.65 + 0.35 * sens));
+      }
+      const holdEase = (this._kbSteerHold || 0) * (this._kbSteerHold || 0);
+      const speedTrim = clamp(1 - vAbs * 0.0042, 0.62, 1.0);
+      const turnRate = (reversingSteer ? 14.8 : (4.8 + holdEase * 6.8)) * speedTrim * sens;
+      const returnRate = 9.6 * (0.78 + 0.22 * Math.abs(this.steerInput)) * (0.65 + 0.35 * sens);
+      const targetRate = pressing ? turnRate : returnRate;
+      const stepDelta = (rawSteer - this.steerInput) * Math.min(1, dt * targetRate);
+      // Smooth rate-of-change eliminates infinite initial jerk on key press/release!
+      const desiredVel = stepDelta / Math.max(1e-4, dt);
+      const velSmooth = 28 * clamp(0.65 + 0.35 * sens, 0.72, 1.45);
+      this._kbSteerVel = (this._kbSteerVel || 0) + (desiredVel - (this._kbSteerVel || 0)) * Math.min(1, dt * velSmooth);
+      this.steerInput = clamp(this.steerInput + this._kbSteerVel * dt, -1, 1);
+      if (!pressing && Math.abs(this.steerInput) < 0.002 && Math.abs(this._kbSteerVel) < 0.02) {
+        this.steerInput = 0;
+        this._kbSteerVel = 0;
+      }
+    }
+
+    // Oversteer-ONLY pneumatic trail counter-steer assist (lets tail step out smoothly, recovers crisply when releasing steering!)
+    let selfAlign = 0;
+    const absBeta = Math.abs(this.beta);
+    const releasingWheel = Math.abs(rawSteer) < 0.08;
+    const isRearSliding = absBeta > (releasingWheel ? 0.055 : 0.072) && (releasingWheel || this.rearSlipDeg > this.frontSlipDeg + 0.4);
+    if (!isPro && vAbs > 12 && isRearSliding) {
+      const thresh = releasingWheel ? 0.055 : 0.072;
+      const excessBeta = Math.sign(this.beta) * (absBeta - thresh);
+      const slipAssist = usingGamepad ? 0.24 : (releasingWheel ? 0.72 : 0.60);
+      selfAlign = clamp(excessBeta * slipAssist, -0.24, 0.24);
+    }
+    this.steerAngle = clamp(this.steerInput * maxLock + selfAlign, -0.44, 0.44);
+
+    // 2. 2026 FIA Active Aero (Straight Mode / Corner Mode) — available to EVERY driver on designated straights (NO <1s gap!)
+    this.drsAvailable = this.track.isInDrsZone(this.trackS) && vAbs > 36;
+    if (this.launchQualityTimer > 0) {
+      this.launchQualityTimer = Math.max(0, this.launchQualityTimer - dt);
+      if (this.launchQualityTimer === 0) this.launchGripBonus = 0;
+    }
+    if (controls.drsToggle) {
+      if (this.drsAvailable) this.drsRequested = !this.drsRequested;
+    }
+    // Safety rule: Active Aero snaps back from Straight Mode -> Corner Mode immediately on braking or leaving SM zone
+    if (this.brake > 0.08 || !this.drsAvailable) {
+      this.drsRequested = false;
+    }
+    this.drsActive = this.drsRequested && this.drsAvailable;
+
+    // 2026 Power Unit: Boost Mode (W anywhere) + Overtake Mode (W when <1.0s ahead -> extra +0.5 MJ energy & full 350 kW override!)
+    const wantErs = Boolean(controls.ers) && this.throttle > 0.25 && this.ersEnergy > 0.015;
+    this.ersActive = wantErs;
+    this.overtakeActive = wantErs && this.overtakeAvailable;
+    if (this.ersActive) {
+      // Overtake Mode grants +0.5 MJ extra lap energy budget (~28% slower battery drain!)
+      const drainRate = this.overtakeActive ? 0.079 : 0.110;
+      this.ersEnergy = Math.max(0, this.ersEnergy - dt * drainRate);
+    } else if (this.brake > 0.1 && vAbs > 15) {
+      const harvestRate = this.overtakeAvailable ? 0.132 : 0.112;
+      this.ersEnergy = Math.min(1, this.ersEnergy + dt * harvestRate * this.brake);
+    } else {
+      this.ersEnergy = Math.min(1, this.ersEnergy + dt * 0.014);
+    }
+
+    // 3. Body frame basis vectors (yaw = 0 faces +Z, right is cross(forward, up) = (-cos, 0, sin))
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const fwdX = sinY;
+    const fwdZ = cosY;
+    // Right vector in Three.js Y-up: cross((sinY, 0, cosY), (0, 1, 0)) = (-cosY, 0, sinY)
+    const rgtX = -cosY;
+    const rgtZ = sinY;
+
+    // Body-local velocity (vLong > 0 forward, vLat > 0 moving RIGHT)
+    this.vLong = this.vx * fwdX + this.vz * fwdZ;
+    this.vLat = this.vx * rgtX + this.vz * rgtZ;
+    this.speed = Math.hypot(this.vLong, this.vLat);
+    this.speedKmh = this.speed * 3.6;
+    this.beta = this.speed > 2.5 ? Math.atan2(this.vLat, Math.abs(this.vLong) + 0.5) : 0;
+
+    // 4. Track projection & gravity on slope/banking + vertical crest/dip compression
+    const proj = this.track.projectPoint(this.x, this.z, this.trackS);
+    this.prevTrackS = this.trackS;
+    this.trackS = proj.s;
+    this.trackLat = proj.lat;
+    const s = proj.sample;
+
+    // Align road slope & banking into car's local frame (gentler filter off-track so tight inside-hairpin projection never jerks pitch/roll!)
+    const alignFwd = fwdX * s.fx + fwdZ * s.fz;
+    const alignRgt = rgtX * s.fx + rgtZ * s.fz;
+    const roadSlopeFwd = alignFwd * s.fy + (fwdX * s.rx + fwdZ * s.rz) * s.ry;
+    const roadSlopeRgt = alignRgt * s.fy + (rgtX * s.rx + rgtZ * s.rz) * s.ry;
+    const slopeRate = Math.abs(this.trackLat) > s.hw + 1.5 ? 11 : 22;
+
+    this.roadPitch += (Math.asin(clamp(roadSlopeFwd, -0.35, 0.35)) - this.roadPitch) * Math.min(1, dt * slopeRate);
+    this.roadBank += (Math.asin(clamp(roadSlopeRgt, -0.35, 0.35)) - this.roadBank) * Math.min(1, dt * slopeRate);
+    this.y = proj.groundY;
+
+    // Vertical crest/dip dynamic g-force (cresting Senna S unloads tires; dipping Mergulho compresses!)
+    const verticalCurveAccel = clamp(this.vLong * this.vLong * s.pitchRate * alignFwd, -4.5, 5.5);
+
+    // 5. Ground-effect Aerodynamics + Slipstream Tow / Dirty Air Wake!
+    const wakeRate = this.slipstreamTarget > this.slipstream ? 5.2 : 6.8;
+    this.slipstream += (this.slipstreamTarget - this.slipstream) * Math.min(1, dt * wakeRate);
+    this.dirtyAir = this.slipstream * clamp(Math.abs(this.ayFilt) / 14.0, 0, 1);
+
+    const q = 0.5 * this.rho * this.refArea * this.vLong * Math.abs(this.vLong);
+    const clTotal = 4.35;
+    const baseFrontShare = this.setup.frontWingPct / 100;
+    // Pitching nose down under braking increases front aero share (+2.8%), squatting under throttle reduces it!
+    const pitchAeroShift = clamp(-this.axFilt * 0.0014, -0.030, 0.030);
+    const frontAeroShare = clamp(baseFrontShare + pitchAeroShift, 0.34, 0.55);
+
+    // 2026 Active Aero Straight Mode flattens BOTH front (-28%) AND rear (-30%) wing flaps to preserve aero balance!
+    // Dirty air strips more front-wing downforce (-11%) than rear (-5%) -> authentic cornering understeer in wake!
+    const smFrontFactor = this.drsActive ? 0.72 : 1.0;
+    const smRearFactor = this.drsActive ? 0.70 : 1.0;
+    const dfFront = Math.max(0, q * clTotal * frontAeroShare * smFrontFactor * (1 - 0.11 * this.slipstream));
+    const dfRear = Math.max(0, q * clTotal * (1 - frontAeroShare) * smRearFactor * (1 - 0.05 * this.slipstream));
+    const totalDf = dfFront + dfRear;
+    this.downforceKg = totalDf / this.g;
+
+    // 2026 Straight Mode dual-wing low-drag (-34% cd: 0.88 -> 0.58) stacked with slipstream tow (-17%)!
+    const baseCd = this.drsActive ? 0.58 : 0.88;
+    const cd = baseCd * (1 - 0.17 * this.slipstream);
+    const dragForce = q * cd;
+
+    // 6. Dynamic 4-Wheel Vertical Load Transfer
+    const effectiveG = Math.max(3.5, this.g + verticalCurveAccel);
+    const staticFront = this.mass * effectiveG * (this.b / this.wheelbase);
+    const staticRear = this.mass * effectiveG * (this.a / this.wheelbase);
+
+    // Longitudinal weight transfer: braking (axFilt < 0) shifts load FORWARD!
+    const dFzLong = (this.mass * this.axFilt * this.cgHeight) / this.wheelbase;
+    const fzFrontAxle = Math.max(400, staticFront + dfFront - dFzLong);
+    const fzRearAxle = Math.max(400, staticRear + dfRear + dFzLong);
+
+    // Lateral weight transfer split by Anti-Roll Bar balance!
+    // Positive ayFilt (accelerating RIGHT, i.e., turning RIGHT) loads LEFT outside wheels (-lz)!
+    // Wait: centripetal force to RIGHT (+rgt) causes inertial roll to LEFT (-rgt) -> LEFT tire gets MORE load!
+    const totalLatTransfer = (this.mass * this.ayFilt * this.cgHeight) / (this.halfTrackF + this.halfTrackR);
+    const arbFront = this.setup.arbFrontPct / 100;
+    const dFzLatF = totalLatTransfer * arbFront;
+    const dFzLatR = totalLatTransfer * (1 - arbFront);
+
+    this.wheels[0].fz = Math.max(180, 0.5 * fzFrontAxle + dFzLatF); // FL (-lz)
+    this.wheels[1].fz = Math.max(180, 0.5 * fzFrontAxle - dFzLatF); // FR (+lz)
+    this.wheels[2].fz = Math.max(180, 0.5 * fzRearAxle + dFzLatR);  // RL (-lz)
+    this.wheels[3].fz = Math.max(180, 0.5 * fzRearAxle - dFzLatR);  // RR (+lz)
+
+    // 7. Gearbox, Turbo Spool, Engine Torque & Traction Control
+    this.prevTurboBoost = this.turboBoost;
+    this.turboBoost += (this.throttle - this.turboBoost) * Math.min(1, dt * (this.throttle > this.turboBoost ? 5.8 : 4.2));
+    // Detect crisp lift-off from high boost -> triggers authentic wastegate flutter!
+    if (this.prevThrottle > 0.65 && this.throttle < 0.22 && this.turboBoost > 0.55) {
+      this.boostLiftTimer = 0.34;
+    }
+    this.prevThrottle = this.throttle;
+    this.boostLiftTimer = Math.max(0, this.boostLiftTimer - dt);
+    this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
+    this.manualHoldTimer = Math.max(0, this.manualHoldTimer - dt);
+    this.upshiftTimer = Math.max(0, this.upshiftTimer - dt);
+    this.downshiftTimer = Math.max(0, this.downshiftTimer - dt);
+    this.backfireTimer = Math.max(0, this.backfireTimer - dt);
+
+    // Seamless Brake-to-Reverse (R = gear -1):
+    // Hold brake briefly (0.20s) once stopped to engage Reverse; press throttle to brake & snap cleanly back to 1st!
+    if (this.gear !== -1) {
+      if (this.vLong < 0.45 && rawBrake > 0.14 && rawThrottle < 0.05) {
+        this.reverseHoldTimer += dt;
+        if (this.reverseHoldTimer >= 0.20) {
+          this.gear = -1;
+          this.shiftCooldown = 0.14;
+        }
+      } else {
+        this.reverseHoldTimer = 0;
+      }
+    } else if (rawThrottle > 0.06 && this.vLong > -0.45) {
+      this.gear = 1;
+      this.reverseHoldTimer = 0;
+      this.shiftCooldown = 0.14;
+    }
+    const inReverse = this.gear === -1;
+
+    // Use higher of actual rear wheel omega and road-speed omega during lockups so auto-box doesn't dump to 1st at 200 km/h!
+    const wRL = this.wheels[2].omega;
+    const wRR = this.wheels[3].omega;
+    const rearOmegaAvg = 0.5 * (wRL + wRR);
+    // Under throttle, bias engine RPM slightly toward the faster-spinning unloaded inside rear tire (limited-slip F1 diff)
+    const rearOmegaDrive = !inReverse && this.throttle > 0.2
+      ? 0.36 * Math.min(wRL, wRR) + 0.64 * Math.max(wRL, wRR)
+      : rearOmegaAvg;
+    const shiftOmega = inReverse
+      ? Math.max(Math.abs(rearOmegaAvg), Math.abs(this.vLong) / WHEEL_RADIUS)
+      : Math.max(rearOmegaAvg, (Math.max(0, this.vLong) / WHEEL_RADIUS) * 0.92);
+    const driveOmega = inReverse
+      ? shiftOmega
+      : Math.max(rearOmegaDrive, (Math.max(0, this.vLong) / WHEEL_RADIUS) * 0.92);
+    // Smooth engine rev flare when the rear tires slide sideways on power (hooks right back down as tires regain grip!)
+    const slideMag = !inReverse && this.speed > 6
+      ? clamp(Math.max((this.rearSlipDeg - 4.8) / 13.0, (Math.abs(this.beta) * 57.2958 - 4.5) / 13.0), 0, 1)
+      : 0;
+    const spinBoost = !inReverse ? clamp(Math.max(this.wheels[2].wheelspin, this.wheels[3].wheelspin), 0, 1) : 0;
+    const powerDrive = clamp((this.throttle - 0.18) / 0.82, 0, 1);
+    const targetFlare = powerDrive * Math.max(slideMag * 1180, spinBoost * 820) * (1 - 0.32 * (this.tcCut || 0));
+    const flareRate = targetFlare > (this.slideRpmFlare || 0) ? 13.0 : 8.5;
+    this.slideRpmFlare = (this.slideRpmFlare || 0) + (targetFlare - (this.slideRpmFlare || 0)) * Math.min(1, dt * flareRate);
+
+    const baseShiftRpm = this._rpmFromWheelSpeed(shiftOmega, this.gear);
+    this.rpm = inReverse
+      ? clamp(Math.max(this._rpmFromWheelSpeed(shiftOmega, -1), 4400 + Math.abs(this.vLong) * 260 + this.brake * 800), 4200, 10400)
+      : clamp(this._rpmFromWheelSpeed(driveOmega, this.gear) + this.slideRpmFlare, 4200, 13400);
+
+    // Classic GP2 Spacebar Gear Shift:
+    // - Holding brake (A) or coasting below 9,200 RPM with no throttle -> DOWNSHIFT (with over-rev protection!)
+    // - Accelerating (Q) or high RPM -> UPSHIFT (great for short-shifting out of Pinheirinho / Juncao!)
+    if (!inReverse && controls.shiftDir && this.shiftCooldown <= 0) {
+      let dir = controls.shiftDir; // +1 up, -1 down, or 'smart' from Spacebar
+      if (dir === 'smart') {
+        const wantDown = rawBrake > 0.12 || (rawThrottle < 0.12 && this.rpm < 9200);
+        dir = wantDown ? -1 : 1;
+      }
+      if (dir > 0 && this.gear < 8) {
+        this.gear++;
+        this.shiftCooldown = 0.11;
+        this.manualHoldTimer = 2.4; // holds your manual gear so auto-box doesn't immediately undo short-shifts!
+        this.upshiftTimer = 0.055;
+      } else if (dir < 0 && this.gear > 1) {
+        const nextRpm = this._rpmFromWheelSpeed(shiftOmega, this.gear - 1);
+        if (nextRpm < 13350) { // FIA gearbox over-rev protection
+          this.gear--;
+          this.shiftCooldown = 0.10;
+          this.manualHoldTimer = 2.4;
+          this.downshiftTimer = 0.095;
+          this.backfireTimer = 0.22;
+        }
+      }
+    }
+
+    const isManualBox = this.setup.gearbox === 'manual';
+    if (!inReverse && this.shiftCooldown <= 0) {
+      if (!isManualBox) {
+        // In hybrid mode, hold gear cleanly during a powerslide (use baseShiftRpm so rev flare doesn't prematurely short-shift!)
+        const hitRedline = baseShiftRpm > 12880 || this.rpm > 13220;
+        const holdingDrift = slideMag > 0.42;
+        if ((((baseShiftRpm > 12350 && !holdingDrift) && this.manualHoldTimer <= 0) || hitRedline) && this.gear < 8 && this.throttle > 0.4) {
+          this.gear++;
+          this.shiftCooldown = 0.14;
+          this.upshiftTimer = 0.055; // crisp seamless ignition-cut "BRAP!"
+        } else if (this.manualHoldTimer <= 0 && this.rpm < 8050 && this.gear > 1 && (this.brake > 0.08 || this.throttle < 0.25)) {
+          this.gear--;
+          this.shiftCooldown = 0.12;
+          this.downshiftTimer = 0.095; // crisp ECU throttle-blip "BARK!"
+          this.backfireTimer = 0.22;
+        } else if (this.vLong < 14 && this.gear > 1 && this.rpm < 6000) {
+          this.gear = Math.max(1, this.gear - 1);
+          this.shiftCooldown = 0.12;
+          this.downshiftTimer = 0.085;
+        }
+      } else if (this.vLong < 7 && this.gear > 1 && this.rpm < 4800) {
+        // Anti-stall drop to 1st if stopped completely in manual mode
+        this.gear = 1;
+        this.shiftCooldown = 0.12;
+      }
+    }
+    this.limiterCut = this.rpm > 12820;
+
+    // Option A Balanced Motorsport Traction Control:
+    // TC: LOW lets playful controlled rear wheelspin & powerslides (kappa up to 0.215) step out smoothly before feathering!
+    // TC: MED catches slip early (0.105); TC: OFF / PRO leaves 100% raw unfiltered launch/exit torque!
+    let effThrottle = this.throttle;
+    let tcCutNow = 0;
+    if (!isPro && this.setup.tcLevel > 0 && this.throttle > 0.18) {
+      const maxRearSlip = Math.max(this.wheels[2].kappa, this.wheels[3].kappa);
+      const tcThresh = this.setup.tcLevel === 2 ? 0.105 : 0.172;
+      if (maxRearSlip > tcThresh) {
+        const maxCut = this.setup.tcLevel === 2 ? 0.80 : 0.69;
+        tcCutNow = clamp((maxRearSlip - tcThresh) * (this.setup.tcLevel === 2 ? 6.4 : 4.4), 0, maxCut);
+        effThrottle *= 1 - tcCutNow;
+      }
+    }
+    this.tcCut += (tcCutNow - this.tcCut) * Math.min(1, dt * 32);
+
+    const totalGearRatio = (inReverse ? 2.85 : GEAR_RATIOS[clamp(this.gear, 1, 8)]) * FINAL_DRIVE;
+    // Snappy authentic F1 low-gear torque map (allows genuine standing-start & hairpin-exit wheelspin!)
+    const gearTorqueMap = inReverse ? 0.56 : ([0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0][this.gear] ?? 1.0);
+    let iceTorque = this._engineTorque(this.rpm, inReverse ? this.brake : effThrottle) * gearTorqueMap;
+    if (!inReverse && this.launchQualityTimer > 0 && this.speed < 52) {
+      const fade = Math.min(1, this.launchQualityTimer / 0.75);
+      iceTorque *= (1 + this.launchGripBonus * 1.45 * fade);
+    }
+    // Soft rev limiter at 13,100 RPM forward, ~66 km/h (-18.5 m/s) governor in Reverse!
+    if (!inReverse && this.rpm > 13050) iceTorque *= 0.15;
+    if (inReverse && this.vLong < -18.5) iceTorque = 0;
+
+    // 2026 FIA 350 kW MGU-K Deployment Curve:
+    // - Boost Mode (clean air / defense): +130 kW electrical surge, tapering smoothly above 290 km/h (80.6 m/s) per FIA rule!
+    // - Overtake Mode (<1.0s behind rival): overrides the 290 km/h taper with full +220 kW surge up to 337 km/h!
+    let ersPowerW = 0;
+    if (!inReverse && this.ersActive) {
+      const kmh = Math.max(0, this.vLong * 3.6);
+      let baseW;
+      if (this.overtakeActive) {
+        const otTaper = kmh > 337 ? clamp(1 - (kmh - 337) / 22, 0.25, 1.0) : 1.0;
+        baseW = 220000 * otTaper;
+      } else {
+        const boostTaper = kmh > 290 ? clamp(1 - ((kmh - 290) / 55) * 0.75, 0.25, 1.0) : 1.0;
+        baseW = 130000 * boostTaper;
+      }
+      ersPowerW = baseW * gearTorqueMap * (1 - tcCutNow * 0.75);
+    }
+    this.ersDeployKw = ersPowerW * 0.001;
+    const ersTorqueWheel = ersPowerW / Math.max(32, Math.abs(rearOmegaAvg));
+    const totalRearDriveTorque = inReverse
+      ? -Math.max(0, iceTorque) * totalGearRatio * 0.78
+      : iceTorque * totalGearRatio * 0.92 + ersTorqueWheel;
+
+    // Tunable limited-slip differential between RL and RR
+    const diffLock = this.setup.diffLockPct / 100;
+    const omegaDiff = this.wheels[2].omega - this.wheels[3].omega;
+    const lockTorque = omegaDiff * (180 + 780 * diffLock) * (0.35 + 0.65 * (inReverse ? this.brake : effThrottle));
+
+    // Aero-matched F1 carbon-ceramic brake calipers (in Reverse, throttle pedal serves as the service brake!)
+    const maxBrakeTotal = 16600; // N*m hydraulic + BBW total across 4 wheels
+    const frontBias = this.setup.brakeBiasPct / 100;
+    const activeBrakePedal = inReverse ? this.throttle : this.brake;
+    const baseBrakeF = 0.5 * maxBrakeTotal * frontBias * activeBrakePedal;
+    const baseBrakeR = 0.5 * maxBrakeTotal * (1 - frontBias) * activeBrakePedal;
+
+    // 8. Per-Wheel Combined-Slip Pacejka Forces!
+    let sumFx = -dragForce - this.mass * this.g * roadSlopeFwd;
+    let sumFy = -this.mass * this.g * roadSlopeRgt;
+    let sumMz = 0;
+
+    let maxRumble = 0;
+    let offCount = 0;
+    let frontAlphaSum = 0;
+    let rearAlphaSum = 0;
+    let frontScrub = 0;
+    let rearHowl = 0;
+    let maxSpinSlipVel = 0;
+    let maxWheelspin = 0;
+    let kerbBumpImpulse = 0;
+    let leftKerbBump = 0;
+    let rightKerbBump = 0;
+    let frontKerbBump = 0;
+    let rearKerbBump = 0;
+    let leftKerbWheels = 0;
+    let rightKerbWheels = 0;
+
+    // Ackermann steering geometry (inside wheel turns slightly tighter)
+    const ackermann = 0.08 * this.steerAngle * Math.abs(this.steerAngle);
+
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i];
+      const wx = this.x + fwdX * w.lx + rgtX * w.lz;
+      const wz = this.z + fwdZ * w.lx + rgtZ * w.lz;
+      const surf = this.track.queryWheelSurface(wx, wz, this.trackS);
+      w.surface = surf.surface;
+      w.rumble = surf.rumble;
+      w.bumpY = surf.bumpY;
+      w.worldX = wx;
+      w.worldZ = wz;
+      w.worldY = surf.groundY + surf.bumpY;
+
+      if (surf.rumble > maxRumble) maxRumble = surf.rumble;
+      if (surf.surface === SURFACE.GRASS || surf.surface === SURFACE.GRAVEL) offCount++;
+      if (surf.surface === SURFACE.KERB) {
+        // Track left/right & front/rear kerb contact separately so ONLY the side on the kerb lifts!
+        const b = Math.max(0, surf.bumpY);
+        kerbBumpImpulse += b * (w.lz < 0 ? -1 : 1);
+        if (w.lz < 0) {
+          leftKerbBump = Math.max(leftKerbBump, b);
+          leftKerbWheels++;
+        } else {
+          rightKerbBump = Math.max(rightKerbBump, b);
+          rightKerbWheels++;
+        }
+        if (w.isFront) frontKerbBump = Math.max(frontKerbBump, b);
+        else rearKerbBump = Math.max(rearKerbBump, b);
+      }
+
+      // Steer angle on front tires
+      if (w.isFront) {
+        w.steerAngle = this.steerAngle + (w.lz < 0 ? -ackermann : ackermann);
+      } else {
+        w.steerAngle = 0;
+      }
+
+      // Contact patch velocity in body frame
+      // Positive yawRate turns nose RIGHT (+yaw -> wait: yaw = atan2(fx, fz), increasing yaw turns (+Z -> +X) which is LEFT!)
+      // LET'S DOUBLE CHECK YAW SIGN!
+      // fwd = (sinY, cosY), rgt = (-cosY, sinY).
+      // d(fwd)/dyaw = (cosY, -sinY) = -rgt !!
+      // So POSITIVE yawRate rotates nose toward LEFT (-rgt)!
+      // Therefore velocity of point (lx, lz) due to yawRate:
+      // v_yaw = (-lz * (-yawRate)) along fwd? Let's compute explicitly:
+      // P = pos + lx*(sinY, cosY) + lz*(-cosY, sinY)
+      // dP/dt = v + yawRate * [ lx*(cosY, -sinY) + lz*(sinY, cosY) ]
+      //       = v + yawRate * [ -lx * rgt + lz * fwd ]
+      const vPatchLong = this.vLong + this.yawRate * w.lz;
+      const vPatchLat = this.vLat - this.yawRate * w.lx;
+
+      // Rotate patch velocity into wheel heading frame (positive steerAngle steers RIGHT -> +rgt!)
+      const cs = Math.cos(w.steerAngle);
+      const ss = Math.sin(w.steerAngle);
+      const vxTire = vPatchLong * cs + vPatchLat * ss;
+      const vyTire = -vPatchLong * ss + vPatchLat * cs;
+
+      // Brisk low-profile 18" F1 tire relaxation (instant telepathic turn-in, zero mushy delay!)
+      const speedFloor = Math.max(Math.abs(vxTire), 2.8);
+      const rawAlpha = Math.atan2(vyTire, speedFloor);
+      const relaxRate = Math.min(1, dt * (58 + Math.abs(vxTire) * 2.8));
+      w.alpha += (rawAlpha - w.alpha) * relaxRate;
+
+      // Instantaneous longitudinal slip ratio (tighter 1.85 m/s denominator under rear throttle so 0-25 km/h launches register real wheelspin!)
+      const vWheel = w.omega * WHEEL_RADIUS;
+      const kappaDenom = !w.isFront && this.throttle > 0.15
+        ? Math.max(Math.abs(vxTire), 1.85)
+        : Math.max(Math.abs(vxTire), 4.5);
+      w.kappa = clamp((vWheel - vxTire) / kappaDenom, -1.0, 1.35);
+
+      // Thermal grip factor (peaks near compound.optTemp °C)
+      const tempDiff = w.temp - compound.optTemp;
+      const tempFactor =
+        tempDiff < 0
+          ? clamp(1 - Math.pow(tempDiff / 65, 2) * 0.12, 0.86, 1.0)
+          : clamp(1 - Math.pow(tempDiff / 45, 2) * 0.11, 0.88, 1.0);
+
+      // Gentle F1 slick load sensitivity so high aero downforce genuinely glues the car to the track!
+      const fzNom = 4200;
+      const loadSens = Math.pow(Math.max(450, w.fz) / fzNom, -0.062);
+      // Planted rear mechanical grip margin with a subtle nudge toward progressive low-speed slides (preserves rock-solid high-speed stability!)
+      const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 : 1.076;
+      const wearFactor = this._tireWearGripFactor(w.wear);
+      const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchGripBonus > 0 && this.speed < 48
+        ? (1 + this.launchGripBonus * 0.55 * Math.min(1, this.launchQualityTimer / 0.8))
+        : 1.0;
+      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus;
+
+      // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
+      const effPeakAlpha = compound.peakAlpha * (isPro ? 1.0 : 1.05) * (1 - 0.10 * (w.wear || 0));
+      const uLat = w.alpha / effPeakAlpha;
+      const driveSlack = !w.isFront && w.kappa > 0 ? (isPro ? 1.08 : 1.19) : 1.0;
+      const uLong = w.kappa / (compound.peakKappa * driveSlack);
+      const uCombined = Math.hypot(uLat, uLong);
+      w.slipMag = uCombined;
+
+      const fMax = mu * w.fz;
+      let fxTire = 0;
+      let fyTire = 0;
+      if (uCombined > 1e-4) {
+        // Gentle post-peak Pacejka falloff keeps cornering sharp while letting over-the-limit slides glide smoothly!
+        const shapeC = isPro ? 1.48 : 1.40;
+        const falloff = isPro ? compound.falloffE : compound.falloffE * 0.64;
+        const mag = magicNormalized(uCombined, shapeC, falloff) * fMax;
+        // Scale down low-speed lateral jitter smoothly
+        const lowSpeedDamp = clamp(this.speed / 1.4, 0.25, 1);
+        fxTire = (uLong / uCombined) * mag;
+        fyTire = -(uLat / uCombined) * mag * lowSpeedDamp;
+      }
+
+      // Rolling resistance (huge in Interlagos gravel traps!)
+      const crr = 0.014 * surf.drag;
+      const rollResist = -Math.sign(vxTire || 0) * crr * w.fz * clamp(Math.abs(vxTire) / 0.6, 0, 1);
+      fxTire += rollResist;
+
+      // Rotate forces back to body frame
+      w.fx = fxTire * cs - fyTire * ss;
+      w.fy = fxTire * ss + fyTire * cs;
+
+      sumFx += w.fx;
+      sumFy += w.fy;
+      // Torque about +Y (positive yawRate turns LEFT, toward -rgt!)
+      sumMz += -w.lx * w.fy + w.lz * w.fx;
+
+      // Integrate wheel spin omega with FIA Brake-By-Wire (BBW) & semi-implicit stiffness damping
+      let driveT = 0;
+      if (!w.isFront) {
+        const launchMod = this.speed < 5 ? 0.78 + 0.22 * (this.speed / 5) : 1.0;
+        driveT = (0.5 * totalRearDriveTorque + (i === 2 ? -lockTorque : lockTorque)) * launchMod;
+      }
+      let brakeT = w.isFront ? baseBrakeF : baseBrakeR;
+      // Real F1 FIA Brake-By-Wire (BBW): automatically trims rear hydraulic caliper pressure by engine braking
+      // so rear total deceleration torque matches brakeBiasPct instead of stacking & insta-locking the rears!
+      if (!w.isFront && !inReverse && this.brake > 0.04 && driveT < 0) {
+        brakeT = Math.max(0, brakeT + driveT); // driveT is negative under engine braking
+      }
+      // Optional ABS Low prevents full wheel lockup on low-speed/heavy-turn stops
+      if (!isPro && !inReverse && this.setup.absLevel > 0 && w.kappa < -0.105 && this.speed > 6) {
+        brakeT *= 0.24;
+      }
+      const wheelI = w.isFront ? WHEEL_INERTIA_F : WHEEL_INERTIA_R;
+      const brakeSign = Math.abs(w.omega) > 0.5 ? Math.sign(w.omega) : Math.sign(vxTire || (inReverse ? -1 : 1));
+      const netWheelT = driveT - brakeSign * brakeT - fxTire * WHEEL_RADIUS;
+      // Semi-implicit linear tire damping factor keeps omega strictly stable at peak grip (zero numerical overshoot!)
+      const linearSlope = (fMax * WHEEL_RADIUS * WHEEL_RADIUS) / (compound.peakKappa * Math.max(Math.abs(vxTire), 5.0));
+      const implDenom = 1 + (uCombined < 1.05 ? (linearSlope / wheelI) * dt * 0.45 : 0);
+      w.omega += ((netWheelT / wheelI) * dt) / implDenom;
+      // Semi-implicit viscous coupling to road speed prevents zero-speed Euler flip-flop
+      if (this.throttle < 0.02 && this.brake < 0.02 && Math.abs(vxTire) < 1.5) {
+        w.omega *= 0.94;
+      }
+      if (!inReverse && vxTire >= -0.3 && w.omega < 0) w.omega = 0;
+      if (inReverse && vxTire <= 0.3 && w.omega > 0) w.omega = 0;
+      w.omega = clamp(w.omega, -62, 295);
+      w.spinAngle += w.omega * dt;
+
+      // Lockup, wheelspin & skid/smoke telemetry (w.wheelspin engages at kappa > 0.10 so standing-start chirps & TC:LOW puffs read live!)
+      w.lockup = this.brake > 0.12 && vxTire > 8 ? clamp((-w.kappa - 0.16) / 0.42, 0, 1) : 0;
+      w.wheelspin = !w.isFront && this.throttle > 0.18 ? clamp((w.kappa - 0.10) / 0.38, 0, 1) : 0;
+      if (!w.isFront && w.wheelspin > 0) {
+        maxWheelspin = Math.max(maxWheelspin, w.wheelspin);
+        maxSpinSlipVel = Math.max(maxSpinSlipVel, Math.max(0, vWheel - vxTire));
+      }
+      const latSlipExcess = clamp((Math.abs(uLat) - 0.84) / 0.66, 0, 1) * clamp(this.speed / 13, 0, 1);
+      const latSkidVis = clamp((Math.abs(uLat) - 0.98) / 0.62, 0, 1) * clamp(this.speed / 13, 0, 1);
+      w.skidIntensity = clamp(Math.max(w.lockup * 1.15, w.wheelspin * 1.12, latSkidVis * 0.95), 0, 1);
+
+      // Tire & Brake thermal physics (worn rubber & dirty air gently raise running temperature!)
+      const frictionPower = (Math.abs(w.alpha) * Math.abs(fyTire) + Math.abs(w.kappa) * Math.abs(fxTire)) * Math.min(Math.max(this.speed, Math.abs(vWheel - vxTire)), 75);
+      const spinHeatFlash = !w.isFront ? w.wheelspin * 4.8 : 0;
+      const heatIn = (frictionPower * 0.000018 + spinHeatFlash) * (1 + 0.16 * (w.wear || 0));
+      const wakeCoolFactor = 1 - 0.11 * this.slipstream;
+      const coolOut = (w.temp - 28) * (0.012 + this.speed * 0.00045) * wakeCoolFactor;
+      w.temp = clamp(w.temp + (heatIn - coolOut) * dt, 35, 138);
+
+      // Active Per-Wheel Tire Wear & Abrasion (0 = 100% fresh, 1 = 0% carcass)
+      // Scaled so C5 Soft hits ~65% cliff at ~12-13 laps (1x Real), C4 Med ~19-21L, C3 Hard ~30L!
+      const wearRateSetting = this.setup.tireWearRate ?? 1;
+      if (wearRateSetting > 0 && this.speed > 1.5) {
+        const surfAbrasion = surf.surface === SURFACE.GRAVEL ? 2.4 : surf.surface === SURFACE.KERB ? 1.55 : surf.surface === SURFACE.GRASS ? 1.35 : 1.0;
+        const overheatExcess = Math.max(0, w.temp - (compound.optTemp + 12));
+        const overheatMult = 1 + clamp(overheatExcess / 26, 0, 0.95);
+        const workWear = frictionPower * 5.6e-8;
+        const baseRollWear = 0.00010 * clamp(this.speed / 60, 0, 1.5);
+        const abuseWear = w.lockup * 0.0038 + (!w.isFront ? w.wheelspin * 0.0028 : 0);
+        const dWear = (workWear + baseRollWear + abuseWear) * compound.wearRate * surfAbrasion * overheatMult * wearRateSetting * dt;
+        w.wear = clamp((w.wear || 0) + dWear, 0, 1);
+      }
+
+      const effBrakeSpeed = Math.max(Math.abs(w.omega), Math.abs(vxTire) / WHEEL_RADIUS * 0.65);
+      const brakeHeat = brakeT * effBrakeSpeed * 0.0024;
+      const brakeCool = (w.brakeTemp - 45) * (0.12 + this.speed * 0.006);
+      w.brakeTemp = clamp(w.brakeTemp + (brakeHeat - brakeCool) * dt, 45, 980);
+
+      if (w.isFront) {
+        frontAlphaSum += Math.abs(w.alpha);
+        frontScrub = Math.max(frontScrub, w.lockup, latSlipExcess);
+      } else {
+        rearAlphaSum += Math.abs(w.alpha);
+        // Keep Voice 2 (rearHowl) dedicated to lateral oversteer slides so Voice 4 handles longitudinal wheelspin cleanly (zero doubled comb-filtering!)
+        rearHowl = Math.max(rearHowl, latSlipExcess);
+      }
+    }
+
+    // Aggregate tire wear & off-track wheel telemetry across all 4 wheels
+    this.offWheelCount = offCount;
+    let wearSum = 0, wearMax = 0;
+    for (let i = 0; i < 4; i++) {
+      const ww = this.wheels[i].wear || 0;
+      wearSum += ww;
+      if (ww > wearMax) wearMax = ww;
+    }
+    this.avgTireWear = wearSum * 0.25;
+    this.maxTireWear = wearMax;
+
+    // Yaw aerodynamic & pneumatic trail damping (natural progressive damping at high slip, zero artificial snap wall!)
+    const driftDamp = 1 + clamp((Math.abs(this.beta) - 0.11) / 0.30, 0, isPro ? 0.25 : 0.75);
+    sumMz -= this.yawRate * (420 + this.speed * 18.0) * driftDamp;
+    // Subtle realistic kerb yaw tug (tactile without snapping the whole car!)
+    sumMz += kerbBumpImpulse * this.speed * 11;
+
+    // 9. Integrate rigid body motion (static hill-hold lock when parked; releases cleanly for forward OR reverse!)
+    const wantReverseDrive = inReverse && rawBrake > 0.04 && rawThrottle < 0.05;
+    const staticHold =
+      !wantReverseDrive &&
+      this.speed < 0.36 &&
+      rawThrottle < 0.02 &&
+      (this.brake > 0.04 || this.speed < 0.16);
+
+    if (staticHold) {
+      this.axBody = 0;
+      this.ayBody = 0;
+      this.vx = 0;
+      this.vz = 0;
+      this.vLong = 0;
+      this.vLat = 0;
+      this.speed = 0;
+      this.speedKmh = 0;
+      this.yawRate = 0;
+      this.beta = 0;
+      for (let i = 0; i < 4; i++) {
+        this.wheels[i].omega = 0;
+        this.wheels[i].kappa = 0;
+        this.wheels[i].alpha = 0;
+        this.wheels[i].lockup = 0;
+        this.wheels[i].wheelspin = 0;
+      }
+    } else {
+      this.axBody = sumFx / this.mass;
+      this.ayBody = sumFy / this.mass;
+
+      const worldAx = fwdX * this.axBody + rgtX * this.ayBody;
+      const worldAz = fwdZ * this.axBody + rgtZ * this.ayBody;
+
+      this.vx += worldAx * dt;
+      this.vz += worldAz * dt;
+
+      if (!inReverse && this.speed < 0.65 && rawThrottle < 0.02 && this.brake > 0.06) {
+        this.vx *= 0.80;
+        this.vz *= 0.80;
+        this.yawRate *= 0.80;
+      }
+
+      this.x += this.vx * dt;
+      this.z += this.vz * dt;
+
+      const yawAccel = sumMz / this.iz;
+      this.yawRate += yawAccel * dt;
+      this.yawRate = clamp(this.yawRate, -3.4, 3.4);
+      this.yaw += this.yawRate * dt;
+    }
+
+    // 10. Exact Oriented 9-Point F1 Car-Hull Barrier & Tire-Stack Containment (ZERO nose/wing/tire wall penetration!)
+    // Matches smooth concrete inner face (left: hw+12.36m, right: hw+13.36m/21.56m) & red/white tire stacks (hw+11.24m / hw+20.34m)
+    const hullPts = [
+      [ 2.96,  0.00], // Duckbill nose tip
+      [ 2.78, -1.03], [ 2.78,  1.03], // Full 2.02m front wing endplates
+      [ 1.72, -1.02], [ 1.72,  1.02], // Front tires outer shoulder
+      [-1.94, -1.05], [-1.94,  1.05], // Rear tires outer shoulder
+      [-2.44, -0.54], [-2.44,  0.54], // Rear wing endplates
+    ];
+    const hSin = Math.sin(this.yaw);
+    const hCos = Math.cos(this.yaw);
+    const hFwdX = hSin, hFwdZ = hCos;
+    const hRgtX = -hCos, hRgtZ = hSin;
+
+    const postProj = this.track.projectPoint(this.x, this.z, this.trackS);
+    const baseSp = postProj.sample;
+    let worstPen = 0;
+    let hitSide = 0; // -1 = left barrier, +1 = right barrier
+    let hitLx = 0;
+    let hitRx = baseSp.rx;
+    let hitRz = baseSp.rz;
+    let hitTireWall = false;
+
+    const nearPitSpan = postProj.s >= 4150 || postProj.s <= 225;
+    const onPitSideOfWall = postProj.lat < -(baseSp.hw + 1.40);
+
+    for (let hi = 0; hi < hullPts.length; hi++) {
+      const [lx, lz] = hullPts[hi];
+      const px = this.x + hFwdX * lx + hRgtX * lz;
+      const pz = this.z + hFwdZ * lx + hRgtZ * lz;
+      // Only run exact per-corner projection when near either barrier or pit wall corridor (fast O(1) on track!)
+      const approxLat = (px - baseSp.x) * baseSp.rx + (pz - baseSp.z) * baseSp.rz;
+      const leftSkipBound = nearPitSpan ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
+      if (approxLat > leftSkipBound && approxLat < baseSp.hw + 11.2) continue;
+
+      const cp = this.track.projectPoint(px, pz, postProj.s);
+      const chw = cp.sample.hw;
+      const hasLeftTire = this.track.hasGravelAt(cp.s, -1, 8.0);
+      const hasRightTire = this.track.hasGravelAt(cp.s, 1, 8.0);
+      const inPitWallSpan = cp.s >= 4160 || cp.s <= 215;
+      // 0.04m visual paint margin strictly inside inner concrete/tire-stack faces!
+      // Pit concrete divider wall (s = 4160..wrap..215, center -(hw+1.40), halfThick=0.24) is solid from BOTH sides!
+      let wallMinLat = -(chw + (hasLeftTire ? 11.18 : 12.30));
+      let wallMaxLat = chw + (hasRightTire ? 20.28 : 13.30);
+      let leftIsConcretePit = false;
+      if (inPitWallSpan) {
+        if (!onPitSideOfWall) {
+          wallMinLat = -(chw + 1.12); // Track-side face of solid concrete pit wall!
+          leftIsConcretePit = true;
+        } else {
+          wallMaxLat = -(chw + 1.68); // Pit-lane-side face prevents clipping back out through pit wall!
+        }
+      }
+
+      if (cp.lat < wallMinLat) {
+        const pen = wallMinLat - cp.lat;
+        if (pen > worstPen) {
+          worstPen = pen;
+          hitSide = -1;
+          hitLx = lx;
+          hitRx = cp.sample.rx;
+          hitRz = cp.sample.rz;
+          hitTireWall = leftIsConcretePit ? false : hasLeftTire;
+        }
+      } else if (cp.lat > wallMaxLat) {
+        const pen = cp.lat - wallMaxLat;
+        if (pen > worstPen) {
+          worstPen = pen;
+          hitSide = 1;
+          hitLx = lx;
+          hitRx = cp.sample.rx;
+          hitRz = cp.sample.rz;
+          hitTireWall = inPitWallSpan && onPitSideOfWall ? false : hasRightTire;
+        }
+      }
+    }
+
+    this.barrierHit = 0;
+    if (worstPen > 0 && hitSide !== 0) {
+      // Push chassis center strictly back out along the exact wall normal so ZERO geometry clips through!
+      const pushDir = -hitSide; // +1 pushes right (away from left wall), -1 pushes left (away from right wall)
+      this.x += hitRx * pushDir * worstPen;
+      this.z += hitRz * pushDir * worstPen;
+
+      const vOut = (this.vx * hitRx + this.vz * hitRz) * hitSide; // > 0 means moving INTO the wall
+      if (vOut > 0) {
+        const restitution = hitTireWall ? 0.14 : 0.22;
+        this.vx -= hitRx * hitSide * vOut * (1 + restitution);
+        this.vz -= hitRz * hitSide * vOut * (1 + restitution);
+        // Tangential scrape friction (softer energy absorption in tire stacks!)
+        const scrapeKeep = hitTireWall ? 0.78 : 0.88;
+        this.vx *= scrapeKeep;
+        this.vz *= scrapeKeep;
+        // Glancing-impact yaw deflection swings nose/tail smoothly parallel to barrier instead of wedging stuck!
+        // Positive yawRate turns nose LEFT (-rgt): hitting RIGHT wall (+1) at nose (lx > 0) deflects nose LEFT (+yawRate)!
+        const yawDeflect = hitSide * (hitLx / 2.9) * clamp(vOut * 0.14, 0, 1.45);
+        this.yawRate = clamp(this.yawRate * 0.45 + yawDeflect, -2.6, 2.6);
+        this.barrierHit = vOut > 0.65 ? clamp(vOut / 13, 0.08, 1) : 0;
+      } else {
+        // Gentle lateral wall slide friction while scraping parallel along barrier
+        this.vx *= 0.992;
+        this.vz *= 0.992;
+        this.yawRate *= 0.86;
+      }
+      // Refresh chassis elevation after barrier pushback so tires stay flush on the verge!
+      const clampedProj = this.track.projectPoint(this.x, this.z, this.trackS);
+      this.trackS = clampedProj.s;
+      this.trackLat = clampedProj.lat;
+      this.y = clampedProj.groundY;
+    }
+
+    // 11. Stiff Ground-Effect F1 Suspension & Load-Transfer Response (< 0.65° roll, zero rally wallow!)
+    const filtRate = Math.min(1, dt * 28);
+    this.axFilt += (this.axBody - this.axFilt) * filtRate;
+    this.ayFilt += (this.ayBody - this.ayFilt) * filtRate;
+
+    // Single-side independent kerb lift: if ONLY left wheels ride a kerb (hL > 0, hR = 0),
+    // heave = +0.5*hL & roll = +hL/(2*halfTrack) -> LEFT rises by hL while RIGHT stays planted at 0!
+    const kerbGain = 0.38 * clamp(this.speed / 10, 0, 1);
+    const hL = leftKerbBump * kerbGain;
+    const hR = rightKerbBump * kerbGain;
+    const hF = frontKerbBump * kerbGain;
+    const hRr = rearKerbBump * kerbGain;
+    const halfTrack = 0.84;
+    const kerbHeave = 0.5 * (hL + hR);
+    const kerbRoll = (hL - hR) / (2 * halfTrack); // +roll lifts +X (LEFT side in car frame), -roll lifts -X (RIGHT side)!
+    const kerbPitch = (hF - hRr) / 3.6;           // +pitch lifts +Z (FRONT nose in car frame)!
+
+    const targetPitch = clamp(-this.axFilt * 0.00028 + kerbPitch, -0.010, 0.010);
+    const targetRoll = clamp(this.ayFilt * 0.00032 + kerbRoll, -0.014, 0.014);
+    const targetHeave = -clamp(totalDf / 52000, 0, 0.036) + kerbHeave;
+    this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 24);
+    this.roll += (targetRoll - this.roll) * Math.min(1, dt * 26);
+    this.heave += (targetHeave - this.heave) * Math.min(1, dt * 26);
+
+    // 12. Understeer / Oversteer Balance Telemetry (stays NEUTRAL during clean gripped cornering <~4.5° slip!)
+    this.frontSlipDeg = (frontAlphaSum * 0.5) * (180 / Math.PI);
+    this.rearSlipDeg = (rearAlphaSum * 0.5) * (180 / Math.PI);
+    const fOver = Math.max(0, this.frontSlipDeg - 4.2);
+    const rOver = Math.max(0, this.rearSlipDeg - 3.6);
+    const rawWheelspinBias = (this.wheels[2].wheelspin + this.wheels[3].wheelspin) * 3.8;
+    const rawLockupBias = (this.wheels[0].lockup + this.wheels[1].lockup) * 4.5;
+    const speedGate = clamp((this.speedKmh - 28) / 45, 0, 1);
+    const diffDeg = (rOver + rawWheelspinBias) - (fOver + rawLockupBias);
+    const targetBalance = clamp((diffDeg / 3.4) * speedGate, -1, 1);
+    this.balanceIndex += (targetBalance - this.balanceIndex) * Math.min(1, dt * 16);
+
+    // Audio & VFX channels (wheelspinAudio scales by actual SLIP VELOCITY so 0 km/h standing starts chirp immediately!)
+    this.frontScrubAudio += (frontScrub * clamp(this.speed / 12, 0, 1) - this.frontScrubAudio) * Math.min(1, dt * 18);
+    this.rearHowlAudio += (rearHowl * clamp(this.speed / 10, 0, 1) - this.rearHowlAudio) * Math.min(1, dt * 18);
+    const spinTargetAudio = maxWheelspin * clamp(maxSpinSlipVel / 2.8, 0, 1);
+    this.wheelspinAudio += (spinTargetAudio - this.wheelspinAudio) * Math.min(1, dt * 24);
+    this.wheelspinAmount += (maxWheelspin - this.wheelspinAmount) * Math.min(1, dt * 22);
+    this.rearSpinSlipVel += (maxSpinSlipVel - this.rearSpinSlipVel) * Math.min(1, dt * 20);
+    const spinSum = this.wheels[2].wheelspin + this.wheels[3].wheelspin;
+    const targetSpinPan = spinSum > 0.02 ? clamp((this.wheels[3].wheelspin - this.wheels[2].wheelspin) / spinSum, -0.55, 0.55) : 0;
+    this.rearSpinPan += (targetSpinPan - this.rearSpinPan) * Math.min(1, dt * 16);
+    const maxWheelLock = Math.max(this.wheels[0].lockup, this.wheels[1].lockup);
+    this.lockupAudio += (maxWheelLock * clamp(this.speed / 14, 0, 1) - this.lockupAudio) * Math.min(1, dt * 22);
+    let gravelWheels = 0;
+    for (let i = 0; i < 4; i++) {
+      if (this.wheels[i].surface === SURFACE.GRAVEL) gravelWheels++;
+    }
+    this.gravelAudio = (gravelWheels / 4) * clamp(this.speed / 12, 0, 1);
+    const fTotal = Math.max(1, this.wheels[0].fz + this.wheels[1].fz);
+    this.frontLoadPan = clamp((this.wheels[1].fz - this.wheels[0].fz) / fTotal, -0.65, 0.65);
+    const totalKerbW = leftKerbWheels + rightKerbWheels;
+    this.kerbWheelFrac = totalKerbW / 4;
+    this.kerbPan = totalKerbW > 0 ? clamp((rightKerbWheels - leftKerbWheels) / totalKerbW, -0.75, 0.75) : 0;
+    this.kerbRumbleAudio = maxRumble * clamp(this.speed / 14, 0, 1);
+    this.offTrack = offCount >= 3;
+    this.currentSurface = this.wheels[0].surface;
+
+    // Titanium floor sparks at very high downforce compression (>265 km/h over bumps/dips)
+    const highSpeedCompression = this.speedKmh > 255 && (verticalCurveAccel > 0.35 || maxRumble > 0.25 || Math.sin(this.trackS * 0.9) > 0.82);
+    this.sparkIntensity = highSpeedCompression ? clamp((this.speedKmh - 250) / 70, 0.2, 1) : 0;
+
+    this._updateWheelWorldPositions();
+  }
+
+  _updateWheelWorldPositions() {
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const fwdX = sinY, fwdZ = cosY;
+    const rgtX = -cosY, rgtZ = sinY;
+    for (const w of this.wheels) {
+      w.worldX = this.x + fwdX * w.lx + rgtX * w.lz;
+      w.worldZ = this.z + fwdZ * w.lx + rgtZ * w.lz;
+    }
+  }
+}
