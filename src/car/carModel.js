@@ -3256,9 +3256,9 @@ export class F1CarModel {
       node.steerPivot.position.y = node.baseY + this._wheelDispY[i];
 
       if (!this.isGhost) {
-        const glow = Math.max(0, Math.min(1, (w.brakeTemp - 360) / 420));
-        this.brakeDiscMats[i].emissiveIntensity = glow * glow * 6.4;
-        this.brakeDiscMats[i].emissive.setHSL(0.042 + glow * 0.052, 1.0, 0.54 + glow * 0.12);
+        const glow = Math.max(0, Math.min(1, (w.brakeTemp - 640) / 420));
+        this.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
+        this.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
       }
     }
 

@@ -158,6 +158,7 @@ export class AIRivalManager {
         c.model.sidewallBlurMat.opacity = 0;
         c.model.sidewallMat.opacity = 1;
       }
+      c.brakeTemp = 180;
       for (let w = 0; w < 4; w++) {
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = 0;
         c.model.brakeDiscMats[w].emissiveIntensity = 0;
@@ -694,10 +695,17 @@ export class AIRivalManager {
         c.model.frontFlap3.rotation.x = drsOpen ? 0.11 : 0.36;
       }
       const braking = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;
+      const heavyDecel = Math.max(0, decelNow - 9.0);
+      const aiHeat = heavyDecel * c.speed * 0.16;
+      const aiCool = ((c.brakeTemp ?? 180) - 45) * (0.020 + c.speed * 0.00095);
+      c.brakeTemp = Math.max(45, Math.min(1080, (c.brakeTemp ?? 180) + (aiHeat - aiCool) * dt));
       for (let w = 0; w < 4; w++) {
         c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -c.steerVisual;
-        c.model.brakeDiscMats[w].emissiveIntensity = braking ? 3.2 : 0;
+        const wTemp = w < 2 ? c.brakeTemp : 45 + (c.brakeTemp - 45) * 0.78;
+        const glow = Math.max(0, Math.min(1, (wTemp - 640) / 420));
+        c.model.brakeDiscMats[w].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
+        c.model.brakeDiscMats[w].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
       }
       c.model.rainLightMat.emissiveIntensity = braking && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
     }

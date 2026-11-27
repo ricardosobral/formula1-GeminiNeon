@@ -3503,8 +3503,9 @@ class InterlagosSim {
         wn.spinPivot.rotation.x = pp.wheels[i].spinAngle;
         if (wn.isFront) wn.steerPivot.rotation.y = -pp.steerAngle;
         if (cm.brakeDiscMats[i]) {
-          const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 360) / 420));
-          cm.brakeDiscMats[i].emissiveIntensity = glow * glow * 6.4;
+          const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 640) / 420));
+          cm.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
+          cm.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
         }
       }
     }
@@ -3542,6 +3543,7 @@ class InterlagosSim {
         if (!wn) continue;
         wn.spinPivot.rotation.x = aspin;
         if (wn.isFront) wn.steerPivot.rotation.y = -asteer;
+        if (c.model.brakeDiscMats[wi]) c.model.brakeDiscMats[wi].emissiveIntensity = 0;
       }
     }
 

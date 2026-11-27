@@ -85,7 +85,7 @@ export class F1Physics {
       slipMag: 0,    // combined normalized slip
       temp: 92,      // °C (starts warmed from tire blankets!)
       wear: 0,       // 0 = brand new (100% life), 1 = completely worn (0% life)
-      brakeTemp: 180,// °C (glows > 550°C!)
+      brakeTemp: 180,// °C (glows > 640°C!)
       lockup: 0,     // 0..1
       wheelspin: 0,  // 0..1
       skidIntensity: 0,
@@ -884,9 +884,9 @@ export class F1Physics {
       }
 
       const effBrakeSpeed = Math.max(Math.abs(w.omega), Math.abs(vxTire) / WHEEL_RADIUS * 0.65);
-      const brakeHeat = brakeT * effBrakeSpeed * 0.0024;
-      const brakeCool = (w.brakeTemp - 45) * (0.12 + this.speed * 0.006);
-      w.brakeTemp = clamp(w.brakeTemp + (brakeHeat - brakeCool) * dt, 45, 980);
+      const brakeHeat = brakeT * effBrakeSpeed * 0.00063;
+      const brakeCool = (w.brakeTemp - 45) * (0.020 + this.speed * 0.00095);
+      w.brakeTemp = clamp(w.brakeTemp + (brakeHeat - brakeCool) * dt, 45, 1080);
 
       if (w.isFront) {
         frontAlphaSum += Math.abs(w.alpha);
