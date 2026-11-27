@@ -3383,7 +3383,26 @@ class InterlagosSim {
     if (rp.playing) {
       try {
         const audCam = rp.camMode === 'tcam' ? 'T-CAM' : rp.camMode === 'chase' ? 'CHASE' : 'TRACKSIDE';
-        this.audio.update(rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai);
+        let camListener = null;
+        if (audCam === 'TRACKSIDE') {
+          this.camera.getWorldDirection(this._tmpCamFwd);
+          const fLen = Math.hypot(this._tmpCamFwd.x, this._tmpCamFwd.z) || 1;
+          // Screen-right in Three.js Y-up: cross(fwd, up) = (-fwd.z, 0, fwd.x)
+          const rgtX = -this._tmpCamFwd.z / fLen;
+          const rgtZ = this._tmpCamFwd.x / fLen;
+          const isHeli = rp.camMode === 'heli';
+          camListener = {
+            x: this.camera.position.x,
+            y: this.camera.position.y,
+            z: this.camera.position.z,
+            vx: isHeli ? (rp.proxyPhys.vx || 0) * 0.85 : 0,
+            vz: isHeli ? (rp.proxyPhys.vz || 0) * 0.85 : 0,
+            rgtX,
+            rgtZ,
+            isReplay: true,
+          };
+        }
+        this.audio.update(rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai, camListener);
       } catch (_e) {
         // Never allow WebAudio parameter edge cases to stall replay rendering!
       }
@@ -3506,6 +3525,7 @@ class InterlagosSim {
       const asteer = lerp(ba[oA + 7], bb[oB + 7], frac);
       const adrs = (frac < 0.5 ? ba[oA + 8] : bb[oB + 8]) > 0.5;
       const aspd = lerp(ba[oA + 9], bb[oB + 9], frac);
+      c._replaySpeed = aspd;
       c.model.root.position.set(ax, ay, az);
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.set(apit, ayaw, arol);
@@ -3797,7 +3817,23 @@ class InterlagosSim {
           this.vfx.update(rawDt, this.physics, this.sky.currentPreset);
           this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
         }
-        this.audio.update(this.physics, CAMERA_MODES[this.camIndex], rawDt, this.ai);
+        const liveCamMode = CAMERA_MODES[this.camIndex];
+        let liveCamListener = null;
+        if (liveCamMode === 'TRACKSIDE') {
+          this.camera.getWorldDirection(this._tmpCamFwd);
+          const fLen = Math.hypot(this._tmpCamFwd.x, this._tmpCamFwd.z) || 1;
+          liveCamListener = {
+            x: this.camera.position.x,
+            y: this.camera.position.y,
+            z: this.camera.position.z,
+            vx: 0,
+            vz: 0,
+            rgtX: -this._tmpCamFwd.z / fLen,
+            rgtZ: this._tmpCamFwd.x / fLen,
+            isReplay: false,
+          };
+        }
+        this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
       }
       this.ai.update(rawDt, this.simTime, this.started ? this.physics : null);
       if (this.started && !holdingGrid) {

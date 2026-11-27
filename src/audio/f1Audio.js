@@ -664,12 +664,19 @@ export class F1Audio {
 
     this.busEngine = ctx.createGain();
     this.busEngine.gain.value = this.volumes.engine;
-    // Dedicated warm lowpass on player engine bus (rolls off harsh upper fizz while keeping tires & kerbs crisp!)
+    // Dedicated warm lowpass + camera-relative trackside distance gain & stereo flyby panner on player engine bus
     this.engineWarmLp = ctx.createBiquadFilter();
     this.engineWarmLp.type = 'lowpass';
     this.engineWarmLp.frequency.value = this.profile === 'v10' ? 3550 : 2600;
     this.engineWarmLp.Q.value = 0.55;
-    this.busEngine.connect(this.engineWarmLp).connect(this.master);
+    this.engineCamGain = ctx.createGain();
+    this.engineCamGain.gain.value = 1.0;
+    this.engineCamPanner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (this.engineCamPanner) {
+      this.busEngine.connect(this.engineWarmLp).connect(this.engineCamGain).connect(this.engineCamPanner).connect(this.master);
+    } else {
+      this.busEngine.connect(this.engineWarmLp).connect(this.engineCamGain).connect(this.master);
+    }
 
     this.busTires = ctx.createGain();
     this.busTires.gain.value = this.volumes.tires;
@@ -739,7 +746,7 @@ export class F1Audio {
     this.gExhaust.gain.value = 0.42;
     this.engIn.connect(this.fExhaust).connect(this.gExhaust);
     this.gExhaust.connect(this.busEngine);
-    this.engineWarmLp.connect(this.reverbSend);
+    (this.engineCamGain || this.engineWarmLp).connect(this.reverbSend);
 
     // 4) Soft Upper Tailpipe Air Presence (gently rolled back from 0.11 -> 0.045 for warm smoothness!)
     this.fSizzle = ctx.createBiquadFilter();
@@ -1207,7 +1214,7 @@ export class F1Audio {
     }
   }
 
-  update(phys, camMode = 'T-CAM', dt = 0.016, aiManager = null) {
+  update(phys, camMode = 'T-CAM', dt = 0.016, aiManager = null, camListener = null) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const isV10 = this.profile === 'v10';
@@ -1217,21 +1224,74 @@ export class F1Audio {
     const isTrackside = camMode === 'TRACKSIDE';
     const isOnboard = camMode === 'T-CAM' || camMode === 'COCKPIT';
 
-    // Throttle-coupled carbon airbox intake opens dramatically on full power!
+    // Physical trackside broadcast microphone acoustics (distance rolloff, Doppler shift, stereo L->R pan, air absorption!)
+    let playerDoppler = 1.0;
+    let playerDistAtten = 1.0;
+    let playerPan = 0.0;
+    const baseWarmHz = isV10 ? 3550 : 2600;
+    let warmCutoffHz = baseWarmHz;
+    let reverbWet = isTrackside ? 0.42 : isChase ? 0.24 : 0.12;
+    const useCamMic = Boolean(isTrackside && camListener && Number.isFinite(camListener.x) && Number.isFinite(camListener.z));
+
+    if (useCamMic) {
+      const dx = (phys.x || 0) - camListener.x;
+      const dy = (phys.y || 0) - (camListener.y || 0);
+      const dz = (phys.z || 0) - camListener.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const invD = 1 / Math.max(2.0, dist);
+      const dirX = dx * invD;
+      const dirZ = dz * invD;
+      const pVx = Number.isFinite(phys.vx) ? phys.vx : Math.sin(phys.yaw || 0) * (phys.speed || 0);
+      const pVz = Number.isFinite(phys.vz) ? phys.vz : Math.cos(phys.yaw || 0) * (phys.speed || 0);
+      const cVx = Number.isFinite(camListener.vx) ? camListener.vx : 0;
+      const cVz = Number.isFinite(camListener.vz) ? camListener.vz : 0;
+      // vRel < 0 when car approaches the TV camera (+pitch!), > 0 after passing (-pitch!)
+      const vRel = (pVx - cVx) * dirX + (pVz - cVz) * dirZ;
+      const rawDop = 343 / Math.max(205, 343 + vRel * 0.86);
+      playerDoppler = Number.isFinite(rawDop) ? Math.max(0.76, Math.min(1.28, rawDop)) : 1.0;
+
+      // Inverse-distance open-air pressure rolloff (~1.05x right beside lens -> ~0.26x @ 75m -> ~0.07x @ 200m)
+      const farFade = Math.max(0.03, Math.min(1, (360 - dist) / 140));
+      playerDistAtten = Math.min(1.12, (1.14 / (1 + Math.pow(dist / 24.0, 1.32))) * farFade);
+
+      // Stereo left->right flyby sweep projected onto camera's horizontal screen-right vector
+      const rgtX = camListener.rgtX ?? 0;
+      const rgtZ = camListener.rgtZ ?? 0;
+      const panAmt = Math.max(0.28, 1 - dist / 280);
+      playerPan = Math.max(-0.90, Math.min(0.90, (dirX * rgtX + dirZ * rgtZ) * panAmt));
+
+      // Atmospheric high-frequency air absorption: crisp roar close to mic, warm distant valley rumble far away
+      warmCutoffHz = Math.max(620, baseWarmHz / (1 + dist / 48.0));
+      // Deeper open-air Interlagos bowl reverb tail when the car is further down the straight
+      reverbWet = Math.min(0.68, 0.34 + (dist / 190) * 0.32);
+    }
+
+    if (this.engineCamGain) {
+      this.engineCamGain.gain.setTargetAtTime(playerDistAtten, t, 0.025);
+    }
+    if (this.engineCamPanner) {
+      this.engineCamPanner.pan.setTargetAtTime(playerPan, t, 0.025);
+    }
+    if (this.engineWarmLp) {
+      this.engineWarmLp.frequency.setTargetAtTime(warmCutoffHz, t, 0.035);
+    }
+
+    // Throttle-coupled carbon airbox intake (strong onboard right behind driver head; softer on external trackside mic!)
     const airboxOpen = 0.28 + phys.throttle * 0.88 + (phys.downshiftTimer > 0 ? 0.45 : 0);
-    this.gAirbox.gain.setTargetAtTime(airboxOpen * (isOnboard ? 0.78 : isChase ? 0.46 : 0.35), t, 0.025);
+    this.gAirbox.gain.setTargetAtTime(airboxOpen * (isOnboard ? 0.78 : isChase ? 0.46 : 0.22), t, 0.025);
     this.fAirbox.frequency.setTargetAtTime(440 + phys.throttle * 210 + (phys.rpm / 13000) * 160, t, 0.03);
 
-    // Exhaust warm mid-bark & spatial ambience (lowered slightly onboard so engine sits warm & balanced!)
-    this.gExhaust.gain.setTargetAtTime(isChase ? 0.58 : isTrackside ? 0.54 : 0.42, t, 0.04);
-    this.reverbSend.gain.setTargetAtTime(isTrackside ? 0.38 : isChase ? 0.24 : 0.12, t, 0.05);
-    this.masterCeiling.frequency.setTargetAtTime(isTrackside ? 5400 : 8800, t, 0.06);
+    // Exhaust warm mid-bark & spatial ambience (external TV mics capture rich tailpipe roar + stadium reflections!)
+    this.gExhaust.gain.setTargetAtTime(isTrackside ? 0.72 : isChase ? 0.58 : 0.42, t, 0.04);
+    this.reverbSend.gain.setTargetAtTime(reverbWet, t, 0.05);
+    this.masterCeiling.frequency.setTargetAtTime(isTrackside ? 5200 : 8800, t, 0.06);
 
-    // Feed sample-accurate AudioWorklet parameters (reverse gear uses brake pedal as engine throttle load!)
+    // Feed sample-accurate AudioWorklet parameters (apply real Doppler pitch shift on external trackside TV cameras!)
     const audioThrottle = phys.gear === -1 ? Math.max(phys.throttle, phys.brake * 0.65) : phys.throttle;
+    const heardRpm = Math.max(2000, Math.min(19800, (phys.rpm || 4200) * playerDoppler));
     if (this.workletNode) {
       const p = this.workletNode.parameters;
-      p.get('rpm').setValueAtTime(phys.rpm, t);
+      p.get('rpm').setValueAtTime(heardRpm, t);
       p.get('throttle').setValueAtTime(audioThrottle, t);
       p.get('brake').setValueAtTime(phys.gear === -1 ? phys.throttle : phys.brake, t);
       p.get('speed').setValueAtTime(phys.speed, t);
@@ -1246,7 +1306,7 @@ export class F1Audio {
       p.get('tcCut').setValueAtTime(phys.tcCut || 0, t);
       p.get('v10Mode').setValueAtTime(isV10 ? 1 : 0, t);
     } else if (this.fbOsc1) {
-      const fireHz = (phys.rpm / 60) * (isV10 ? 5.0 * 1.38 : 3.0);
+      const fireHz = (heardRpm / 60) * (isV10 ? 5.0 * 1.38 : 3.0);
       this.fbOsc1.frequency.setTargetAtTime(fireHz, t, 0.015);
       this.fbOsc2.frequency.setTargetAtTime(fireHz * 0.502, t, 0.015);
       this.fbGain.gain.setTargetAtTime(0.18 + phys.throttle * 0.28, t, 0.02);
@@ -1314,16 +1374,16 @@ export class F1Audio {
       }
     }
 
-    // --- Aerodynamic Visor Wind Rush + Hollow Slipstream Buffeting ---
+    // --- Aerodynamic Visor Wind Rush (muted to faint outdoor breeze on stationary trackside TV microphones!) ---
     const vNorm = Math.min(1, phys.speed / 94);
     const slip = Math.max(0, Math.min(1, phys.slipstream || 0));
     const wakeFlutter = 1 + Math.sin(t * 26.5 + Math.sin(t * 10.8) * 1.4) * 0.20 * slip;
-    const windBase = vNorm * vNorm * (isOnboard ? 0.22 : 0.14);
-    this.gWind.gain.setTargetAtTime(windBase * (1 - 0.24 * slip) * wakeFlutter, t, 0.04);
-    this.windBp.frequency.setTargetAtTime(Math.max(210, 340 + vNorm * 820 - slip * 155), t, 0.045);
+    const windBase = isTrackside ? 0.010 : vNorm * vNorm * (isOnboard ? 0.22 : 0.14);
+    this.gWind.gain.setTargetAtTime(windBase * (isTrackside ? 1 : (1 - 0.24 * slip) * wakeFlutter), t, 0.04);
+    this.windBp.frequency.setTargetAtTime(isTrackside ? 280 : Math.max(210, 340 + vNorm * 820 - slip * 155), t, 0.045);
 
-    // --- Distance-Spaced Sawtooth Interlagos Kerb Thuds (exact 0.85m block spacing!) ---
-    if (phys.kerbRumbleAudio > 0.12 && phys.speed > 4) {
+    // --- Distance-Spaced Sawtooth Interlagos Kerb Thuds (attenuated on external trackside TV cameras!) ---
+    if (!isTrackside && phys.kerbRumbleAudio > 0.12 && phys.speed > 4) {
       this.kerbDistAccum += phys.speed * dt;
       if (this.kerbDistAccum >= 0.85) {
         this.kerbDistAccum %= 0.85;
@@ -1349,11 +1409,11 @@ export class F1Audio {
       this.barrierCooldown = 0.18;
     }
 
-    // --- Subtle F1 Earpiece Beep on Crossing Either 2026 Active Aero Straight Mode Line (745m & 3970m, open to all drivers!) ---
+    // --- Subtle F1 Earpiece Beep (driver onboard helmet only — suppressed on external TV trackside mics!) ---
     this.drsBeepCooldown = Math.max(0, this.drsBeepCooldown - dt);
     const curS = phys.trackS;
     if (Number.isFinite(curS)) {
-      if (this.prevTrackS !== null && this.drsBeepCooldown <= 0 && (phys.vLong ?? phys.speed ?? 0) > 2.0) {
+      if (!isTrackside && this.prevTrackS !== null && this.drsBeepCooldown <= 0 && (phys.vLong ?? phys.speed ?? 0) > 2.0) {
         const ds = curS - this.prevTrackS;
         if (ds > 0 && ds < 80) {
           for (const dz of [DRS_ZONES[0], DRS_ZONES[1]]) {
@@ -1368,30 +1428,44 @@ export class F1Audio {
       this.prevTrackS = curS;
     }
 
-    // --- 3-Voice Spatialized Stereo Doppler AI Rival Car Engine Pass-Bys ---
-    this._updateRivals(t, phys, aiManager, isV10);
+    // --- 3-Voice Spatialized Stereo Doppler AI Rival Car Engine Pass-Bys (heard from TV camera when trackside!) ---
+    this._updateRivals(t, phys, aiManager, isV10, useCamMic ? camListener : null);
   }
 
-  _updateRivals(t, phys, aiManager, isV10) {
+  _updateRivals(t, phys, aiManager, isV10, camListener = null) {
     if (!this.rivalVoices.length) return;
     if (!aiManager || !aiManager.visible || !aiManager.cars || !aiManager.cars.length || this.volumes.rivals <= 0.001) {
       for (const rv of this.rivalVoices) rv.gain.gain.setTargetAtTime(0, t, 0.05);
       return;
     }
 
-    const maxRange = 280;
+    const maxRange = camListener ? 340 : 280;
     const maxRangeSq = maxRange * maxRange;
-    const sinY = Math.sin(phys.yaw);
-    const cosY = Math.cos(phys.yaw);
-    // Listener right vector in Three.js Y-up: cross((sinY, 0, cosY), (0, 1, 0)) = (-cosY, 0, sinY)
-    const lRgtX = -cosY;
-    const lRgtZ = sinY;
+    const listenX = camListener ? camListener.x : (phys.x || 0);
+    const listenZ = camListener ? camListener.z : (phys.z || 0);
+    const listenVx = camListener ? (Number.isFinite(camListener.vx) ? camListener.vx : 0) : (Number.isFinite(phys.vx) ? phys.vx : 0);
+    const listenVz = camListener ? (Number.isFinite(camListener.vz) ? camListener.vz : 0) : (Number.isFinite(phys.vz) ? phys.vz : 0);
+    const isReplay = Boolean(camListener && camListener.isReplay);
+
+    let lRgtX, lRgtZ;
+    if (camListener) {
+      lRgtX = camListener.rgtX ?? 0;
+      lRgtZ = camListener.rgtZ ?? 0;
+    } else {
+      const sinY = Math.sin(phys.yaw || 0);
+      const cosY = Math.cos(phys.yaw || 0);
+      // Listener right vector in Three.js Y-up: cross((sinY, 0, cosY), (0, 1, 0)) = (-cosY, 0, sinY)
+      lRgtX = -cosY;
+      lRgtZ = sinY;
+    }
 
     const near = [];
     for (let i = 0; i < aiManager.cars.length; i++) {
       const c = aiManager.cars[i];
-      const dx = c.worldX - phys.x;
-      const dz = c.worldZ - phys.z;
+      const cx = isReplay ? c.model.root.position.x : c.worldX;
+      const cz = isReplay ? c.model.root.position.z : c.worldZ;
+      const dx = cx - listenX;
+      const dz = cz - listenZ;
       const dSq = dx * dx + dz * dz;
       if (dSq < maxRangeSq) {
         near.push({ car: c, dx, dz, dist: Math.sqrt(dSq), idx: i });
@@ -1411,18 +1485,17 @@ export class F1Audio {
       const dirX = dx * invD;
       const dirZ = dz * invD;
 
-      // Gentle realistic Doppler shift (c = 343 m/s, damped slightly so pass-bys never sound cartoonish)
-      const rYaw = car.yaw ?? 0;
-      const rVx = Math.sin(rYaw) * car.speed;
-      const rVz = Math.cos(rYaw) * car.speed;
-      const pVx = Number.isFinite(phys.vx) ? phys.vx : 0;
-      const pVz = Number.isFinite(phys.vz) ? phys.vz : 0;
-      const vRel = (rVx - pVx) * dirX + (rVz - pVz) * dirZ; // + receding, - approaching
-      const rawDop = 343 / Math.max(220, 343 + vRel * 0.72);
-      const doppler = Number.isFinite(rawDop) ? Math.max(0.80, Math.min(1.24, rawDop)) : 1.0;
+      // Realistic Doppler shift relative to active listener (TV camera tower vs driver's seat!)
+      const rYaw = isReplay ? car.model.root.rotation.y : (car.yaw ?? 0);
+      const rSpd = isReplay ? (car._replaySpeed ?? car.speed ?? 0) : (car.speed ?? 0);
+      const rVx = Math.sin(rYaw) * rSpd;
+      const rVz = Math.cos(rYaw) * rSpd;
+      const vRel = (rVx - listenVx) * dirX + (rVz - listenVz) * dirZ; // + receding, - approaching
+      const rawDop = 343 / Math.max(205, 343 + vRel * (camListener ? 0.85 : 0.72));
+      const doppler = Number.isFinite(rawDop) ? Math.max(0.76, Math.min(1.28, rawDop)) : 1.0;
 
       // Warm realistic external F1 pitch (subtly lower & warmer than onboard cockpit mic!)
-      const spdKmh = car.speed * 3.6;
+      const spdKmh = rSpd * 3.6;
       const gearTops = [0, 108, 148, 186, 224, 260, 294, 326, 360];
       let g = 1;
       while (g < 8 && spdKmh > gearTops[g]) g++;
@@ -1431,17 +1504,17 @@ export class F1Audio {
       const baseRpm = (isV10 ? 9600 + gFrac * 5400 : 6800 + gFrac * 3900) * (0.97 + (idx % 4) * 0.02);
       const fireHz = (baseRpm / 120) * (isV10 ? 10 : 6) * doppler;
 
-      // Natural open-air acoustic pressure rolloff (1 / r^1.28 instead of harsh 1 / r^2 amplitude drop)
-      // Keeps close-up side-by-side level comfortable while remaining audible 75–220m away down the straights!
-      const edgeFade = Math.max(0, Math.min(1, (maxRange - dist) / 75));
-      const amp = (1 / (1 + Math.pow(dist / 26.0, 1.28))) * edgeFade * 0.17;
-      const panScale = Math.max(0.35, 1 - dist / 260);
-      const pan = Math.max(-0.85, Math.min(0.85, (dirX * lRgtX + dirZ * lRgtZ) * panScale));
+      // Natural open-air acoustic pressure rolloff (boosted slightly on TV mics so rival flybys roar past!)
+      const edgeFade = Math.max(0, Math.min(1, (maxRange - dist) / 85));
+      const baseGain = camListener ? 0.24 : 0.17;
+      const amp = (1 / (1 + Math.pow(dist / 26.0, 1.28))) * edgeFade * baseGain;
+      const panScale = Math.max(0.30, 1 - dist / 280);
+      const pan = Math.max(-0.90, Math.min(0.90, (dirX * lRgtX + dirZ * lRgtZ) * panScale));
       const airCutoff = Math.max(420, (isV10 ? 1750 : 1280) / (1 + dist / 58));
 
       rv.osc1.frequency.setTargetAtTime(Math.max(70, Math.min(2200, fireHz)), t, 0.04);
       rv.osc2.frequency.setTargetAtTime(Math.max(35, Math.min(1100, fireHz * 0.502)), t, 0.04);
-      rv.nBp.frequency.setTargetAtTime(Math.max(260, Math.min(820, 320 + car.speed * 5.2)), t, 0.05);
+      rv.nBp.frequency.setTargetAtTime(Math.max(260, Math.min(820, 320 + rSpd * 5.2)), t, 0.05);
       rv.formant.frequency.setTargetAtTime(isV10 ? 580 : 410, t, 0.06);
       rv.distLp.frequency.setTargetAtTime(airCutoff, t, 0.05);
       rv.gain.gain.setTargetAtTime(amp, t, 0.045);
