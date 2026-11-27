@@ -927,7 +927,8 @@ function _batchStaticWorldMeshes(world, dynamicMats = []) {
  * derived from actual v² downforce cornering & braking limits along Interlagos!
  */
 function _buildDynamicRacingLine(world, track) {
-  const N = 1600;
+  // Match asphaltGeo's exact 2150 longitudinal rings so vertices lie strictly coplanar with the tarmac (zero crest/dip hover!)
+  const N = 2150;
   const totalLen = track.totalLength;
   const stepLen = totalLen / N;
   const samples = new Array(N);
@@ -937,9 +938,9 @@ function _buildDynamicRacingLine(world, track) {
     samples[i] = track.sampleSmoothAtS((i / N) * totalLen);
   }
   for (let i = 0; i < N; i++) {
-    const a = samples[(i - 2 + N) % N];
+    const a = samples[(i - 3 + N) % N];
     const b = samples[i];
-    const c = samples[(i + 2) % N];
+    const c = samples[(i + 3) % N];
     const ax = a.x + a.rx * a.racingLine, az = a.z + a.rz * a.racingLine;
     const bx = b.x + b.rx * b.racingLine, bz = b.z + b.rz * b.racingLine;
     const cx = c.x + c.rx * c.racingLine, cz = c.z + c.rz * c.racingLine;
@@ -985,8 +986,8 @@ function _buildDynamicRacingLine(world, track) {
   const cornerMask = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     const v0 = vProf[i];
-    const v1 = vProf[(i + 3) % N];
-    const decel = (v0 * v0 - v1 * v1) / (2 * stepLen * 3); // m/s² (>0 braking!)
+    const v1 = vProf[(i + 4) % N];
+    const decel = (v0 * v0 - v1 * v1) / (2 * stepLen * 4); // m/s² (>0 braking!)
     const brakeFrac = Math.max(0, Math.min(1, (decel - 2.0) / 16.5));
     const apexLift = Math.max(0, Math.min(0.55, (curv[i] - 0.0055) / 0.022));
     brakeHeat[i] = Math.max(brakeFrac, apexLift);
@@ -1003,41 +1004,51 @@ function _buildDynamicRacingLine(world, track) {
     }
     return out;
   };
-  const heatS = smoothArr(smoothArr(brakeHeat, 5), 4);
-  const maskS = smoothArr(smoothArr(cornerMask, 14), 10);
+  const heatS = smoothArr(smoothArr(brakeHeat, 7), 5);
+  const maskS = smoothArr(smoothArr(cornerMask, 19), 13);
 
-  // Crisp feathered chevron-arrow texture pointing forward (+v -> canvas top y=0)
+  // Stenciled tarmac-paint chevron texture pointing forward (+v -> canvas top y=0) — no floating neon halo!
   const texCanvas = document.createElement('canvas');
-  texCanvas.width = 128;
-  texCanvas.height = 256;
+  texCanvas.width = 256;
+  texCanvas.height = 512;
   const ctx = texCanvas.getContext('2d');
-  ctx.clearRect(0, 0, 128, 256);
+  ctx.clearRect(0, 0, 256, 512);
 
-  // Soft glowing core strip with feathered edges
-  const sideGrad = ctx.createLinearGradient(0, 0, 128, 0);
+  // Faint painted centerline guide seam (subtle weathered paint, NOT a bright glowing ribbon!)
+  const sideGrad = ctx.createLinearGradient(0, 0, 256, 0);
   sideGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
-  sideGrad.addColorStop(0.20, 'rgba(255,255,255,0.22)');
-  sideGrad.addColorStop(0.36, 'rgba(255,255,255,0.58)');
-  sideGrad.addColorStop(0.50, 'rgba(255,255,255,0.72)');
-  sideGrad.addColorStop(0.64, 'rgba(255,255,255,0.58)');
-  sideGrad.addColorStop(0.80, 'rgba(255,255,255,0.22)');
+  sideGrad.addColorStop(0.32, 'rgba(255,255,255,0.06)');
+  sideGrad.addColorStop(0.50, 'rgba(255,255,255,0.22)');
+  sideGrad.addColorStop(0.68, 'rgba(255,255,255,0.06)');
   sideGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
   ctx.fillStyle = sideGrad;
-  ctx.fillRect(0, 0, 128, 256);
+  ctx.fillRect(0, 0, 256, 512);
 
-  // Bright crisp forward-pointing chevrons (^ pointing toward top y=0 = +s forward!)
-  ctx.fillStyle = 'rgba(255,255,255,0.96)';
-  for (const cy of [72, 200]) {
+  // Crisp stenciled forward-pointing painted chevrons (^ pointing toward top y=0 = +s forward!)
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  for (const cy of [144, 400]) {
     ctx.beginPath();
-    ctx.moveTo(64, cy - 36);
-    ctx.lineTo(106, cy + 12);
-    ctx.lineTo(91, cy + 26);
-    ctx.lineTo(64, cy - 5);
-    ctx.lineTo(37, cy + 26);
-    ctx.lineTo(22, cy + 12);
+    ctx.moveTo(128, cy - 74);
+    ctx.lineTo(212, cy + 24);
+    ctx.lineTo(182, cy + 52);
+    ctx.lineTo(128, cy - 10);
+    ctx.lineTo(74, cy + 52);
+    ctx.lineTo(44, cy + 24);
     ctx.closePath();
     ctx.fill();
   }
+
+  // Punch subtle micro-asphalt stone pore stippling so tarmac pebbles show right through the paint
+  const rng = mulberry32(9026);
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 1800; i++) {
+    const px = rng() * 256;
+    const py = rng() * 512;
+    const pr = 0.7 + rng() * 1.9;
+    ctx.fillStyle = `rgba(0,0,0,${(0.14 + rng() * 0.34).toFixed(2)})`;
+    ctx.fillRect(px, py, pr, pr);
+  }
+  ctx.globalCompositeOperation = 'source-over';
 
   const chevronTex = new THREE.CanvasTexture(texCanvas);
   chevronTex.colorSpace = THREE.SRGBColorSpace;
@@ -1046,15 +1057,18 @@ function _buildDynamicRacingLine(world, track) {
   chevronTex.anisotropy = 8;
 
   const positions = new Float32Array(N * 2 * 3);
+  const normals = new Float32Array(N * 2 * 3);
   const uvs = new Float32Array(N * 2 * 2);
   const colorsFull = new Float32Array(N * 2 * 4);
   const colorsCorners = new Float32Array(N * 2 * 4);
   const indices = [];
-  const halfW = 0.56; // sleek 1.12m wide guide ribbon!
+  const halfW = 0.56; // sleek 1.12m wide painted guide strip
+  const flushY = 0.005; // 5mm flush with road (down from 32mm hover!) — zero parallax gap!
 
-  const cGreen = new THREE.Color(0x00e676);
-  const cAmber = new THREE.Color(0xffc400);
-  const cRed = new THREE.Color(0xff1e2d);
+  // Authentic matte/satin FIA road-paint pigments (lit by sun & shadowed by cars/trees/grandstands!)
+  const cGreen = new THREE.Color(0x1fe070);
+  const cAmber = new THREE.Color(0xffbe18);
+  const cRed = new THREE.Color(0xf2303c);
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < N; i++) {
@@ -1062,12 +1076,15 @@ function _buildDynamicRacingLine(world, track) {
     const latL = sp.racingLine - halfW;
     const latR = sp.racingLine + halfW;
     const vi = i * 6;
-    positions[vi]     = sp.x + sp.rx * latL + sp.ux * 0.032;
-    positions[vi + 1] = sp.y + sp.ry * latL + sp.uy * 0.032;
-    positions[vi + 2] = sp.z + sp.rz * latL + sp.uz * 0.032;
-    positions[vi + 3] = sp.x + sp.rx * latR + sp.ux * 0.032;
-    positions[vi + 4] = sp.y + sp.ry * latR + sp.uy * 0.032;
-    positions[vi + 5] = sp.z + sp.rz * latR + sp.uz * 0.032;
+    positions[vi]     = sp.x + sp.rx * latL + sp.ux * flushY;
+    positions[vi + 1] = sp.y + sp.ry * latL + sp.uy * flushY;
+    positions[vi + 2] = sp.z + sp.rz * latL + sp.uz * flushY;
+    positions[vi + 3] = sp.x + sp.rx * latR + sp.ux * flushY;
+    positions[vi + 4] = sp.y + sp.ry * latR + sp.uy * flushY;
+    positions[vi + 5] = sp.z + sp.rz * latR + sp.uz * flushY;
+
+    normals[vi]     = sp.ux; normals[vi + 1] = sp.uy; normals[vi + 2] = sp.uz;
+    normals[vi + 3] = sp.ux; normals[vi + 4] = sp.uy; normals[vi + 5] = sp.uz;
 
     const ti = i * 4;
     const vCoord = (i / N) * totalLen * 0.14;
@@ -1080,8 +1097,8 @@ function _buildDynamicRacingLine(world, track) {
     } else {
       tmpCol.copy(cAmber).lerp(cRed, (h - 0.45) / 0.55);
     }
-    const alphaFull = 0.78 + h * 0.14;
-    const alphaCorner = Math.min(1, maskS[i] * 1.45) * (0.82 + h * 0.14);
+    const alphaFull = 0.82 + h * 0.12;
+    const alphaCorner = Math.min(1, maskS[i] * 1.45) * (0.85 + h * 0.11);
 
     const ci = i * 8;
     for (let k = 0; k < 2; k++) {
@@ -1104,23 +1121,63 @@ function _buildDynamicRacingLine(world, track) {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   const colAttrFull = new THREE.BufferAttribute(colorsFull, 4);
   const colAttrCorners = new THREE.BufferAttribute(colorsCorners, 4);
   geo.setAttribute('color', colAttrFull);
   geo.setIndex(indices);
 
-  const mat = new THREE.MeshBasicMaterial({
+  // Lit PBR road-paint material: receives car/tree/grandstand shadows & embeds into asphalt aggregate grain!
+  const mat = new THREE.MeshStandardMaterial({
     map: chevronTex,
     vertexColors: true,
     transparent: true,
+    roughness: 0.74,
+    metalness: 0.03,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -6,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -4,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosRL;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosRL = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWorldPosRL;
+        float hashRL(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noiseRL(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hashRL(i), hashRL(i + vec2(1.0, 0.0)), f.x), mix(hashRL(i + vec2(0.0, 1.0)), hashRL(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // Isotropic world-space asphalt pebble micro-relief & tire-scuff wear so paint locks visually into the tarmac!
+        float pebble = noiseRL(vWorldPosRL.xz * 26.0);
+        float fineGrit = hashRL(floor(vWorldPosRL.xz * 52.0));
+        float macroWear = noiseRL(vWorldPosRL.xz * 0.16);
+        diffuseColor.rgb *= (0.86 + pebble * 0.22) * (0.93 + macroWear * 0.14);
+        // Let deep asphalt stone crevices peek right through the painted layer
+        float poreMask = smoothstep(0.10, 0.40, pebble * 0.75 + fineGrit * 0.25);
+        diffuseColor.a *= (0.68 + 0.32 * poreMask) * (0.88 + 0.12 * macroWear);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float rPebble = noiseRL(vWorldPosRL.xz * 26.0);
+        roughnessFactor = clamp(roughnessFactor * (0.86 + rPebble * 0.24), 0.56, 0.98);`
+      );
+  };
 
   const lineMesh = new THREE.Mesh(geo, mat);
-  lineMesh.renderOrder = 4;
+  lineMesh.receiveShadow = true;
   lineMesh.visible = false;
   world.add(lineMesh);
 
