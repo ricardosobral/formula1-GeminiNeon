@@ -1,5 +1,57 @@
 import { F1CarModel } from './carModel.js';
 import { wrapS } from '../track/trackSpline.js';
+import {
+  AI_PIT_BOX_S,
+  PIT_ENTRY_START_S,
+  PIT_LIMIT_MPS,
+  MANDATORY_PIT_MIN_LAPS,
+  isInPitWallSpan,
+  getPitWallOffset,
+  getPitEntryTarget,
+  getPitExitTarget,
+} from '../track/pitLanePath.js';
+
+// Authentic Pirelli compound pace & wear calibration for AI rivals (matches player 36L/18L strategy!)
+const AI_COMPOUND_PACE = {
+  soft:   1.0075, // ~-0.55 s/lap faster than Medium, ~-1.08 s/lap faster than Hard
+  medium: 1.0000,
+  hard:   0.9922,
+};
+const AI_COMPOUND_WEAR_PER_M = {
+  soft:   0.65 / (11.6 * 4306.03), // ~11.6 laps to 65% Pirelli cliff
+  medium: 0.65 / (18.8 * 4306.03), // ~18.8 laps to 65% Pirelli cliff
+  hard:   0.65 / (26.2 * 4306.03), // ~26.2 laps to 65% Pirelli cliff
+};
+
+// Varied authentic 1-stop 2-compound strategies across the 9 AI cars (undercutters, overcutters & late chargers!)
+const AI_STRATEGIES_36L = [
+  { start: 'soft',   next: 'hard',   pitLap: 11, dur: 2.35 }, // VER — aggressive Soft->Hard undercut
+  { start: 'soft',   next: 'hard',   pitLap: 12, dur: 2.45 }, // LEC — Soft->Hard optimal
+  { start: 'medium', next: 'hard',   pitLap: 17, dur: 2.50 }, // NOR — safe Medium->Hard
+  { start: 'medium', next: 'hard',   pitLap: 18, dur: 2.55 }, // RUS — Medium->Hard overcut
+  { start: 'hard',   next: 'soft',   pitLap: 25, dur: 2.65 }, // ALO — alternate Hard->Soft late charge
+  { start: 'hard',   next: 'medium', pitLap: 22, dur: 2.75 }, // GAS — long first stint Hard->Med
+  { start: 'hard',   next: 'soft',   pitLap: 26, dur: 2.80 }, // ALB — late Soft sprint
+  { start: 'soft',   next: 'hard',   pitLap: 10, dur: 2.90 }, // MAG — early undercut Soft->Hard
+  { start: 'medium', next: 'hard',   pitLap: 16, dur: 2.60 }, // BOR — balanced Medium->Hard
+];
+const AI_STRATEGIES_18L = [
+  { start: 'soft',   next: 'medium', pitLap: 8,  dur: 2.35 }, // VER
+  { start: 'soft',   next: 'medium', pitLap: 9,  dur: 2.45 }, // LEC
+  { start: 'medium', next: 'soft',   pitLap: 10, dur: 2.50 }, // NOR
+  { start: 'medium', next: 'soft',   pitLap: 11, dur: 2.55 }, // RUS
+  { start: 'soft',   next: 'hard',   pitLap: 8,  dur: 2.65 }, // ALO
+  { start: 'medium', next: 'hard',   pitLap: 9,  dur: 2.75 }, // GAS
+  { start: 'hard',   next: 'soft',   pitLap: 12, dur: 2.80 }, // ALB
+  { start: 'soft',   next: 'medium', pitLap: 7,  dur: 2.90 }, // MAG
+  { start: 'medium', next: 'soft',   pitLap: 10, dur: 2.60 }, // BOR
+];
+
+function aiWearSpeedMult(wear) {
+  const w = Math.max(0, Math.min(1, wear || 0));
+  if (w < 0.65) return 1.0 - w * 0.015;
+  return 0.99025 - (w - 0.65) * 0.075;
+}
 
 // Exact shared Interlagos physical envelope matching player's F1Physics car
 const AI_MASS = 798;              // kg
@@ -77,7 +129,7 @@ export class AIRivalManager {
     }
     this.speedTable = this.speedTables[this.difficulty];
 
-    this.cars = specs.map((sp) => {
+    this.cars = specs.map((sp, idx) => {
       const model = new F1CarModel(carbonMap, { livery: sp.livery, isAI: true, ...extraOpts });
       model.setCompound(sp.compound);
       scene.add(model.root);
@@ -93,6 +145,18 @@ export class AIRivalManager {
         dotColor: sp.dotColor,
         avoidOffset: 0,
         avoidVel: 0,
+        // Staggered garage bay & pit-stop strategy telemetry
+        pitBoxS: AI_PIT_BOX_S[idx % AI_PIT_BOX_S.length],
+        pitPhase: 'none', // 'none' | 'entry' | 'service' | 'exit'
+        inPit: false,
+        pitLat: 0,
+        pitServiceTimer: 0,
+        pitServiceDur: 2.55,
+        pitStops: 0,
+        tireWear: 0,
+        usedCompounds: [sp.compound],
+        plannedPitLap: null,
+        plannedNextCompound: null,
         // Rigid-body contact spin, drive-out & F1 180° burnout flick-spin recovery state
         spinAngle: 0,
         spinVel: 0,
@@ -126,24 +190,58 @@ export class AIRivalManager {
     });
     this.raceTargetDist = Infinity;
     this.raceClock = 0;
+    this.raceTotalLaps = 5;
+    this.onPitEvent = null;
   }
 
   /** Arrange all 9 AI cars into authentic staggered F1 starting grid boxes around the player's grid slot (0=P1 .. 9=P10) */
   setupStandingGrid(playerSlot = 4, totalLaps = 5) {
     const total = this.track.totalLength;
     const clampedPlayer = Math.max(0, Math.min(9, Math.round(playerSlot)));
+    this.raceTotalLaps = totalLaps;
     this.raceTargetDist = totalLaps * total;
     this.raceClock = 0;
     this.setVisible(true);
 
+    const mandatoryPit = totalLaps >= MANDATORY_PIT_MIN_LAPS;
+    const stratTable = totalLaps >= 28 ? AI_STRATEGIES_36L : AI_STRATEGIES_18L;
+    const refLaps = totalLaps >= 28 ? 36 : 18;
+
     let aiIdx = 0;
     for (let slot = 0; slot < 10 && aiIdx < this.cars.length; slot++) {
       if (slot === clampedPlayer) continue;
+      const carIdx = aiIdx;
       const c = this.cars[aiIdx++];
       const backDist = 14 + slot * 8.0; // exact match with painted staggered white grid boxes!
       const gs = wrapS(total - backDist, total);
       const sp = this.track.sampleSmoothAtS(gs);
       const gridLat = slot % 2 === 0 ? -2.2 : 2.2;
+
+      // Reset & assign stint tire strategy (mandatory 1-stop >= 2 compounds on 18L / 36L races!)
+      c.pitPhase = 'none';
+      c.inPit = false;
+      c.pitLat = 0;
+      c.pitServiceTimer = 0;
+      c.pitStops = 0;
+      c.tireWear = 0;
+      if (mandatoryPit) {
+        const st = stratTable[carIdx % stratTable.length];
+        c.compound = st.start;
+        c.model.setCompound(st.start);
+        c.usedCompounds = [st.start];
+        c.plannedNextCompound = st.next;
+        c.pitServiceDur = st.dur;
+        const scaledLap = Math.round(st.pitLap * (totalLaps / refLaps));
+        c.plannedPitLap = Math.max(2, Math.min(totalLaps - 2, scaledLap));
+      } else {
+        const defComp = this.defaultSpecs[carIdx]?.compound || 'medium';
+        c.compound = defComp;
+        c.model.setCompound(defComp);
+        c.usedCompounds = [defComp];
+        c.plannedPitLap = null;
+        c.plannedNextCompound = null;
+        c.pitServiceDur = 2.55;
+      }
 
       c.gridSlot = slot;
       c.gridLat = gridLat;
@@ -234,7 +332,157 @@ export class AIRivalManager {
       c.rearSpin = c.spin;
       c._prevSkid = null;
       c.yaw = null;
+      c.pitPhase = 'none';
+      c.inPit = false;
+      c.pitLat = 0;
+      c.pitServiceTimer = 0;
+      c.pitStops = 0;
+      c.tireWear = 0;
+      c.plannedPitLap = null;
+      c.plannedNextCompound = null;
+      c.compound = spSpec.compound;
+      c.usedCompounds = [spSpec.compound];
+      c.model.setCompound(spSpec.compound);
     });
+  }
+
+  /** Step a single pitting AI car along the authentic Interlagos pit entry -> staggered garage box -> long Senna S / Curva do Sol exit! */
+  _stepCarPit(c, dt, total) {
+    const prevS = c.s;
+    const prevLat = c.pitLat;
+    let speedRate = 12.0;
+
+    if (c.pitPhase === 'entry') {
+      const tgt = getPitEntryTarget(this.track, c.s, c.pitBoxS);
+      speedRate = tgt.targetSpeed < c.speed ? 17.5 : 8.5;
+      c.speed += Math.sign(tgt.targetSpeed - c.speed) * Math.min(Math.abs(tgt.targetSpeed - c.speed), speedRate * dt);
+      const ds = Math.max(0, c.speed * dt);
+      c.s = wrapS(c.s + ds, total);
+      c.raceDist += ds;
+      c.pitLat += (tgt.lat - c.pitLat) * Math.min(1, dt * 5.2);
+
+      // Check race finish even while rolling down pit lane across S/F line
+      if (!c.finished && Number.isFinite(this.raceTargetDist) && c.raceDist >= this.raceTargetDist) {
+        c.finished = true;
+        c.finishTime = Math.max(0.1, this.raceClock);
+      }
+
+      if (tgt.distToBox <= 0.45 || (c.speed < 0.45 && tgt.distToBox < 2.2)) {
+        c.s = c.pitBoxS;
+        c.pitLat = tgt.lat;
+        c.speed = 0;
+        c.pitPhase = 'service';
+        c.pitServiceTimer = 0;
+      }
+    } else if (c.pitPhase === 'service') {
+      c.speed = 0;
+      c.pitServiceTimer += dt;
+      if (c.pitServiceTimer >= (c.pitServiceDur || 2.55)) {
+        const prevComp = c.compound || 'soft';
+        const nextComp = c.plannedNextCompound || (prevComp === 'soft' ? 'hard' : 'medium');
+        c.compound = nextComp;
+        c.model.setCompound(nextComp);
+        c.tireWear = 0;
+        c.pitStops = (c.pitStops || 0) + 1;
+        if (!Array.isArray(c.usedCompounds)) c.usedCompounds = [prevComp];
+        c.usedCompounds.push(nextComp);
+        c.pitPhase = 'exit';
+        c.pitServiceTimer = 0;
+        if (typeof this.onPitEvent === 'function') {
+          const lapNum = Math.max(1, Math.floor(Math.max(0, c.raceDist) / total) + 1);
+          this.onPitEvent({
+            car: c,
+            code: c.code,
+            fromComp: prevComp,
+            toComp: nextComp,
+            duration: c.pitServiceDur || 2.55,
+            lap: lapNum,
+          });
+        }
+      }
+    } else if (c.pitPhase === 'exit') {
+      const tgt = getPitExitTarget(this.track, c.s, c.pitBoxS);
+      speedRate = tgt.underLimiter ? 14.5 : (tgt.targetSpeed > c.speed ? 11.8 : 14.0);
+      c.speed += Math.sign(tgt.targetSpeed - c.speed) * Math.min(Math.abs(tgt.targetSpeed - c.speed), speedRate * dt);
+      const ds = Math.max(0, c.speed * dt);
+      c.s = wrapS(c.s + ds, total);
+      c.raceDist += ds;
+      c.pitLat += (tgt.lat - c.pitLat) * Math.min(1, dt * (tgt.segment === 'merge' ? 3.8 : 4.8));
+
+      if (!c.finished && Number.isFinite(this.raceTargetDist) && c.raceDist >= this.raceTargetDist) {
+        c.finished = true;
+        c.finishTime = Math.max(0.1, this.raceClock);
+      }
+
+      if (tgt.rejoinReady) {
+        const spOut = this.track.sampleSmoothAtS(c.s);
+        c.avoidOffset = c.pitLat - spOut.racingLine;
+        c.avoidVel = 0;
+        c.pitPhase = 'none';
+        c.inPit = false;
+      }
+    }
+
+    // Smooth path-tangent yaw & wheel rotation inside pit corridor
+    const sp = this.track.sampleSmoothAtS(c.s);
+    const x = sp.x + sp.rx * c.pitLat;
+    const y = sp.y + sp.ry * c.pitLat;
+    const z = sp.z + sp.rz * c.pitLat;
+
+    const dsMove = Math.max(0.001, Math.abs(c.speed * dt));
+    const dLatDs = c.speed > 1.2 ? Math.max(-0.26, Math.min(0.26, (c.pitLat - prevLat) / dsMove)) : 0;
+    const halfSpan = 2.2;
+    const spB = this.track.sampleSmoothAtS(c.s - halfSpan);
+    const spA = this.track.sampleSmoothAtS(c.s + halfSpan);
+    const bx = spB.x + spB.rx * (c.pitLat - dLatDs * halfSpan);
+    const bz = spB.z + spB.rz * (c.pitLat - dLatDs * halfSpan);
+    const ax = spA.x + spA.rx * (c.pitLat + dLatDs * halfSpan);
+    const az = spA.z + spA.rz * (c.pitLat + dLatDs * halfSpan);
+    const targetYaw = Math.atan2(ax - bx, az - bz);
+    const targetPitch = -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
+    const targetRoll = -sp.bank;
+
+    if (c.yaw === null) {
+      c.yaw = targetYaw;
+    } else if (c.speed > 0.35) {
+      let dy = targetYaw - c.yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      c.yaw += dy * (1 - Math.exp(-12 * dt));
+    }
+    const angAlpha = 1 - Math.exp(-14 * dt);
+    c.pitch = (c.pitch || 0) + (targetPitch - (c.pitch || 0)) * angAlpha;
+    c.roll = (c.roll || 0) + (targetRoll - (c.roll || 0)) * angAlpha;
+
+    c.worldX = x;
+    c.worldY = y;
+    c.worldZ = z;
+    c.avoidOffset = c.pitLat - sp.racingLine;
+    c.model.root.position.set(x, y, z);
+    c.model.root.rotation.order = 'YXZ';
+    c.model.root.rotation.y = c.yaw;
+    c.model.root.rotation.x = c.pitch;
+    c.model.root.rotation.z = c.roll;
+
+    if (c.model.sidewallBlurMat) {
+      const blurFrac = Math.max(0, Math.min(1, (c.speed - 10) / 22));
+      c.model.sidewallBlurMat.opacity = blurFrac;
+      c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
+    }
+    c.spin += (c.speed / 0.36) * dt;
+    c.rearSpin = c.spin;
+    const steerTgt = Math.max(-0.34, Math.min(0.34, -dLatDs * 1.4));
+    c.steerVisual = (c.steerVisual || 0) + (steerTgt - (c.steerVisual || 0)) * Math.min(1, dt * 10);
+    for (let w = 0; w < 4; w++) {
+      if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = c.steerVisual;
+      c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
+      c.model.brakeDiscMats[w].emissiveIntensity = 0;
+    }
+    if (c.model.drsFlap) c.model.drsFlap.rotation.x = 0;
+    if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = 0.26;
+    if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = 0.36;
+    c.model.rainLightMat.emissiveIntensity = c.pitPhase === 'service' ? 2.6 : (c.speed <= PIT_LIMIT_MPS + 1 ? 1.8 : 0.2);
+    void prevS;
   }
 
   /** Release standing-start clutch hold on all 9 AI cars when the 5 red FIA lights go out! */
@@ -418,8 +666,8 @@ export class AIRivalManager {
     const sepRgt = sepX * sp.rx + sepZ * sp.rz;
     c.s = wrapS(c.s + sepFwd, total);
     c.raceDist += sepFwd;
-    const inPitSpan = c.s >= 4158 || c.s <= 217;
-    const minLatBound = inPitSpan ? -(sp.hw + 0.14) : -(sp.hw + 2.8);
+    const inPitSpan = isInPitWallSpan(c.s);
+    const minLatBound = inPitSpan ? (getPitWallOffset(sp, c.s) + 1.26) : -(sp.hw + 2.8);
     const maxLatBound = sp.hw + 2.8;
     const nextLat = Math.max(minLatBound, Math.min(maxLatBound, sp.racingLine + c.avoidOffset + sepRgt));
     c.avoidOffset = nextLat - sp.racingLine;
@@ -454,18 +702,48 @@ export class AIRivalManager {
       c.launchElapsed += dt;
       c.contactThrottleHold = Math.max(0, (c.contactThrottleHold || 0) - dt);
 
+      // Trigger planned strategic AI pit stop when approaching Arquibancadas pit entry mouth!
+      const spPre = this.track.sampleAtS(c.s);
+      if (
+        c.pitPhase === 'none' &&
+        c.plannedPitLap !== null &&
+        !c.finished &&
+        c.pitStops === 0 &&
+        c.s >= PIT_ENTRY_START_S &&
+        c.s <= PIT_ENTRY_START_S + 75 &&
+        Math.abs(c.spinAngle || 0) < 0.25
+      ) {
+        const aiLap = Math.floor(Math.max(0, c.raceDist) / total) + 1;
+        if (aiLap >= c.plannedPitLap) {
+          c.pitPhase = 'entry';
+          c.inPit = true;
+          c.pitLat = spPre.racingLine + c.avoidOffset;
+          c.spinAngle = 0;
+          c.spinVel = 0;
+          c.recoveryPhase = 'none';
+          c.flickSpinActive = false;
+        }
+      }
+      if (c.pitPhase && c.pitPhase !== 'none') {
+        this._stepCarPit(c, dt, total);
+        continue;
+      }
+
       // Smooth interpolated target speed from physics-matched per-difficulty speed table
+      // scaled by authentic Pirelli compound speed offset & stint tire-wear degradation!
       const fIdx = (c.s / total) * n;
       const i0 = Math.floor(fIdx) % n;
       const i1 = (i0 + 1) % n;
       const frac = fIdx - Math.floor(fIdx);
       const baseV = tbl[i0] * (1 - frac) + tbl[i1] * frac;
-      // Keep straight-line/braking-entry speed realistic across driver spread (avoid scaling braking points early!)
       const isBrakingSlope = tbl[i1] < tbl[i0] - 0.12;
-      const paceFactor = isBrakingSlope ? (0.55 + 0.45 * c.relPace) : c.relPace;
+      const compPace = Number.isFinite(this.raceTargetDist)
+        ? (AI_COMPOUND_PACE[c.compound] || 1.0) * aiWearSpeedMult(c.tireWear)
+        : 1.0;
+      const effRel = c.relPace * compPace;
+      const paceFactor = isBrakingSlope ? (0.55 + 0.45 * effRel) : effRel;
       let targetV = c.finished ? Math.min(34, baseV * 0.52) : baseV * paceFactor;
 
-      const spPre = this.track.sampleAtS(c.s);
       const myLatPre = spPre.racingLine + c.avoidOffset;
       const baseBrakeDecel = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * 0.96);
 
@@ -505,11 +783,12 @@ export class AIRivalManager {
         }
       };
 
-      if (playerPhys) {
+      const playerInPit = Boolean(playerPhys && playerPhys.currentSurface === 'PIT LANE');
+      if (playerPhys && !playerInPit) {
         applyFollowLimit(playerPhys.trackS, playerPhys.trackLat, playerFwdSpeed);
       }
       for (const other of this.cars) {
-        if (other === c) continue;
+        if (other === c || other.inPit) continue;
         const oSp = this.track.sampleAtS(other.s);
         applyFollowLimit(other.s, oSp.racingLine + other.avoidOffset, other.speed);
       }
@@ -525,8 +804,8 @@ export class AIRivalManager {
 
       // Authentic physical crash recovery & F1 180° burnout "flick-spin" state machine
       // (ZERO magic in-place turntable rotation while wheels are stopped!)
-      const inPitWallPre = c.s >= 4158 || c.s <= 217;
-      const leftWallPre = inPitWallPre ? -(spPre.hw + 0.14) : -(spPre.hw + 2.8);
+      const inPitWallPre = isInPitWallSpan(c.s);
+      const leftWallPre = inPitWallPre ? (getPitWallOffset(spPre, c.s) + 1.26) : -(spPre.hw + 2.8);
       const rightWallPre = spPre.hw + 2.8;
       const wrapPi = (ang) => {
         while (ang > Math.PI) ang -= Math.PI * 2;
@@ -757,6 +1036,10 @@ export class AIRivalManager {
         const stepDist = c.speed * driveCos * dt;
         c.s = wrapS(c.s + stepDist, total);
         c.raceDist += stepDist;
+        if (Number.isFinite(this.raceTargetDist) && !c.finished && stepDist > 0) {
+          const wRate = AI_COMPOUND_WEAR_PER_M[c.compound] || AI_COMPOUND_WEAR_PER_M.medium;
+          c.tireWear = Math.min(1, (c.tireWear || 0) + stepDist * wRate);
+        }
         if (driveSin !== 0) {
           c.avoidOffset = clampAvoidToWalls(spPre, c.avoidOffset + c.speed * driveSin * dt);
         }
@@ -793,7 +1076,7 @@ export class AIRivalManager {
       const canShiftLaterally = avoidAuthority > 0.01 && (closingOnSlowPlayer || (c.launchElapsed >= 2.2 && c.speed >= 18));
 
       // Early slipstream & passing awareness (starts moving smoothly out from 44 m back instead of 10 m!)
-      if (playerPhys && canShiftLaterally) {
+      if (playerPhys && !playerInPit && canShiftLaterally) {
         let dsAhead = playerPhys.trackS - c.s; // positive = player is AHEAD of AI
         if (dsAhead > total * 0.5) dsAhead -= total;
         if (dsAhead < -total * 0.5) dsAhead += total;
@@ -818,7 +1101,7 @@ export class AIRivalManager {
       if (canShiftLaterally) {
         const myLat = spNow.racingLine + c.avoidOffset;
         for (const other of this.cars) {
-          if (other === c) continue;
+          if (other === c || other.inPit) continue;
           let dsAhead = other.s - c.s; // positive = other car is AHEAD of c
           if (dsAhead > total * 0.5) dsAhead -= total;
           if (dsAhead < -total * 0.5) dsAhead += total;
@@ -869,8 +1152,8 @@ export class AIRivalManager {
       if (Math.abs(c.latKnockVel || 0) > 1e-4) {
         c.avoidOffset += c.latKnockVel * dt;
         c.latKnockVel *= Math.exp(-3.4 * dt);
-        const inPitSpan = c.s >= 4158 || c.s <= 217;
-        const leftWallLat = inPitSpan ? -(spNow.hw + 0.14) : -(spNow.hw + 2.8);
+        const inPitSpan = isInPitWallSpan(c.s);
+        const leftWallLat = inPitSpan ? (getPitWallOffset(spNow, c.s) + 1.26) : -(spNow.hw + 2.8);
         const rightWallLat = spNow.hw + 2.8;
         const curLat = spNow.racingLine + c.avoidOffset;
         if (curLat > rightWallLat) {

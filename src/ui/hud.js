@@ -1,5 +1,15 @@
 import { COMPOUNDS } from '../physics/f1Physics.js';
 import { SECTORS } from '../track/interlagosData.js';
+import {
+  MANDATORY_PIT_MIN_LAPS,
+  PIT_ENTRY_START_S,
+  PIT_EXIT_HANDOFF_S,
+  PIT_FAST_LANE_OFF,
+  PIT_EXIT_LANE_OFF,
+  PIT_LIMIT_END_S,
+  PIT_WALL_START_S,
+  pitSmoothstep,
+} from '../track/pitLanePath.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RPM_ARC_LEN = 353.26;
@@ -129,6 +139,7 @@ export class TelemetryHUD {
     this.elSurf = document.getElementById('hud-surf');
     this.elWake = document.getElementById('hud-wake');
     this.elPenalty = document.getElementById('hud-penalty');
+    this.elStratBadge = document.getElementById('hud-strat-badge');
     this.elFlagBanner = document.getElementById('flag-banner');
     this.elFlagDetail = document.getElementById('flag-detail');
     this.proxCanvas = document.getElementById('prox-arrows-canvas');
@@ -244,6 +255,37 @@ export class TelemetryHUD {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
     ctx.lineWidth = 6.2;
     ctx.stroke();
+
+    // Draw authentic Interlagos Pit Entry -> Garage Lane -> long inner Senna S & Curva do Sol Pit Exit bypass!
+    {
+      const total = this.track.totalLength;
+      ctx.beginPath();
+      const span = (total - PIT_ENTRY_START_S) + PIT_EXIT_HANDOFF_S;
+      const steps = 68;
+      for (let i = 0; i <= steps; i++) {
+        const s = (PIT_ENTRY_START_S + (i / steps) * span) % total;
+        const sp = this.track.sampleSmoothAtS(s);
+        let lat;
+        if (s >= PIT_ENTRY_START_S) {
+          const tIn = pitSmoothstep(PIT_ENTRY_START_S, PIT_WALL_START_S, s);
+          lat = -(sp.hw * (1 - tIn) + (sp.hw + PIT_FAST_LANE_OFF + 4.5) * tIn);
+        } else if (s <= PIT_LIMIT_END_S) {
+          lat = -(sp.hw + PIT_FAST_LANE_OFF + 4.5);
+        } else {
+          const tOut = pitSmoothstep(615, PIT_EXIT_HANDOFF_S, s);
+          lat = -((sp.hw + PIT_EXIT_LANE_OFF + 4.0) * (1 - tOut) + sp.hw * tOut);
+        }
+        const [mx, my] = this._projectToMinimap(sp.x + sp.rx * lat, sp.z + sp.rz * lat);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+      ctx.strokeStyle = 'rgba(6, 9, 15, 0.8)';
+      ctx.lineWidth = 3.8;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.85)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
 
     // Sector-colored inner ribbon (S1 emerald, S2 F1 gold, S3 cyan)
     const secColors = ['#00e676', '#ffd000', '#00d8ff'];
@@ -901,6 +943,28 @@ export class TelemetryHUD {
       if (pen > 0) this.elPenalty.textContent = `+${pen}s`;
     }
 
+    // FIA Mandatory 1 Pit Stop + 2-Compound Strategy Pill for 18L / 36L Grand Prix races!
+    if (this.elStratBadge) {
+      const mandatory = Boolean(race && race.isRace && race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+      this.elStratBadge.classList.toggle('hidden', !mandatory);
+      if (mandatory) {
+        const stints = Array.isArray(race.stints) && race.stints.length ? race.stints : [phys.setup.compound || 'soft'];
+        const uniq = new Set(stints).size;
+        const stops = Math.max(0, stints.length - 1);
+        const legal = stops >= 1 && uniq >= 2;
+        const lapsLeft = Math.max(0, (race.totalLaps || 18) - (race.displayLap || 1));
+        this.elStratBadge.classList.toggle('ok', legal);
+        this.elStratBadge.classList.toggle('urgent', !legal && lapsLeft <= 3);
+        if (legal) {
+          this.elStratBadge.textContent = `✓ ${uniq} COMP`;
+        } else if (stops >= 1 && uniq < 2) {
+          this.elStratBadge.textContent = 'NEED 2ND COMP';
+        } else {
+          this.elStratBadge.textContent = lapsLeft <= 3 ? `BOX NOW • ${lapsLeft}L` : 'PIT 0/1 • 2 COMP';
+        }
+      }
+    }
+
     // FIA Local Yellow Flag Banner when a rival car ahead (15..320 m) is spinning or stalled!
     let yellowHazard = null;
     if (aiCars && aiCars.visible && aiCars.cars && (!race || race.phase !== 'lights')) {
@@ -962,7 +1026,7 @@ export class TelemetryHUD {
           dist: isRace ? c.raceDist : (c.s + 80) % total,
           speed: Math.max(36, c.speed || 55),
           isPlayer: false,
-          inPit: false,
+          inPit: Boolean(c.inPit),
           hasPB: false,
         });
       }

@@ -102,6 +102,20 @@ import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { SECTORS } from './track/interlagosData.js';
+import { PitCrewRig } from './scene/pitCrewRig.js';
+import {
+  PLAYER_PIT_BOX_S,
+  PIT_WORK_BOX_OFF,
+  PIT_ENTRY_START_S,
+  PIT_ENTRY_MANUAL_START_S,
+  PIT_LIMIT_START_S,
+  PIT_LIMIT_END_S,
+  PIT_LIMIT_MPS,
+  MANDATORY_PIT_MIN_LAPS,
+  MANDATORY_RULE_PENALTY_SEC,
+  getPitEntryTarget,
+  getPitExitTarget,
+} from './track/pitLanePath.js';
 import { profileStore, DEFAULT_TRACK_ID, DEFAULT_TRACK_NAME } from './services/profileStore.js';
 
 const SETUP_PRESETS = {
@@ -227,6 +241,17 @@ class InterlagosSim {
     this.vfx = new VFXSystem(this.scene, this.textures.smokeMap, this.textures.skidMap);
     this.audio = new F1Audio();
     this.ai = new AIRivalManager(this.scene, this.track, this.textures.carbonMap, carExtra);
+    this.ai.onPitEvent = ({ code, fromComp, toComp, duration, lap }) => {
+      if (this.race && this.race.isRace) {
+        const pL = (fromComp || 'soft')[0].toUpperCase();
+        const nL = (toComp || 'medium')[0].toUpperCase();
+        this.race.events.push({ lap, kind: 'info', text: `🔧 ${code} PITTED ${duration.toFixed(1)}s (${pL} → ${nL})` });
+        if (this.race.phase === 'racing') {
+          this.hud.showToast(`📻 ${code} BOXED FOR ${(toComp || 'hard').toUpperCase()} TIRES (${duration.toFixed(1)}s)`, 2.2);
+        }
+      }
+    };
+    this.pitCrewRig = null; // Lazy-loaded on first pit entry -> 0 GPU draw calls during normal racing!
     this.ghost = new GhostCar(this.scene, this.textures.carbonMap);
     this.hud = new TelemetryHUD(this.track);
 
@@ -280,7 +305,8 @@ class InterlagosSim {
     this.pit = {
       requested: false,
       phase: 'none', // 'none' | 'entry' | 'service' | 'exit'
-      nextCompound: 'medium',
+      prevCompound: 'soft',
+      nextCompound: 'hard',
       s: 4090,
       lat: -10,
       speed: 22.22,
@@ -288,6 +314,8 @@ class InterlagosSim {
       serviceDuration: 2.4,
       gunsFired: 0,
       stops: 0,
+      limiterOffAnnounced: false,
+      jackLiftY: 0,
     };
     this.camIndex = 0; // Starts in T-CAM (iconic F1 broadcast + best apex & elevation feel!)
     this.customCamera = null; // Used by showcase/critic inspection hook
@@ -520,6 +548,100 @@ class InterlagosSim {
       this.vfx.emitCarbonDebris(mx, this.physics.y, mz, spC.fx * 12, spC.fz * 12, 0.95, 0x0b7a3e, 0xef4444);
       for (let k = 0; k < 14; k++) this.vfx.update(0.016, this.physics, 'afternoon', this.ai);
       this._updateCamera(0.016);
+    } else if (shot === 'pit_entry') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(false);
+      const sEntry = 4032;
+      const spE = this.track.sampleSmoothAtS(sEntry);
+      const latE = -(spE.hw + 3.2);
+      api.teleport(sEntry, 165, latE);
+      api.setCustomCamera(
+        [spE.x + spE.rx * (latE + 1.5) - spE.fx * 28, spE.y + 8.5, spE.z + spE.rz * (latE + 1.5) - spE.fz * 28],
+        [spE.x + spE.rx * (latE - 1.5) + spE.fx * 95, spE.y + 2.2, spE.z + spE.rz * (latE - 1.5) + spE.fz * 95],
+        46
+      );
+    } else if (shot === 'pit_box_service') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(false);
+      const spB = this.track.sampleSmoothAtS(PLAYER_PIT_BOX_S);
+      const workLat = -(spB.hw + PIT_WORK_BOX_OFF);
+      this.physics.setup.compound = 'soft';
+      this.carModel.setCompound('soft');
+      this.carModel._pitSwappedCompound = null;
+      api.teleport(PLAYER_PIT_BOX_S, 0, workLat);
+      this.pit.phase = 'service';
+      this.pit.prevCompound = 'soft';
+      this.pit.nextCompound = 'hard';
+      this.pit.s = PLAYER_PIT_BOX_S;
+      this.pit.lat = workLat;
+      this.pit.speed = 0;
+      this.pit.serviceTimer = 1.24; // mid tire-swap: old RED soft pulled off, fresh WHITE hard rolling onto exposed brake rotor!
+      this.pit.serviceDuration = 2.4;
+      this.race.isRace = true;
+      this.race.totalLaps = 36;
+      this.race.displayLap = 12;
+      this.race.stints = ['soft'];
+      this.race.inPitLane = true;
+      const rig = this._ensurePitCrewRig();
+      this.pit.jackLiftY = rig.update(this.pit, this.carModel, 'soft', 'hard');
+      this._setPitNextCompound('hard');
+      this._renderPitOverlay();
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      if (this.pit && this.pit.jackLiftY) {
+        this.carModel.root.position.y += this.pit.jackLiftY;
+      }
+      api.setCustomCamera(
+        [this.physics.x + spB.rx * 4.5 + spB.fx * 5.2, this.physics.y + 2.15, this.physics.z + spB.rz * 4.5 + spB.fz * 5.2],
+        [this.physics.x + spB.fx * 0.25, this.physics.y + 0.72, this.physics.z + spB.fz * 0.25],
+        44
+      );
+    } else if (shot === 'pit_exit_senna') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(true);
+      const spEx = this.track.sampleSmoothAtS(298);
+      const exLat = -(spEx.hw + 5.25);
+      api.teleport(298, 146, exLat);
+      // Place a racing rival on the main S do Senna racing line right across the red/white-capped pit exit wall!
+      const spRiv = this.track.sampleSmoothAtS(318);
+      this.ai.cars[0].gridHold = false;
+      this.ai.cars[0].inPit = false;
+      this.ai.cars[0].s = 318;
+      this.ai.cars[0].worldX = spRiv.x + spRiv.rx * 1.2;
+      this.ai.cars[0].worldY = spRiv.y;
+      this.ai.cars[0].worldZ = spRiv.z + spRiv.rz * 1.2;
+      this.ai.cars[0].yaw = Math.atan2(spRiv.fx, spRiv.fz);
+      this.ai.cars[0].model.root.position.set(this.ai.cars[0].worldX, this.ai.cars[0].worldY, this.ai.cars[0].worldZ);
+      this.ai.cars[0].model.root.rotation.set(0, this.ai.cars[0].yaw, 0);
+      this.ai.cars.forEach((cc, idx) => {
+        if (idx !== 0) cc.model.root.position.set(0, -999, 0);
+      });
+      // Open infield chase/drone angle (completely clear of Setor M grandstand roof!) framing T1/T2 Senna S & Curva do Sol pit exit!
+      const spCam = this.track.sampleSmoothAtS(260);
+      const spLook = this.track.sampleSmoothAtS(390);
+      api.setCustomCamera(
+        [spCam.x - spCam.rx * 22, spCam.y + 13.5, spCam.z - spCam.rz * 22],
+        [spLook.x - spLook.rx * 6, spLook.y + 0.5, spLook.z - spLook.rz * 6],
+        52
+      );
+    } else if (shot === 'gantry_clear') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(false);
+      const spG = this.track.sampleSmoothAtS(4292);
+      const gLat = -(spG.hw + 4.45);
+      api.teleport(4292, 80, gLat);
+      api.setCustomCamera(
+        [this.physics.x - spG.fx * 12 + spG.rx * 0.5, this.physics.y + 2.4, this.physics.z - spG.fz * 12 + spG.rz * 0.5],
+        [this.physics.x + spG.fx * 28 + spG.rx * 3.0, this.physics.y + 3.0, this.physics.z + spG.fz * 28 + spG.rz * 3.0],
+        52
+      );
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
@@ -1529,6 +1651,12 @@ class InterlagosSim {
     this.race.forcedWideCount = 0;
     this.race.launchLabel = 'NORMAL';
     this.race.launchRpm = 0;
+    this.race.mandatoryRuleReminded = 0;
+    this.race.mandatoryPenaltyApplied = false;
+    if (laps >= MANDATORY_PIT_MIN_LAPS && (this.physics.setup.tireWearRate ?? 1) <= 0) {
+      this.physics.setup.tireWearRate = 1;
+      this._syncPillGroup('setup-wear', 1);
+    }
     this.pit.stops = 0;
     this._resetPitState();
     this._clearReplayBuffer();
@@ -1540,9 +1668,13 @@ class InterlagosSim {
     const rl = document.getElementById('race-lights');
     if (rl) rl.classList.remove('hidden');
     const hint = document.getElementById('rl-hint');
-    if (hint) hint.textContent = `P${slot + 1} GRID • ${laps} LAPS — HOLD THROTTLE TO BUILD LAUNCH RPM`;
+    const ruleTag = laps >= MANDATORY_PIT_MIN_LAPS ? ' • 1 PIT & 2 COMPOUNDS MANDATORY' : '';
+    if (hint) hint.textContent = `P${slot + 1} GRID • ${laps} LAPS${ruleTag} — HOLD THROTTLE TO BUILD LAUNCH RPM`;
     this._setStartLightsVisual(0, false);
     this.carModel.syncFromPhysics(this.physics, this.simTime);
+    if (this.pit && this.pit.jackLiftY) {
+      this.carModel.root.position.y += this.pit.jackLiftY;
+    }
     this._updateCamera(0.016);
   }
 
@@ -1905,11 +2037,12 @@ class InterlagosSim {
       }
     };
 
-    // 1. Player vs AI rival multi-part compliant contacts
+    // 1. Player vs AI rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane!)
     const cars = this.ai.cars;
+    const playerInPitNow = Boolean(this.race?.inPitLane);
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
-      if (c.gridHold) continue;
+      if (c.gridHold || playerInPitNow || c.inPit) continue;
       const dx = p.x - c.worldX;
       const dz = p.z - c.worldZ;
       if (dx * dx + dz * dz > 35) continue;
@@ -1985,10 +2118,10 @@ class InterlagosSim {
     // 2. AI vs AI multi-part compliant contacts (realistic pack battles & debris on multi-car wrecks!)
     for (let i = 0; i < cars.length; i++) {
       const a = cars[i];
-      if (a.gridHold) continue;
+      if (a.gridHold || a.inPit) continue;
       for (let j = i + 1; j < cars.length; j++) {
         const b = cars[j];
-        if (b.gridHold) continue;
+        if (b.gridHold || b.inPit) continue;
         const dx = a.worldX - b.worldX;
         const dz = a.worldZ - b.worldZ;
         if (dx * dx + dz * dz > 35) continue;
@@ -2164,6 +2297,20 @@ class InterlagosSim {
     if (prevLap < 2 && r.displayLap >= 2) {
       this.hud.showToast('⚡ OVERTAKE MODE ENABLED — HOLD W WHEN <1.0s BEHIND', 2.4);
     }
+    if (r.displayLap !== prevLap && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+      const uniqComp = new Set(r.stints && r.stints.length ? r.stints : [p.setup.compound || 'soft']).size;
+      const ruleMet = (this.pit.stops || 0) >= 1 && uniqComp >= 2;
+      if (!ruleMet) {
+        const remLaps = r.totalLaps - r.displayLap;
+        if (remLaps === 0 && (r.mandatoryRuleReminded || 0) < 2) {
+          r.mandatoryRuleReminded = 2;
+          this.hud.showToast(`🚨 FINAL LAP — BOX FOR 2ND TIRE COMPOUND OR +${MANDATORY_RULE_PENALTY_SEC}s FIA PENALTY!`, 3.6);
+        } else if (remLaps <= 3 && remLaps > 0 && (r.mandatoryRuleReminded || 0) < 1) {
+          r.mandatoryRuleReminded = 1;
+          this.hud.showToast(`⚠ ${remLaps} LAPS LEFT — MANDATORY 1 PIT STOP & 2ND COMPOUND REQUIRED (PRESS B)`, 3.4);
+        }
+      }
+    }
 
     const targetDist = r.totalLaps * total;
     if (r.playerRaceDist >= targetDist) {
@@ -2180,6 +2327,24 @@ class InterlagosSim {
     const total = this.track.totalLength;
     const targetDist = r.totalLaps * total;
     const avgEstSpeed = Math.max(44, total / this.ai.estimateLapTimeSec());
+    // Enforce FIA mandatory 1 pit stop + 2 distinct dry compounds rule on 18L / 36L Grand Prix races!
+    let ruleViolation = false;
+    if (r.isRace && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+      const uniq = new Set(r.stints && r.stints.length ? r.stints : [this.physics.setup.compound || 'soft']).size;
+      const legal = (this.pit.stops || 0) >= 1 && uniq >= 2;
+      if (!legal) {
+        ruleViolation = true;
+        if (!r.mandatoryPenaltyApplied) {
+          r.mandatoryPenaltyApplied = true;
+          r.penaltySec = (r.penaltySec || 0) + MANDATORY_RULE_PENALTY_SEC;
+          r.events.push({
+            lap: r.totalLaps,
+            kind: 'penalty',
+            text: `🟥 +${MANDATORY_RULE_PENALTY_SEC}.0s FIA PENALTY — MANDATORY 2-COMPOUND RULE NOT MET`,
+          });
+        }
+      }
+    }
     const penSec = r.penaltySec || 0;
     const playerTotalTime = r.finishTime + penSec;
 
@@ -2247,7 +2412,7 @@ class InterlagosSim {
           team: c.team,
           dotColor: c.dotColor,
           compound: c.compound || 'medium',
-          stops: 0,
+          stops: c.pitStops || 0,
           penaltySec: 0,
           isPlayer: false,
           finished: c.finished,
@@ -2309,7 +2474,9 @@ class InterlagosSim {
     const sub = document.getElementById('res-sub');
     if (sub) {
       const diffName = (AI_DIFFICULTY[this.ai.difficulty]?.name || this.ai.difficulty).toUpperCase();
-      const penTag = penSec > 0 ? ` (+${penSec}s PEN)` : '';
+      const penTag = penSec > 0
+        ? (ruleViolation ? ` (+${penSec}s PEN • 2-COMP RULE)` : ` (+${penSec}s PEN)`)
+        : '';
       sub.textContent = `${r.totalLaps} LAPS • ${diffName} AI • ${this._formatLap(playerTotalTime)}${penTag} • BEST ${bestStr} • P${startPos} → P${pPos} (${deltaTxt})`;
     }
 
@@ -3216,12 +3383,34 @@ class InterlagosSim {
     lbEl.innerHTML = hdr + html;
   }
 
+  /** Lazy-instantiate the lightweight animated pit-crew & wheel-swap rig strictly on first pit entry! */
+  _ensurePitCrewRig() {
+    if (!this.pitCrewRig) {
+      this.pitCrewRig = new PitCrewRig(this.scene, this.track, PLAYER_PIT_BOX_S, PIT_WORK_BOX_OFF);
+    }
+    return this.pitCrewRig;
+  }
+
+  /** Recommend a fresh legal compound aligned with Interlagos 18L / 36L race strategy & mandatory 2-compound rule. */
+  _suggestLegalPitCompound() {
+    const curComp = this.physics.setup.compound || 'soft';
+    const isLong = Boolean(this.race?.isRace && this.race.totalLaps >= 28);
+    if (isLong) {
+      return curComp === 'hard' ? 'medium' : 'hard';
+    }
+    return curComp === 'soft' ? 'medium' : 'soft';
+  }
+
   _resetPitState() {
     this.pit.requested = false;
     this.pit.phase = 'none';
     this.pit.serviceTimer = 0;
     this.pit.gunsFired = 0;
+    this.pit.limiterOffAnnounced = false;
+    this.pit.jackLiftY = 0;
     this.race.inPitLane = false;
+    if (this.carModel) this.carModel._pitSwappedCompound = null;
+    if (this.pitCrewRig) this.pitCrewRig.hide(this.carModel);
     document.getElementById('pit-overlay')?.classList.add('hidden');
     document.getElementById('btn-box')?.classList.remove('box-armed');
   }
@@ -3229,27 +3418,32 @@ class InterlagosSim {
   _setPitNextCompound(comp) {
     if (!['soft', 'medium', 'hard'].includes(comp)) return;
     this.pit.nextCompound = comp;
+    const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+    const usedSet = new Set(this.race?.stints && this.race.stints.length ? this.race.stints : [this.physics.setup.compound || 'soft']);
     document.querySelectorAll('#pit-comp-row .pit-cbtn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.val === comp);
+      const v = b.dataset.val;
+      b.classList.toggle('active', v === comp);
+      b.classList.toggle('used', mandatory && usedSet.has(v));
+      b.classList.toggle('legal-pick', mandatory && usedSet.size < 2 && !usedSet.has(v));
     });
   }
 
   _togglePitRequest() {
     if (this.race.isRace && this.race.phase === 'lights') return;
     if (this.pit.phase !== 'none') return; // already actively inside pit lane!
-    const curComp = this.physics.setup.compound || 'soft';
     if (!this.pit.requested) {
       this.pit.requested = true;
-      // Default to opposite/fresh compound suggestion for strategic convenience
-      this._setPitNextCompound(curComp === 'soft' ? 'medium' : 'soft');
+      this._setPitNextCompound(this._suggestLegalPitCompound());
       document.getElementById('btn-box')?.classList.add('box-armed');
       this._renderPitOverlay();
-      this.hud.showToast('📻 BOX THIS LAP — SELECT NEXT TIRE (1/2/3)', 2.2);
+      const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+      const hint = mandatory ? ' (2 COMPOUNDS REQ)' : '';
+      this.hud.showToast(`📻 BOX THIS LAP — SELECT NEXT TIRE 1/2/3${hint}`, 2.4);
     } else {
-      // If player presses B a second time near the main straight pit entry, trigger immediate pit lane glide!
+      // Second press of B near Arquibancadas pit entry immediately smoothly guides into pit lane!
       const s = this.physics.trackS;
-      if (s >= 3960 && s <= 4238) {
-        this._enterPitLane();
+      if (s >= 3955 && s <= 4238) {
+        this._enterPitLane(false);
       } else {
         this.pit.requested = false;
         document.getElementById('btn-box')?.classList.remove('box-armed');
@@ -3259,22 +3453,41 @@ class InterlagosSim {
     }
   }
 
-  _enterPitLane() {
+  _enterPitLane(manualEntry = false) {
     const p = this.physics;
+    const curComp = p.setup.compound || 'soft';
+    if (!this.pit.requested && !this.pit.nextCompound) {
+      this._setPitNextCompound(this._suggestLegalPitCompound());
+    } else if (manualEntry && this.pit.nextCompound === curComp && this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+      this._setPitNextCompound(this._suggestLegalPitCompound());
+    } else {
+      this._setPitNextCompound(this.pit.nextCompound || this._suggestLegalPitCompound());
+    }
     this.pit.requested = false;
     this.pit.phase = 'entry';
+    this.pit.prevCompound = curComp;
     this.pit.s = p.trackS;
     this.pit.lat = p.trackLat;
-    this.pit.speed = Math.min(34, Math.max(18, p.speed));
+    this.pit.speed = Math.min(68, Math.max(18, p.speed));
     this.pit.serviceTimer = 0;
     this.pit.gunsFired = 0;
+    this.pit.limiterOffAnnounced = false;
+    this.pit.jackLiftY = 0;
     this.race.inPitLane = true;
+    if (this.carModel) this.carModel._pitSwappedCompound = null;
     p.drsRequested = false;
     p.drsActive = false;
     p.ersActive = false;
+    const rig = this._ensurePitCrewRig();
+    rig.update(this.pit, this.carModel, curComp, this.pit.nextCompound);
     document.getElementById('btn-box')?.classList.add('box-armed');
     this._renderPitOverlay();
-    this.hud.showToast('🟣 PIT LIMITER ENGAGED — 80 KM/H TO BOX #12', 2.0);
+    this.hud.showToast(
+      manualEntry
+        ? '🟣 PIT ENTRY — BRAKING TO 80 KM/H LINE (SELECT TIRE 1/2/3)'
+        : '🟣 BOXING NOW — ENTERING INTERLAGOS PIT CHICANE TO BOX #12',
+      2.2
+    );
   }
 
   _renderPitOverlay() {
@@ -3291,16 +3504,29 @@ class InterlagosSim {
       return;
     }
     ov.classList.remove('hidden', 'in-pit', 'go');
+    const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+    const usedSet = new Set(this.race?.stints && this.race.stints.length ? this.race.stints : [this.physics.setup.compound || 'soft']);
+    const needDiff = mandatory && usedSet.size < 2 && usedSet.has(this.pit.nextCompound);
+
     if (this.pit.phase === 'none') {
       if (tag) tag.textContent = '📻 BOX THIS LAP';
       if (timer) timer.textContent = 'PRESS B TO CANCEL';
-      if (sub) sub.textContent = 'Auto-enters pit lane past Subida dos Boxes • Next tire:';
+      if (sub) {
+        sub.textContent = needDiff
+          ? '⚠ Choose a DIFFERENT compound to satisfy FIA 2-compound rule!'
+          : 'Auto-steers left off Arquibancadas (or drive in manually) • Next tire:';
+      }
       trackEl?.classList.add('hidden');
     } else if (this.pit.phase === 'entry') {
       ov.classList.add('in-pit');
-      if (tag) tag.textContent = '🟣 PIT LIMITER';
+      const underLim = this.pit.s >= PIT_LIMIT_START_S || this.pit.s < 500;
+      if (tag) tag.textContent = underLim ? '🟣 PIT LIMITER' : '🟡 PIT ENTRY CHICANE';
       if (timer) timer.textContent = `${Math.round(this.pit.speed * 3.6)} / 80 KM/H`;
-      if (sub) sub.textContent = 'Approaching BRASIL GP #12 Pit Box • Next tire:';
+      if (sub) {
+        sub.textContent = needDiff
+          ? '⚠ Same compound selected! Press 1/2/3 for 2nd legal compound:'
+          : (underLim ? 'Cruising to BRASIL GP #12 Pit Box • Next tire:' : 'Braking for white 80 km/h FIA line • Next tire:');
+      }
       trackEl?.classList.add('hidden');
     } else if (this.pit.phase === 'service') {
       ov.classList.add('in-pit');
@@ -3308,77 +3534,87 @@ class InterlagosSim {
       const pct = Math.min(100, (this.pit.serviceTimer / this.pit.serviceDuration) * 100);
       if (tag) tag.textContent = '🔧 CHANGING TIRES';
       if (timer) timer.textContent = `${rem.toFixed(2)}s`;
-      if (sub) sub.textContent = `Fitting fresh ${this.pit.nextCompound.toUpperCase()} slicks (100% / 92°C)…`;
+      if (sub) sub.textContent = `Jacks up • Swapping ${this.pit.prevCompound.toUpperCase()} → ${this.pit.nextCompound.toUpperCase()} slicks…`;
       trackEl?.classList.remove('hidden');
       if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
     } else if (this.pit.phase === 'exit') {
       ov.classList.add('go');
-      if (tag) tag.textContent = '🟢 GO! RELEASED';
-      if (timer) timer.textContent = '80 KM/H LIMITER';
-      if (sub) sub.textContent = 'Merging back onto Reta dos Boxes toward T1 Senna S…';
+      const pastLim = this.pit.s >= PIT_LIMIT_END_S && this.pit.s < 1200;
+      if (tag) tag.textContent = pastLim ? '🟢 PIT EXIT — LIMITER OFF' : '🟢 GO! RELEASED';
+      if (timer) timer.textContent = pastLim ? `${Math.round(this.pit.speed * 3.6)} KM/H` : '80 KM/H LIMITER';
+      if (sub) {
+        sub.textContent = pastLim
+          ? 'Descending inside S do Senna & Curva do Sol → rejoining Reta Oposta…'
+          : 'Stay in fast lane until green LIMITER OFF line past garages…';
+      }
       trackEl?.classList.remove('hidden');
       if (fillEl) fillEl.style.width = '100%';
     }
   }
 
-  /** Step smooth guided FIA 80 km/h pit lane entry -> 2.4s wheel-gun stop at Box #12 -> pit exit merge! */
+  /** Step authentic Interlagos Pit Entry Chicane -> Lazy-Loaded Animated Box #12 Wheel Swap -> Long Inner Senna S / Curva do Sol Pit Exit! */
   _stepPitSequence(dt) {
     const pit = this.pit;
     const p = this.physics;
     const total = this.track.totalLength;
-    const boxS = 4260.0;
-    const limV = 80 / 3.6; // 22.22 m/s FIA Pit Speed Limit
+    const boxS = PLAYER_PIT_BOX_S;
 
-    // Auto-trigger pit entry when player armed "BOX THIS LAP" and crosses Subida dos Boxes pit entrance!
     if (pit.phase === 'none') {
-      if (pit.requested && p.trackS >= 4068 && p.trackS <= 4175) {
-        this._enterPitLane();
+      // 1) Auto-guided entry when player pressed B ("BOX THIS LAP") peeling off left at Arquibancadas (s >= 3982 m)
+      if (pit.requested && p.trackS >= PIT_ENTRY_START_S && p.trackS <= 4170) {
+        this._enterPitLane(false);
+      } else if (p.trackS >= PIT_ENTRY_MANUAL_START_S && p.trackS <= 4166 && p.speed > 5) {
+        // 2) Authentic manual entry: simply drive left into the open pit entrance mouth!
+        const spChk = this.track.sampleSmoothAtS(p.trackS);
+        if (p.trackLat < -(spChk.hw + 1.48)) {
+          this._enterPitLane(true);
+        } else {
+          return false;
+        }
       } else {
         return false;
       }
     }
 
-    const sp = this.track.sampleSmoothAtS(pit.s);
-    const fastLaneLat = -(sp.hw + 4.4);
-    const workBoxLat = -(sp.hw + 9.4);
+    const prevLat = pit.lat;
+    let underLimiterNow = true;
 
     if (pit.phase === 'entry') {
-      let distToBox = boxS - pit.s;
-      if (distToBox < -500) distToBox += total;
-      const targetSpd = distToBox < 22 ? Math.max(0, Math.sqrt(Math.max(0, 2 * 13.5 * Math.max(0, distToBox)))) : limV;
-      const rate = targetSpd < pit.speed ? 18.0 : 9.0;
-      pit.speed += Math.sign(targetSpd - pit.speed) * Math.min(Math.abs(targetSpd - pit.speed), rate * dt);
+      const tgt = getPitEntryTarget(this.track, pit.s, boxS);
+      underLimiterNow = tgt.underLimiter;
+      const rate = tgt.targetSpeed < pit.speed ? 19.0 : 9.0;
+      pit.speed += Math.sign(tgt.targetSpeed - pit.speed) * Math.min(Math.abs(tgt.targetSpeed - pit.speed), rate * dt);
       pit.s = (pit.s + pit.speed * dt) % total;
+      pit.lat += (tgt.lat - pit.lat) * Math.min(1, dt * (tgt.underLimiter ? 5.2 : 4.4));
 
-      // Cross pit entry smoothly into fast lane (4085->4155), then pull left into Box #12 (4232->4260)
-      const targetLat = distToBox < 28 ? workBoxLat : fastLaneLat;
-      pit.lat += (targetLat - pit.lat) * Math.min(1, dt * 4.6);
-
-      if (distToBox <= 0.35 || (pit.speed < 0.4 && distToBox < 2.2)) {
+      if (tgt.distToBox <= 0.38 || (pit.speed < 0.4 && tgt.distToBox < 2.2)) {
+        const spBox = this.track.sampleSmoothAtS(boxS);
         pit.s = boxS;
-        pit.lat = workBoxLat;
+        pit.lat = -(spBox.hw + PIT_WORK_BOX_OFF);
         pit.speed = 0;
         pit.phase = 'service';
         pit.serviceTimer = 0;
         pit.gunsFired = 0;
+        pit.prevCompound = p.setup.compound || 'soft';
+        if (this.carModel) this.carModel._pitSwappedCompound = null;
       }
     } else if (pit.phase === 'service') {
       pit.speed = 0;
       pit.serviceTimer += dt;
-      // 4 crisp stereo-panned pneumatic F1 wheel-gun zip bursts!
-      const gunTimes = [0.24, 0.72, 1.24, 1.72];
+      // 4 crisp stereo-panned pneumatic F1 wheel-gun bursts timed to wheel detach & re-tighten!
+      const gunTimes = [0.22, 0.38, 1.66, 1.82];
       const gunPans = [-0.72, 0.72, -0.72, 0.72];
       while (pit.gunsFired < 4 && pit.serviceTimer >= gunTimes[pit.gunsFired]) {
         this.audio.triggerWheelGun(gunPans[pit.gunsFired]);
         pit.gunsFired++;
       }
       if (pit.serviceTimer >= pit.serviceDuration) {
-        // Fit brand-new tires & record stint event for the F1 post-race summary board!
-        const prevC = p.setup.compound || 'soft';
-        const nextC = pit.nextCompound || 'medium';
+        const prevC = pit.prevCompound || p.setup.compound || 'soft';
+        const nextC = pit.nextCompound || 'hard';
         p.setup.compound = nextC;
         p.resetTires(92);
         this.carModel.setCompound(nextC);
+        this.carModel._pitSwappedCompound = nextC;
         this._syncPillGroup('setup-compound', nextC);
         pit.stops++;
         if (this.race && this.race.isRace) {
@@ -3392,59 +3628,97 @@ class InterlagosSim {
           this.race.events.push({ lap: lapNum, kind: 'info', text: `🔧 PIT STOP ${dur.toFixed(1)}s (${pL} → ${nL})` });
         }
         pit.phase = 'exit';
+        pit.limiterOffAnnounced = false;
         this.audio.triggerStartLightTone(true);
-        this.hud.showToast(`🟢 ${pit.serviceDuration.toFixed(1)}s STOP COMPLETE — FRESH ${nextC.toUpperCase()} TIRES!`, 2.6);
+        this.hud.showToast(`🟢 ${pit.serviceDuration.toFixed(1)}s STOP — FRESH ${nextC.toUpperCase()} TIRES!`, 2.4);
       }
     } else if (pit.phase === 'exit') {
-      pit.speed = Math.min(limV, pit.speed + 14.5 * dt);
+      const tgt = getPitExitTarget(this.track, pit.s, boxS);
+      underLimiterNow = tgt.underLimiter;
+      if (!tgt.underLimiter && !pit.limiterOffAnnounced) {
+        pit.limiterOffAnnounced = true;
+        this.hud.showToast('🟢 PIT LIMITER OFF — DESCENDING SENNA S EXIT CHUTE', 2.0);
+      }
+      const accelRate = tgt.underLimiter ? 14.8 : (tgt.targetSpeed > pit.speed ? 12.2 : 14.5);
+      pit.speed += Math.sign(tgt.targetSpeed - pit.speed) * Math.min(Math.abs(tgt.targetSpeed - pit.speed), accelRate * dt);
       pit.s = (pit.s + pit.speed * dt) % total;
+      pit.lat += (tgt.lat - pit.lat) * Math.min(1, dt * (tgt.segment === 'merge' ? 4.0 : 4.9));
 
-      // Angle back to fast lane, then merge smoothly back onto track past pit wall end (s = 215 m!)
-      const inMerge = pit.s >= 195 && pit.s < 400;
-      const targetLat = inMerge ? -(sp.hw - 2.6) : fastLaneLat;
-      pit.lat += (targetLat - pit.lat) * Math.min(1, dt * (inMerge ? 3.8 : 4.5));
-
-      if (pit.s >= 242 && pit.s < 400) {
-        // Hand seamless control back to 240 Hz F1Physics at 80 km/h!
+      if (tgt.rejoinReady) {
+        // Hand seamless control back to 240 Hz F1Physics exiting Curva do Sol onto Reta Oposta (~198 km/h)!
         const spOut = this.track.sampleSmoothAtS(pit.s);
+        const rejoinYaw = Math.atan2(spOut.fx, spOut.fz);
         p.resetAtS(pit.s, pit.speed * 3.6, pit.lat);
-        p.gear = 2;
-        p.yaw = Math.atan2(spOut.fx, spOut.fz);
+        p.gear = p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : 5;
+        p.yaw = rejoinYaw;
         this._resetPitState();
-        this.hud.showToast('🟢 PIT LIMITER OFF — PUSH!', 1.5);
+        this.hud.showToast('⚡ REJOINED AT CURVA DO SOL EXIT — FULL CONTROL!', 1.8);
         return true;
       }
     }
 
-    // Sync player car world transform & telemetry smoothly for camera, HUD, mirrors & audio!
+    // Update lazy-loaded animated pit crew, jacks & wheel swap (0 draw calls once exited!)
+    if (this.pitCrewRig) {
+      pit.jackLiftY = this.pitCrewRig.update(pit, this.carModel, pit.prevCompound || 'soft', pit.nextCompound || 'hard');
+    } else {
+      pit.jackLiftY = 0;
+    }
+
+    // Compute smooth path-tangent heading & front wheel steering across entry chicane, box pull-in & Senna S exit!
     const spNow = this.track.sampleSmoothAtS(pit.s);
+    const dsMove = Math.max(0.001, Math.abs(pit.speed * dt));
+    const dLatDs = pit.speed > 0.8 ? Math.max(-0.28, Math.min(0.28, (pit.lat - prevLat) / dsMove)) : 0;
+    const halfSpan = 2.2;
+    const spB = this.track.sampleSmoothAtS(pit.s - halfSpan);
+    const spA = this.track.sampleSmoothAtS(pit.s + halfSpan);
+    const bx = spB.x + spB.rx * (pit.lat - dLatDs * halfSpan);
+    const bz = spB.z + spB.rz * (pit.lat - dLatDs * halfSpan);
+    const ax = spA.x + spA.rx * (pit.lat + dLatDs * halfSpan);
+    const az = spA.z + spA.rz * (pit.lat + dLatDs * halfSpan);
+    const targetYaw = pit.phase === 'service'
+      ? Math.atan2(spNow.fx, spNow.fz)
+      : Math.atan2(ax - bx, az - bz);
+    let dy = targetYaw - p.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    p.yaw += dy * Math.min(1, dt * (pit.phase === 'service' ? 14 : 11));
+
     p.x = spNow.x + spNow.rx * pit.lat;
     p.y = spNow.y + spNow.ry * pit.lat;
     p.z = spNow.z + spNow.rz * pit.lat;
     p.prevTrackS = p.trackS;
     p.trackS = pit.s;
     p.trackLat = pit.lat;
-    p.yaw = Math.atan2(spNow.fx, spNow.fz);
     p.roadPitch = Math.asin(Math.max(-0.35, Math.min(0.35, spNow.fy)));
     p.roadBank = spNow.bank;
-    p.vx = spNow.fx * pit.speed;
-    p.vz = spNow.fz * pit.speed;
+    p.vx = Math.sin(p.yaw) * pit.speed;
+    p.vz = Math.cos(p.yaw) * pit.speed;
     p.vLong = pit.speed;
     p.vLat = 0;
     p.speed = pit.speed;
     p.speedKmh = pit.speed * 3.6;
-    p.yawRate = 0;
+    p.yawRate = dy * 2.5;
     p.beta = 0;
-    p.gear = pit.speed < 1 ? 1 : 2;
-    p.throttle = pit.phase === 'service' ? 0 : 0.35;
-    p.brake = pit.phase === 'entry' && pit.speed > limV ? 0.5 : 0;
-    p.rpm = pit.phase === 'service' ? 4600 : 7200 + (pit.speed / limV) * 2400 + Math.sin(this.simTime * 52) * 180;
-    p.limiterCut = pit.phase !== 'service' && pit.speed >= limV - 0.5;
+    const tgtSteer = pit.phase === 'service' ? 0 : Math.max(-0.36, Math.min(0.36, dLatDs * 1.45));
+    p.steerAngle = (p.steerAngle || 0) + (tgtSteer - (p.steerAngle || 0)) * Math.min(1, dt * 10);
+    p.steerInput = p.steerAngle / 0.36;
+    p.gear = pit.speed < 1 ? 1 : (underLimiterNow ? 2 : (p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : 4));
+    p.throttle = pit.phase === 'service' ? 0 : (underLimiterNow ? 0.35 : 0.78);
+    p.brake = pit.phase === 'entry' && pit.speed > PIT_LIMIT_MPS + 1.5 ? 0.65 : 0;
+    if (pit.phase === 'service') {
+      p.rpm = 4600;
+    } else if (underLimiterNow) {
+      p.rpm = 7200 + (pit.speed / PIT_LIMIT_MPS) * 2400 + Math.sin(this.simTime * 52) * 180;
+    } else {
+      p.rpm = p._rpmFromWheelSpeed ? p._rpmFromWheelSpeed(pit.speed / 0.36, p.gear) : 9800;
+    }
+    p.limiterCut = pit.phase !== 'service' && underLimiterNow && pit.speed >= PIT_LIMIT_MPS - 0.5;
     p.offWheelCount = 0;
     p.currentSurface = 'PIT LANE';
     for (const w of p.wheels) {
       w.omega = pit.speed / 0.36;
       w.spinAngle += w.omega * dt;
+      w.steerAngle = w.isFront ? p.steerAngle : 0;
       w.lockup = 0;
       w.wheelspin = 0;
       w.skidIntensity = 0;
@@ -3809,11 +4083,14 @@ class InterlagosSim {
     this.camera.updateProjectionMatrix();
 
     if (mode === 'T-CAM') {
-      // Authentic F1 25 Broadcast TV-Pod T-Cam: frames yellow helmet crown, cockpit & wheel, arching Halo with decals,
-      // BOTH reflective wing mirrors, sweeping sidepod shoulders, solid wide front slicks & commanding track/rivals ahead!
+      // During stationary pit-box tire service, gently widen/elevate view so BOTH front tires coming off/on,
+      // front jack lift & overhead RED/AMBER/GREEN release gantry light are framed clearly!
+      const pitBlendTarget = this.pit?.phase === 'service' ? 1 : 0;
+      this._pitCamBlend = (this._pitCamBlend || 0) + (pitBlendTarget - (this._pitCamBlend || 0)) * Math.min(1, dt * 6.5);
+      const pb = this._pitCamBlend;
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
-        .addScaledVector(fwd, -0.22)
-        .addScaledVector(up, 1.18 + p.heave * 0.45)
+        .addScaledVector(fwd, -0.22 - pb * 0.65)
+        .addScaledVector(up, 1.18 + pb * 0.42 + (p.heave * 0.45) + (this.pit?.jackLiftY || 0) * 0.85)
         .addScaledVector(rgt, shX + p.beta * -0.052);
       pos.y += shY;
 
@@ -3825,7 +4102,7 @@ class InterlagosSim {
 
       const look = this._tmpCamLook.set(
         pos.x + Math.sin(lookYaw) * 28,
-        pos.y + Math.sin(p.roadPitch - 0.178) * 28,
+        pos.y + Math.sin(p.roadPitch - 0.178 - pb * 0.045) * 28,
         pos.z + Math.cos(lookYaw) * 28
       );
       this.camera.position.copy(pos);
@@ -4131,6 +4408,9 @@ class InterlagosSim {
       rp.savedLive = null;
     }
     this.carModel.syncFromPhysics(this.physics, this.simTime);
+    if (this.pit && this.pit.jackLiftY) {
+      this.carModel.root.position.y += this.pit.jackLiftY;
+    }
     this._updateCamera(0.016);
     this.hud.setVisible(true);
     this.paused = rp.prevPaused;
@@ -4577,6 +4857,9 @@ class InterlagosSim {
         this.camSmoothPitch = this.physics.roadPitch || 0;
         this._syncTimingAfterJump(this.physics.trackS);
         this.carModel.syncFromPhysics(this.physics, this.simTime);
+    if (this.pit && this.pit.jackLiftY) {
+      this.carModel.root.position.y += this.pit.jackLiftY;
+    }
         this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
         this._updateCamera(0.016);
       },
@@ -4588,6 +4871,9 @@ class InterlagosSim {
           if (i % 4 === 0) this.vfx.update(this.fixedDt * 4, this.physics, this.sky.currentPreset, this.ai);
         }
         this.carModel.syncFromPhysics(this.physics, this.simTime);
+    if (this.pit && this.pit.jackLiftY) {
+      this.carModel.root.position.y += this.pit.jackLiftY;
+    }
         this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
         this._updateCamera(0.016);
         this.hud.update(0.016, this.simTime, this.physics, this.timing, this.ai, CAMERA_MODES[this.camIndex], false, this.fps);
@@ -4736,6 +5022,9 @@ class InterlagosSim {
     }
 
     this.carModel.syncFromPhysics(this.physics, this.simTime);
+    if (this.pit && this.pit.jackLiftY) {
+      this.carModel.root.position.y += this.pit.jackLiftY;
+    }
     this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
     this._updateCamera(rawDt);
     const stepMs = performance.now() - simStartMs;

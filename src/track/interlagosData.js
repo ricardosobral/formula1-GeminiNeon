@@ -47,7 +47,7 @@ export const KERB_ZONES = [
   { start: 330,  end: 405,  side:  1, width: 1.4  }, // T1->T2 outside right
   { start: 390,  end: 468,  side:  1, width: 1.55 }, // T2 Senna S inside right
   { start: 445,  end: 515,  side: -1, width: 1.45 }, // T2 exit outside left
-  { start: 515,  end: 695,  side: -1, width: 1.5  }, // T3 Curva do Sol inside left
+  { start: 515,  end: 622,  side: -1, width: 1.5  }, // T3 Curva do Sol inside left (opens cleanly for pit exit merge apron!)
   { start: 675,  end: 760,  side:  1, width: 1.4  }, // T3 exit outside right
   { start: 1345, end: 1445, side: -1, width: 1.55 }, // T4 Descida do Lago inside left
   { start: 1435, end: 1515, side:  1, width: 1.45 }, // T4 exit outside right
@@ -65,7 +65,7 @@ export const KERB_ZONES = [
   { start: 3190, end: 3365, side: -1, width: 1.55 }, // T12 Juncao inside left
   { start: 3355, end: 3465, side:  1, width: 1.55 }, // T12 Juncao exit outside right (famous traction kerb!)
   { start: 3560, end: 3685, side: -1, width: 1.4  }, // T13 inside left
-  { start: 3935, end: 4065, side: -1, width: 1.45 }, // T14-15 inside left
+  { start: 3935, end: 3982, side: -1, width: 1.45 }, // T14-15 inside left (opens cleanly for Arquibancadas pit entry!)
 ];
 
 // Gravel trap runoff zones outside key braking corners

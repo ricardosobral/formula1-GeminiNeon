@@ -1,10 +1,12 @@
 import { SURFACE, wrapS } from '../track/trackSpline.js';
+import { isInPitWallSpan, getPitWallOffset, PIT_WALL_START_S, PIT_EXIT_WALL_END_S } from '../track/pitLanePath.js';
 
 export const COMPOUNDS = {
-  // Real 18-inch low-profile F1 slicks: razor-sharp ~5.8°-6.6° peak slip angle & ~9.5%-11% longitudinal slip!
-  soft:   { id: 'soft',   label: 'C5 SOFT', peakMu: 2.08, peakAlpha: 0.102, peakKappa: 0.095, falloffE: 0.28, optTemp: 98,  wearRate: 1.0,  color: '#ff2e3a' },
-  medium: { id: 'medium', label: 'C4 MED',  peakMu: 1.98, peakAlpha: 0.108, peakKappa: 0.102, falloffE: 0.24, optTemp: 94,  wearRate: 0.65, color: '#ffd000' },
-  hard:   { id: 'hard',   label: 'C3 HARD', peakMu: 1.88, peakAlpha: 0.115, peakKappa: 0.110, falloffE: 0.20, optTemp: 90,  wearRate: 0.42, color: '#f1f5f9' },
+  // Real 18-inch low-profile F1 slicks: distinct lap-time hierarchy (Soft fastest, Med ~+0.55s/L, Hard ~+1.05s/L)
+  // & stint durability calibrated so Soft->Hard *just* makes 36 clean laps while overspinning favors Med->Hard!
+  soft:   { id: 'soft',   label: 'C5 SOFT', peakMu: 2.08, peakAlpha: 0.102, peakKappa: 0.095, falloffE: 0.28, optTemp: 98,  wearRate: 1.00, color: '#ff2e3a' },
+  medium: { id: 'medium', label: 'C4 MED',  peakMu: 1.97, peakAlpha: 0.108, peakKappa: 0.102, falloffE: 0.24, optTemp: 94,  wearRate: 0.63, color: '#ffd000' },
+  hard:   { id: 'hard',   label: 'C3 HARD', peakMu: 1.87, peakAlpha: 0.115, peakKappa: 0.110, falloffE: 0.20, optTemp: 90,  wearRate: 0.45, color: '#f1f5f9' },
 };
 
 // 8-speed F1 seamless-shift gearbox tuned for Interlagos (322 km/h base, 342 km/h DRS+ERS)
@@ -246,7 +248,7 @@ export class F1Physics {
     let bestWake = 0;
     for (let i = 0; i < rivalCars.length; i++) {
       const c = rivalCars[i];
-      if (!c || c.gridHold || c.speed < 14) continue;
+      if (!c || c.gridHold || c.inPit || c.speed < 14) continue;
       let ds = c.s - this.trackS;
       if (ds < 0) ds += total;
       if (ds < 4.8 || ds > 48.0) continue;
@@ -920,15 +922,20 @@ export class F1Physics {
       w.temp = clamp(w.temp + (heatIn - coolOut) * dt, 35, 138);
 
       // Active Per-Wheel Tire Wear & Abrasion (0 = 100% fresh, 1 = 0% carcass)
-      // Scaled so C5 Soft hits ~65% cliff at ~12-13 laps (1x Real), C4 Med ~19-21L, C3 Hard ~30L!
+      // Scaled for 36-lap GP strategy: clean driving hits ~65% cliff at ~11-12L (Soft), ~18-20L (Med), ~25-27L (Hard)
+      // so Soft->Hard *just* makes 36 laps fastest cleanly, while over-spinning the rears flips optimal to Med->Hard!
       const wearRateSetting = this.setup.tireWearRate ?? 1;
       if (wearRateSetting > 0 && this.speed > 1.5) {
         const surfAbrasion = surf.surface === SURFACE.GRAVEL ? 2.4 : surf.surface === SURFACE.KERB ? 1.55 : surf.surface === SURFACE.GRASS ? 1.35 : 1.0;
-        const overheatExcess = Math.max(0, w.temp - (compound.optTemp + 12));
-        const overheatMult = 1 + clamp(overheatExcess / 26, 0, 0.95);
-        const workWear = frictionPower * 5.6e-8;
-        const baseRollWear = 0.00010 * clamp(this.speed / 60, 0, 1.5);
-        const abuseWear = w.lockup * 0.0038 + (!w.isFront ? w.wheelspin * 0.0028 : 0);
+        const overheatExcess = Math.max(0, w.temp - (compound.optTemp + 8));
+        const overheatMult = 1 + clamp(overheatExcess / 20, 0, 1.45);
+        const workWear = frictionPower * 5.20e-8;
+        const baseRollWear = 0.000135 * clamp(this.speed / 60, 0, 1.5);
+        // Quadratic deadzone: normal crisp corner-exit traction (<=16% wheelspin) adds zero abuse penalty,
+        // while genuine over-spinning / sliding / front lockups strongly accelerate rubber wear!
+        const spinExcess = !w.isFront ? clamp((w.wheelspin - 0.16) / 0.84, 0, 1) : 0;
+        const lockExcess = clamp((w.lockup - 0.12) / 0.88, 0, 1);
+        const abuseWear = Math.pow(lockExcess, 1.45) * 0.0038 + Math.pow(spinExcess, 1.45) * 0.0034 + latSlipExcess * 0.0007;
         const dWear = (workWear + baseRollWear + abuseWear) * compound.wearRate * surfAbrasion * overheatMult * wearRateSetting * dt;
         w.wear = clamp((w.wear || 0) + dWear, 0, 1);
       }
@@ -1052,8 +1059,9 @@ export class F1Physics {
     let hitRz = baseSp.rz;
     let hitTireWall = false;
 
-    const nearPitSpan = postProj.s >= 4150 || postProj.s <= 225;
-    const onPitSideOfWall = postProj.lat < -(baseSp.hw + 1.40);
+    const nearPitSpan = postProj.s >= PIT_WALL_START_S - 12 || postProj.s <= PIT_EXIT_WALL_END_S + 12;
+    const basePitWallLat = getPitWallOffset(baseSp, postProj.s);
+    const onPitSideOfWall = postProj.lat < basePitWallLat;
 
     for (let hi = 0; hi < hullPts.length; hi++) {
       const [lx, lz] = hullPts[hi];
@@ -1068,18 +1076,19 @@ export class F1Physics {
       const chw = cp.sample.hw;
       const hasLeftTire = this.track.hasGravelAt(cp.s, -1, 8.0);
       const hasRightTire = this.track.hasGravelAt(cp.s, 1, 8.0);
-      const inPitWallSpan = cp.s >= 4160 || cp.s <= 215;
+      const inPitWallSpan = isInPitWallSpan(cp.s);
       // 0.04m visual paint margin strictly inside inner concrete/tire-stack faces!
-      // Pit concrete divider wall (s = 4160..wrap..215, center -(hw+1.40), halfThick=0.24) is solid from BOTH sides!
+      // Extended pit concrete divider wall (s = 4160..wrap..618, inside Senna S & Curva do Sol!) is solid on BOTH sides!
       let wallMinLat = -(chw + (hasLeftTire ? 11.18 : 12.30));
       let wallMaxLat = chw + (hasRightTire ? 20.28 : 13.30);
       let leftIsConcretePit = false;
       if (inPitWallSpan) {
+        const wallCenter = getPitWallOffset(cp.sample, cp.s);
         if (!onPitSideOfWall) {
-          wallMinLat = -(chw + 1.12); // Track-side face of solid concrete pit wall!
+          wallMinLat = wallCenter + 0.28; // Track-side face of solid concrete pit wall (clears 1.55m left kerb!)
           leftIsConcretePit = true;
         } else {
-          wallMaxLat = -(chw + 1.68); // Pit-lane-side face prevents clipping back out through pit wall!
+          wallMaxLat = wallCenter - 0.28; // Pit-lane-side face prevents clipping back out through pit wall!
         }
       }
 

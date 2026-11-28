@@ -9,6 +9,19 @@ import {
   SECTORS,
 } from '../track/interlagosData.js';
 import { wrapS } from '../track/trackSpline.js';
+import {
+  AI_PIT_BOX_S,
+  PLAYER_PIT_BOX_S,
+  PIT_WALL_START_S,
+  PIT_LIMIT_START_S,
+  PIT_LIMIT_END_S,
+  PIT_EXIT_WALL_END_S,
+  PIT_EXIT_BLEND_END_S,
+  PIT_EXIT_RIBBON_END_S,
+  getPitAsphaltEdges,
+  getPitWallOffset,
+  pitSmoothstep,
+} from '../track/pitLanePath.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -1198,37 +1211,228 @@ function _buildDynamicRacingLine(world, track) {
   };
 }
 
+function _makePitSignTexture(topTxt, mainTxt, bgHex, accentHex, textHex = '#ffffff') {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = bgHex;
+  g.fillRect(0, 0, 256, 160);
+  g.strokeStyle = accentHex;
+  g.lineWidth = 10;
+  g.strokeRect(5, 5, 246, 150);
+  g.fillStyle = accentHex;
+  g.fillRect(0, 0, 256, 40);
+  g.fillStyle = '#090d14';
+  g.font = '900 20px -apple-system, sans-serif';
+  g.textAlign = 'center';
+  g.fillText(topTxt, 128, 28);
+  g.fillStyle = textHex;
+  g.font = '900 italic 66px -apple-system, sans-serif';
+  g.fillText(mainTxt, 128, 124);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 function _buildPitComplex(world, track, tex) {
-  // Pit lane asphalt ribbon on the LEFT (-side) of Reta dos Boxes
+  // 1. Continuous authentic Interlagos Pit Lane Asphalt Ribbon:
+  //    - Pit Entry peel-off & subtle deceleration chicane off Arquibancadas (s = 3972 .. 4160 m)
+  //    - Full-width Main Garage & Fast Lane (s = 4160 .. wrap .. 218 m)
+  //    - Iconic long downhill Pit Exit hugging INSIDE S do Senna (T1/T2) & Curva do Sol (T3), rejoining Reta Oposta (s = 218 .. 736 m)!
   const pitAsphaltGeo = buildTrackRibbon(
-    track, 4090, 270, 64,
-    (sp, s) => {
-      const distFromStart = s > 2000 ? track.totalLength - s : s;
-      const merge = distFromStart > 210 ? Math.max(0.25, 1 - (distFromStart - 210) / 70) : 1;
-      return [-(sp.hw + 1.5 + 11.2 * merge), -(sp.hw + 0.2 + 1.8 * merge)];
-    },
-    () => [0.012, 0.012],
+    track, 3972, PIT_EXIT_RIBBON_END_S, 190,
+    (sp, s) => getPitAsphaltEdges(sp, s),
+    () => [0.014, 0.014],
     0.08,
     false
   );
   const pitRoad = new THREE.Mesh(
     pitAsphaltGeo,
-    new THREE.MeshStandardMaterial({ color: 0x2f343c, roughness: 0.84, normalMap: tex.asphaltNormal, normalScale: new THREE.Vector2(0.4, 0.4) })
+    new THREE.MeshStandardMaterial({
+      color: 0x2c3139,
+      roughness: 0.84,
+      normalMap: tex.asphaltNormal,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+    })
   );
   pitRoad.receiveShadow = true;
   world.add(pitRoad);
 
-  // Painted white Pit Fast-Lane Separation Line
+  const whitePaintMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+
+  // 2. Painted white Pit Fast-Lane Separation Line along garage apron
   const fastLineGeo = buildTrackRibbon(
-    track, 4155, 220, 36,
-    (sp) => [-(sp.hw + 6.9), -(sp.hw + 6.65)],
+    track, PIT_LIMIT_START_S - 2, PIT_LIMIT_END_S, 38,
+    (sp) => [-(sp.hw + 6.95), -(sp.hw + 6.70)],
     () => [0.025, 0.025],
     1,
     false
   );
-  world.add(new THREE.Mesh(fastLineGeo, new THREE.MeshBasicMaterial({ color: 0xeef2f6 })));
+  world.add(new THREE.Mesh(fastLineGeo, whitePaintMat));
 
-  // Painted Emerald/Gold "BOX #12" Pit Stop Target Stall (working lane s = 4256..4265 m!)
+  // 3. Painted Pit Entry Gore Chevron Island (separates main straight left edge from pit entry mouth s = 4050..4158)
+  {
+    const gc = document.createElement('canvas');
+    gc.width = 128;
+    gc.height = 512;
+    const gg = gc.getContext('2d');
+    gg.fillStyle = '#0e6d39';
+    gg.fillRect(0, 0, 128, 512);
+    gg.strokeStyle = 'rgba(255,255,255,0.92)';
+    gg.lineWidth = 18;
+    for (let y = -128; y < 640; y += 64) {
+      gg.beginPath();
+      gg.moveTo(0, y);
+      gg.lineTo(128, y + 72);
+      gg.stroke();
+    }
+    const goreTex = new THREE.CanvasTexture(gc);
+    goreTex.colorSpace = THREE.SRGBColorSpace;
+    goreTex.wrapS = goreTex.wrapT = THREE.RepeatWrapping;
+    const goreGeo = buildTrackRibbon(
+      track, 4052, PIT_WALL_START_S, 20,
+      (sp, s) => {
+        const t = pitSmoothstep(4052, PIT_WALL_START_S, s);
+        return [-(sp.hw + 0.10 + 1.48 * t), -(sp.hw - 0.08)];
+      },
+      () => [0.026, 0.026],
+      0.16,
+      false
+    );
+    world.add(new THREE.Mesh(goreGeo, new THREE.MeshBasicMaterial({ map: goreTex })));
+  }
+
+  // 4. Painted "PIT >>>" entry guidance decal on Arquibancadas left peel-off (s = 4002..4046)
+  {
+    const ec = document.createElement('canvas');
+    ec.width = 256;
+    ec.height = 512;
+    const eg = ec.getContext('2d');
+    eg.clearRect(0, 0, 256, 512);
+    eg.strokeStyle = 'rgba(255,255,255,0.88)';
+    eg.lineWidth = 18;
+    eg.lineCap = 'round';
+    eg.lineJoin = 'round';
+    for (const cy of [120, 220, 320]) {
+      eg.beginPath();
+      eg.moveTo(58, cy + 48);
+      eg.lineTo(128, cy - 16);
+      eg.lineTo(198, cy + 48);
+      eg.stroke();
+    }
+    eg.fillStyle = '#ffd000';
+    eg.font = '900 italic 60px -apple-system, sans-serif';
+    eg.textAlign = 'center';
+    eg.fillText('PIT IN', 128, 444);
+    const entryTex = new THREE.CanvasTexture(ec);
+    entryTex.colorSpace = THREE.SRGBColorSpace;
+    entryTex.anisotropy = 4;
+    const entryDecalGeo = buildTrackRibbon(
+      track, 4050, 4108, 10,
+      (sp, s) => {
+        const t = pitSmoothstep(4050, 4108, s);
+        const cx = -(sp.hw + 4.3 + 0.9 * t);
+        return [cx - 2.1, cx + 2.1];
+      },
+      () => [0.032, 0.032],
+      1,
+      false
+    );
+    const entryDecal = new THREE.Mesh(
+      entryDecalGeo,
+      new THREE.MeshBasicMaterial({ map: entryTex, transparent: true, depthWrite: false })
+    );
+    entryDecal.renderOrder = 3;
+    world.add(entryDecal);
+  }
+
+  // 5. Pit Entry Outer Edge Line & Long Pit Exit Edge + Solid FIA White Blend Line (s = 220 .. 716 m)
+  const exitOuterLineGeo = buildTrackRibbon(
+    track, PIT_LIMIT_END_S, PIT_EXIT_BLEND_END_S, 92,
+    (sp, s) => {
+      const [e0] = getPitAsphaltEdges(sp, s);
+      return [e0 + 0.14, e0 + 0.36];
+    },
+    () => [0.025, 0.025],
+    1,
+    false
+  );
+  world.add(new THREE.Mesh(exitOuterLineGeo, whitePaintMat));
+
+  // Solid FIA Pit Exit White Blend Line (extends past concrete divider wall s = 618 -> 716 m exiting Curva do Sol!)
+  const exitBlendLineGeo = buildTrackRibbon(
+    track, PIT_EXIT_WALL_END_S - 2, PIT_EXIT_BLEND_END_S, 28,
+    (sp, s) => {
+      const [, e1] = getPitAsphaltEdges(sp, s);
+      return [e1 - 0.18, e1 + 0.12];
+    },
+    () => [0.028, 0.028],
+    1,
+    false
+  );
+  world.add(new THREE.Mesh(exitBlendLineGeo, whitePaintMat));
+
+  // Soft FIA orange/white flexi-bollards along the Curva do Sol pit exit blend zone (s = 626..692)
+  {
+    const bolGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.72, 8);
+    const bolMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.45 });
+    for (let bs = 626; bs <= 692; bs += 11) {
+      const bsp = track.sampleSmoothAtS(bs);
+      const [, e1] = getPitAsphaltEdges(bsp, bs);
+      const bm = new THREE.Mesh(bolGeo, bolMat);
+      bm.position.set(bsp.x + bsp.rx * (e1 - 0.04), bsp.y + bsp.ry * (e1 - 0.04) + 0.36, bsp.z + bsp.rz * (e1 - 0.04));
+      world.add(bm);
+    }
+  }
+
+  // 6. FIA 80 KM/H Pit Speed Limit Start Line (s = 4158) & SC Line 2 "LIMITER OFF" Line (s = 222) + Trackside Sign Boards!
+  const makeTransverseLine = (sCenter, colorHex, widthM = 0.65) => {
+    const geo = buildTrackRibbon(
+      track, sCenter - widthM * 0.5, sCenter + widthM * 0.5, 2,
+      (sp) => [-(sp.hw + 12.2), -(sp.hw + 1.65)],
+      () => [0.031, 0.031],
+      1,
+      false
+    );
+    world.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colorHex })));
+  };
+  makeTransverseLine(PIT_LIMIT_START_S, 0xffffff, 0.75);
+  makeTransverseLine(PIT_LIMIT_START_S - 0.85, 0xe10600, 0.35);
+  makeTransverseLine(PIT_LIMIT_END_S, 0xffffff, 0.75);
+  makeTransverseLine(PIT_LIMIT_END_S + 0.85, 0x00e676, 0.38);
+
+  const placePitBoard = (sPos, offFromWall, texMap) => {
+    const bsp = track.sampleSmoothAtS(sPos);
+    const grp = new THREE.Group();
+    const lat = getPitWallOffset(bsp, sPos) + offFromWall;
+    grp.position.set(bsp.x + bsp.rx * lat, bsp.y + bsp.ry * lat, bsp.z + bsp.rz * lat);
+    grp.rotation.y = Math.atan2(bsp.fx, bsp.fz);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 2.8, 8), poleMat);
+    pole.position.y = 1.4;
+    grp.add(pole);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 0.96, 0.08),
+      [
+        poleMat, poleMat, poleMat, poleMat,
+        new THREE.MeshBasicMaterial({ map: texMap }),
+        new THREE.MeshBasicMaterial({ map: texMap }),
+      ]
+    );
+    sign.position.y = 2.65;
+    grp.add(sign);
+    world.add(grp);
+  };
+  const limitInTex = _makePitSignTexture('PIT SPEED LIMIT', '80', '#111827', '#ffd000', '#ffffff');
+  const limitOutTex = _makePitSignTexture('LIMITER OFF', 'GO!', '#052e16', '#00e676', '#ffffff');
+  placePitBoard(PIT_LIMIT_START_S, -0.05, limitInTex);
+  placePitBoard(PIT_LIMIT_START_S, -10.8, limitInTex);
+  placePitBoard(PIT_LIMIT_END_S, -0.05, limitOutTex);
+  placePitBoard(PIT_LIMIT_END_S, -10.4, limitOutTex);
+
+  // 7. Painted Emerald/Gold "BOX #12" Player Target Stall (s = 4260 m) + Subtle Rival Garage Bay Frames!
   {
     const c = document.createElement('canvas');
     c.width = 256;
@@ -1251,7 +1455,7 @@ function _buildPitComplex(world, track, tex) {
     const boxTex = new THREE.CanvasTexture(c);
     boxTex.anisotropy = 4;
     const pitBoxGeo = buildTrackRibbon(
-      track, 4255.5, 4264.5, 4,
+      track, PLAYER_PIT_BOX_S - 4.5, PLAYER_PIT_BOX_S + 4.5, 4,
       (sp) => [-(sp.hw + 11.1), -(sp.hw + 7.7)],
       () => [0.032, 0.032],
       1,
@@ -1263,13 +1467,67 @@ function _buildPitComplex(world, track, tex) {
     );
     pitBoxMesh.renderOrder = 3;
     world.add(pitBoxMesh);
+
+    // Subtle white/yellow pit-stop target frames for the 9 staggered AI garage stalls
+    const aiStopMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.45, depthWrite: false });
+    for (const bs of AI_PIT_BOX_S) {
+      const s0 = wrapS(bs - 3.6, track.totalLength);
+      const s1 = wrapS(bs + 3.6, track.totalLength);
+      const frontGeo = buildTrackRibbon(
+        track, wrapS(bs + 2.8, track.totalLength), s1, 2,
+        (sp) => [-(sp.hw + 10.9), -(sp.hw + 7.9)],
+        () => [0.029, 0.029],
+        1,
+        false
+      );
+      const sideGeo = buildTrackRibbon(
+        track, s0, s1, 2,
+        (sp) => [-(sp.hw + 7.95), -(sp.hw + 7.75)],
+        () => [0.029, 0.029],
+        1,
+        false
+      );
+      world.add(new THREE.Mesh(frontGeo, aiStopMat), new THREE.Mesh(sideGeo, aiStopMat));
+    }
   }
 
-  // Continuous Pit Wall separating pit lane from Reta dos Boxes
-  const pitWallGeo = buildBarrierWall(track, 4160, 215, 38, (sp) => -(sp.hw + 1.4), 1.05, false);
-  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, roughness: 0.65 }));
+  // 8. Extended Continuous Concrete Pit Divider Wall:
+  //    Separates pit lane & long downhill Senna S / Curva do Sol pit exit from main racing track (s = 4160 -> wrap -> 618 m)!
+  const pitWallGeo = buildBarrierWall(
+    track, PIT_WALL_START_S, PIT_EXIT_WALL_END_S, 145,
+    (sp, s) => getPitWallOffset(sp, s),
+    1.05,
+    false
+  );
+  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, roughness: 0.68 }));
   pitWall.castShadow = pitWall.receiveShadow = true;
   world.add(pitWall);
+
+  // Signature red/white FIA safety rail cap atop the downhill Senna S / Curva do Sol pit exit wall (s = 222..618)
+  {
+    const capC = document.createElement('canvas');
+    capC.width = 64;
+    capC.height = 256;
+    const capG = capC.getContext('2d');
+    capG.fillStyle = '#e10600';
+    capG.fillRect(0, 0, 64, 128);
+    capG.fillStyle = '#f8fafc';
+    capG.fillRect(0, 128, 64, 128);
+    const capTex = new THREE.CanvasTexture(capC);
+    capTex.colorSpace = THREE.SRGBColorSpace;
+    capTex.wrapS = capTex.wrapT = THREE.RepeatWrapping;
+    const capGeo = buildTrackRibbon(
+      track, PIT_LIMIT_END_S, PIT_EXIT_WALL_END_S, 80,
+      (sp, s) => {
+        const wOff = getPitWallOffset(sp, s);
+        return [wOff - 0.25, wOff + 0.25];
+      },
+      () => [1.068, 1.068],
+      0.16,
+      false
+    );
+    world.add(new THREE.Mesh(capGeo, new THREE.MeshBasicMaterial({ map: capTex })));
+  }
 
   // Team Pit-Wall Telemetry Consoles & Canopies
   const canopyColors = [0x008749, 0xd40c1e, 0xff7700, 0x0ea5e9, 0x1e293b];
@@ -1499,19 +1757,32 @@ function _buildStartGantry(world, track, tex) {
   g.position.set(sp.x, sp.y, sp.z);
   g.rotation.y = Math.atan2(sp.fx, sp.fz);
 
-  const span = sp.hw * 2 + 7.2;
+  // Place LEFT pillar (+X in local group) directly atop the concrete pit divider wall (lat = -(hw + 1.40)),
+  // keeping the entire pit fast lane & working lane 100% unobstructed (ZERO driving through gantry posts!),
+  // while keeping RIGHT pillar outside the right verge and overhead banner + 5 FIA red light pods centered at x = 0!
+  const leftLegX = sp.hw + 1.40;
+  const rightLegX = -(sp.hw + 3.40);
+  const span = leftLegX - rightLegX;
+  const beamCenterX = 0.5 * (leftLegX + rightLegX);
   const steel = new THREE.MeshStandardMaterial({ color: 0x1f2733, metalness: 0.78, roughness: 0.28 });
 
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 9.1, 0.85), steel);
-    leg.position.set(s * (span * 0.5), 4.55, 0);
-    leg.castShadow = true;
-    g.add(leg);
-  }
+  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.58, 8.15, 0.85), steel);
+  leftLeg.position.set(leftLegX, 1.02 + 4.075, 0);
+  leftLeg.castShadow = true;
+  g.add(leftLeg);
 
-  // Structural box-truss beam frame
+  const leftBase = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 1.08), steel);
+  leftBase.position.set(leftLegX, 1.04, 0);
+  g.add(leftBase);
+
+  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 9.1, 0.85), steel);
+  rightLeg.position.set(rightLegX, 4.55, 0);
+  rightLeg.castShadow = true;
+  g.add(rightLeg);
+
+  // Structural box-truss beam frame bridging both pillars cleanly
   const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 1.2, 1.95, 1.35), steel);
-  beam.position.set(0, 8.35, 0);
+  beam.position.set(beamCenterX, 8.35, 0);
   beam.castShadow = true;
   g.add(beam);
 
