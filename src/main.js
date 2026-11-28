@@ -4939,6 +4939,7 @@ class InterlagosSim {
 
   _updateCamera(dt) {
     if (this.customCamera) {
+      if (this.carModel.tCamPod) this.carModel.tCamPod.visible = true;
       this.camera.position.set(...this.customCamera.pos);
       this.camera.lookAt(...this.customCamera.look);
       if (this.customCamera.fov && Math.abs(this.camera.fov - this.customCamera.fov) > 0.1) {
@@ -4952,6 +4953,7 @@ class InterlagosSim {
 
     // Title screen dramatic slow cinematic pan around the F1 car on the Interlagos P1 Grid!
     if (!this.started) {
+      if (this.carModel.tCamPod) this.carModel.tCamPod.visible = true;
       const a = this.simTime * 0.18 + 0.55;
       const cx = p.x + Math.sin(p.yaw + a) * 6.8;
       const cz = p.z + Math.cos(p.yaw + a) * 6.8;
@@ -4979,8 +4981,8 @@ class InterlagosSim {
     const shX = Math.sin(this.shakePhase * 1.7) * shakeMag;
     const shY = Math.cos(this.shakePhase * 2.3) * shakeMag;
 
-    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit views, hide inside T-CAM / T-CAM HI so nothing behind helmet peeks into lens!
-    const isTCamMode = mode === 'T-CAM' || mode === 'T-CAM HI';
+    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit/customCamera views; hide only inside live T-CAM / T-CAM HI!
+    const isTCamMode = (mode === 'T-CAM' || mode === 'T-CAM HI') && !this.customCamera;
     if (this.carModel.tCamPod) {
       this.carModel.tCamPod.visible = !isTCamMode;
     }

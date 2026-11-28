@@ -1364,10 +1364,10 @@ function getSharedGeos() {
     { z:  1.62, cy: 0.370, rx: 0.268, ryTop: 0.168, ryBot: 0.165, powTop: 2.6, powBot: 3.0 },
     { z:  0.96, cy: 0.408, rx: 0.328, ryTop: 0.212, ryBot: 0.232, powTop: 2.7, powBot: 3.0 },
     { z:  0.50, cy: 0.355, rx: 0.362, ryTop: 0.125, ryBot: 0.238, powTop: 2.6, powBot: 3.0 },
-    { z:  0.04, cy: 0.432, rx: 0.358, ryTop: 0.228, ryBot: 0.280, powTop: 2.2, powBot: 2.9 },
-    { z: -0.28, cy: 0.448, rx: 0.345, ryTop: 0.252, ryBot: 0.288, powTop: 2.1, powBot: 2.8, cannon: 0.07 },
-    { z: -0.78, cy: 0.422, rx: 0.312, ryTop: 0.228, ryBot: 0.265, powTop: 2.1, powBot: 2.6, cannon: 0.14 },
-    { z: -1.32, cy: 0.376, rx: 0.246, ryTop: 0.174, ryBot: 0.220, powTop: 2.2, powBot: 2.5, cannon: 0.14 },
+    { z:  0.04, cy: 0.422, rx: 0.352, ryTop: 0.198, ryBot: 0.278, powTop: 2.3, powBot: 2.9 },
+    { z: -0.28, cy: 0.432, rx: 0.340, ryTop: 0.212, ryBot: 0.285, powTop: 2.2, powBot: 2.8, cannon: 0.08 },
+    { z: -0.78, cy: 0.408, rx: 0.308, ryTop: 0.196, ryBot: 0.262, powTop: 2.2, powBot: 2.6, cannon: 0.15 },
+    { z: -1.32, cy: 0.368, rx: 0.244, ryTop: 0.158, ryBot: 0.218, powTop: 2.3, powBot: 2.5, cannon: 0.14 },
     { z: -1.80, cy: 0.336, rx: 0.172, ryTop: 0.118, ryBot: 0.155, powTop: 2.6, powBot: 2.4, cannon: 0.06 },
     { z: -2.06, cy: 0.325, rx: 0.148, ryTop: 0.092, ryBot: 0.098, powTop: 3.2, powBot: 2.6 },
   ];
@@ -1426,16 +1426,17 @@ function getSharedGeos() {
     zTop: -0.34, zBot: -0.36,
   });
 
-  // Painted outer turret shell + narrow vertical-flanked dorsal spine stepping cleanly onto lower shoulders
+  // Painted outer turret shell + narrow vertical-flanked dorsal spine stepping crisply onto lower shoulders
   const airboxOuter = createPolygonRingLoft([
     mouthOuter,
     mouthShoulder,
-    makeAirboxHexRing({ hwTop: 0.122, hwMid: 0.172, hwBot: 0.156, yBot: 0.678, yLow: 0.748, yHigh: 0.902, yTop: 0.958, zTop: -0.14, zBot: -0.16 }),
-    makeAirboxHexRing({ hwTop: 0.118, hwMid: 0.166, hwBot: 0.180, yBot: 0.605, yLow: 0.715, yHigh: 0.896, yTop: 0.954, zTop: -0.30, zBot: -0.30 }),
-    makeAirboxHexRing({ hwTop: 0.104, hwMid: 0.152, hwBot: 0.186, yBot: 0.562, yLow: 0.678, yHigh: 0.858, yTop: 0.916, zTop: -0.56, zBot: -0.56 }),
-    makeAirboxHexRing({ hwTop: 0.088, hwMid: 0.134, hwBot: 0.176, yBot: 0.510, yLow: 0.625, yHigh: 0.762, yTop: 0.816, zTop: -0.92, zBot: -0.92 }),
-    makeAirboxHexRing({ hwTop: 0.072, hwMid: 0.116, hwBot: 0.160, yBot: 0.452, yLow: 0.556, yHigh: 0.642, yTop: 0.688, zTop: -1.32, zBot: -1.32 }),
-    makeAirboxHexRing({ hwTop: 0.056, hwMid: 0.098, hwBot: 0.142, yBot: 0.402, yLow: 0.484, yHigh: 0.532, yTop: 0.564, zTop: -1.70, zBot: -1.70 }),
+    makeAirboxHexRing({ hwTop: 0.120, hwMid: 0.170, hwBot: 0.154, yBot: 0.678, yLow: 0.748, yHigh: 0.902, yTop: 0.958, zTop: -0.14, zBot: -0.16 }),
+    makeAirboxHexRing({ hwTop: 0.116, hwMid: 0.164, hwBot: 0.176, yBot: 0.602, yLow: 0.715, yHigh: 0.896, yTop: 0.954, zTop: -0.28, zBot: -0.28 }),
+    makeAirboxHexRing({ hwTop: 0.108, hwMid: 0.155, hwBot: 0.184, yBot: 0.574, yLow: 0.690, yHigh: 0.874, yTop: 0.934, zTop: -0.44, zBot: -0.44 }),
+    makeAirboxHexRing({ hwTop: 0.096, hwMid: 0.142, hwBot: 0.182, yBot: 0.536, yLow: 0.650, yHigh: 0.812, yTop: 0.870, zTop: -0.68, zBot: -0.68 }),
+    makeAirboxHexRing({ hwTop: 0.084, hwMid: 0.128, hwBot: 0.172, yBot: 0.495, yLow: 0.606, yHigh: 0.728, yTop: 0.780, zTop: -0.96, zBot: -0.96 }),
+    makeAirboxHexRing({ hwTop: 0.070, hwMid: 0.112, hwBot: 0.158, yBot: 0.448, yLow: 0.550, yHigh: 0.632, yTop: 0.676, zTop: -1.30, zBot: -1.30 }),
+    makeAirboxHexRing({ hwTop: 0.056, hwMid: 0.096, hwBot: 0.142, yBot: 0.402, yLow: 0.484, yHigh: 0.532, yTop: 0.562, zTop: -1.68, zBot: -1.68 }),
     makeAirboxHexRing({ hwTop: 0.044, hwMid: 0.084, hwBot: 0.128, yBot: 0.365, yLow: 0.422, yHigh: 0.452, yTop: 0.468, zTop: -2.04, zBot: -2.04 }),
   ], { capFront: false, capBack: true });
 
@@ -1531,31 +1532,31 @@ function getSharedGeos() {
   const floor = new THREE.ExtrudeGeometry(flShape, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.007, bevelSegments: 2 });
   floor.rotateX(Math.PI * 0.5);
 
-  // 3b. 2026 Triple-Slatted Bargeboard / Floor-Leading-Edge Deflector Array (merged per side!)
+  // 3b. 2026 Triple-Slatted Bargeboard / Floor-Leading-Edge Deflector Array (bold stacked louvers behind front wheel!)
   const makeBargeboardGeo = (s) => {
     const parts = [];
-    // 3 prominent stacked angled horizontal aero louvers just behind front wheel
-    const slatYs = [0.095, 0.148, 0.200];
+    // 3 prominent stacked angled horizontal aero louvers clearly visible in front 3/4 & side elevation
+    const slatYs = [0.095, 0.162, 0.228];
     for (let k = 0; k < 3; k++) {
-      const len = 0.54 - k * 0.045;
-      const w = 0.098 - k * 0.010;
-      const slat = new THREE.BoxGeometry(w, 0.013, len);
+      const len = 0.58 - k * 0.048;
+      const w = 0.124 - k * 0.010;
+      const slat = new THREE.BoxGeometry(w, 0.016, len);
       const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08 + k * 0.02, s * -0.22, s * 0.16, 'XYZ'));
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.10 + k * 0.02, s * -0.24, s * 0.18, 'XYZ'));
       m.compose(
-        new THREE.Vector3(s * (0.785 - k * 0.014), slatYs[k], 0.90 - k * 0.022),
+        new THREE.Vector3(s * (0.845 - k * 0.016), slatYs[k], 0.86 - k * 0.032),
         q,
         new THREE.Vector3(1, 1, 1)
       );
       slat.applyMatrix4(m);
       parts.push(slat);
     }
-    // 2 thin vertical carbon support vanes tying the 3 slats down to the floor leading edge
-    for (const [vz, vxOff] of [[1.10, 0.032], [0.70, -0.025]]) {
-      const post = new THREE.BoxGeometry(0.011, 0.168, 0.042);
+    // 2 thin vertical carbon support vanes tying all 3 slats cleanly down to the floor leading edge
+    for (const [vz, vxOff] of [[1.08, 0.038], [0.64, -0.026]]) {
+      const post = new THREE.BoxGeometry(0.012, 0.205, 0.048);
       const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, s * -0.20, s * -0.10, 'XYZ'));
-      m.compose(new THREE.Vector3(s * (0.76 + vxOff), 0.132, vz), q, new THREE.Vector3(1, 1, 1));
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, s * -0.22, s * -0.10, 'XYZ'));
+      m.compose(new THREE.Vector3(s * (0.82 + vxOff), 0.148, vz), q, new THREE.Vector3(1, 1, 1));
       post.applyMatrix4(m);
       parts.push(post);
     }
@@ -1578,12 +1579,12 @@ function getSharedGeos() {
   const bargeboardL = makeBargeboardGeo(1);
   const bargeboardR = makeBargeboardGeo(-1);
 
-  // 4. Narrower 2026 Active-Aero Front Wing (~1.78m upright-to-upright span, tucked INSIDE front tire outer shoulder!)
+  // 4. Narrower 2026 Active-Aero Front Wing (~1.82m upright-to-upright span, tucked INSIDE front tire outer shoulder!)
   //    Gull-wing central spoon dip creates an open airflow tunnel under the raised bullet nose.
-  const fwMain  = createAirfoilWingGeo(1.78, 0.245, 0.025, 0.022, 0.026, 0.21, 28, 8, 0.036);
-  const fwFlap1 = createAirfoilWingGeo(1.75, 0.152, 0.020, 0.018, 0.016, 0.18, 24, 7, 0.030);
-  const fwFlap2 = createAirfoilWingGeo(1.72, 0.128, 0.017, 0.016, 0.008, 0.15, 24, 7, 0.024);
-  const fwFlap3 = createAirfoilWingGeo(1.68, 0.098, 0.014, 0.013, 0.002, 0.12, 22, 6, 0.020);
+  const fwMain  = createAirfoilWingGeo(1.82, 0.245, 0.025, 0.022, 0.026, 0.21, 28, 8, 0.036);
+  const fwFlap1 = createAirfoilWingGeo(1.79, 0.152, 0.020, 0.018, 0.016, 0.18, 24, 7, 0.030);
+  const fwFlap2 = createAirfoilWingGeo(1.76, 0.128, 0.017, 0.016, 0.008, 0.15, 24, 7, 0.024);
+  const fwFlap3 = createAirfoilWingGeo(1.72, 0.098, 0.014, 0.013, 0.002, 0.12, 22, 6, 0.020);
 
   // Tall sculpted 2026 Front Wing Endplate upright (crisp swept top leading edge!)
   const epShape = new THREE.Shape();
@@ -2503,15 +2504,15 @@ export class F1CarModel {
 
     // 2026 Twin Lateral Teardrop FOM Nose Camera Pods + Dual-Antenna Setup (Forward Bent Pitot + Rear Whip Aerial)!
     for (const s of [-1, 1]) {
-      const camStalk = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.012, 0.044), this.carbonMat);
-      camStalk.position.set(s * 0.215, 0.336, 2.12);
+      const camStalk = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.014, 0.052), this.carbonMat);
+      camStalk.position.set(s * 0.228, 0.340, 2.12);
       this.chassis.add(camStalk);
 
-      const camPodGeo = new THREE.CapsuleGeometry(0.016, 0.072, 6, 10);
+      const camPodGeo = new THREE.CapsuleGeometry(0.020, 0.092, 6, 10);
       camPodGeo.rotateX(Math.PI * 0.5);
       const camPod = this._shadow(new THREE.Mesh(camPodGeo, this.carbonMat));
-      camPod.scale.set(1.15, 0.85, 1.0);
-      camPod.position.set(s * 0.258, 0.338, 2.12);
+      camPod.scale.set(1.18, 0.88, 1.0);
+      camPod.position.set(s * 0.278, 0.342, 2.12);
       this.chassis.add(camPod);
     }
 
@@ -2762,25 +2763,25 @@ export class F1CarModel {
     }
 
     for (const s of [-1, 1]) {
-      // Upright endplate tucked cleanly inboard of front tire shoulder (|x| = 0.89 vs tire outer 1.00)
+      // Upright endplate tucked cleanly inboard of front tire shoulder (|x| = 0.908 vs tire outer 1.00)
       const ep = this._shadow(new THREE.Mesh(this.geos.fwEndplate, this.solidPaintMat));
-      ep.position.set(s * 0.888, -0.004, -0.04);
+      ep.position.set(s * 0.908, -0.004, -0.04);
       ep.rotation.z = s * -0.08;
       fwGroup.add(ep);
 
       // Flared outer horizontal footplate winglet ("outwash skirt" with arched tunnel!)
       const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.carbonMat));
-      foot.position.set(s * 0.892, -0.004, -0.04);
+      foot.position.set(s * 0.912, -0.004, -0.04);
       fwGroup.add(foot);
 
       // Small square rear vertical tab on outer footplate edge (matches 2026 reference!)
       const footTab = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.044, 0.072), this.carbonMat);
-      footTab.position.set(s * 0.992, 0.036, -0.49);
+      footTab.position.set(s * 1.012, 0.036, -0.49);
       fwGroup.add(footTab);
 
       // Subtle team accent stripe along outer upright endplate
       const epTrim = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.028, 0.40), this.accentMat);
-      epTrim.position.set(s * 0.894, 0.095, -0.34);
+      epTrim.position.set(s * 0.914, 0.095, -0.34);
       epTrim.rotation.x = 0.16;
       epTrim.rotation.z = s * -0.08;
       fwGroup.add(epTrim);
@@ -2788,10 +2789,10 @@ export class F1CarModel {
       // Upper endplate aerodynamic sensor / tire-temp camera pod
       if (!this.isGhost) {
         const podStalk = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.009, 0.018), this.carbonMat);
-        podStalk.position.set(s * 0.878, 0.214, -0.38);
+        podStalk.position.set(s * 0.898, 0.214, -0.38);
         fwGroup.add(podStalk);
         const sensor = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), this.carbonMat);
-        sensor.position.set(s * 0.902, 0.214, -0.38);
+        sensor.position.set(s * 0.922, 0.214, -0.38);
         fwGroup.add(sensor);
       }
     }
