@@ -11,32 +11,33 @@ const AI_CDA_DRS = 0.62 * 1.42;   // 0.8804 m² DRS-open drag area
 const AI_CRR = 0.014;             // rolling resistance coefficient
 const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
 
-// Per-difficulty physical tuning: keeps braking points & straight-line engine feel matched to player,
-// while separating lap pace & standing-start launch execution (reaction delay, clutch bite, slick traction & MGU-K launch surge)!
+// Per-difficulty physical tuning: true equal-machinery parity with player's ~515-536 kW rear-wheel ICE curve
+// (plus Kamm combined-slip corner-exit friction circle!), separating pace via corner commitment, braking margin,
+// and standing-start execution (reaction delay, clutch bite, slick launch traction & race-start MGU-K surge)!
 export const AI_DIFFICULTY = {
   rookie: {
-    name: 'Rookie', label: 'Rookie (~1:25)', desc: 'Relaxed corner pace',
-    mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 515000, vCap: 86.0,
+    name: 'Rookie', label: 'Rookie (~1:30)', desc: 'Relaxed corner pace',
+    mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 465000, vCap: 86.0,
     launchDelayMin: 0.24, launchDelaySpread: 0.24, launchSpoolStart: 0.50, launchSpoolTime: 0.58,
-    launchTractionG: 1.04, launchErsW: 0, launchSpreadMin: 0.92, launchSpreadGain: 1.15,
+    launchTractionG: 1.04, launchErsW: 45000, launchSpreadMin: 0.92, launchSpreadGain: 1.15,
   },
   club: {
-    name: 'Club', label: 'Club (~1:17)', desc: 'Balanced GP competition',
-    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 575000, vCap: 90.0,
+    name: 'Club', label: 'Club (~1:22)', desc: 'Balanced GP competition',
+    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0,
     launchDelayMin: 0.16, launchDelaySpread: 0.18, launchSpoolStart: 0.58, launchSpoolTime: 0.46,
-    launchTractionG: 1.15, launchErsW: 18000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
+    launchTractionG: 1.15, launchErsW: 98000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
   },
   pro: {
-    name: 'Pro', label: 'Pro (~1:11)', desc: 'Real Interlagos race pace',
-    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 615000, vCap: 92.5,
+    name: 'Pro', label: 'Pro (~1:15)', desc: 'Real Interlagos race pace',
+    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5,
     launchDelayMin: 0.10, launchDelaySpread: 0.12, launchSpoolStart: 0.68, launchSpoolTime: 0.36,
-    launchTractionG: 1.24, launchErsW: 48000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
+    launchTractionG: 1.24, launchErsW: 145000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
   },
   legend: {
-    name: 'Legend', label: 'Legend (~1:07)', desc: 'F1 qualifying pole pace',
-    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 650000, vCap: 94.5,
+    name: 'Legend', label: 'Legend (~1:11)', desc: 'F1 qualifying pole pace',
+    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5,
     launchDelayMin: 0.05, launchDelaySpread: 0.08, launchSpoolStart: 0.78, launchSpoolTime: 0.26,
-    launchTractionG: 1.32, launchErsW: 78000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
+    launchTractionG: 1.32, launchErsW: 190000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
   },
 };
 
@@ -252,8 +253,19 @@ export class AIRivalManager {
     return curv;
   }
 
+  /** Kamm combined-slip tire friction circle: lateral cornering G consumes available longitudinal exit grip! */
+  _calcCornerLongAvail(v, absCurv, muLat, bank = 0) {
+    if (absCurv < 0.0005 || v < 6) return 1.0;
+    const q = 0.5 * AI_RHO * v * v;
+    const bankBonus = 1 + Math.abs(bank) * 0.65;
+    const maxLatA = (muLat * bankBonus * (AI_MASS * AI_G + q * AI_CLA)) / AI_MASS;
+    const latA = v * v * absCurv;
+    const latFrac = Math.min(0.95, latA / Math.max(1.0, maxLatA));
+    return Math.max(0.30, Math.sqrt(1 - latFrac * latFrac));
+  }
+
   /** Exact player-matched longitudinal net acceleration (power / traction / aero drag / slipstream / rolling / hill slope) */
-  _calcNetAccel(v, slope, drsOpen, powerW, tractionCapG = 1.32, slipstream = 0) {
+  _calcNetAccel(v, slope, drsOpen, powerW, tractionCapG = 1.26, slipstream = 0) {
     const vEff = Math.max(10.5, v);
     const q = 0.5 * AI_RHO * v * v;
     const fDrive = Math.min(powerW / vEff, AI_MASS * AI_G * tractionCapG);
@@ -261,7 +273,7 @@ export class AIRivalManager {
     const fDrag = q * cdEff;
     const fRoll = AI_CRR * (AI_MASS * AI_G + q * AI_CLA);
     const fGrade = AI_MASS * AI_G * slope;
-    return Math.max(0.35, (fDrive - fDrag - fRoll - fGrade) / AI_MASS);
+    return Math.max(0.05, (fDrive - fDrag - fRoll - fGrade) / AI_MASS);
   }
 
   /** Exact player-matched aero-assisted carbon-ceramic braking deceleration (300->80 km/h in ~75.5 m @ scale=1.0) */
@@ -288,14 +300,16 @@ export class AIRivalManager {
       vTable[i] = Math.min(cfg.vCap, Math.max(19.5, cornerV));
     }
 
-    // 2. Forward power-, aero-drag-, rolling-, DRS-, AND hill-slope-limited acceleration pass
+    // 2. Forward power-, Kamm friction-circle-, aero-drag-, rolling-, DRS-, AND hill-slope-limited acceleration pass
     for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < n; i++) {
         const nextI = (i + 1) % n;
         const v = Math.max(11, vTable[i]);
         const slope = this.track.tangents[i].y;
         const drsOpen = this.track.isInDrsZone(this.track.sValues[i]) && v > 54;
-        const aMax = this._calcNetAccel(v, slope, drsOpen, cfg.powerW, 1.32);
+        const longAvail = this._calcCornerLongAvail(v, Math.abs(this.lineCurv[i]), muLat, this.track.points[i].bank);
+        const exitPowerW = cfg.powerW * (0.78 + 0.22 * longAvail);
+        const aMax = this._calcNetAccel(v, slope, drsOpen, exitPowerW, 1.26 * longAvail);
         const vNextMax = Math.sqrt(v * v + 2 * aMax * stepLen);
         if (vTable[nextI] > vNextMax) vTable[nextI] = vNextMax;
       }
@@ -517,12 +531,17 @@ export class AIRivalManager {
         const launchErsFade = (launchT > 0.65 && launchT < 7.8 && c.speed > 18)
           ? smoothstep(0.65, 1.35, launchT) * (1 - smoothstep(6.2, 7.8, launchT))
           : 0;
-        const driverPowerW = diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) + (diffCfg.launchErsW || 0) * launchErsFade;
+        const curvAbsNow = Math.abs(this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac);
+        const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale, spPre.bank);
+        const exitThrottleRamp = 0.78 + 0.22 * longAvail;
+        const driverPowerW =
+          diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * exitThrottleRamp +
+          (diffCfg.launchErsW || 0) * launchErsFade;
         const launchG = diffCfg.launchTractionG ?? 1.18;
         const baseTractionG = launchT < 4.0
           ? launchG + (1.26 - launchG) * smoothstep(2.6, 4.0, launchT)
           : 1.26;
-        const tractionCapG = baseTractionG * clutchSpool * startSpread;
+        const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail;
         let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
         if (c.contactThrottleHold > 0 || slipSin > 0.24) {
           // Lift throttle while recovering from contact or sliding sideways!
