@@ -855,35 +855,23 @@ function getTireTreadTexture() {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d');
-  // Realistic warm charcoal rubbed F1 slick rubber (catches broad sunlit sheen like real Pirelli tread!)
-  ctx.fillStyle = '#2d3138';
+  // Smooth continuous warm-charcoal Pirelli F1 slick rubber (zero artificial seam lines or hard banding!)
+  ctx.fillStyle = '#292d34';
   ctx.fillRect(0, 0, 256, 256);
-  // Circumferential scrubbed contact-patch wear bands across tread width
   const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0.00, 'rgba(14,16,20,0.58)');
-  g.addColorStop(0.18, 'rgba(72,77,86,0.34)');
-  g.addColorStop(0.36, 'rgba(84,89,98,0.26)');
-  g.addColorStop(0.50, 'rgba(58,62,70,0.22)');
-  g.addColorStop(0.64, 'rgba(84,89,98,0.26)');
-  g.addColorStop(0.82, 'rgba(72,77,86,0.34)');
-  g.addColorStop(1.00, 'rgba(14,16,20,0.58)');
+  g.addColorStop(0.00, 'rgba(14,16,20,0.44)');
+  g.addColorStop(0.22, 'rgba(58,63,71,0.18)');
+  g.addColorStop(0.50, 'rgba(66,71,80,0.14)');
+  g.addColorStop(0.78, 'rgba(58,63,71,0.18)');
+  g.addColorStop(1.00, 'rgba(14,16,20,0.44)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 256);
-  // Fine horizontal asphalt-scrub streaks & subtle rubber marbling grain
-  for (let y = 0; y < 256; y += 2) {
-    const band = Math.sin(y * 0.24) * 5 + Math.sin(y * 0.71) * 3;
-    const v = Math.max(24, Math.min(72, Math.round(46 + band)));
-    ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.16)`;
-    ctx.fillRect(0, y, 256, 1);
-  }
+  // Subtle isotropic asphalt-scrubbed micro-grain
   for (let i = 0; i < 4200; i++) {
-    const v = 30 + ((i * 37) % 30);
-    ctx.fillStyle = `rgba(${v},${v + 1},${v + 3},0.28)`;
-    ctx.fillRect((i * 73) % 256, (i * 139) % 256, 4, 2);
+    const v = 30 + ((i * 37) % 24);
+    ctx.fillStyle = `rgba(${v},${v + 1},${v + 3},0.22)`;
+    ctx.fillRect((i * 73) % 256, (i * 139) % 256, 2, 2);
   }
-  // Subtle center factory mold seam line
-  ctx.fillStyle = 'rgba(14,16,20,0.45)';
-  ctx.fillRect(0, 127, 256, 2);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -3274,15 +3262,6 @@ export class F1CarModel {
       const baseCamber = sp.isFront ? 0.036 : 0.028;
       steerPivot.rotation.z = sideSign * baseCamber;
       this.root.add(steerPivot);
-
-      // 2025/2026 Curved Carbon Over-Wheel Aero Wake Deflector Brow hugging tightly along inner upper tire shoulder!
-      if (!this.isGhost && sp.isFront) {
-        const browGeo = new THREE.CylinderGeometry(sp.r + 0.013, sp.r + 0.013, 0.088, 18, 1, true, 0.56, 1.24);
-        browGeo.rotateZ(Math.PI * 0.5);
-        const brow = this._shadow(new THREE.Mesh(browGeo, this.carbonMat));
-        brow.position.set(-sideSign * (sp.w * 0.45), 0.0, 0.0);
-        steerPivot.add(brow);
-      }
 
       const spinPivot = new THREE.Group();
       steerPivot.add(spinPivot);

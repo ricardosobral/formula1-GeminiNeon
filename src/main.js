@@ -124,7 +124,7 @@ const SETUP_PRESETS = {
   lowdrag:  { label: 'Low Drag', frontWingPct: 39, brakeBiasPct: 59, arbFrontPct: 58, diffLockPct: 70 },
 };
 
-const CAMERA_MODES = ['T-CAM', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
+const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
 
 // 14 Curated Interlagos F1 TV Broadcast Camera Towers (auto-cutting telephoto + low apex angles!)
 const TV_CAMERAS = [
@@ -677,6 +677,25 @@ class InterlagosSim {
       this.race.phase = 'racing';
       document.getElementById('race-lights')?.classList.add('hidden');
       this.camera.fov = 67.5;
+      this.camera.updateProjectionMatrix();
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      this.sky.update(
+        { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+        this.simTime,
+        { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+      );
+      this._updateCamera(0.016);
+      this.renderer.shadowMap.needsUpdate = true;
+    } else if (shot === 'tcam_high') {
+      api.start();
+      api.setWeather('golden');
+      api.setCameraMode('T-CAM HI');
+      this.race.gridSlot = 6;
+      this.startStandingRace(5);
+      api.setPaused(true);
+      this.race.phase = 'racing';
+      document.getElementById('race-lights')?.classList.add('hidden');
+      this.camera.fov = 72.0;
       this.camera.updateProjectionMatrix();
       this.carModel.syncFromPhysics(this.physics, this.simTime);
       this.sky.update(
@@ -4113,32 +4132,38 @@ class InterlagosSim {
     const shX = Math.sin(this.shakePhase * 1.7) * shakeMag;
     const shY = Math.cos(this.shakePhase * 2.3) * shakeMag;
 
-    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit views, hide inside T-CAM so nothing behind helmet peeks into lens!
+    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit views, hide inside T-CAM / T-CAM HI so nothing behind helmet peeks into lens!
+    const isTCamMode = mode === 'T-CAM' || mode === 'T-CAM HI';
     if (this.carModel.tCamPod) {
-      this.carModel.tCamPod.visible = mode !== 'T-CAM';
+      this.carModel.tCamPod.visible = !isTCamMode;
     }
     if (this.carModel.airboxRimGroup) {
-      this.carModel.airboxRimGroup.visible = mode !== 'T-CAM';
+      this.carModel.airboxRimGroup.visible = !isTCamMode;
     }
 
-    // Fixed broadcast vertical FOV (Hor+): 67.5° balanced telephoto frames BOTH wing mirrors, wide front slicks & rival pack!
+    // Fixed broadcast vertical FOV (Hor+): T-CAM (67.5° crisp broadcast) & T-CAM HI (72° classic higher/further-back overhead view!)
     const targetFov =
-      mode === 'COCKPIT' ? 66 + p.speed * 0.09 :
-      mode === 'T-CAM'   ? 67.5 + p.speed * 0.085 :
-                           58 + p.speed * 0.16;
+      mode === 'COCKPIT'  ? 66 + p.speed * 0.09 :
+      mode === 'T-CAM'    ? 67.5 + p.speed * 0.085 :
+      mode === 'T-CAM HI' ? 72.0 + p.speed * 0.10 :
+                            58 + p.speed * 0.16;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
 
-    if (mode === 'T-CAM') {
-      // Strictly centered FIA broadcast T-CAM (ZERO side offset!), airbox rim hidden behind lens:
-      // Lower ~44% frames top crown of painted helmet, steering wheel, windscreen lip, glossy Halo arch,
-      // BOTH live reflective wing mirrors & wide front Pirelli slicks; upper ~56% opens down the straight!
+    if (isTCamMode) {
+      const isHigh = mode === 'T-CAM HI';
+      // Both T-CAM and T-CAM HI stay strictly centered laterally (ZERO side offset!) with airbox rim hidden behind lens:
+      // - T-CAM: crisp forward broadcast framing (~44% car, ~56% track)
+      // - T-CAM HI: classic slightly further back & slightly higher overhead view showing full painted helmet crown & cockpit!
       const pitBlendTarget = this.pit?.phase === 'service' ? 1 : 0;
       this._pitCamBlend = (this._pitCamBlend || 0) + (pitBlendTarget - (this._pitCamBlend || 0)) * Math.min(1, dt * 6.5);
       const pb = this._pitCamBlend;
+      const baseFwd = isHigh ? -0.34 : -0.145;
+      const baseUp = isHigh ? 1.245 : 1.155;
+      const basePitch = isHigh ? -0.158 : -0.120;
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
-        .addScaledVector(fwd, -0.145 - pb * 0.65)
-        .addScaledVector(up, 1.155 + pb * 0.42 + (p.heave * 0.42) + (this.pit?.jackLiftY || 0) * 0.85)
+        .addScaledVector(fwd, baseFwd - pb * 0.55)
+        .addScaledVector(up, baseUp + pb * 0.36 + (p.heave * 0.42) + (this.pit?.jackLiftY || 0) * 0.85)
         .addScaledVector(rgt, shX + p.beta * -0.042);
       pos.y += shY;
 
@@ -4150,7 +4175,7 @@ class InterlagosSim {
 
       const look = this._tmpCamLook.set(
         pos.x + Math.sin(lookYaw) * 28,
-        pos.y + Math.sin(p.roadPitch - 0.120 - pb * 0.075) * 28,
+        pos.y + Math.sin(p.roadPitch + basePitch - pb * 0.065) * 28,
         pos.z + Math.cos(lookYaw) * 28
       );
       this.camera.position.copy(pos);
@@ -4439,7 +4464,10 @@ class InterlagosSim {
     this.renderer.shadowMap.needsUpdate = true;
     document.getElementById('replay-overlay')?.classList.add('hidden');
     if (this.carModel.tCamPod) {
-      this.carModel.tCamPod.visible = CAMERA_MODES[this.camIndex] !== 'T-CAM';
+      const curCam = CAMERA_MODES[this.camIndex];
+      const hidePod = curCam === 'T-CAM' || curCam === 'T-CAM HI';
+      this.carModel.tCamPod.visible = !hidePod;
+      if (this.carModel.airboxRimGroup) this.carModel.airboxRimGroup.visible = !hidePod;
     }
     if (rp.savedLive) {
       this.camera.fov = rp.savedLive.camFov || 72;
@@ -5126,7 +5154,7 @@ class InterlagosSim {
     const shouldRenderMirror =
       this.started &&
       !this.customCamera &&
-      (activeMode === 'T-CAM' || activeMode === 'COCKPIT') &&
+      (activeMode === 'T-CAM' || activeMode === 'T-CAM HI' || activeMode === 'COCKPIT') &&
       (this._mirrorFrame % 3 === 0);
     this._mirrorFrame++;
 

@@ -1274,7 +1274,7 @@ export class F1Audio {
     // Camera-aware acoustic perspective mixing!
     const isChase = camMode === 'CHASE';
     const isTrackside = camMode === 'TRACKSIDE';
-    const isOnboard = camMode === 'T-CAM' || camMode === 'COCKPIT';
+    const isOnboard = camMode === 'T-CAM' || camMode === 'T-CAM HI' || camMode === 'COCKPIT';
 
     // Physical trackside broadcast microphone acoustics (distance rolloff, Doppler shift, stereo L->R pan, air absorption!)
     let playerDoppler = 1.0;
