@@ -233,6 +233,7 @@ class InterlagosSim {
     // State
     this.started = false;
     this.paused = false;
+    this._pausedBySetup = false;
     this.menuOpen = false;
     this.ghostEnabled = true;
     this.sessionMode = 'race'; // 'race' (Standing-Start GP) | 'trackday' | 'timetrial'
@@ -794,7 +795,8 @@ class InterlagosSim {
         if (e.code === 'KeyR' && this.started) this.resetOnTrack();
         if (e.code === 'KeyM') this._toggleAudio();
         if (e.code === 'KeyO') this._toggleSetupDrawer();
-        if (e.code === 'KeyP' && this.started && !this.menuOpen) {
+        const setupOpenNow = !document.getElementById('setup-drawer')?.classList.contains('hidden');
+        if (e.code === 'KeyP' && this.started && !this.menuOpen && !setupOpenNow) {
           this.paused = !this.paused;
           this.audio.setPaused(this.paused);
           this.hud.showToast(this.paused ? 'PAUSED' : 'RESUMED', 1.4);
@@ -829,14 +831,15 @@ class InterlagosSim {
         }
         if (e.code === 'Escape') {
           e.preventDefault();
-          if (this.started) {
+          const isSetupOpen = !document.getElementById('setup-drawer')?.classList.contains('hidden');
+          if (isSetupOpen) {
+            this._setSetupDrawerOpen(false);
+          } else if (this.started) {
             if (this.menuOpen) {
               this.resumeFromMenu();
             } else {
               this.openPauseMenu();
             }
-          } else {
-            this._setSetupDrawerOpen(false);
           }
         }
       }
@@ -1300,6 +1303,7 @@ class InterlagosSim {
   openPauseMenu() {
     if (!this.started) return;
     this.paused = true;
+    this._pausedBySetup = false;
     this.menuOpen = true;
     this.keys.clear();
     this.audio.setPaused(true);
@@ -1316,6 +1320,7 @@ class InterlagosSim {
     if (!this.started || !this.menuOpen) return;
     this.menuOpen = false;
     this.paused = false;
+    this._pausedBySetup = false;
     this.lastFrameMs = performance.now();
     this.accumulator = 0;
     this._setSetupDrawerOpen(false);
@@ -1331,6 +1336,7 @@ class InterlagosSim {
     this.audio.setPaused(false);
     this.started = true;
     this.paused = false;
+    this._pausedBySetup = false;
     this.menuOpen = false;
     this.customCamera = null;
     this._setMenuPausedChrome(false);
@@ -1376,6 +1382,7 @@ class InterlagosSim {
     this.audio.setPaused(false);
     this.started = true;
     this.paused = false;
+    this._pausedBySetup = false;
     this.menuOpen = false;
     this.customCamera = null;
     this._setMenuPausedChrome(false);
@@ -2355,6 +2362,7 @@ class InterlagosSim {
     const drawer = document.getElementById('setup-drawer');
     const overlay = document.getElementById('title-overlay');
     const menuBtn = document.getElementById('btn-menu-setup');
+    const wasOpen = drawer ? !drawer.classList.contains('hidden') : false;
     const isOpen = Boolean(open);
     if (drawer) drawer.classList.toggle('hidden', !isOpen);
     if (overlay) overlay.classList.toggle('drawer-open', isOpen);
@@ -2364,7 +2372,23 @@ class InterlagosSim {
     }
     const rpBtn = document.getElementById('btn-garage-replay');
     if (rpBtn) rpBtn.classList.toggle('hidden', !this.started);
-    if (isOpen) this._updateGarageBlueprint?.();
+    if (isOpen) {
+      this._updateGarageBlueprint?.();
+      if (!wasOpen && this.started && !this.menuOpen && !this.replay?.active && !this.paused) {
+        this._pausedBySetup = true;
+        this.paused = true;
+        this.keys.clear();
+        this.audio.setPaused(true);
+      }
+    } else if (wasOpen && this._pausedBySetup) {
+      this._pausedBySetup = false;
+      if (this.started && !this.menuOpen && !this.replay?.active) {
+        this.paused = false;
+        this.lastFrameMs = performance.now();
+        this.accumulator = 0;
+        this.audio.setPaused(false);
+      }
+    }
   }
 
   _initGarageHub() {
