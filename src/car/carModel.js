@@ -1437,35 +1437,34 @@ export class F1CarModel {
     this.carAoMap = options.carAoMap || null;
     this.liveryKey = options.livery || 'brasil';
     const liv = LIVERIES[this.liveryKey] || LIVERIES.brasil;
-    this.geos = getSharedGeos();
-
     this.root = new THREE.Group();
     this.chassis = new THREE.Group();
     this.root.add(this.chassis);
 
     if (this.isGhost) {
-      this.paintMat = new THREE.MeshStandardMaterial({
-        color: 0x22d3ee,
-        emissive: 0x0891b2,
-        emissiveIntensity: 0.6,
+      // Lightweight single-shell translucent cyan hologram (MeshLambertMaterial: no PBR/envMap IBL,
+      // lower 0.14 opacity & ~98% fewer triangles to eliminate multi-layer transparent overdraw!)
+      this.paintMat = new THREE.MeshLambertMaterial({
+        color: 0x38e8ff,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.42,
         transparent: true,
-        opacity: 0.28,
-        roughness: 0.2,
+        opacity: 0.14,
         depthWrite: false,
       });
-      this.solidPaintMat = this.paintMat;
-      this.podMatL = this.paintMat;
-      this.podMatR = this.paintMat;
-      this.secMat = this.paintMat;
-      this.rwFlapMat = this.paintMat;
-      this.fwMainMat = this.paintMat;
-      this.accentMat = this.paintMat;
-      this.carbonMat = this.paintMat;
-      this.gloveMat = this.paintMat;
-      this.gloveAccentMat = this.paintMat;
-      this.sleeveMat = this.paintMat;
-      this.finNumMat = null;
-    } else {
+      this.wheelNodes = [];
+      this.suspLinks = [];
+      this.brakeDiscMats = [];
+      this.sidewallBlurMat = null;
+      this.swLedMats = [];
+      this.driverArms = [];
+      this._buildGhostSilhouette();
+      this._batchStaticSubtrees();
+      return;
+    }
+
+    this.geos = getSharedGeos();
+    {
       // Deep saturated metallic pearl-flake paint under crisp liquid-gloss automotive clearcoat
       const flakeScale = new THREE.Vector2(0.055, 0.055);
       this.paintMat = new THREE.MeshPhysicalMaterial({
@@ -1709,6 +1708,77 @@ export class F1CarModel {
     this._batchStaticSubtrees();
   }
 
+  /** Ultra-light outer-shell F1 silhouette for the ghost car (~600 tris vs 32,848 tris hero mesh!).
+   *  Omits cockpit interior, driver arms/gloves, steering wheel, suspension links, brake rotors,
+   *  calipers, wheel spokes, mirrors, radiator cores & diffuser strakes to slash GPU overdraw. */
+  _buildGhostSilhouette() {
+    const addPart = (geo, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, this.paintMat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.scale.set(sx, sy, sz);
+      this.chassis.add(m);
+      return m;
+    };
+
+    // 1. Ground-effect floor plank
+    addPart(new THREE.BoxGeometry(1.56, 0.032, 3.28), 0, 0.052, -0.24);
+
+    // 2. Tapered low-poly nosecone (+Z forward: +0.62 -> +2.78)
+    const noseGeo = new THREE.CylinderGeometry(0.11, 0.27, 2.16, 8, 1);
+    noseGeo.rotateX(Math.PI * 0.5);
+    addPart(noseGeo, 0, 0.30, 1.70, 0.125, 0, 0, 1.08, 0.62, 1.0);
+
+    // 3. Central monocoque & cockpit waist (+0.66 -> -0.24)
+    addPart(new THREE.BoxGeometry(0.56, 0.36, 0.92), 0, 0.36, 0.21);
+
+    // 4. Tapered engine cover & overhead airbox cowling (-0.22 -> -2.20)
+    const coverGeo = new THREE.CylinderGeometry(0.14, 0.33, 2.00, 8, 1);
+    coverGeo.rotateX(-Math.PI * 0.5);
+    addPart(coverGeo, 0, 0.49, -1.20, -0.155, 0, 0, 0.92, 1.04, 1.0);
+
+    // 5. Sleek dorsal sharkfin
+    addPart(new THREE.BoxGeometry(0.022, 0.26, 1.48), 0, 0.72, -1.08, -0.09, 0, 0);
+
+    // 6. Twin tapered undercut sidepods (left +X, right -X, tucked inward toward coke-bottle rear)
+    for (const s of [-1, 1]) {
+      const podGeo = new THREE.CylinderGeometry(0.14, 0.27, 2.18, 8, 1);
+      podGeo.rotateX(-Math.PI * 0.5);
+      addPart(podGeo, s * 0.54, 0.31, -0.44, -0.075, s * 0.07, 0, 1.06, 0.78, 1.0);
+    }
+
+    // 7. Single-element swept Front Wing & endplates (exact z = 2.60, span = 2.00 m)
+    addPart(new THREE.BoxGeometry(2.00, 0.036, 0.36), 0, 0.095, 2.60, 0.16, 0, 0);
+    for (const s of [-1, 1]) {
+      addPart(new THREE.BoxGeometry(0.024, 0.21, 0.44), s * 1.00, 0.14, 2.58, 0.08, 0, s * -0.14);
+    }
+
+    // 8. Rear Wing mainplane & endplates (exact z = -2.24, y = 0.80)
+    addPart(new THREE.BoxGeometry(0.97, 0.044, 0.32), 0, 0.80, -2.24, 0.22, 0, 0);
+    for (const s of [-1, 1]) {
+      addPart(new THREE.BoxGeometry(0.026, 0.48, 0.36), s * 0.485, 0.62, -2.18, 0.05, 0, s * -0.10);
+    }
+
+    // 9. Simple Halo hoop wrapping around driver helmet dome (no visor, straps, arms, or steering wheel!)
+    const haloGeo = new THREE.TorusGeometry(0.32, 0.026, 5, 12, Math.PI);
+    haloGeo.rotateX(Math.PI * 0.5);
+    addPart(haloGeo, 0, 0.685, 0.06, 0.10, 0, 0, 0.90, 1.0, 1.32);
+    addPart(new THREE.SphereGeometry(0.142, 10, 7), 0, 0.688, 0.18);
+
+    // 10. Four clean low-poly outer slick tires (16 radial segments, no spokes/rotors/calipers!)
+    const wheelSpecs = [
+      { x:  0.84, z:  1.68, w: 0.320 },
+      { x: -0.84, z:  1.68, w: 0.320 },
+      { x:  0.83, z: -1.92, w: 0.415 },
+      { x: -0.83, z: -1.92, w: 0.415 },
+    ];
+    for (const ws of wheelSpecs) {
+      const tGeo = new THREE.CylinderGeometry(0.36, 0.36, ws.w, 16, 1);
+      tGeo.rotateZ(Math.PI * 0.5);
+      addPart(tGeo, ws.x, 0.345, ws.z);
+    }
+  }
+
   _batchStaticSubtrees() {
     this.root.updateMatrixWorld(true);
 
@@ -1729,6 +1799,7 @@ export class F1CarModel {
         relMat.multiplyMatrices(invRoot, obj.matrixWorld);
         g.applyMatrix4(relMat);
         geos.push(g);
+        obj.geometry.dispose();
       });
       if (geos.length >= 2) {
         const merged = mergeGeometries(geos, false);

@@ -453,6 +453,18 @@ class InterlagosSim {
       api.setWeather('afternoon');
       api.setCameraMode('T-CAM');
       api.teleport(4282, 0, -1.6);
+    } else if (shot === 'ghost_preview') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      api.setCameraMode('T-CAM');
+      api.teleport(4282, 0, -1.4);
+      this.ai.setVisible(false);
+      const gsp = this.track.sampleSmoothAtS(4291.5);
+      this.ghost.model.root.visible = true;
+      this.ghost.model.root.position.set(gsp.x + gsp.rx * 0.9, gsp.y + gsp.ry * 0.9 + 0.02, gsp.z + gsp.rz * 0.9);
+      this.ghost.model.root.rotation.order = 'YXZ';
+      this.ghost.model.root.rotation.set(-Math.asin(gsp.fy), Math.atan2(gsp.fx, gsp.fz), -gsp.bank);
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
