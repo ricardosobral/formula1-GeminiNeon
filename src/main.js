@@ -642,6 +642,25 @@ class InterlagosSim {
         [this.physics.x + spG.fx * 28 + spG.rx * 3.0, this.physics.y + 3.0, this.physics.z + spG.fz * 28 + spG.rz * 3.0],
         52
       );
+    } else if (shot === 'tcam_showcase') {
+      api.start();
+      api.setWeather('afternoon');
+      api.setCameraMode('T-CAM');
+      this.race.gridSlot = 6; // P7 on grid with 6 rivals arrayed cleanly ahead in bright afternoon sun + crisp shadows!
+      this.startStandingRace(5);
+      api.setPaused(true);
+      this.race.phase = 'racing';
+      document.getElementById('race-lights')?.classList.add('hidden');
+      this.camera.fov = 67.5;
+      this.camera.updateProjectionMatrix();
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      this.sky.update(
+        { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+        this.simTime,
+        { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+      );
+      this._updateCamera(0.016);
+      this.renderer.shadowMap.needsUpdate = true;
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
@@ -4069,29 +4088,33 @@ class InterlagosSim {
     const shX = Math.sin(this.shakePhase * 1.7) * shakeMag;
     const shY = Math.cos(this.shakePhase * 2.3) * shakeMag;
 
-    // Show T-Cam roll-hoop pod in external/cockpit views, hide inside T-CAM so bracket never blocks lens bottom!
+    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit views, hide inside T-CAM so nothing behind helmet peeks into lens!
     if (this.carModel.tCamPod) {
       this.carModel.tCamPod.visible = mode !== 'T-CAM';
     }
+    if (this.carModel.airboxRimGroup) {
+      this.carModel.airboxRimGroup.visible = mode !== 'T-CAM';
+    }
 
-    // Fixed broadcast vertical FOV (Hor+): Hybrid 16:9 stage guarantees aspect >= 16:9, eliminating narrow-window fisheye!
+    // Fixed broadcast vertical FOV (Hor+): 67.5° balanced telephoto frames BOTH wing mirrors, wide front slicks & rival pack!
     const targetFov =
-      mode === 'COCKPIT' ? 68 + p.speed * 0.11 :
-      mode === 'T-CAM'   ? 72 + p.speed * 0.11 :
-                           58 + p.speed * 0.17;
+      mode === 'COCKPIT' ? 66 + p.speed * 0.09 :
+      mode === 'T-CAM'   ? 67.5 + p.speed * 0.085 :
+                           58 + p.speed * 0.16;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
 
     if (mode === 'T-CAM') {
-      // During stationary pit-box tire service, gently widen/elevate view so BOTH front tires coming off/on,
-      // front jack lift & overhead RED/AMBER/GREEN release gantry light are framed clearly!
+      // Strictly centered FIA broadcast T-CAM (ZERO side offset!), airbox rim hidden behind lens:
+      // Lower ~44% frames top crown of painted helmet, steering wheel, windscreen lip, glossy Halo arch,
+      // BOTH live reflective wing mirrors & wide front Pirelli slicks; upper ~56% opens down the straight!
       const pitBlendTarget = this.pit?.phase === 'service' ? 1 : 0;
       this._pitCamBlend = (this._pitCamBlend || 0) + (pitBlendTarget - (this._pitCamBlend || 0)) * Math.min(1, dt * 6.5);
       const pb = this._pitCamBlend;
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
-        .addScaledVector(fwd, -0.22 - pb * 0.65)
-        .addScaledVector(up, 1.18 + pb * 0.42 + (p.heave * 0.45) + (this.pit?.jackLiftY || 0) * 0.85)
-        .addScaledVector(rgt, shX + p.beta * -0.052);
+        .addScaledVector(fwd, -0.145 - pb * 0.65)
+        .addScaledVector(up, 1.155 + pb * 0.42 + (p.heave * 0.42) + (this.pit?.jackLiftY || 0) * 0.85)
+        .addScaledVector(rgt, shX + p.beta * -0.042);
       pos.y += shY;
 
       const velYaw = p.vLong > 8 ? Math.atan2(p.vx, p.vz) : p.yaw;
@@ -4102,7 +4125,7 @@ class InterlagosSim {
 
       const look = this._tmpCamLook.set(
         pos.x + Math.sin(lookYaw) * 28,
-        pos.y + Math.sin(p.roadPitch - 0.178 - pb * 0.045) * 28,
+        pos.y + Math.sin(p.roadPitch - 0.120 - pb * 0.075) * 28,
         pos.z + Math.cos(lookYaw) * 28
       );
       this.camera.position.copy(pos);
@@ -4860,7 +4883,11 @@ class InterlagosSim {
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
     }
-        this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
+        this.sky.update(
+      { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+      this.simTime,
+      { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+    );
         this._updateCamera(0.016);
       },
       /** Simulate N seconds of fixed controls (great for showcasing brake lockups, oversteer drift, smoke & skidmarks!) */
@@ -4874,7 +4901,11 @@ class InterlagosSim {
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
     }
-        this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
+        this.sky.update(
+      { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+      this.simTime,
+      { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+    );
         this._updateCamera(0.016);
         this.hud.update(0.016, this.simTime, this.physics, this.timing, this.ai, CAMERA_MODES[this.camIndex], false, this.fps);
       },
@@ -5025,7 +5056,11 @@ class InterlagosSim {
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
     }
-    this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
+    this.sky.update(
+      { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+      this.simTime,
+      { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+    );
     this._updateCamera(rawDt);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;

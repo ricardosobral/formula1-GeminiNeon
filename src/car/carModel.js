@@ -371,14 +371,35 @@ function getWheelAoTexture() {
   if (_sharedWheelAoTex) return _sharedWheelAoTex;
   const c = document.createElement('canvas');
   c.width = 64;
-  c.height = 64;
+  c.height = 96;
   const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 6, 32, 32, 30);
-  g.addColorStop(0, 'rgba(0,0,0,0.95)');
-  g.addColorStop(0.55, 'rgba(0,0,0,0.58)');
+  // Outer soft ambient occlusion penumbra around tire base
+  ctx.save();
+  ctx.translate(32, 48);
+  ctx.scale(30, 44);
+  const g = ctx.createRadialGradient(0, 0, 0.12, 0, 0, 1);
+  g.addColorStop(0, 'rgba(0,0,0,0.98)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.82)');
+  g.addColorStop(0.75, 'rgba(0,0,0,0.34)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // Razor-tight pitch-black rubber contact footprint directly where tire meets asphalt!
+  ctx.save();
+  ctx.translate(32, 48);
+  ctx.scale(19, 26);
+  const gc = ctx.createRadialGradient(0, 0, 0.25, 0, 0, 1);
+  gc.addColorStop(0, 'rgba(0,0,0,1.0)');
+  gc.addColorStop(0.7, 'rgba(0,0,0,0.92)');
+  gc.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gc;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
   _sharedWheelAoTex = new THREE.CanvasTexture(c);
   return _sharedWheelAoTex;
 }
@@ -411,47 +432,47 @@ function getNomexGloveTexture() {
   return t;
 }
 
-/** High-res woven carbon Halo texture with crisp F1 broadcast top-surface sponsor decals (visible in T-CAM!) */
+/** High-res woven carbon Halo texture with refined, tight-tracked F1 broadcast sponsor decals (authentic EA F1 scale!) */
 function getHaloDecalTexture() {
   if (_sharedHaloTex) return _sharedHaloTex;
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#151921';
+  ctx.fillStyle = '#11151c';
   ctx.fillRect(0, 0, 1024, 128);
-  // Subtle diagonal carbon weave lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
-  ctx.lineWidth = 2;
-  for (let x = -128; x < 1152; x += 10) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 128, 128); ctx.stroke();
+  // Crisp 2x2 diagonal twill carbon weave sheen
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 1024; x += 4) {
+      const ph = ((x >> 2) + (y >> 2)) & 3;
+      ctx.fillStyle = ph === 0 ? 'rgba(255,255,255,0.055)' : ph === 1 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.18)';
+      ctx.fillRect(x, y, 4, 4);
+    }
   }
-  // Thin bright highlight stripe & crisp motorsport wordmarks around the upper crown of the tube
+  // Subtle refined sponsor wordmarks (authentic sleek metallic silver/white proportions, never loud chunky text!)
   const labels = [
-    [135, 'BRASIL GP', '#ffffff', 22],
-    [295, 'INTERLAGOS', '#ffffff', 20],
-    [430, 'P ZERO', '#ffd000', 18],
-    [512, 'SP GP', '#ffffff', 22],
-    [596, 'P ZERO', '#ffd000', 18],
-    [730, 'INTERLAGOS', '#ffffff', 20],
-    [890, 'BRASIL GP', '#ffffff', 22],
+    [168, 'BRASIL GP', 'rgba(226,234,244,0.84)', 14],
+    [332, 'INTERLAGOS', 'rgba(226,234,244,0.82)', 13],
+    [512, 'SÃO PAULO GP', 'rgba(241,245,249,0.88)', 13],
+    [692, 'INTERLAGOS', 'rgba(226,234,244,0.82)', 13],
+    [856, 'BRASIL GP', 'rgba(226,234,244,0.84)', 14],
   ];
   for (const yRow of [32, 96]) {
     for (const [x, txt, col, sz] of labels) {
       ctx.save();
       ctx.translate(x, yRow);
       ctx.fillStyle = col;
-      ctx.font = `italic 900 ${sz}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.font = `italic 800 ${sz}px -apple-system, BlinkMacSystemFont, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(txt, 0, 0);
       ctx.restore();
     }
   }
-  // Center white brow crest accent right at u = 0.5
-  ctx.fillStyle = '#00b85c';
-  ctx.fillRect(472, 0, 80, 10);
-  ctx.fillRect(472, 118, 80, 10);
+  // Hairline emerald brow crest trim at center u = 0.5
+  ctx.fillStyle = 'rgba(0, 184, 92, 0.85)';
+  ctx.fillRect(486, 0, 52, 4);
+  ctx.fillRect(486, 124, 52, 4);
 
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -460,33 +481,77 @@ function getHaloDecalTexture() {
   return t;
 }
 
-/** Crisp Senna-tribute helmet crown graphic texture (seen close-up at bottom edge of T-CAM!) */
+/** Modern metallic multi-tone Senna/Brasil GP helmet crown graphic texture (UV y=0..180 maps directly to the top crown seen in T-CAM!) */
 function getHelmetCrownTexture() {
   if (_sharedHelmetTopTex) return _sharedHelmetTopTex;
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffd000';
+
+  // Rich metallic pearl-gold base gradient
+  const baseG = ctx.createLinearGradient(0, 0, 0, 512);
+  baseG.addColorStop(0.0, '#10243d'); // deep metallic sapphire pole core
+  baseG.addColorStop(0.16, '#008749'); // emerald racing halo around crown
+  baseG.addColorStop(0.24, '#f5c400'); // warm metallic Senna gold
+  baseG.addColorStop(1.0, '#eab308');
+  ctx.fillStyle = baseG;
   ctx.fillRect(0, 0, 512, 512);
-  // Iconic horizontal racing stripes
+
+  // Crisp white & gold concentric crown accent rings (immediately visible from T-CAM above!)
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 52, 512, 8);
+  ctx.fillStyle = '#ffd000';
+  ctx.fillRect(0, 62, 512, 10);
+  ctx.fillStyle = '#071320';
+  ctx.fillRect(0, 114, 512, 10);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 124, 512, 6);
+
+  // Twin sweeping carbon-black aero crown speed stripes & intake vents facing forward/up
+  ctx.fillStyle = '#0e141d';
+  ctx.fillRect(184, 72, 26, 52);
+  ctx.fillRect(302, 72, 26, 52);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(190, 78, 14, 6);
+  ctx.fillRect(308, 78, 14, 6);
+
+  // Upper crown crisp motorsport wordmark & shield accent (positioned right in T-CAM visible latitude!)
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'italic 900 26px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BRASIL GP', 256, 94);
+
+  // Subtle geometric chevron stripe across brow (y=155..205)
+  ctx.fillStyle = '#007a3d';
+  ctx.beginPath();
+  ctx.moveTo(0, 168);
+  ctx.lineTo(256, 148);
+  ctx.lineTo(512, 168);
+  ctx.lineTo(512, 186);
+  ctx.lineTo(256, 166);
+  ctx.lineTo(0, 186);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#0b3b9c';
+  ctx.beginPath();
+  ctx.moveTo(0, 188);
+  ctx.lineTo(256, 168);
+  ctx.lineTo(512, 188);
+  ctx.lineTo(512, 200);
+  ctx.lineTo(256, 180);
+  ctx.lineTo(0, 200);
+  ctx.closePath();
+  ctx.fill();
+
+  // Classic lower Senna side stripes
   ctx.fillStyle = '#008749';
   ctx.fillRect(0, 266, 512, 34);
   ctx.fillStyle = '#0b3b9c';
   ctx.fillRect(0, 312, 512, 26);
-  // Subtle geometric crown badge & dark vents on top hemisphere (visible from T-CAM!)
-  ctx.fillStyle = '#11161f';
-  ctx.fillRect(190, 96, 26, 12);
-  ctx.fillRect(296, 96, 26, 12);
-  ctx.fillStyle = '#090d14';
-  ctx.font = 'italic 900 32px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BRASIL', 256, 148);
-  ctx.fillStyle = '#008749';
-  ctx.fillRect(172, 174, 168, 7);
-  ctx.fillStyle = '#0b3b9c';
-  ctx.fillRect(192, 185, 128, 5);
+
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -790,24 +855,39 @@ function getTireTreadTexture() {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#25282e';
+  // Realistic warm charcoal rubbed F1 slick rubber (catches broad sunlit sheen like real Pirelli tread!)
+  ctx.fillStyle = '#2d3138';
   ctx.fillRect(0, 0, 256, 256);
-  const g = ctx.createLinearGradient(0, 0, 256, 0);
-  g.addColorStop(0.0, 'rgba(18,20,24,0.45)');
-  g.addColorStop(0.24, 'rgba(68,72,80,0.28)');
-  g.addColorStop(0.50, 'rgba(46,50,56,0.18)');
-  g.addColorStop(0.76, 'rgba(68,72,80,0.28)');
-  g.addColorStop(1.0, 'rgba(18,20,24,0.45)');
+  // Circumferential scrubbed contact-patch wear bands across tread width
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0.00, 'rgba(14,16,20,0.58)');
+  g.addColorStop(0.18, 'rgba(72,77,86,0.34)');
+  g.addColorStop(0.36, 'rgba(84,89,98,0.26)');
+  g.addColorStop(0.50, 'rgba(58,62,70,0.22)');
+  g.addColorStop(0.64, 'rgba(84,89,98,0.26)');
+  g.addColorStop(0.82, 'rgba(72,77,86,0.34)');
+  g.addColorStop(1.00, 'rgba(14,16,20,0.58)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4200; i++) {
-    const v = 26 + ((i * 37) % 24);
-    ctx.fillStyle = `rgba(${v},${v + 1},${v + 3},0.35)`;
-    ctx.fillRect((i * 73) % 256, (i * 139) % 256, 3, 2);
+  // Fine horizontal asphalt-scrub streaks & subtle rubber marbling grain
+  for (let y = 0; y < 256; y += 2) {
+    const band = Math.sin(y * 0.24) * 5 + Math.sin(y * 0.71) * 3;
+    const v = Math.max(24, Math.min(72, Math.round(46 + band)));
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.16)`;
+    ctx.fillRect(0, y, 256, 1);
   }
+  for (let i = 0; i < 4200; i++) {
+    const v = 30 + ((i * 37) % 30);
+    ctx.fillStyle = `rgba(${v},${v + 1},${v + 3},0.28)`;
+    ctx.fillRect((i * 73) % 256, (i * 139) % 256, 4, 2);
+  }
+  // Subtle center factory mold seam line
+  ctx.fillStyle = 'rgba(14,16,20,0.45)';
+  ctx.fillRect(0, 127, 256, 2);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   _sharedTreadTex = t;
   return t;
 }
@@ -1595,17 +1675,17 @@ export class F1CarModel {
       });
     }
 
-    // Authentic warm F1 slick rubber with silky satin rolling sunlit crown sheen (DoubleSide prevents bead peek-through!)
+    // Authentic rubbed satin Pirelli slick rubber (natural broad sky highlight, zero plastic gloss!)
     this.tireMat = this.isGhost
       ? this.paintMat
       : new THREE.MeshPhysicalMaterial({
           map: getTireTreadTexture(),
           color: 0xffffff,
-          roughness: 0.46,
-          metalness: 0.06,
-          clearcoat: 0.26,
-          clearcoatRoughness: 0.42,
-          envMapIntensity: 1.08,
+          roughness: 0.56,
+          metalness: 0.04,
+          clearcoat: 0.14,
+          clearcoatRoughness: 0.54,
+          envMapIntensity: 0.92,
           side: THREE.DoubleSide,
         });
 
@@ -1658,6 +1738,7 @@ export class F1CarModel {
     this.frontFlap2 = null;
     this.frontFlap3 = null;
     this.tCamPod = null;
+    this.airboxRimGroup = null;
     this.helmetGrp = null;
     this._hBasePos = new THREE.Vector3(0, 0.688, 0.20);
     this._hRoll = 0;
@@ -1978,6 +2059,7 @@ export class F1CarModel {
         this.frontFlap2,
         this.frontFlap3,
         this.tCamPod,
+        this.airboxRimGroup,
         this.helmetGrp,
         this.swTiltPivot,
         this.steeringWheelSpin,
@@ -2011,29 +2093,31 @@ export class F1CarModel {
       polygonOffset: true,
       polygonOffsetFactor: -3,
     });
-    const bodyAo = new THREE.Mesh(new THREE.PlaneGeometry(2.58, 5.82), aoMat);
+    const bodyAo = new THREE.Mesh(new THREE.PlaneGeometry(2.68, 5.92), aoMat);
     bodyAo.rotation.x = -Math.PI * 0.5;
-    bodyAo.position.set(0, 0.008, 0.15);
+    bodyAo.position.set(0, 0.011, 0.15);
+    bodyAo.renderOrder = 2;
     this.root.add(bodyAo);
 
     const wheelAoMat = new THREE.MeshBasicMaterial({
       map: getWheelAoTexture(),
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.99,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -4,
+      polygonOffsetFactor: -5,
     });
     const wheelCoords = [
-      [ 0.84,  1.68, 0.58, 0.88],
-      [-0.84,  1.68, 0.58, 0.88],
-      [ 0.83, -1.92, 0.72, 0.96],
-      [-0.83, -1.92, 0.72, 0.96],
+      [ 0.84,  1.68, 0.62, 0.96],
+      [-0.84,  1.68, 0.62, 0.96],
+      [ 0.83, -1.92, 0.76, 1.04],
+      [-0.83, -1.92, 0.76, 1.04],
     ];
     for (const [wx, wz, sx, sz] of wheelCoords) {
       const wAo = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), wheelAoMat);
       wAo.rotation.x = -Math.PI * 0.5;
-      wAo.position.set(wx, 0.010, wz);
+      wAo.position.set(wx, 0.013, wz);
+      wAo.renderOrder = 2;
       this.root.add(wAo);
     }
   }
@@ -2110,32 +2194,39 @@ export class F1CarModel {
     const fuselage = this._shadow(new THREE.Mesh(this.geos.fuselage, this.paintMat));
     this.chassis.add(fuselage);
 
-    // Sleek central nose pitot-tube aerial mast (removed protruding floating nose-flank peg blocks!)
+    // Sleek central nose stainless pitot-tube aerial mast (rises cleanly above the Halo crown like real F1 onboard!)
     if (!this.isGhost) {
-      const pitotStem = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.15, 6), this.rimMat);
-      pitotStem.position.set(0, 0.525, 1.54);
-      pitotStem.rotation.x = -0.14;
+      const pitotStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0052, 0.34, 6), this.rimMat);
+      pitotStem.position.set(0, 0.655, 1.62);
+      pitotStem.rotation.x = -0.06;
       this.chassis.add(pitotStem);
-      const pitotBar = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.10, 6), this.rimMat);
+      const pitotBar = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.085, 6), this.rimMat);
       pitotBar.rotation.z = Math.PI * 0.5;
-      pitotBar.position.set(0, 0.585, 1.52);
+      pitotBar.position.set(0, 0.775, 1.61);
       this.chassis.add(pitotBar);
+      const pitotTip = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 0.075, 6), this.rimMat);
+      pitotTip.rotation.x = Math.PI * 0.5;
+      pitotTip.position.set(0, 0.812, 1.645);
+      this.chassis.add(pitotTip);
     }
 
-    // Signature Gold-Rimmed Rounded Arch Roll-Hoop Airbox Intake + Side Airbox Aero Winglets (Nano Banana hero!)
-    const intakeRimGeo = new THREE.TorusGeometry(0.112, 0.019, 10, 24);
-    const intakeRim = new THREE.Mesh(intakeRimGeo, this.secMat);
-    intakeRim.scale.set(0.92, 1.06, 1.15);
-    intakeRim.position.set(0, 0.822, -0.022);
-    this.chassis.add(intakeRim);
+    // Sleek Carbon Rounded-Arch Roll-Hoop Airbox Intake (grouped separately so T-CAM hides it — zero yellow lip behind helmet!)
+    const airboxRimGroup = new THREE.Group();
+    const intakeRimGeo = new THREE.TorusGeometry(0.106, 0.015, 10, 24);
+    const intakeRim = new THREE.Mesh(intakeRimGeo, this.carbonMat);
+    intakeRim.scale.set(0.92, 1.04, 1.08);
+    intakeRim.position.set(0, 0.818, -0.042);
+    airboxRimGroup.add(intakeRim);
 
     if (!this.isGhost) {
-      const intakeHoleGeo = new THREE.CircleGeometry(0.102, 20);
+      const intakeHoleGeo = new THREE.CircleGeometry(0.098, 20);
       const intakeHole = new THREE.Mesh(intakeHoleGeo, new THREE.MeshBasicMaterial({ color: 0x05070a }));
-      intakeHole.scale.set(0.90, 1.04, 1);
-      intakeHole.position.set(0, 0.822, -0.012);
-      this.chassis.add(intakeHole);
+      intakeHole.scale.set(0.90, 1.02, 1);
+      intakeHole.position.set(0, 0.818, -0.032);
+      airboxRimGroup.add(intakeHole);
     }
+    this.chassis.add(airboxRimGroup);
+    this.airboxRimGroup = airboxRimGroup;
 
     for (const s of [-1, 1]) {
       const airWing = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.095), this.solidPaintMat);
@@ -2463,13 +2554,32 @@ export class F1CarModel {
     cowlMesh.position.set(0, 0.525, 0.815);
     this.chassis.add(cowlMesh);
 
-    // Subtle matte-black curved FIA cockpit front rim lip where painted nose meets the carbon dash
+    // Subtle matte-black curved FIA cockpit front rim lip + sculpted tinted aero mini-windscreen deflector!
     const frontLipGeo = new THREE.TorusGeometry(0.255, 0.011, 8, 22, Math.PI * 0.92);
     frontLipGeo.rotateZ(Math.PI * 0.04);
     const frontLip = new THREE.Mesh(frontLipGeo, alcantaraMat);
     frontLip.scale.set(1.03, 0.40, 1.0);
     frontLip.position.set(0, 0.530, 0.758);
     this.chassis.add(frontLip);
+
+    if (!this.isGhost) {
+      const screenGeo = new THREE.CylinderGeometry(0.242, 0.256, 0.068, 22, 1, true, -Math.PI * 0.42, Math.PI * 0.84);
+      screenGeo.rotateX(-Math.PI * 0.5);
+      const screenMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0c1118,
+        roughness: 0.14,
+        metalness: 0.15,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      });
+      const windscreen = new THREE.Mesh(screenGeo, screenMat);
+      windscreen.scale.set(1.02, 0.46, 1.0);
+      windscreen.position.set(0, 0.532, 0.790);
+      windscreen.rotation.x = 0.28;
+      this.chassis.add(windscreen);
+    }
 
     // Sculpted beveled tapered cockpit side bolsters (replaces sharp rectangular green plank boxes!)
     const coamShape = new THREE.Shape();
@@ -2593,18 +2703,18 @@ export class F1CarModel {
       this.helmetGrp = helmetGrp;
     }
 
-    // Sleek Woven-Carbon Halo Protection Hoop with authentic F1 broadcast top sponsor decals!
+    // Glossy Woven-Carbon Halo Protection Hoop with refined sleek broadcast decals & sunlit clearcoat sheen!
     const haloMat = this.isGhost
       ? this.carbonMat
       : new THREE.MeshPhysicalMaterial({
           map: getHaloDecalTexture(),
           normalMap: this.carbonNormal,
           normalScale: new THREE.Vector2(0.55, 0.55),
-          metalness: 0.24,
-          roughness: 0.28,
-          clearcoat: 0.72,
-          clearcoatRoughness: 0.14,
-          envMapIntensity: 1.25,
+          metalness: 0.26,
+          roughness: 0.18,
+          clearcoat: 0.96,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.65,
         });
     const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, haloMat));
     this.chassis.add(haloMesh);
@@ -3164,6 +3274,15 @@ export class F1CarModel {
       const baseCamber = sp.isFront ? 0.036 : 0.028;
       steerPivot.rotation.z = sideSign * baseCamber;
       this.root.add(steerPivot);
+
+      // 2025/2026 Curved Carbon Over-Wheel Aero Wake Deflector Brow hugging tightly along inner upper tire shoulder!
+      if (!this.isGhost && sp.isFront) {
+        const browGeo = new THREE.CylinderGeometry(sp.r + 0.013, sp.r + 0.013, 0.088, 18, 1, true, 0.56, 1.24);
+        browGeo.rotateZ(Math.PI * 0.5);
+        const brow = this._shadow(new THREE.Mesh(browGeo, this.carbonMat));
+        brow.position.set(-sideSign * (sp.w * 0.45), 0.0, 0.0);
+        steerPivot.add(brow);
+      }
 
       const spinPivot = new THREE.Group();
       steerPivot.add(spinPivot);

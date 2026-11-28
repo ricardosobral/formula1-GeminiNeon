@@ -128,23 +128,23 @@ const SKY_FRAG = /* glsl */ `
 
 export const WEATHER_PRESETS = {
   afternoon: {
-    sunDir: new THREE.Vector3(0.56, 0.58, -0.59).normalize(),
+    sunDir: new THREE.Vector3(0.65, 0.42, -0.63).normalize(),
     zenith: new THREE.Color(0x1f62b8),
     horizon: new THREE.Color(0xd2e8fa),     // bright, airy sunlit São Paulo broadcast horizon!
     horizonWarm: new THREE.Color(0xfff5e4),
     ground: new THREE.Color(0x283625),
-    sunColor: new THREE.Color(0xfff3db),
-    sunIntensity: 3.85,                     // crisp punchy sunlit dynamic range!
-    hemiSky: 0x8cc2f5,
-    hemiGround: 0x2f3c2a,
-    hemiIntensity: 0.50,                    // balanced realistic shadows vs bright sunlight!
-    rimColor: 0x9ac8f8,
-    rimIntensity: 0.82,
+    sunColor: new THREE.Color(0xfff4de),
+    sunIntensity: 4.45,                     // crisp high-contrast broadcast sunlight vs deep cool shadows!
+    hemiSky: 0x7ab4f0,
+    hemiGround: 0x263122,
+    hemiIntensity: 0.36,                    // deeper shaded asphalt & grounded under-car shadows!
+    rimColor: 0x8ec0f5,
+    rimIntensity: 0.56,
     fogColor: 0xcbe0f2,
-    fogDensity: 0.00034,
+    fogDensity: 0.00036,
     cloudAmount: 0.42,
     golden: 0.0,
-    exposure: 1.03,
+    exposure: 1.02,
   },
   golden: {
     sunDir: new THREE.Vector3(-0.66, 0.22, -0.71).normalize(),
@@ -152,18 +152,18 @@ export const WEATHER_PRESETS = {
     horizon: new THREE.Color(0x94a9cc),
     horizonWarm: new THREE.Color(0xffb45c),
     ground: new THREE.Color(0x25221d),
-    sunColor: new THREE.Color(0xffa648),
-    sunIntensity: 3.85,
-    hemiSky: 0x7c98ca,
-    hemiGround: 0x332b20,
-    hemiIntensity: 0.44,
+    sunColor: new THREE.Color(0xffa84c),
+    sunIntensity: 4.35,
+    hemiSky: 0x7290c6,
+    hemiGround: 0x2a2319,
+    hemiIntensity: 0.32,
     rimColor: 0x7ca2e0,
-    rimIntensity: 0.88,
+    rimIntensity: 0.60,
     fogColor: 0xdca97a,
     fogDensity: 0.00042,
     cloudAmount: 0.46,
     golden: 1.0,
-    exposure: 1.04,
+    exposure: 1.03,
   },
   overcast: {
     sunDir: new THREE.Vector3(0.32, 0.72, -0.61).normalize(),
@@ -245,9 +245,9 @@ export class SkyAndLighting {
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 44, 26), skyMat);
     scene.add(this.skyDome);
 
-    // Wide ±46m texel-snapped 3072x3072 Follow-Cam Directional Sun Light (~3cm/texel crisp shadows, pushes frustum cutoff far away!)
-    this.shadowHalfSize = 46;
-    this.sunLight = new THREE.DirectionalLight(0xfff3db, 4.35);
+    // Forward-biased ±34m texel-snapped 3072x3072 Follow-Cam Directional Sun Light (~2.2cm/texel — 1.83x sharper shadow density!)
+    this.shadowHalfSize = 34;
+    this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.45);
     this.sunLight.castShadow = true;
     const maxTex = renderer?.capabilities?.maxTextureSize || 2048;
     const smSize = maxTex >= 4096 ? 3072 : 2048;
@@ -260,22 +260,22 @@ export class SkyAndLighting {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00024;
-    this.sunLight.shadow.normalBias = 0.008; // eliminates tire/floor shadow Peter-Panning & wall self-shadow acne!
-    this.sunLight.shadow.radius = 1.9;
+    this.sunLight.shadow.bias = -0.00018;
+    this.sunLight.shadow.normalBias = 0.005; // glues tire & wing cast shadows tightly onto asphalt with zero gap!
+    this.sunLight.shadow.radius = 1.25;     // crisp realistic direct-sunlight penumbra (never blurry grey smudge!)
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
     // Dedicated cool sky rim/accent fill light sculpting the shaded sidepod undercut & carbon edges
-    this.fillLight = new THREE.DirectionalLight(0x9ac8f8, 0.88);
+    this.fillLight = new THREE.DirectionalLight(0x8ec0f5, 0.56);
     scene.add(this.fillLight);
 
-    // Warm asphalt ground-bounce fill light lifting the dark underside of wings & floorplank subtly
-    this.bounceLight = new THREE.DirectionalLight(0xd9ceb8, 0.28);
+    // Subtle warm asphalt ground-bounce fill light (kept low so under-floor & shaded tarmac stay deep & grounded!)
+    this.bounceLight = new THREE.DirectionalLight(0xd9ceb8, 0.14);
     this.bounceLight.position.set(0, -60, 0);
     scene.add(this.bounceLight);
 
-    this.hemiLight = new THREE.HemisphereLight(0x8cc2f5, 0x2f3c2a, 0.42);
+    this.hemiLight = new THREE.HemisphereLight(0x7ab4f0, 0x263122, 0.36);
     scene.add(this.hemiLight);
 
     this.currentPreset = 'golden';
@@ -350,14 +350,17 @@ export class SkyAndLighting {
     envDome.material.dispose();
   }
 
-  update(targetPos, timeSec) {
+  update(targetPos, timeSec, fwdDir = null) {
     this.skyUniforms.uTime.value = timeSec;
     this.skyDome.position.set(targetPos.x, targetPos.y * 0.25, targetPos.z);
     const sunDir = this.skyUniforms.uSunDir.value;
+    // Shift shadow box +15m forward along heading so the 68m frustum prioritizes rivals & corners AHEAD!
+    const leadX = fwdDir ? (fwdDir.fx || 0) * 15 : 0;
+    const leadZ = fwdDir ? (fwdDir.fz || 0) * 15 : 0;
     const texel = (this.shadowHalfSize * 2) / (this.shadowMapRes || 2048);
-    const sx = Math.round(targetPos.x / texel) * texel;
+    const sx = Math.round((targetPos.x + leadX) / texel) * texel;
     const sy = Math.round(targetPos.y / texel) * texel;
-    const sz = Math.round(targetPos.z / texel) * texel;
+    const sz = Math.round((targetPos.z + leadZ) / texel) * texel;
     this.sunLight.position.set(sx + sunDir.x * 110, sy + sunDir.y * 110, sz + sunDir.z * 110);
     this.sunLight.target.position.set(sx, sy, sz);
     this.sunLight.target.updateMatrixWorld();

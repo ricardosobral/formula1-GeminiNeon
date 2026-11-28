@@ -538,16 +538,17 @@ export function createTrackTextures(maxAniso = 16) {
     aoc.fill();
     aoc.restore();
   };
-  // Broad soft ambient halo
-  drawSoftEllipse(128, 258, 108, 232, 0.42);
-  // Dense dark Venturi floorplank core shadow
-  drawSoftEllipse(128, 286, 78, 152, 0.82);
-  // Swept wide low front wing shadow (front is toward -Y in PlaneGeometry UV after rotateX(-PI/2) -> wait +Z is bottom!)
-  drawSoftEllipse(128, 456, 98, 28, 0.78);
+  // Broad soft sky-occlusion ambient penumbra
+  drawSoftEllipse(128, 256, 114, 240, 0.50);
+  // Dense dark Venturi floorplank & sidepod undercut silhouette (pitch-dark under-chassis grounding!)
+  drawSoftEllipse(128, 282, 82, 158, 0.94);
+  drawSoftEllipse(128, 278, 66, 134, 0.96);
+  // Crisp wide low front wing ground-effect shadow (+Z front maps to bottom canvas y!)
+  drawSoftEllipse(128, 452, 104, 24, 0.88);
   // Narrow nosecone shadow bridge
-  drawSoftEllipse(128, 392, 32, 68, 0.65);
-  // Rear diffuser exit shadow
-  drawSoftEllipse(128, 108, 62, 42, 0.72);
+  drawSoftEllipse(128, 386, 30, 68, 0.74);
+  // Rear diffuser exit & rear wing shadow core
+  drawSoftEllipse(128, 98, 70, 44, 0.88);
   const carAoMap = new THREE.CanvasTexture(aoC);
 
   // 16. Botanical 512x512 Alpha-Masked Atlantic Forest Leaf Cluster Texture (replaces low-poly crystal trees!)
