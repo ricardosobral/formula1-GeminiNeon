@@ -475,7 +475,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     });
   }
 
-  // 4. Raised Beveled 3D Interlagos Green / Yellow / White Sawtooth Kerbs (smooth 1.0m C1 curve, elevated base + depth bias = ZERO grass/runoff bleed!)
+  // 4. Raised Beveled 3D Interlagos Green / Yellow / White Sawtooth Kerbs (shared exact height profile with physics!)
   const kerbMat = new THREE.MeshStandardMaterial({
     map: tex.kerbMap,
     normalMap: tex.kerbNormal,
@@ -483,8 +483,8 @@ export function buildInterlagosWorld(scene, track, tex) {
     roughness: 0.64,
     metalness: 0.04,
     polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -6,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   for (const k of KERB_ZONES) {
     const len = k.end - k.start;
@@ -493,16 +493,13 @@ export function buildInterlagosWorld(scene, track, tex) {
       track, k.start, k.end, steps,
       (sp) => (k.side === -1 ? [-(sp.hw + k.width), -sp.hw + 0.12] : [sp.hw - 0.12, sp.hw + k.width]),
       (_, __, frac) => {
-        const taper = Math.sin(Math.min(1, frac * 6) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - frac) * 6) * Math.PI * 0.5);
-        const hOuter = 0.016 + 0.068 * taper;
-        const hInner = 0.012 + 0.016 * taper;
+        const [hInner, hOuter] = track.getKerbHeights(frac);
         return k.side === -1 ? [hOuter, hInner] : [hInner, hOuter];
       },
       0.26,
       false
     );
     const km = new THREE.Mesh(kGeo, kerbMat);
-    km.renderOrder = 2;
     km.receiveShadow = true;
     km.castShadow = true;
     world.add(km);

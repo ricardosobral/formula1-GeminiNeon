@@ -709,17 +709,16 @@ export class F1Physics {
 
       if (surf.rumble > maxRumble) maxRumble = surf.rumble;
       if (surf.surface === SURFACE.GRASS || surf.surface === SURFACE.GRAVEL) offCount++;
-      if (surf.surface === SURFACE.KERB) {
-        // Track left/right & front/rear kerb contact separately so ONLY the side on the kerb lifts!
+      if (surf.surface === SURFACE.KERB || (surf.bumpY > 0.002 && (surf.surface === SURFACE.ASPHALT || surf.surface === SURFACE.RACING_LINE || surf.surface === SURFACE.RUNOFF))) {
+        // Track left/right & front/rear kerb contact separately so ONLY the side on the kerb lifts — including inner 12cm bevel lip!
         const b = Math.max(0, surf.bumpY);
-        kerbBumpImpulse += b * (w.lz < 0 ? -1 : 1);
-        if (w.lz < 0) {
-          leftKerbBump = Math.max(leftKerbBump, b);
-          leftKerbWheels++;
-        } else {
-          rightKerbBump = Math.max(rightKerbBump, b);
-          rightKerbWheels++;
+        if (surf.surface === SURFACE.KERB) {
+          kerbBumpImpulse += b * (w.lz < 0 ? -1 : 1);
+          if (w.lz < 0) leftKerbWheels++;
+          else rightKerbWheels++;
         }
+        if (w.lz < 0) leftKerbBump = Math.max(leftKerbBump, b);
+        else rightKerbBump = Math.max(rightKerbBump, b);
         if (w.isFront) frontKerbBump = Math.max(frontKerbBump, b);
         else rearKerbBump = Math.max(rearKerbBump, b);
       }
@@ -1082,24 +1081,47 @@ export class F1Physics {
     this.axFilt += (this.axBody - this.axFilt) * filtRate;
     this.ayFilt += (this.ayBody - this.ayFilt) * filtRate;
 
-    // Single-side independent kerb lift: if ONLY left wheels ride a kerb (hL > 0, hR = 0),
-    // heave = +0.5*hL & roll = +hL/(2*halfTrack) -> LEFT rises by hL while RIGHT stays planted at 0!
-    const kerbGain = 0.38 * clamp(this.speed / 10, 0, 1);
-    const hL = leftKerbBump * kerbGain;
-    const hR = rightKerbBump * kerbGain;
-    const hF = frontKerbBump * kerbGain;
-    const hRr = rearKerbBump * kerbGain;
+    // Full 1:1 geometric kerb clearance at ANY speed (including stationary/slow cars & overhanging front wing endplates!)
+    // When near either track edge, also sample front-wing tips (lx=+2.72m, lz=±1.00m) so endplates ride strictly above kerbs!
+    if (Math.abs(this.trackLat) > s.hw - 1.4 && typeof this.track.getKerbHeightAt === 'function') {
+      const fwlX = this.x + fwdX * 2.72 - rgtX * 1.00;
+      const fwlZ = this.z + fwdZ * 2.72 - rgtZ * 1.00;
+      const fwrX = this.x + fwdX * 2.72 + rgtX * 1.00;
+      const fwrZ = this.z + fwdZ * 2.72 + rgtZ * 1.00;
+      const pL = this.track.projectPoint(fwlX, fwlZ, this.trackS);
+      const pR = this.track.projectPoint(fwrX, fwrZ, this.trackS);
+      const wKL = this.track.getKerbHeightAt(pL.s, pL.lat, pL.sample.hw, 0.08);
+      const wKR = this.track.getKerbHeightAt(pR.s, pR.lat, pR.sample.hw, 0.08);
+      if (wKL > leftKerbBump) leftKerbBump = wKL;
+      if (wKR > rightKerbBump) rightKerbBump = wKR;
+      const wKF = Math.max(wKL, wKR);
+      if (wKF > frontKerbBump) frontKerbBump = wKF;
+    }
+
+    const hL = leftKerbBump;
+    const hR = rightKerbBump;
+    const hF = frontKerbBump;
+    const hRr = rearKerbBump;
     const halfTrack = 0.84;
-    const kerbHeave = 0.5 * (hL + hR);
+    const maxKerbH = Math.max(hL, hR, hF, hRr);
+    const kerbHeave = 0.5 * (hL + hR) + (maxKerbH > 0.005 ? 0.006 : 0);
     const kerbRoll = (hL - hR) / (2 * halfTrack); // +roll lifts +X (LEFT side in car frame), -roll lifts -X (RIGHT side)!
     const kerbPitch = (hF - hRr) / 3.6;           // +pitch lifts +Z (FRONT nose in car frame)!
 
-    const targetPitch = clamp(-this.axFilt * 0.00028 + kerbPitch, -0.010, 0.010);
-    const targetRoll = clamp(this.ayFilt * 0.00032 + kerbRoll, -0.014, 0.014);
-    const targetHeave = -clamp(totalDf / 52000, 0, 0.036) + kerbHeave;
-    this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 24);
-    this.roll += (targetRoll - this.roll) * Math.min(1, dt * 26);
-    this.heave += (targetHeave - this.heave) * Math.min(1, dt * 26);
+    // Keep aero body roll razor-stiff (<0.7°) while allowing exact geometric kerb tilt (up to ~3.7°) so floor & front wing never clip!
+    const aeroPitch = clamp(-this.axFilt * 0.00028, -0.010, 0.010);
+    const aeroRoll = clamp(this.ayFilt * 0.00032, -0.012, 0.012);
+    const targetPitch = aeroPitch + clamp(kerbPitch, -0.045, 0.045);
+    const targetRoll = aeroRoll + clamp(kerbRoll, -0.065, 0.065);
+    // Ease high-speed downforce squat while riding a kerb so the carbon plank stays above the raised bevel
+    const dfSquat = clamp(totalDf / 52000, 0, 0.036) * (1 - clamp(maxKerbH / 0.04, 0, 0.82));
+    const targetHeave = -dfSquat + kerbHeave;
+    const pitchRate = targetPitch > this.pitch ? 52 : 26;
+    const rollRate = Math.abs(targetRoll) > Math.abs(this.roll) ? 56 : 28;
+    const heaveRate = targetHeave > this.heave ? 64 : 28;
+    this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * pitchRate);
+    this.roll += (targetRoll - this.roll) * Math.min(1, dt * rollRate);
+    this.heave += (targetHeave - this.heave) * Math.min(1, dt * heaveRate);
 
     // 12. Understeer / Oversteer Balance Telemetry (stays NEUTRAL during clean gripped cornering <~4.5° slip!)
     this.frontSlipDeg = (frontAlphaSum * 0.5) * (180 / Math.PI);

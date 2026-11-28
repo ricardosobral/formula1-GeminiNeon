@@ -629,8 +629,9 @@ export class AIRivalManager {
       const latB = clampLat(spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan);
       const latA = clampLat(spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan);
 
+      const kerbLift = this.track.getKerbHeightAt(c.s, lat, sp.hw, 0.90);
       const x = sp.x + sp.rx * lat;
-      const y = sp.y + sp.ry * lat;
+      const y = sp.y + sp.ry * lat + kerbLift;
       const z = sp.z + sp.rz * lat;
       c.worldX = x;
       c.worldY = y;

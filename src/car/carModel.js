@@ -3249,10 +3249,14 @@ export class F1CarModel {
           Math.sin(sTrack * 1.38 + i * 2.91) * 0.0024 +
           Math.sin(sTrack * 3.15 + i * 0.85) * 0.0012) *
         speedBumpGain;
-      const loadSquash = Math.max(-0.012, Math.min(0.009, ((w.fz || 2800) - 2800) * -0.0000016));
-      const wheelBump = spd > 0.15 ? (w.bumpY || 0) : 0;
-      const targetDisp = Math.max(-0.014, Math.min(0.034, wheelBump + roadMicro + loadSquash));
-      this._wheelDispY[i] += (targetDisp - this._wheelDispY[i]) * 0.36;
+      const loadSquash = Math.max(-0.010, Math.min(0.008, ((w.fz || 2800) - 2800) * -0.0000014));
+      const wheelBump = w.bumpY || 0;
+      const rawDisp = wheelBump > 0.004
+        ? Math.max(wheelBump + 0.006, wheelBump + 0.006 + roadMicro * 0.4 + loadSquash * 0.2)
+        : wheelBump + roadMicro + loadSquash;
+      const targetDisp = Math.max(-0.014, Math.min(0.12, rawDisp));
+      const dispBlend = targetDisp > this._wheelDispY[i] ? 0.78 : 0.38;
+      this._wheelDispY[i] += (targetDisp - this._wheelDispY[i]) * dispBlend;
       node.steerPivot.position.y = node.baseY + this._wheelDispY[i];
 
       if (!this.isGhost) {

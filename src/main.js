@@ -3926,10 +3926,26 @@ class InterlagosSim {
     pp.overtakeActive = Boolean(flags & 4);
     const replayLap = Math.max(1, Math.round(frac < 0.5 ? ba[oa + 19] : bb[ob + 19]));
     pp.turboBoost = Math.max(0.25, pp.throttle);
+    // Compute exact per-wheel kerb elevation in replay (zero extra replay-buffer bytes; fixes tires clipping into kerbs on TV/LOW/CHASE replays!)
+    const rSinY = Math.sin(pp.yaw);
+    const rCosY = Math.cos(pp.yaw);
+    const rRgtX = -rCosY;
+    const rRgtZ = rSinY;
+    const carProj = this.track.projectPoint(pp.x, pp.z, pp.trackS);
+    const nearEdgeReplay = Math.abs(carProj.lat) > carProj.sample.hw - 1.5;
     for (let i = 0; i < 4; i++) {
       pp.wheels[i].spinAngle = lerp(ba[oa + 20 + i], bb[ob + 20 + i], frac);
       pp.wheels[i].steerAngle = i < 2 ? pp.steerAngle : 0;
       pp.wheels[i].brakeTemp = lerp(ba[oa + 24 + i], bb[ob + 24 + i], frac);
+      if (nearEdgeReplay) {
+        const pw = this.physics.wheels[i];
+        const wx = pp.x + rSinY * pw.lx + rRgtX * pw.lz;
+        const wz = pp.z + rCosY * pw.lx + rRgtZ * pw.lz;
+        const wp = this.track.projectPoint(wx, wz, carProj.s);
+        pp.wheels[i].bumpY = this.track.getKerbHeightAt(wp.s, wp.lat, wp.sample.hw, 0.17);
+      } else {
+        pp.wheels[i].bumpY = 0;
+      }
     }
     if (rp.camMode === 'tcam') {
       this.carModel.syncFromPhysics(pp, this.simTime);
@@ -3958,11 +3974,27 @@ class InterlagosSim {
         if (!wn) continue;
         wn.spinPivot.rotation.x = pp.wheels[i].spinAngle;
         if (wn.isFront) wn.steerPivot.rotation.y = -pp.steerAngle;
+        const rawBump = pp.wheels[i].bumpY || 0;
+        const wDisp = rawBump > 0.004 ? rawBump + 0.006 : rawBump;
+        cm._wheelDispY[i] = wDisp;
+        wn.steerPivot.position.y = wn.baseY + wDisp;
         if (cm.brakeDiscMats[i]) {
           const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 640) / 420));
           cm.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
           cm.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
         }
+      }
+      // Keep double-wishbone & pushrod arms accurately linked to wheel kerb lift in exterior replays!
+      for (let li = 0; li < cm.suspLinks.length; li++) {
+        const link = cm.suspLinks[li];
+        const wSide = link.outerBase.x >= 0 ? 1 : -1;
+        const chassisCornerY = (pp.heave || 0) + wSide * 0.84 * (pp.roll || 0);
+        const relY = cm._wheelDispY[link.wheelIdx] - chassisCornerY;
+        cm._tmpOuter.set(link.outerBase.x, link.outerBase.y + relY, link.outerBase.z);
+        cm._tmpDir.subVectors(cm._tmpOuter, link.inner);
+        const curLen = cm._tmpDir.length() || link.restLen;
+        link.mesh.position.copy(link.inner).addScaledVector(cm._tmpDir, 0.5);
+        link.mesh.quaternion.setFromUnitVectors(cm._tmpUp, cm._tmpDir.multiplyScalar(1 / curLen));
       }
     }
 

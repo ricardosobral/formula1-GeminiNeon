@@ -427,6 +427,51 @@ export class TrackSpline {
     return false;
   }
 
+  /** Single-source-of-truth kerb cross-section heights [hInner, hOuter] for longitudinal frac in [0,1]. */
+  getKerbHeights(frac) {
+    const f = Math.max(0, Math.min(1, frac));
+    const taper =
+      Math.sin(Math.min(1, f * 6) * Math.PI * 0.5) *
+      Math.sin(Math.min(1, (1 - f) * 6) * Math.PI * 0.5);
+    const hInner = 0.008 + 0.012 * taper; // 0.8cm -> 2.0cm smooth inner asphalt lip
+    const hOuter = 0.012 + 0.046 * taper; // 1.2cm -> 5.8cm authentic Interlagos FIA beveled kerb
+    return [hInner, hOuter];
+  }
+
+  /**
+   * Exact vertical height above the banked asphalt plane at (s, lat) matching the 3D kerb ribbon mesh (<1mm).
+   * Optional footprintHalfW (>0) returns the peak height under a tire contact patch (0.17m) or chassis half-width.
+   */
+  getKerbHeightAt(s, lat, hw, footprintHalfW = 0) {
+    const side = lat < 0 ? -1 : 1;
+    const absLat = Math.abs(lat);
+    const innerEdge = hw - 0.12;
+    if (absLat + footprintHalfW < innerEdge) return 0;
+
+    const k = this.hasKerbAt(s, side);
+    if (!k) return 0;
+
+    const outerEdge = hw + k.width;
+    if (absLat - footprintHalfW > outerEdge) return 0;
+
+    const total = this.totalLength;
+    const len = k.end >= k.start ? k.end - k.start : k.end + total - k.start;
+    if (len <= 0) return 0;
+    const dist = s >= k.start ? s - k.start : s + total - k.start;
+    const frac = Math.max(0, Math.min(1, dist / len));
+    const [hInner, hOuter] = this.getKerbHeights(frac);
+
+    // Sample the highest point of the ascending ramp covered by the tire/wheel footprint
+    const sampleAbs = Math.min(outerEdge, Math.max(innerEdge, absLat + footprintHalfW));
+    const u = Math.max(0, Math.min(1, (sampleAbs - innerEdge) / (k.width + 0.12)));
+    // Slight smooth falloff right off the back outer edge so leaving the kerb doesn't step sharply
+    let backFade = 1;
+    if (absLat > outerEdge && footprintHalfW > 0) {
+      backFade = Math.max(0, 1 - (absLat - outerEdge) / footprintHalfW);
+    }
+    return (hInner + (hOuter - hInner) * u) * backFade;
+  }
+
   /** Returns surface type, grip multiplier, rolling drag multiplier, and vertical bump height */
   queryWheelSurface(x, z, hintS) {
     const proj = this.projectPoint(x, z, hintS);
@@ -438,6 +483,7 @@ export class TrackSpline {
     // Barrier lateral limit (keeps car inside circuit corridor)
     const leftBarrier = -(hw + 12.5);
     const rightBarrier = hw + (this.hasGravelAt(s, 1, 8.0) ? 21.5 : 13.5);
+    const kerbH = this.getKerbHeightAt(s, lat, hw, 0.17);
 
     if (absLat <= hw) {
       const distFromLine = Math.abs(lat - sample.racingLine);
@@ -447,8 +493,8 @@ export class TrackSpline {
           surface: SURFACE.RACING_LINE,
           grip: 1.03,
           drag: 1.0,
-          bumpY: 0,
-          rumble: 0,
+          bumpY: kerbH,
+          rumble: kerbH > 0.004 ? 0.25 : 0,
           leftBarrier,
           rightBarrier,
         };
@@ -460,8 +506,8 @@ export class TrackSpline {
         surface: SURFACE.ASPHALT,
         grip: nearEdge,
         drag: 1.0,
-        bumpY: 0,
-        rumble: 0,
+        bumpY: kerbH,
+        rumble: kerbH > 0.004 ? 0.25 : 0,
         leftBarrier,
         rightBarrier,
       };
@@ -470,10 +516,9 @@ export class TrackSpline {
     const over = absLat - hw;
     const kerb = this.hasKerbAt(s, side);
     if (kerb && over <= kerb.width) {
-      // Realistic damped Interlagos sawtooth vertical profile every 0.85m along track (crisp tactile feel without pogo bounce!)
+      // Exact visual ramp height + upward-only sawtooth ripple every 0.85m (tire NEVER dips below solid kerb mesh!)
       const saw = Math.sin((s / 0.85) * Math.PI * 2);
-      const env = Math.sin(Math.min(1, over / kerb.width) * Math.PI);
-      const lift = Math.max(0, 0.025 * env + 0.0065 * saw * (0.35 + 0.65 * env));
+      const lift = kerbH + Math.max(0, saw) * 0.0045;
       return {
         ...proj,
         surface: SURFACE.KERB,
@@ -492,8 +537,8 @@ export class TrackSpline {
         surface: SURFACE.RUNOFF,
         grip: 0.83,
         drag: 1.25,
-        bumpY: -0.01,
-        rumble: 0.12,
+        bumpY: kerbH > 0 ? kerbH : -0.01,
+        rumble: kerbH > 0 ? 0.28 : 0.12,
         leftBarrier,
         rightBarrier,
       };
