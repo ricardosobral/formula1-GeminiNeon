@@ -1,0 +1,534 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Interlagos F1 / Formula 1 GeminiNeon
+// Database: Cloud Firestore (Standard edition, default database)
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Private owner-only read/create/update; delete denied (prevents
+//         orphaning user subcollections — handle account deletion via Admin SDK).
+// Fields:
+//   - schemaVersion: int (required, 1..10) - profile schema version
+//   - displayName:   string | null (optional, length <= 80) - user display name
+//   - email:         string | null (optional, length <= 160, empty or valid email) - private PII
+//   - photoURL:      string | null (optional, length <= 500, empty or http(s) URL)
+//   - driver:        map | null (optional, <= 12 keys) - custom driver identity card
+//                    Known optional keys validated when present:
+//                      name (string <= 80), code (string <= 8), number (int 0..99),
+//                      nationality (string <= 8), teamName (string <= 80),
+//                      livery (string <= 24), portraitUrl / helmetUrl / teamBadgeUrl
+//                      (null, empty, or http(s) URL <= 500)
+//   - settings:      map | null (optional, <= 30 keys) - synced simulator & audio settings
+//   - career:        map | null (optional, <= 16 keys) - career progression stats
+//                    Known optional keys validated when present:
+//                      season (int 1..99), round (int 1..50), points / racesCompleted /
+//                      wins / podiums / poles / fastestLaps (int 0..100000),
+//                      reputation (int 0..100), unlockedTracks (list <= 40)
+//   - createdAt:     timestamp (required, IMMUTABLE on update)
+//   - updatedAt:     timestamp (required)
+//   - lastLoginAt:   timestamp | null (optional)
+//
+// Subcollection: users/{uid}/trackRecords
+// Document ID: {recordId} matching ^[a-z0-9_-]{3,40}_(simfun|pro)$
+//              and equal to data.trackId + '_' + data.handling
+// Access: Private owner-only read/create/update/delete.
+// Fields:
+//   - trackId:     string (required, 2..32 chars, ^[a-z0-9_-]{2,32}$, immutable on update)
+//   - handling:    string (required, 'simfun' | 'pro', immutable on update)
+//   - bestLap:     number (required, > 30 && < 600) - personal best lap in seconds
+//   - bestSectors: list (required, size == 3; each item null or number > 0 && < 600)
+//   - splits:      list | null (optional, size <= 100; boundary items null or number >= 0 && < 600)
+//   - ghost:       list | null (optional, size <= 20000; quantized flat numeric array ~40 KB max)
+//   - updatedAt:   timestamp (required)
+//
+// Subcollection: users/{uid}/raceHistory
+// Document ID: {raceId} (1..128 chars, e.g. Firestore auto-ID)
+// Access: Private owner-only read/create/delete; update denied (append-only immutable history).
+// Fields:
+//   - trackId:         string (required, 2..32 chars, ^[a-z0-9_-]{2,32}$)
+//   - trackName:       string (required, 2..80 chars)
+//   - handling:        string (required, 'simfun' | 'pro')
+//   - sessionType:     string (required, 'race' | 'trackday' | 'timetrial' | 'qualifying' | 'career')
+//   - aiLevel:         string | null (optional, length <= 16)
+//   - laps:            int (required, 1..100)
+//   - startPos:        int (required, 1..20)
+//   - finishPos:       int (required, 1..20)
+//   - totalTime:       number (required, > 0 && < 36000)
+//   - fastestLap:      number | null (optional, > 30 && < 600)
+//   - bestSectors:     list (required, size == 3; each item null or number > 0 && < 36000)
+//   - theoreticalBest: number | null (optional, > 30 && < 600)
+//   - speedTrapKmh:    number (required, 0..450)
+//   - pitStops:        int (required, 0..50)
+//   - stints:          list (required, size <= 51; boundary items string <= 32 or map <= 10 keys)
+//   - penaltySec:      number (required, 0..600)
+//   - trackLimits:     int (required, 0..500)
+//   - contacts:        int (required, 0..500)
+//   - weather:         string (required, 1..24 chars)
+//   - livery:          string (required, 1..24 chars, ^[a-z0-9_-]{1,24}$)
+//   - pointsAwarded:   int (required, 0..50)
+//   - lapTimes:        list (required, size <= 100; boundary items number >= 0 && < 36000)
+//   - createdAt:       timestamp (required)
+//
+// Subcollection: users/{uid}/storyChapters
+// Document ID: {chapterId} (1..80 chars, ^[a-zA-Z0-9_-]{1,80}$)
+// Access: Private owner-only read/create/update; delete denied.
+// Fields:
+//   - season:      int (required, 1..99)
+//   - round:       int (required, 1..50)
+//   - trackId:     string (required, 2..32 chars, ^[a-z0-9_-]{2,32}$)
+//   - title:       string (required, 1..140 chars)
+//   - body:        string (required, 1..8000 chars)
+//   - choiceTaken: string | null (optional, length <= 120)
+//   - createdAt:   timestamp (required, IMMUTABLE on update)
+//   - updatedAt:   timestamp (required)
+//
+// Subcollection: leaderboards/{boardId}/entries
+// Document ID: {uid} (Firebase Auth UID)
+// Parent {boardId}: matches ^[a-z0-9_-]{3,40}_(simfun|pro)$
+//                   and equals data.trackId + '_' + data.handling
+// Access: Explicitly public global read (single-doc get; list MUST specify limit <= 100
+//         to prevent full-collection scraping). Owner-only create/update/delete.
+//         Contains NO private PII (no email or private settings).
+// Fields:
+//   - uid:          string (required, must equal {uid} and request.auth.uid, immutable)
+//   - driverName:   string (required, 1..80 chars)
+//   - driverCode:   string (required, 2..4 chars, ^[A-Z0-9]{2,4}$)
+//   - driverNumber: int (required, 0..99)
+//   - photoURL:     string | null (optional, length <= 500, empty or http(s) URL)
+//   - livery:       string (required, 1..24 chars, ^[a-z0-9_-]{1,24}$)
+//   - trackId:      string (required, 2..32 chars, ^[a-z0-9_-]{2,32}$, immutable)
+//   - handling:     string (required, 'simfun' | 'pro', immutable)
+//   - bestLap:      number (required, > 38 && < 600; on update must be <= resource.data.bestLap)
+//   - bestSectors:  list (required, size == 3; each item null or number > 0 && < 600)
+//   - updatedAt:    timestamp (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Require an explicit positive query limit <= maxLimit to block full-collection dumps
+    function isBoundedQuery(maxLimit) {
+      return request.query.limit != null &&
+        request.query.limit is int &&
+        request.query.limit > 0 &&
+        request.query.limit <= maxLimit;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalNullableIntInRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidIntInRange(data[field], minVal, maxVal);
+    }
+
+    // Note: IEEE-754 range checks automatically reject NaN, -Infinity, and +Infinity
+    function isValidNumberOpen(val, minExclusive, maxExclusive) {
+      return val is number && val > minExclusive && val < maxExclusive;
+    }
+
+    function isValidNumberClosed(val, minInclusive, maxInclusive) {
+      return val is number && val >= minInclusive && val <= maxInclusive;
+    }
+
+    function isOptionalNullableNumberOpen(data, field, minExclusive, maxExclusive) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidNumberOpen(data[field], minExclusive, maxExclusive);
+    }
+
+    function isOptionalNullableTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidOptionalNullableEmail(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+          data[field].size() <= maxLen &&
+          (data[field] == '' || isValidEmail(data[field])));
+    }
+
+    // Allows only http(s) URLs with no whitespace; blocks javascript:, data:, etc.
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches('^https://[^\\s]+$') || url.matches('^http://[^\\s]+$'));
+    }
+
+    function isValidOptionalNullableUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+          data[field].size() <= maxLen &&
+          (data[field] == '' || isValidUrl(data[field])));
+    }
+
+    function isValidTrackId(trackId) {
+      return isValidString(trackId, 2, 32) &&
+        trackId.matches('^[a-z0-9_-]{2,32}$');
+    }
+
+    function isValidHandling(handling) {
+      return handling is string && handling in ['simfun', 'pro'];
+    }
+
+    function isValidLivery(livery) {
+      return isValidString(livery, 1, 24) &&
+        livery.matches('^[a-z0-9_-]{1,24}$');
+    }
+
+    function isValidTrackModeId(id) {
+      return id is string &&
+        id.matches('^[a-z0-9_-]{3,40}_(simfun|pro)$');
+    }
+
+    function isValidSectorTime(val, maxExclusive) {
+      return val == null || isValidNumberOpen(val, 0, maxExclusive);
+    }
+
+    function isValidBestSectors(sectors, maxExclusive) {
+      return sectors is list &&
+        sectors.size() == 3 &&
+        isValidSectorTime(sectors[0], maxExclusive) &&
+        isValidSectorTime(sectors[1], maxExclusive) &&
+        isValidSectorTime(sectors[2], maxExclusive);
+    }
+
+    function isValidSplitSample(val) {
+      return val == null || (val is number && val >= 0 && val < 600);
+    }
+
+    function isValidStintSample(entry) {
+      return (entry is string && entry.size() <= 32) ||
+        (entry is map && entry.size() <= 10);
+    }
+
+    function isValidLapTimeSample(val) {
+      return val is number && val >= 0 && val < 36000;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidDriverMap(driver) {
+      return driver is map &&
+        driver.size() <= 12 &&
+        isValidOptionalNullableString(driver, 'name', 80) &&
+        isValidOptionalNullableString(driver, 'code', 8) &&
+        isOptionalNullableIntInRange(driver, 'number', 0, 99) &&
+        isValidOptionalNullableString(driver, 'nationality', 8) &&
+        isValidOptionalNullableString(driver, 'teamName', 80) &&
+        isValidOptionalNullableString(driver, 'livery', 24) &&
+        isValidOptionalNullableUrl(driver, 'portraitUrl', 500) &&
+        isValidOptionalNullableUrl(driver, 'helmetUrl', 500) &&
+        isValidOptionalNullableUrl(driver, 'teamBadgeUrl', 500);
+    }
+
+    function isValidCareerMap(career) {
+      return career is map &&
+        career.size() <= 16 &&
+        isOptionalNullableIntInRange(career, 'season', 1, 99) &&
+        isOptionalNullableIntInRange(career, 'round', 1, 50) &&
+        isOptionalNullableIntInRange(career, 'points', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'racesCompleted', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'wins', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'podiums', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'poles', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'fastestLaps', 0, 100000) &&
+        isOptionalNullableIntInRange(career, 'reputation', 0, 100) &&
+        (!('unlockedTracks' in career) ||
+          (career.unlockedTracks is list && career.unlockedTracks.size() <= 40));
+    }
+
+    function isValidUser(data) {
+      let allowedFields = [
+        'displayName', 'email', 'photoURL', 'driver', 'settings',
+        'career', 'schemaVersion', 'createdAt', 'updatedAt', 'lastLoginAt'
+      ];
+      let requiredFields = ['schemaVersion', 'createdAt', 'updatedAt'];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        isValidIntInRange(data.schemaVersion, 1, 10) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isOptionalNullableTimestamp(data, 'lastLoginAt') &&
+        isValidOptionalNullableString(data, 'displayName', 80) &&
+        isValidOptionalNullableEmail(data, 'email', 160) &&
+        isValidOptionalNullableUrl(data, 'photoURL', 500) &&
+        (!('driver' in data) || data.driver == null || isValidDriverMap(data.driver)) &&
+        (!('settings' in data) || data.settings == null || (data.settings is map && data.settings.size() <= 30)) &&
+        (!('career' in data) || data.career == null || isValidCareerMap(data.career));
+    }
+
+    function isValidTrackRecord(data, recordId) {
+      let allowedFields = [
+        'trackId', 'handling', 'bestLap', 'bestSectors',
+        'splits', 'ghost', 'updatedAt'
+      ];
+      let requiredFields = ['trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt'];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        isValidTrackId(data.trackId) &&
+        isValidHandling(data.handling) &&
+        recordId == (data.trackId + '_' + data.handling) &&
+        isValidNumberOpen(data.bestLap, 30, 600) &&
+        isValidBestSectors(data.bestSectors, 600) &&
+        (!('splits' in data) ||
+          data.splits == null ||
+          (data.splits is list &&
+            data.splits.size() <= 100 &&
+            (data.splits.size() == 0 ||
+              (isValidSplitSample(data.splits[0]) &&
+                isValidSplitSample(data.splits[data.splits.size() - 1]))))) &&
+        (!('ghost' in data) ||
+          data.ghost == null ||
+          (data.ghost is list &&
+            data.ghost.size() <= 20000 &&
+            (data.ghost.size() == 0 ||
+              (data.ghost[0] is number &&
+                data.ghost[data.ghost.size() - 1] is number)))) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRaceHistory(data) {
+      let allowedFields = [
+        'trackId', 'trackName', 'handling', 'sessionType', 'aiLevel',
+        'laps', 'startPos', 'finishPos', 'totalTime', 'fastestLap',
+        'bestSectors', 'theoreticalBest', 'speedTrapKmh', 'pitStops',
+        'stints', 'penaltySec', 'trackLimits', 'contacts', 'weather',
+        'livery', 'pointsAwarded', 'lapTimes', 'createdAt'
+      ];
+      let requiredFields = [
+        'trackId', 'trackName', 'handling', 'sessionType', 'laps',
+        'startPos', 'finishPos', 'totalTime', 'bestSectors', 'speedTrapKmh',
+        'pitStops', 'stints', 'penaltySec', 'trackLimits', 'contacts',
+        'weather', 'livery', 'pointsAwarded', 'lapTimes', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        isValidTrackId(data.trackId) &&
+        isValidString(data.trackName, 2, 80) &&
+        isValidHandling(data.handling) &&
+        data.sessionType is string &&
+        data.sessionType in ['race', 'trackday', 'timetrial', 'qualifying', 'career'] &&
+        isValidOptionalNullableString(data, 'aiLevel', 16) &&
+        isValidIntInRange(data.laps, 1, 100) &&
+        isValidIntInRange(data.startPos, 1, 20) &&
+        isValidIntInRange(data.finishPos, 1, 20) &&
+        isValidNumberOpen(data.totalTime, 0, 36000) &&
+        isOptionalNullableNumberOpen(data, 'fastestLap', 30, 600) &&
+        isValidBestSectors(data.bestSectors, 36000) &&
+        isOptionalNullableNumberOpen(data, 'theoreticalBest', 30, 600) &&
+        isValidNumberClosed(data.speedTrapKmh, 0, 450) &&
+        isValidIntInRange(data.pitStops, 0, 50) &&
+        data.stints is list &&
+        data.stints.size() <= 51 &&
+        (data.stints.size() == 0 ||
+          (isValidStintSample(data.stints[0]) &&
+            isValidStintSample(data.stints[data.stints.size() - 1]))) &&
+        isValidNumberClosed(data.penaltySec, 0, 600) &&
+        isValidIntInRange(data.trackLimits, 0, 500) &&
+        isValidIntInRange(data.contacts, 0, 500) &&
+        isValidString(data.weather, 1, 24) &&
+        isValidLivery(data.livery) &&
+        isValidIntInRange(data.pointsAwarded, 0, 50) &&
+        data.lapTimes is list &&
+        data.lapTimes.size() <= 100 &&
+        (data.lapTimes.size() == 0 ||
+          (isValidLapTimeSample(data.lapTimes[0]) &&
+            isValidLapTimeSample(data.lapTimes[data.lapTimes.size() - 1]))) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStoryChapter(data) {
+      let allowedFields = [
+        'season', 'round', 'trackId', 'title',
+        'body', 'choiceTaken', 'createdAt', 'updatedAt'
+      ];
+      let requiredFields = [
+        'season', 'round', 'trackId', 'title',
+        'body', 'createdAt', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        isValidIntInRange(data.season, 1, 99) &&
+        isValidIntInRange(data.round, 1, 50) &&
+        isValidTrackId(data.trackId) &&
+        isValidString(data.title, 1, 140) &&
+        isValidString(data.body, 1, 8000) &&
+        isValidOptionalNullableString(data, 'choiceTaken', 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, boardId, uid) {
+      let allowedFields = [
+        'uid', 'driverName', 'driverCode', 'driverNumber', 'photoURL',
+        'livery', 'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt'
+      ];
+      let requiredFields = [
+        'uid', 'driverName', 'driverCode', 'driverNumber', 'livery',
+        'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, requiredFields) &&
+        data.uid is string &&
+        data.uid == uid &&
+        isValidString(data.driverName, 1, 80) &&
+        isValidString(data.driverCode, 2, 4) &&
+        data.driverCode.matches('^[A-Z0-9]{2,4}$') &&
+        isValidIntInRange(data.driverNumber, 0, 99) &&
+        isValidOptionalNullableUrl(data, 'photoURL', 500) &&
+        isValidLivery(data.livery) &&
+        isValidTrackId(data.trackId) &&
+        isValidHandling(data.handling) &&
+        boardId == (data.trackId + '_' + data.handling) &&
+        isValidNumberOpen(data.bestLap, 38, 600) &&
+        isValidBestSectors(data.bestSectors, 600) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Private User Profile, Settings, Driver Card & Career State
+    //    Contains private PII (email) — strictly owner-only.
+    //    Client deletion is denied to prevent orphaning subcollections;
+    //    perform cascading account deletion via Admin SDK / Cloud Function.
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data);
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      // 2. Per-Track & Handling Personal Best + Compact Quantized Ghost
+      //    Note: `read` omits the recordId regex so owner `list` queries succeed.
+      match /trackRecords/{recordId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidTrackModeId(recordId) &&
+          isValidTrackRecord(request.resource.data, recordId);
+        allow update: if isOwner(uid) &&
+          isValidTrackModeId(recordId) &&
+          isValidTrackRecord(request.resource.data, recordId) &&
+          areImmutableFieldsUnchanged(['trackId', 'handling']);
+        allow delete: if isOwner(uid) &&
+          isValidTrackModeId(recordId);
+      }
+
+      // 3. Append-Only Immutable Race & Session History
+      match /raceHistory/{raceId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidString(raceId, 1, 128) &&
+          isValidRaceHistory(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(uid);
+      }
+
+      // 4. Phase 4 Career Narrative Story Chapters
+      match /storyChapters/{chapterId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidString(chapterId, 1, 80) &&
+          chapterId.matches('^[a-zA-Z0-9_-]{1,80}$') &&
+          isValidStoryChapter(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidString(chapterId, 1, 80) &&
+          chapterId.matches('^[a-zA-Z0-9_-]{1,80}$') &&
+          isValidStoryChapter(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']) &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+    }
+
+    // 5. Public Global Per-Track Hotlap Leaderboard (Non-PII Only)
+    //    `list` strictly requires a query limit <= 100 to block full-collection scrapes.
+    //    Updates cannot regress bestLap to a slower time (delete to clear PB).
+    match /leaderboards/{boardId}/entries/{uid} {
+      allow get: if isValidTrackModeId(boardId);
+      allow list: if isValidTrackModeId(boardId) &&
+        isBoundedQuery(100);
+      allow create: if isOwner(uid) &&
+        isValidTrackModeId(boardId) &&
+        uidUnchanged() &&
+        isValidLeaderboardEntry(request.resource.data, boardId, uid);
+      allow update: if isOwner(uid) &&
+        isValidTrackModeId(boardId) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'trackId', 'handling']) &&
+        isValidLeaderboardEntry(request.resource.data, boardId, uid) &&
+        request.resource.data.bestLap <= resource.data.bestLap;
+      allow delete: if isOwner(uid) &&
+        isValidTrackModeId(boardId);
+    }
+
+    // 6. Default Deny Everything Else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

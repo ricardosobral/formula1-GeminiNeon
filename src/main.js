@@ -102,6 +102,7 @@ import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { SECTORS } from './track/interlagosData.js';
+import { profileStore, DEFAULT_TRACK_ID, DEFAULT_TRACK_NAME } from './services/profileStore.js';
 
 const SETUP_PRESETS = {
   highdf:   { label: 'High DF',  frontWingPct: 50, brakeBiasPct: 57, arbFrontPct: 50, diffLockPct: 55 },
@@ -610,6 +611,7 @@ class InterlagosSim {
       this._updateCamera(0.016);
     } else if (shot === 'race_finish') {
       // Official F1 2026 Checkered Flag classification screen showcase
+      this._isShotPreview = true;
       this.sessionMode = 'race';
       this.race.totalLaps = 5;
       this.race.gridSlot = 4;
@@ -855,6 +857,11 @@ class InterlagosSim {
   }
 
   _bindUI() {
+    this._currentWeather = 'golden';
+    this._currentLivery = 'brasil';
+    this._applyingCloudSettings = false;
+    this._isShotPreview = false;
+
     const setHandling = (val) => {
       this.physics.setup.handling = val;
       if (val === 'pro') {
@@ -869,19 +876,27 @@ class InterlagosSim {
       this._syncPillGroup('setup-tc', this.physics.setup.tcLevel);
       this._syncPillGroup('setup-abs', this.physics.setup.absLevel);
       this._loadPersonalBest(val);
+      this._scheduleCloudSettings();
     };
+    this._setHandlingUI = setHandling;
 
     const setWeather = (val) => {
+      this._currentWeather = val;
       this.sky.applyWeather(val);
       this._syncPillGroup('start-weather', val);
       this._syncPillGroup('setup-weather', val);
+      this._scheduleCloudSettings();
     };
+    this._setWeatherUI = setWeather;
 
     const setLivery = (val) => {
+      this._currentLivery = val;
       this.carModel.setLivery(val);
       this._syncPillGroup('start-livery', val);
       this._syncPillGroup('setup-livery', val);
+      this._scheduleCloudSettings();
     };
+    this._setLiveryUI = setLivery;
 
     this._bindPillGroup('start-handling', setHandling);
     this._bindPillGroup('setup-handling', setHandling);
@@ -890,21 +905,27 @@ class InterlagosSim {
     this._bindPillGroup('start-livery', setLivery);
     this._bindPillGroup('setup-livery', setLivery);
 
-    this._bindPillGroup('start-session', (val) => {
+    const setSessionMode = (val) => {
       this.sessionMode = val;
       const isRace = val === 'race';
       const hasRivals = val !== 'timetrial';
+      this._syncPillGroup('start-session', val);
       document.querySelectorAll('.race-only-group').forEach((g) => g.classList.toggle('hidden', !isRace));
       document.querySelectorAll('.rivals-only-group').forEach((g) => g.classList.toggle('hidden', !hasRivals));
       this.ai.setVisible(hasRivals);
-    });
+      this._scheduleCloudSettings();
+    };
+    this._setSessionUI = setSessionMode;
+    this._bindPillGroup('start-session', setSessionMode);
 
     const setRaceLaps = (val) => {
       const laps = Math.max(1, Math.min(71, Number(val) || 5));
       this.race.totalLaps = laps;
       this._syncPillGroup('start-laps', laps);
       this._syncPillGroup('setup-laps', laps);
+      this._scheduleCloudSettings();
     };
+    this._setRaceLapsUI = setRaceLaps;
     this._bindPillGroup('start-laps', setRaceLaps);
     this._bindPillGroup('setup-laps', (val) => {
       setRaceLaps(val);
@@ -912,6 +933,7 @@ class InterlagosSim {
     });
     this._bindPillGroup('start-grid', (val) => {
       this.race.gridSlot = Math.max(0, Math.min(9, Number(val) || 0));
+      this._scheduleCloudSettings();
     });
     document.getElementById('btn-restart-race')?.addEventListener('click', () => {
       this.sessionMode = 'race';
@@ -977,6 +999,7 @@ class InterlagosSim {
       this.physics.setup.compound = val;
       this.physics.resetTires(92);
       this.carModel.setCompound(val);
+      this._scheduleCloudSettings();
       this.hud.showToast(`FRESH ${val.toUpperCase()} TIRES FITTED (100%)`, 1.7);
     });
     document.getElementById('btn-fresh-tires')?.addEventListener('click', () => {
@@ -988,11 +1011,13 @@ class InterlagosSim {
       this.physics.setup.tireWearRate = rate;
       this._syncPillGroup('setup-wear', rate);
       try { localStorage.setItem('interlagos_tire_wear_v1', String(rate)); } catch {}
+      this._scheduleCloudSettings();
       if (announce) {
         const label = rate === 0 ? 'OFF' : rate === 2 ? '2× FAST' : '1× REAL';
         this.hud.showToast(`TIRE WEAR: ${label}`, 1.5);
       }
     };
+    this._setTireWearUI = setTireWearRate;
     this._bindPillGroup('setup-wear', (val) => setTireWearRate(val, true));
     let savedWear = 1;
     try {
@@ -1015,6 +1040,7 @@ class InterlagosSim {
       this._syncPillGroup('start-ai', key);
       this._syncPillGroup('setup-ai', key);
       try { localStorage.setItem('interlagos_ai_level_v1', key); } catch {}
+      this._scheduleCloudSettings();
       const cfg = AI_DIFFICULTY[key];
       const est = this.ai.estimateLapTimeSec(key);
       const m = Math.floor(est / 60);
@@ -1027,6 +1053,7 @@ class InterlagosSim {
         this.hud.showToast(`OTHER DRIVERS: ${cfg.name.toUpperCase()} (~${m}:${s})`, 1.8);
       }
     };
+    this._setAiDifficultyUI = setAiDifficulty;
     this._bindPillGroup('start-ai', (val) => setAiDifficulty(val, false));
     this._bindPillGroup('setup-ai', (val) => setAiDifficulty(val, true));
     let savedAi = 'club';
@@ -1062,10 +1089,12 @@ class InterlagosSim {
 
     this._bindPillGroup('setup-gearbox', (val) => {
       this.physics.setup.gearbox = val;
+      this._saveSetupToStorage();
       this.hud.showToast(val === 'manual' ? 'GEARBOX: MANUAL (SPACE)' : 'GEARBOX: AUTO + SPACE', 1.6);
     });
     this._bindPillGroup('setup-sound', (val) => {
       this.audio.setProfile(val);
+      this._scheduleCloudSettings();
       this.hud.showToast(val === 'v10' ? 'AUDIO: CLASSIC 3.0L V10 SCREAM' : 'AUDIO: 2025 1.6L V6 TURBO HYBRID', 1.8);
     });
 
@@ -1130,6 +1159,7 @@ class InterlagosSim {
         const pct = Number(sl.value);
         this.audio.setVolume(ch, pct / 100);
         if (lb) lb.textContent = `${pct}%`;
+        this._scheduleCloudSettings();
       });
     }
     const resetMixBtn = document.getElementById('btn-reset-mix');
@@ -1137,10 +1167,13 @@ class InterlagosSim {
       resetMixBtn.addEventListener('click', () => {
         this.audio.resetVolumes();
         syncAudioSliders();
+        this._scheduleCloudSettings();
         this.hud.showToast('AUDIO MIX RESET TO DEFAULT', 1.4);
       });
     }
+    this._syncAudioSlidersUI = syncAudioSliders;
     syncAudioSliders();
+    this._initAccountAndCloudSync();
 
     // Corner practice teleports!
     document.querySelectorAll('#tp-grid .tp-btn').forEach((btn) => {
@@ -1951,10 +1984,11 @@ class InterlagosSim {
       ? bestS1 + bestS2 + bestS3
       : Infinity;
 
+    const drvCard = profileStore.driver;
     const entries = [
       {
-        code: 'YOU',
-        team: 'Brasil GP #12',
+        code: drvCard?.code || 'YOU',
+        team: `${drvCard?.teamName || 'Brasil GP'} #${drvCard?.number || 12}`,
         dotColor: '#00e676',
         compound: this.physics.setup.compound || 'soft',
         stops: this.pit.stops || 0,
@@ -1991,6 +2025,36 @@ class InterlagosSim {
     const deltaTxt = deltaPos > 0 ? `▲${deltaPos} POS` : deltaPos < 0 ? `▼${Math.abs(deltaPos)} POS` : '— HELD';
     const bestShown = Number.isFinite(bestRaceLap) ? bestRaceLap : t.bestLap;
     const bestStr = Number.isFinite(bestShown) ? this._formatLap(bestShown) : '--:--.---';
+
+    if (!this._isShotPreview) {
+      profileStore.recordCompletedRace({
+        trackId: DEFAULT_TRACK_ID,
+        trackName: DEFAULT_TRACK_NAME,
+        handling: this.physics.setup.handling,
+        sessionType: this.sessionMode || 'race',
+        aiLevel: this.ai.difficulty || 'club',
+        laps: r.totalLaps,
+        startPos,
+        finishPos: pPos,
+        totalTime: playerTotalTime,
+        fastestLap: Number.isFinite(bestShown) ? bestShown : null,
+        bestSectors: [
+          Number.isFinite(bestS1) ? bestS1 : null,
+          Number.isFinite(bestS2) ? bestS2 : null,
+          Number.isFinite(bestS3) ? bestS3 : null,
+        ],
+        theoreticalBest: Number.isFinite(theoBest) ? theoBest : null,
+        speedTrapKmh: Math.round(r.maxSpeedKmh || this.physics.speedKmh || 0),
+        pitStops: this.pit.stops || 0,
+        stints: r.stints && r.stints.length ? r.stints.slice() : [this.physics.setup.compound || 'soft'],
+        penaltySec: penSec,
+        trackLimits: r.trackLimitWarnings || 0,
+        contacts: r.contactCount || 0,
+        weather: this._currentWeather || 'golden',
+        livery: this._currentLivery || 'brasil',
+        lapTimes: laps.map((lr) => lr.time || 0),
+      });
+    }
 
     const badge = document.getElementById('res-pos-badge');
     if (badge) {
@@ -2220,6 +2284,7 @@ class InterlagosSim {
       } catch (_e) {
         // ignore storage errors
       }
+      this._scheduleCloudSettings();
     }
     if (notify) {
       const labels = { off: 'RACING LINE: OFF', corners: 'RACING LINE: CORNERS ONLY', full: 'RACING LINE: FULL LAP' };
@@ -2243,6 +2308,7 @@ class InterlagosSim {
     this.ghostEnabled = Boolean(enabled);
     this._syncPillGroup('setup-ghost', this.ghostEnabled ? 'on' : 'off');
     try { localStorage.setItem('interlagos_ghost_enabled_v1', this.ghostEnabled ? '1' : '0'); } catch {}
+    this._scheduleCloudSettings();
     if (!this.ghostEnabled && this.ghost) {
       this.ghost.hide();
     }
@@ -2256,6 +2322,7 @@ class InterlagosSim {
     this.radarMode = valid;
     this._syncPillGroup('setup-radar', valid);
     try { localStorage.setItem('interlagos_radar_mode_v1', valid); } catch {}
+    this._scheduleCloudSettings();
     if (this.hud) {
       this.hud.setRadarMode(valid);
       if (announce) {
@@ -2296,6 +2363,7 @@ class InterlagosSim {
         gearbox: s.gearbox,
       }));
     } catch {}
+    this._scheduleCloudSettings();
   }
 
   _loadSetupFromStorage() {
@@ -2334,6 +2402,7 @@ class InterlagosSim {
         ghost: this.ghost.exportBestFrames(),
       };
       localStorage.setItem(this._pbKey(), JSON.stringify(payload));
+      profileStore.saveTrackRecord(DEFAULT_TRACK_ID, this.physics.setup.handling, payload);
     } catch {}
   }
 
@@ -2364,11 +2433,398 @@ class InterlagosSim {
 
   _clearPersonalBest() {
     try { localStorage.removeItem(this._pbKey()); } catch {}
+    profileStore.clearTrackRecord(DEFAULT_TRACK_ID, this.physics.setup.handling);
     this.timing.bestLap = Infinity;
     this.timing.bestSectors = [Infinity, Infinity, Infinity];
     this.timing.bestSplitsByS = null;
     this.ghost.bestFrames = null;
     this.hud.showToast('SAVED PERSONAL BEST & GHOST CLEARED', 1.8);
+  }
+
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+  }
+
+  _collectAllSettings() {
+    const s = this.physics.setup;
+    return {
+      handling: s.handling === 'pro' ? 'pro' : 'simfun',
+      sessionMode: this.sessionMode || 'race',
+      totalLaps: this.race?.totalLaps || 5,
+      gridSlot: this.race?.gridSlot ?? 4,
+      aiLevel: this.ai?.difficulty || 'club',
+      weather: this._currentWeather || 'golden',
+      livery: this._currentLivery || 'brasil',
+      compound: s.compound || 'soft',
+      racingLineMode: this.racingLineMode || 'off',
+      tireWearRate: s.tireWearRate ?? 1,
+      ghostEnabled: Boolean(this.ghostEnabled),
+      radarMode: this.radarMode || 'auto',
+      frontWingPct: s.frontWingPct,
+      brakeBiasPct: s.brakeBiasPct,
+      arbFrontPct: s.arbFrontPct,
+      diffLockPct: s.diffLockPct,
+      steerSensPct: s.steerSensPct ?? 100,
+      tcLevel: s.tcLevel,
+      absLevel: s.absLevel,
+      gearbox: s.gearbox,
+      audioProfile: this.audio?.profile === 'v10' ? 'v10' : 'v6',
+      audioVolumes: this.audio ? this.audio.getVolumes() : {},
+    };
+  }
+
+  _scheduleCloudSettings() {
+    if (this._applyingCloudSettings) return;
+    profileStore.scheduleSettingsSync(this._collectAllSettings());
+  }
+
+  _applyCloudSettings(d) {
+    if (!d || typeof d !== 'object') return;
+    this._applyingCloudSettings = true;
+    try {
+      const s = this.physics.setup;
+      if (d.handling === 'simfun' || d.handling === 'pro') {
+        this._setHandlingUI?.(d.handling);
+      }
+      if (d.sessionMode && ['race', 'trackday', 'timetrial'].includes(d.sessionMode)) {
+        this._setSessionUI?.(d.sessionMode);
+      }
+      if (Number.isFinite(d.totalLaps)) {
+        this._setRaceLapsUI?.(d.totalLaps);
+      }
+      if (Number.isFinite(d.gridSlot)) {
+        this.race.gridSlot = Math.max(0, Math.min(9, Math.round(d.gridSlot)));
+        this._syncPillGroup('start-grid', this.race.gridSlot);
+      }
+      if (d.aiLevel && AI_DIFFICULTY[d.aiLevel]) {
+        this._setAiDifficultyUI?.(d.aiLevel, false);
+      }
+      if (d.weather && ['afternoon', 'golden', 'overcast'].includes(d.weather)) {
+        this._setWeatherUI?.(d.weather);
+      }
+      if (d.livery && ['brasil', 'crimson', 'papaya', 'silver'].includes(d.livery)) {
+        this._setLiveryUI?.(d.livery);
+      }
+      if (d.compound && ['soft', 'medium', 'hard'].includes(d.compound)) {
+        s.compound = d.compound;
+        this.carModel.setCompound(d.compound);
+        this._syncPillGroup('setup-compound', d.compound);
+      }
+      if (d.racingLineMode) {
+        this._applyRacingLineMode(d.racingLineMode, false, true);
+      }
+      if ([0, 1, 2].includes(Number(d.tireWearRate))) {
+        this._setTireWearUI?.(Number(d.tireWearRate), false);
+      }
+      if (typeof d.ghostEnabled === 'boolean') {
+        this._setGhostEnabled(d.ghostEnabled, false);
+      }
+      if (d.radarMode) {
+        this._setRadarMode(d.radarMode, false);
+      }
+      if (Number.isFinite(d.frontWingPct)) s.frontWingPct = Math.max(36, Math.min(52, d.frontWingPct));
+      if (Number.isFinite(d.brakeBiasPct)) s.brakeBiasPct = Math.max(50, Math.min(64, d.brakeBiasPct));
+      if (Number.isFinite(d.arbFrontPct)) s.arbFrontPct = Math.max(35, Math.min(65, d.arbFrontPct));
+      if (Number.isFinite(d.diffLockPct)) s.diffLockPct = Math.max(40, Math.min(95, d.diffLockPct));
+      if (Number.isFinite(d.steerSensPct)) s.steerSensPct = Math.max(40, Math.min(180, d.steerSensPct));
+      if ([0, 1, 2].includes(d.tcLevel)) s.tcLevel = d.tcLevel;
+      if ([0, 1].includes(d.absLevel)) s.absLevel = d.absLevel;
+      if (d.gearbox === 'hybrid' || d.gearbox === 'manual') s.gearbox = d.gearbox;
+      this._syncSetupSlidersFromPhysics();
+      this._syncPillGroup('setup-tc', s.tcLevel);
+      this._syncPillGroup('setup-abs', s.absLevel);
+      this._syncPillGroup('setup-gearbox', s.gearbox);
+      this._saveSetupToStorage();
+
+      if (d.audioProfile === 'v6' || d.audioProfile === 'v10') {
+        this.audio.setProfile(d.audioProfile);
+        this._syncPillGroup('setup-sound', d.audioProfile);
+      }
+      if (d.audioVolumes && typeof d.audioVolumes === 'object') {
+        for (const [ch, val] of Object.entries(d.audioVolumes)) {
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            this.audio.setVolume(ch, val);
+          }
+        }
+        this._syncAudioSlidersUI?.();
+      }
+    } finally {
+      this._applyingCloudSettings = false;
+    }
+  }
+
+  _initAccountAndCloudSync() {
+    this._pmActiveTab = 'history';
+    this._pmLbMode = 'simfun';
+
+    profileStore.bindHooks({
+      collectSettings: () => this._collectAllSettings(),
+      applySettings: (settings) => this._applyCloudSettings(settings),
+      readLocalPB: (handling) => {
+        try {
+          const raw = localStorage.getItem(this._pbKey(handling));
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      },
+      writeLocalPB: (handling, payload) => {
+        try {
+          localStorage.setItem(this._pbKey(handling), JSON.stringify(payload));
+        } catch {}
+        if ((handling === 'pro') === (this.physics.setup.handling === 'pro')) {
+          this._loadPersonalBest(handling);
+        }
+      },
+    });
+
+    const signInBtn = document.getElementById('btn-google-signin');
+    const signOutBtn = document.getElementById('btn-google-signout');
+    const openProfileBtn = document.getElementById('btn-open-profile');
+    const closeProfileBtn = document.getElementById('pm-close');
+    const modal = document.getElementById('profile-modal');
+
+    signInBtn?.addEventListener('click', async () => {
+      signInBtn.disabled = true;
+      const res = await profileStore.signInWithGoogle();
+      signInBtn.disabled = false;
+      if (!res.ok) {
+        if (res.reason === 'unconfigured') {
+          this.hud?.showToast('FIREBASE NOT CONFIGURED YET — USING LOCAL SAVE', 2.8);
+        } else if (res.reason !== 'cancelled') {
+          this.hud?.showToast(`SIGN-IN ERROR (${res.reason})`, 3.0);
+        }
+      } else if (!res.redirected) {
+        this.hud?.showToast('☁ SIGNED IN WITH GOOGLE — SETTINGS & HISTORY SYNCED', 2.4);
+      }
+    });
+
+    signOutBtn?.addEventListener('click', async () => {
+      await profileStore.signOutUser();
+      this.hud?.showToast('SIGNED OUT — LOCAL SAVE ACTIVE', 2.0);
+    });
+
+    openProfileBtn?.addEventListener('click', () => this._openProfileModal('history'));
+    closeProfileBtn?.addEventListener('click', () => modal?.classList.add('hidden'));
+    modal?.addEventListener('click', (ev) => {
+      if (ev.target === modal) modal.classList.add('hidden');
+    });
+    window.addEventListener('keydown', (ev) => {
+      if (ev.code === 'Escape' && modal && !modal.classList.contains('hidden')) {
+        ev.stopPropagation();
+        modal.classList.add('hidden');
+      }
+    }, true);
+
+    document.querySelectorAll('#pm-tabs .pm-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._switchProfileTab(btn.dataset.tab || 'history');
+      });
+    });
+
+    document.querySelectorAll('#pm-lb-mode .pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.val === 'pro' ? 'pro' : 'simfun';
+        this._pmLbMode = val;
+        this._syncPillGroup('pm-lb-mode', val);
+        this._renderLeaderboard(val);
+      });
+    });
+
+    const driverForm = document.getElementById('pm-driver-form');
+    driverForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const statusEl = document.getElementById('pm-save-status');
+      const res = await profileStore.updateDriverCard({
+        name: document.getElementById('pm-in-name')?.value || 'Driver',
+        code: document.getElementById('pm-in-code')?.value || 'YOU',
+        number: Number(document.getElementById('pm-in-num')?.value) || 12,
+        nationality: document.getElementById('pm-in-nat')?.value || 'BRA',
+        teamName: document.getElementById('pm-in-team')?.value || 'Brasil GP',
+        livery: this._currentLivery || 'brasil',
+      });
+      if (statusEl) {
+        statusEl.textContent = res.ok
+          ? (res.localOnly ? 'SAVED LOCALLY' : '☁ SAVED TO CLOUD')
+          : 'SAVE FAILED';
+        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2400);
+      }
+    });
+
+    profileStore.subscribe((snap) => this._renderAccountUI(snap));
+    profileStore.init();
+  }
+
+  _openProfileModal(tab = 'history') {
+    const modal = document.getElementById('profile-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    this._renderAccountUI(profileStore.getSnapshot());
+    this._switchProfileTab(tab);
+    if (profileStore.user) {
+      profileStore.refreshHistory();
+    }
+  }
+
+  _switchProfileTab(tab) {
+    this._pmActiveTab = tab;
+    document.querySelectorAll('#pm-tabs .pm-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    for (const key of ['history', 'leaderboard', 'driver']) {
+      document.getElementById(`pm-pane-${key}`)?.classList.toggle('hidden', key !== tab);
+    }
+    if (tab === 'leaderboard') {
+      this._renderLeaderboard(this._pmLbMode || 'simfun');
+    } else if (tab === 'driver') {
+      const d = profileStore.driver;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('pm-in-name', d.name || '');
+      setVal('pm-in-code', d.code || 'YOU');
+      setVal('pm-in-num', String(d.number || 12));
+      setVal('pm-in-nat', d.nationality || 'BRA');
+      setVal('pm-in-team', d.teamName || 'Brasil GP');
+    }
+  }
+
+  _setAvatarContent(el, photoURL, fallbackCode) {
+    if (!el) return;
+    const safeUrl = typeof photoURL === 'string' && /^https:\/\//i.test(photoURL) ? photoURL : null;
+    if (safeUrl) {
+      el.innerHTML = `<img src="${this._escapeHtml(safeUrl)}" alt="" referrerpolicy="no-referrer" />`;
+    } else {
+      el.textContent = (fallbackCode || 'YOU').slice(0, 3).toUpperCase();
+    }
+  }
+
+  _renderAccountUI(snap) {
+    const d = snap.driver;
+    const c = snap.career;
+    const isSignedIn = Boolean(snap.user);
+    const photo = snap.user?.photoURL || d.portraitUrl || null;
+    const displayName = d.name || snap.user?.displayName || 'Guest Driver';
+    const tag = `${d.code || 'YOU'} #${d.number || 12}`;
+
+    this._setAvatarContent(document.getElementById('acct-avatar'), photo, d.code);
+    this._setAvatarContent(document.getElementById('pm-avatar'), photo, d.code);
+
+    const nameEl = document.getElementById('acct-name');
+    if (nameEl) nameEl.textContent = displayName;
+    const tagEl = document.getElementById('acct-tag');
+    if (tagEl) tagEl.textContent = tag;
+
+    const syncEl = document.getElementById('acct-sync');
+    if (syncEl) {
+      syncEl.className = 'acct-sync mono';
+      if (snap.syncState === 'synced') {
+        syncEl.textContent = `☁ CLOUD SYNCED • ${c.points} PTS`;
+        syncEl.classList.add('is-synced');
+      } else if (snap.syncState === 'syncing') {
+        syncEl.textContent = '⟳ SYNCING TO CLOUD…';
+        syncEl.classList.add('is-syncing');
+      } else if (snap.syncState === 'error') {
+        syncEl.textContent = '⚠ SYNC ERROR • SAVED LOCALLY';
+        syncEl.classList.add('is-error');
+      } else if (snap.syncState === 'offline') {
+        syncEl.textContent = `LOCAL SAVE • ${c.racesCompleted} RACES`;
+      } else {
+        syncEl.textContent = 'LOCAL SAVE • SIGN IN TO SYNC';
+      }
+    }
+
+    document.getElementById('btn-google-signin')?.classList.toggle('hidden', isSignedIn);
+    document.getElementById('btn-google-signout')?.classList.toggle('hidden', !isSignedIn);
+
+    // Update Profile Modal header & KPI strip
+    const pmTitle = document.getElementById('pm-title');
+    if (pmTitle) pmTitle.textContent = displayName;
+    const pmSub = document.getElementById('pm-sub');
+    if (pmSub) pmSub.textContent = `${tag} • ${d.teamName} • ${d.nationality} • Season ${c.season}`;
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt('pm-pts-val', String(c.points || 0));
+    setTxt('pm-k-races', String(c.racesCompleted || 0));
+    setTxt('pm-k-wins', String(c.wins || 0));
+    setTxt('pm-k-pods', String(c.podiums || 0));
+    setTxt('pm-k-poles', String(c.poles || 0));
+
+    const readPbTime = (mode) => {
+      const rec = snap.trackRecords?.[`${DEFAULT_TRACK_ID}_${mode}`];
+      if (rec && Number.isFinite(rec.bestLap)) return rec.bestLap;
+      try {
+        const raw = localStorage.getItem(this._pbKey(mode));
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && Number.isFinite(parsed.bestLap) ? parsed.bestLap : null;
+      } catch {
+        return null;
+      }
+    };
+    const pbSim = readPbTime('simfun');
+    const pbPro = readPbTime('pro');
+    setTxt('pm-k-pbsim', pbSim ? this._formatLap(pbSim) : '--:--.---');
+    setTxt('pm-k-pbpro', pbPro ? this._formatLap(pbPro) : '--:--.---');
+
+    // Render Race History list
+    const listEl = document.getElementById('pm-history-list');
+    if (listEl) {
+      if (!snap.history || snap.history.length === 0) {
+        listEl.innerHTML = `<div class="pm-empty">No completed Grand Prix races yet.<br/>Finish a race at Interlagos to record your telemetry, fastest laps &amp; career points here.</div>`;
+      } else {
+        const hdr = `<div class="pm-row header"><span>POS</span><span>CIRCUIT • SESSION</span><span>TOTAL TIME</span><span>FASTEST LAP</span><span>TRAP</span><span style="text-align:right">PTS</span></div>`;
+        const rows = snap.history.map((item) => {
+          const pCls = item.finishPos === 1 ? 'p1' : item.finishPos === 2 ? 'p2' : item.finishPos === 3 ? 'p3' : '';
+          const dtStr = item.createdAtIso ? new Date(item.createdAtIso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+          const pen = item.penaltySec > 0 ? ` • +${item.penaltySec}s` : '';
+          const sub = `${item.laps}L • ${String(item.aiLevel || 'club').toUpperCase()} • ${item.handling === 'pro' ? 'PRO' : 'SIM-FUN'}${pen}${dtStr ? ` • ${dtStr}` : ''}`;
+          return `<div class="pm-row">` +
+            `<span class="pm-pos mono ${pCls}">P${item.finishPos}</span>` +
+            `<span><strong>${this._escapeHtml(item.trackId === 'interlagos' ? 'Interlagos GP' : (item.trackName || item.trackId))}</strong><span class="pm-row-sub mono">${this._escapeHtml(sub)}</span></span>` +
+            `<span class="mono">${this._formatLap(item.totalTime)}</span>` +
+            `<span class="mono">${item.fastestLap ? this._formatLap(item.fastestLap) : '--:--.---'}</span>` +
+            `<span class="mono">${item.speedTrapKmh || 0} <small>km/h</small></span>` +
+            `<span class="mono" style="text-align:right;color:#5ef2a5">+${item.pointsAwarded || 0}</span>` +
+          `</div>`;
+        }).join('');
+        listEl.innerHTML = hdr + rows;
+      }
+    }
+  }
+
+  async _renderLeaderboard(handling = 'simfun') {
+    const lbEl = document.getElementById('pm-lb-list');
+    if (!lbEl) return;
+    if (!profileStore.configured) {
+      lbEl.innerHTML = `<div class="pm-empty">Global hotlap leaderboards go live once Firebase environment keys are connected.</div>`;
+      return;
+    }
+    lbEl.innerHTML = `<div class="pm-empty mono">Loading Interlagos ${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'} leaderboard…</div>`;
+    const rows = await profileStore.fetchLeaderboard(DEFAULT_TRACK_ID, handling, 25);
+    if (!rows.length) {
+      lbEl.innerHTML = `<div class="pm-empty">No times posted yet on Interlagos (${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'}).<br/>Sign in with Google and set a clean lap to claim P1!</div>`;
+      return;
+    }
+    const myUid = profileStore.user?.uid;
+    const hdr = `<div class="pm-row header"><span>POS</span><span>DRIVER</span><span>S1</span><span>S2</span><span>S3</span><span style="text-align:right">LAP</span></div>`;
+    const fmtS = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3) : '—');
+    const html = rows.map((row, i) => {
+      const pos = i + 1;
+      const pCls = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
+      const sec = Array.isArray(row.bestSectors) ? row.bestSectors : [];
+      const meCls = myUid && row.uid === myUid ? ' is-me' : '';
+      return `<div class="pm-row${meCls}">` +
+        `<span class="pm-pos mono ${pCls}">P${pos}</span>` +
+        `<span><strong>${this._escapeHtml(row.driverName || 'Driver')}</strong><span class="pm-row-sub mono">${this._escapeHtml(row.driverCode || 'DRV')} #${Number(row.driverNumber) || 12}</span></span>` +
+        `<span class="mono">${fmtS(sec[0])}</span>` +
+        `<span class="mono">${fmtS(sec[1])}</span>` +
+        `<span class="mono">${fmtS(sec[2])}</span>` +
+        `<span class="mono" style="text-align:right;font-weight:800">${this._formatLap(row.bestLap)}</span>` +
+      `</div>`;
+    }).join('');
+    lbEl.innerHTML = hdr + html;
   }
 
   _resetPitState() {

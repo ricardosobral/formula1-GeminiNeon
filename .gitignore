@@ -8,6 +8,9 @@ dist-ssr/
 npm-debug.log*
 .env
 .env.*
+!.env.example
+.vercel/
+.firebase/
 
 # OS & editor files
 .DS_Store
