@@ -562,6 +562,31 @@ class InterlagosSim {
         [spE.x + spE.rx * (latE - 1.5) + spE.fx * 95, spE.y + 2.2, spE.z + spE.rz * (latE - 1.5) + spE.fz * 95],
         46
       );
+    } else if (shot === 'pit_entry_approach') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(false);
+      const sApp = PLAYER_PIT_BOX_S - 9.5; // 9.5m before BOX #12 stop line, angling into stall!
+      const spA = this.track.sampleSmoothAtS(sApp);
+      const appLat = -(spA.hw + PIT_WORK_BOX_OFF - 1.15);
+      api.teleport(sApp, 34, appLat);
+      this.pit.phase = 'entry';
+      this.pit.prevCompound = 'soft';
+      this.pit.nextCompound = 'hard';
+      this.pit.s = sApp;
+      this.pit.lat = appLat;
+      this.pit.speed = 34 / 3.6;
+      const rig = this._ensurePitCrewRig();
+      rig.update(this.pit, this.carModel, 'soft', 'hard');
+      this._setPitNextCompound('hard');
+      this._renderPitOverlay();
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      api.setCustomCamera(
+        [this.physics.x - spA.fx * 6.5 + spA.rx * 1.4, this.physics.y + 2.4, this.physics.z - spA.fz * 6.5 + spA.rz * 1.4],
+        [this.physics.x + spA.fx * 11.5 - spA.rx * 0.8, this.physics.y + 0.85, this.physics.z + spA.fz * 11.5 - spA.rz * 0.8],
+        52
+      );
     } else if (shot === 'pit_box_service') {
       api.start();
       api.setPaused(true);
