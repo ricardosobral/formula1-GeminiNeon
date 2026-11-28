@@ -22,7 +22,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       { name: 'speed', defaultValue: 0, minValue: 0, maxValue: 110, automationRate: 'k-rate' },
       { name: 'gear', defaultValue: 1, minValue: 1, maxValue: 8, automationRate: 'k-rate' },
       { name: 'turbo', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'ers', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'ers', defaultValue: 0, minValue: 0, maxValue: 1.5, automationRate: 'k-rate' },
       { name: 'upshift', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'downshift', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'backfire', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
@@ -59,6 +59,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
     this.sRpm = 4400;
     this.sThr = 0;
     this.sTurbo = 0;
+    this.sErs = 0;
     this.rpmWander = 0;
 
     // Mechanical phases (gearbox, turbo blade-pass, wastegate flutter, MGU-K, limiter)
@@ -67,6 +68,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
     this.turboPhase = 0;
     this.flutterPhase = 0;
     this.mgukPhase = 0;
+    this.mgukSubPhase = 0;
     this.limiterPhase = 0;
     this.tcPhase = 0;
 
@@ -395,19 +397,33 @@ class F1EngineProcessor extends AudioWorkletProcessor {
         turboSig = airWhoosh * (0.014 * this.sTurbo + 0.028 * boostLift) * flutter;
       }
 
-      // 10. Subtle 2026-spec MGU-K Hybrid Electric Turbine Whine (inverter carrier + harmonic, realistic mix!)
+      // 10. 2026-spec MGU-K Hybrid Electric Turbine Whir (smooth attack/release + rich inverter harmonics!)
+      const ersRate = ers > this.sErs ? 0.0016 : 0.00048;
+      this.sErs += (ers - this.sErs) * ersRate;
       let mgukSig = 0;
-      if (!isV10) {
-        const autoDeploy = this.sThr > 0.74 && speed > 28 ? (this.sThr - 0.74) * 1.7 : 0;
-        const regen = brake > 0.15 && speed > 14 ? 0.65 * brake : 0;
-        const mgukAct = Math.max(ers > 0.5 ? 1.0 : 0, autoDeploy, regen);
-        if (mgukAct > 0.01) {
-          const mHz = 720 + speed * 29.0;
-          this.mgukPhase += mHz * invSr;
-          if (this.mgukPhase >= 1) this.mgukPhase -= 1;
-          const mp = this.mgukPhase * 6.2831853;
-          mgukSig = Math.sin(mp + 0.45 * Math.sin(mp * 2.0)) * mgukAct * 0.026;
-        }
+      let mgukAir = 0;
+      const autoDeploy = !isV10 && this.sThr > 0.74 && speed > 28 ? (this.sThr - 0.74) * 1.7 : 0;
+      const regen = !isV10 && brake > 0.15 && speed > 14 ? 0.65 * brake : 0;
+      const passiveAct = Math.max(autoDeploy, regen);
+      if (this.sErs > 0.004 || passiveAct > 0.01) {
+        const otPitchBoost = Math.max(0, this.sErs - 1.0) * 260;
+        const mHz = 690 + speed * 25.0 + otPitchBoost;
+        this.mgukPhase += mHz * invSr;
+        this.mgukSubPhase += (mHz * 0.5) * invSr;
+        if (this.mgukPhase >= 1) this.mgukPhase -= 1;
+        if (this.mgukSubPhase >= 1) this.mgukSubPhase -= 1;
+        const mp = this.mgukPhase * 6.2831853;
+        const spSub = this.mgukSubPhase * 6.2831853;
+        const whirWave =
+          Math.sin(mp + 0.48 * Math.sin(mp * 2.0)) * 0.66 +
+          Math.sin(spSub) * 0.28 +
+          Math.sin(mp * 3.0) * 0.14;
+        const passiveAmp = passiveAct * 0.030;
+        const deployAmp = this.sErs * (isV10 ? 0.062 : 0.092);
+        // Split active ERS deploy between pre-saturation body (glues with engine) & clean upper shimmer
+        // so the electric whir stays unmistakably audible even at 12,000 RPM full-throttle exhaust roar!
+        mgukSig = whirWave * Math.max(passiveAmp, deployAmp * 0.58);
+        mgukAir = whirWave * (deployAmp * 0.46);
       }
 
       // Final onboard broadcast-microphone soft-knee saturation + subtle warm HF shelf + 18 Hz DC blocker
@@ -420,8 +436,8 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       this.warmLpR += (satR - this.warmLpR) * 0.25;
       this.dcL += (this.warmLpL - this.dcL) * 0.0024;
       this.dcR += (this.warmLpR - this.dcR) * 0.0024;
-      const finalL = Math.max(-0.92, Math.min(0.92, (this.warmLpL - this.dcL) * 0.78));
-      const finalR = Math.max(-0.92, Math.min(0.92, (this.warmLpR - this.dcR) * 0.78));
+      const finalL = Math.max(-0.92, Math.min(0.92, (this.warmLpL - this.dcL) * 0.78 + mgukAir));
+      const finalR = Math.max(-0.92, Math.min(0.92, (this.warmLpR - this.dcR) * 0.78 + mgukAir));
       outL[i] = Number.isFinite(finalL) ? finalL : 0;
       outR[i] = Number.isFinite(finalR) ? finalR : 0;
     }
@@ -1297,7 +1313,7 @@ export class F1Audio {
       p.get('speed').setValueAtTime(phys.speed, t);
       p.get('gear').setValueAtTime(Math.max(1, phys.gear), t);
       p.get('turbo').setValueAtTime(phys.turboBoost, t);
-      p.get('ers').setValueAtTime(phys.ersActive ? 1 : 0, t);
+      p.get('ers').setValueAtTime(phys.ersActive ? (phys.overtakeActive ? 1.35 : 1.0) : 0, t);
       p.get('upshift').setValueAtTime(phys.upshiftTimer > 0 ? 1 : 0, t);
       p.get('downshift').setValueAtTime(phys.downshiftTimer > 0 ? phys.downshiftTimer / 0.095 : 0, t);
       p.get('backfire').setValueAtTime(phys.backfireTimer > 0 ? 1 : 0, t);
