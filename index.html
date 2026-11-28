@@ -448,233 +448,482 @@
       </div>
     </div>
 
-    <!-- Live Car Setup & Feel Tuning Drawer (Tab) -->
-    <aside id="setup-drawer" class="setup-drawer glass hidden">
-      <div class="drawer-header">
-        <h2>CAR SETUP &amp; BALANCE</h2>
-        <button id="btn-close-setup" class="icon-btn">✕</button>
-      </div>
-      <p class="drawer-hint">Adjust live on track — feel instant changes in understeer &amp; oversteer!</p>
+    <!-- Full-Screen 5-Tab F1 Garage & Race Engineer Setup Hub (O) -->
+    <div id="setup-drawer" class="garage-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="garage-title">
+      <div class="garage-shell f1-panel">
+        <!-- Top Header & 5-Tab Bar -->
+        <header class="garage-header">
+          <div class="garage-brand">
+            <div class="garage-brand-bar"><span class="s-g"></span><span class="s-y"></span><span class="s-b"></span></div>
+            <div>
+              <div class="garage-eyebrow mono">RACE ENGINEER • LIVE TELEMETRY TUNING</div>
+              <h2 id="garage-title" class="garage-title">GARAGE <span class="accent">SETUP HUB</span></h2>
+            </div>
+          </div>
 
-      <div class="setup-section">
-        <div class="sl-head" style="margin-bottom:5px;">
-          <label style="margin:0;">CAR SETUP PRESETS (AUTO-SAVED)</label>
-          <button id="btn-clear-pb" class="tp-btn" style="padding:2px 7px;font-size:9.5px;" title="Clear Saved Best Lap & Ghost">Clear PB</button>
-        </div>
-        <div class="pill-row" id="setup-preset">
-          <button class="pill" data-val="highdf">High DF</button>
-          <button class="pill active" data-val="balanced">Balanced</button>
-          <button class="pill" data-val="lowdrag">Low Drag</button>
-        </div>
-      </div>
+          <nav class="garage-tabs" id="garage-tabs" aria-label="Garage Setup Sections">
+            <button class="g-tab active" data-gtab="car"><span>🏎</span> Car &amp; Tires</button>
+            <button class="g-tab" data-gtab="assists"><span>🎮</span> Assists</button>
+            <button class="g-tab" data-gtab="race"><span>🏁</span> Race &amp; Track</button>
+            <button class="g-tab" data-gtab="livery"><span>🎨</span> Livery</button>
+            <button class="g-tab" data-gtab="audio"><span>🔊</span> Audio</button>
+          </nav>
 
-      <div class="setup-section">
-        <label>HANDLING PRESET</label>
-        <div class="pill-row" id="setup-handling">
-          <button class="pill active" data-val="simfun">Sim-Fun</button>
-          <button class="pill" data-val="pro">Pro Sim</button>
-        </div>
-      </div>
+          <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / O)">✕</button>
+        </header>
 
-      <div class="setup-section">
-        <div class="sl-head" style="margin-bottom:5px;">
-          <label style="margin:0;">TIRE COMPOUND</label>
-          <button id="btn-fresh-tires" class="tp-btn" style="padding:2px 8px;font-size:10px;">Fresh Set (100%)</button>
-        </div>
-        <div class="pill-row" id="setup-compound">
-          <button class="pill active" data-val="soft">C5 Soft</button>
-          <button class="pill" data-val="medium">C4 Med</button>
-          <button class="pill" data-val="hard">C3 Hard</button>
-        </div>
-      </div>
+        <!-- Tab Body (Fits cleanly in 1280x720 with zero vertical scroll!) -->
+        <div class="garage-body">
+          <!-- TAB 1: CAR SETUP & TIRES -->
+          <section class="g-pane" id="g-pane-car">
+            <div class="g-grid-car">
+              <div class="g-col">
+                <div class="g-card">
+                  <div class="g-card-head">
+                    <span class="g-card-title">SETUP PRESETS</span>
+                    <button id="btn-clear-pb" class="tp-btn g-mini-btn" title="Clear Saved Best Lap &amp; Ghost">Clear PB &amp; Ghost</button>
+                  </div>
+                  <div class="pill-row g-pills-3" id="setup-preset">
+                    <button class="pill" data-val="highdf">High DF</button>
+                    <button class="pill active" data-val="balanced">Balanced</button>
+                    <button class="pill" data-val="lowdrag">Low Drag</button>
+                  </div>
+                </div>
 
-      <div class="setup-section">
-        <label>TIRE WEAR &amp; DEGRADATION</label>
-        <div class="pill-row" id="setup-wear">
-          <button class="pill" data-val="0">Off</button>
-          <button class="pill active" data-val="1">1× Real</button>
-          <button class="pill" data-val="2">2× Fast</button>
-        </div>
-      </div>
+                <div class="g-card g-sliders-card">
+                  <div class="g-card-head">
+                    <span class="g-card-title">AERO &amp; MECHANICAL BALANCE</span>
+                    <span class="mono g-card-sub">LIVE ON TRACK</span>
+                  </div>
+                  <div class="slider-row g-sl" data-zone="wing">
+                    <div class="sl-head"><span>Front Wing / Aero Balance</span><strong id="val-frontwing" class="mono">45%</strong></div>
+                    <input id="sl-frontwing" type="range" min="36" max="52" step="1" value="45" />
+                    <div class="sl-tips"><span>◀ Understeer (Stable)</span><span>Oversteer (Sharp) ▶</span></div>
+                  </div>
+                  <div class="slider-row g-sl" data-zone="brakes">
+                    <div class="sl-head"><span>Brake Bias (Front %)</span><strong id="val-brakebias" class="mono">58%</strong></div>
+                    <input id="sl-brakebias" type="range" min="50" max="64" step="1" value="58" />
+                    <div class="sl-tips"><span>◀ Loose Trail-Brake</span><span>Front Lockup ▶</span></div>
+                  </div>
+                  <div class="slider-row g-sl" data-zone="arb">
+                    <div class="sl-head"><span>Anti-Roll Bar Balance (Front %)</span><strong id="val-arb" class="mono">54%</strong></div>
+                    <input id="sl-arb" type="range" min="35" max="65" step="1" value="54" />
+                    <div class="sl-tips"><span>◀ Rear Rotates</span><span>Front Pushes ▶</span></div>
+                  </div>
+                  <div class="slider-row g-sl" data-zone="diff" style="margin-bottom:0;">
+                    <div class="sl-head"><span>On-Throttle Diff Lock</span><strong id="val-diff" class="mono">60%</strong></div>
+                    <input id="sl-diff" type="range" min="40" max="95" step="5" value="60" />
+                    <div class="sl-tips"><span>◀ Open / Gentle</span><span>Locked / Snap OS ▶</span></div>
+                  </div>
+                </div>
 
-      <div class="slider-row">
-        <div class="sl-head"><span>Front Wing / Aero Balance</span><strong id="val-frontwing" class="mono">45%</strong></div>
-        <input id="sl-frontwing" type="range" min="36" max="52" step="1" value="45" />
-        <div class="sl-tips"><span>◀ Understeer (Stable)</span><span>Oversteer (Sharp) ▶</span></div>
-      </div>
+                <div class="g-card g-tires-row">
+                  <div class="g-tire-col">
+                    <div class="g-card-head">
+                      <span class="g-card-title">TIRE COMPOUND</span>
+                      <button id="btn-fresh-tires" class="tp-btn g-mini-btn">Fresh Set</button>
+                    </div>
+                    <div class="pill-row" id="setup-compound">
+                      <button class="pill active" data-val="soft"><i class="t-dot soft"></i>C5 Soft</button>
+                      <button class="pill" data-val="medium"><i class="t-dot med"></i>C4 Med</button>
+                      <button class="pill" data-val="hard"><i class="t-dot hard"></i>C3 Hard</button>
+                    </div>
+                  </div>
+                  <div class="g-tire-col">
+                    <div class="g-card-head">
+                      <span class="g-card-title">TIRE WEAR</span>
+                    </div>
+                    <div class="pill-row" id="setup-wear">
+                      <button class="pill" data-val="0">Off</button>
+                      <button class="pill active" data-val="1">1× Real</button>
+                      <button class="pill" data-val="2">2× Fast</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-      <div class="slider-row">
-        <div class="sl-head"><span>Brake Bias (Front %)</span><strong id="val-brakebias" class="mono">58%</strong></div>
-        <input id="sl-brakebias" type="range" min="50" max="64" step="1" value="58" />
-        <div class="sl-tips"><span>◀ Loose Trail-Brake</span><span>Front Lockup ▶</span></div>
-      </div>
+              <!-- Live Top-Down F1 Car Blueprint Schematic -->
+              <div class="g-card g-blueprint-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">CHASSIS TELEMETRY BLUEPRINT</span>
+                  <span id="gcar-zone-badge" class="mono g-zone-chip">BALANCED</span>
+                </div>
+                <div class="g-blueprint-wrap">
+                  <svg id="garage-car-svg" viewBox="-22 0 304 316" class="g-car-svg" aria-label="Interactive F1 Car Setup Schematic">
+                    <defs>
+                      <pattern id="gcar-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                        <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="1"/>
+                      </pattern>
+                    </defs>
+                    <rect x="-22" y="0" width="304" height="316" rx="10" fill="url(#gcar-grid)" />
+                    <!-- Centerline -->
+                    <line x1="130" y1="14" x2="130" y2="306" stroke="rgba(255,255,255,0.08)" stroke-dasharray="4 4" />
+                    <!-- Floor / Undertray -->
+                    <path d="M84,96 L176,96 L180,236 L160,262 L100,262 L80,236 Z" fill="rgba(20,26,36,0.9)" stroke="rgba(255,255,255,0.18)" stroke-width="1.3"/>
+                    <!-- Suspension Wishbones / ARB -->
+                    <g id="gcar-zone-arb" class="gcar-zone">
+                      <path d="M74,82 L116,74 M74,82 L116,94 M186,82 L144,74 M186,82 L144,94" stroke="#64748b" stroke-width="2.6" stroke-linecap="round"/>
+                      <line x1="112" y1="84" x2="148" y2="84" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round"/>
+                      <path d="M72,240 L114,232 M72,240 L114,250 M188,240 L146,232 M188,240 L146,250" stroke="#64748b" stroke-width="2.6" stroke-linecap="round"/>
+                    </g>
+                    <!-- Rear Differential -->
+                    <g id="gcar-zone-diff" class="gcar-zone">
+                      <line x1="80" y1="240" x2="180" y2="240" stroke="#94a3b8" stroke-width="2.4"/>
+                      <rect x="116" y="231" width="28" height="18" rx="4" fill="#1e293b" stroke="#ffd000" stroke-width="2"/>
+                    </g>
+                    <!-- Main Livery Bodywork / Sidepods / Nose -->
+                    <path id="gcar-body" d="M122,38 L138,38 L143,95 L168,122 L166,204 L145,252 L115,252 L94,204 L92,122 L117,95 Z" fill="#0d6e43" stroke="rgba(255,255,255,0.32)" stroke-width="1.4"/>
+                    <!-- Cockpit Halo & Helmet -->
+                    <ellipse cx="130" cy="158" rx="12" ry="18" fill="#090d14" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+                    <circle cx="130" cy="161" r="8" fill="#facc15" stroke="#111827" stroke-width="1.4"/>
+                    <path d="M121,162 Q130,132 139,162" fill="none" stroke="#1e293b" stroke-width="3"/>
+                    <!-- Front Wing -->
+                    <g id="gcar-zone-wing" class="gcar-zone">
+                      <path d="M56,28 Q130,18 204,28 L206,45 Q130,37 54,45 Z" fill="#1f2937" stroke="#00d66c" stroke-width="1.8"/>
+                      <rect x="52" y="24" width="6" height="25" rx="2" fill="#00d66c"/>
+                      <rect x="202" y="24" width="6" height="25" rx="2" fill="#00d66c"/>
+                    </g>
+                    <!-- Rear Wing -->
+                    <rect x="86" y="274" width="88" height="18" rx="3" fill="#1f2937" stroke="rgba(255,255,255,0.28)" stroke-width="1.4"/>
+                    <!-- 4 Pirelli Tires -->
+                    <g id="gcar-tires">
+                      <rect x="50" y="60" width="24" height="44" rx="6" fill="#0f131a" stroke="#ef4444" stroke-width="2.2" class="gcar-tire"/>
+                      <rect x="186" y="60" width="24" height="44" rx="6" fill="#0f131a" stroke="#ef4444" stroke-width="2.2" class="gcar-tire"/>
+                      <rect x="46" y="214" width="28" height="50" rx="6" fill="#0f131a" stroke="#ef4444" stroke-width="2.2" class="gcar-tire"/>
+                      <rect x="186" y="214" width="28" height="50" rx="6" fill="#0f131a" stroke="#ef4444" stroke-width="2.2" class="gcar-tire"/>
+                    </g>
+                    <!-- Brake Calipers / Rotors -->
+                    <g id="gcar-zone-brakes" class="gcar-zone">
+                      <rect x="74" y="72" width="6" height="20" rx="2" fill="#ff5a1f"/>
+                      <rect x="180" y="72" width="6" height="20" rx="2" fill="#ff5a1f"/>
+                      <rect x="74" y="229" width="5" height="18" rx="2" fill="#fb923c"/>
+                      <rect x="181" y="229" width="5" height="18" rx="2" fill="#fb923c"/>
+                    </g>
+                    <!-- Live Telemetry Callout Labels (spaced cleanly outside tire & wing edges) -->
+                    <text x="42" y="39" text-anchor="end" class="gcar-lbl">FW <tspan id="gcar-t-wing">45%</tspan></text>
+                    <text x="40" y="86" text-anchor="end" class="gcar-lbl">BB <tspan id="gcar-t-brk">58%</tspan></text>
+                    <text x="220" y="86" text-anchor="start" class="gcar-lbl">ARB <tspan id="gcar-t-arb">54%</tspan></text>
+                    <text x="222" y="244" text-anchor="start" class="gcar-lbl">DIFF <tspan id="gcar-t-diff">60%</tspan></text>
+                  </svg>
+                </div>
 
-      <div class="slider-row">
-        <div class="sl-head"><span>Anti-Roll Bar Balance (Front %)</span><strong id="val-arb" class="mono">54%</strong></div>
-        <input id="sl-arb" type="range" min="35" max="65" step="1" value="54" />
-        <div class="sl-tips"><span>◀ Rear Rotates</span><span>Front Pushes ▶</span></div>
-      </div>
+                <!-- Live Calculated Understeer / Oversteer Meter -->
+                <div class="g-bal-meter">
+                  <div class="g-bal-head mono">
+                    <span>◀ UNDERSTEER</span>
+                    <strong id="gcar-bal-text">NEUTRAL • BALANCED</strong>
+                    <span>OVERSTEER ▶</span>
+                  </div>
+                  <div class="g-bal-track">
+                    <div class="g-bal-mid"></div>
+                    <div id="gcar-bal-pin" class="g-bal-pin" style="left:50%"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
 
-      <div class="slider-row">
-        <div class="sl-head"><span>On-Throttle Diff Lock</span><strong id="val-diff" class="mono">60%</strong></div>
-        <input id="sl-diff" type="range" min="40" max="95" step="5" value="60" />
-        <div class="sl-tips"><span>◀ Open / Gentle</span><span>Locked / Snap OS ▶</span></div>
-      </div>
+          <!-- TAB 2: ASSISTS & CONTROLS -->
+          <section class="g-pane hidden" id="g-pane-assists">
+            <div class="g-grid-2">
+              <div class="g-col">
+                <div class="g-card">
+                  <div class="g-card-head"><span class="g-card-title">PHYSICS &amp; STEERING</span></div>
+                  <div class="setup-section">
+                    <label>HANDLING PRESET</label>
+                    <div class="pill-row" id="setup-handling">
+                      <button class="pill active" data-val="simfun">Sim-Fun (Catchable)</button>
+                      <button class="pill" data-val="pro">Pro Sim (Raw)</button>
+                    </div>
+                  </div>
+                  <div class="slider-row" style="margin-bottom:0;">
+                    <div class="sl-head"><span>Steering Sensitivity</span><strong id="val-steersens" class="mono">100%</strong></div>
+                    <input id="sl-steersens" type="range" min="40" max="180" step="5" value="100" />
+                    <div class="sl-tips"><span>◀ Smooth / Calm (40%)</span><span>Quick / Direct (180%) ▶</span></div>
+                  </div>
+                </div>
 
-      <div class="slider-row">
-        <div class="sl-head"><span>Steering Sensitivity</span><strong id="val-steersens" class="mono">100%</strong></div>
-        <input id="sl-steersens" type="range" min="40" max="180" step="5" value="100" />
-        <div class="sl-tips"><span>◀ Smooth / Calm</span><span>Quick / Direct ▶</span></div>
-      </div>
+                <div class="g-card">
+                  <div class="g-card-head"><span class="g-card-title">ELECTRONIC DRIVING AIDS</span></div>
+                  <div class="g-subgrid-2">
+                    <div class="setup-section">
+                      <label>TRACTION CONTROL</label>
+                      <div class="pill-row" id="setup-tc">
+                        <button class="pill" data-val="0">OFF</button>
+                        <button class="pill active" data-val="1">LOW</button>
+                        <button class="pill" data-val="2">MED</button>
+                      </div>
+                    </div>
+                    <div class="setup-section">
+                      <label>ABS BRAKING</label>
+                      <div class="pill-row" id="setup-abs">
+                        <button class="pill" data-val="0">OFF</button>
+                        <button class="pill active" data-val="1">LOW</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="setup-section" style="margin-bottom:0;">
+                    <label>GEARBOX (SPACE SHIFT)</label>
+                    <div class="pill-row" id="setup-gearbox">
+                      <button class="pill active" data-val="hybrid">Auto + Space</button>
+                      <button class="pill" data-val="manual">Manual (Space)</button>
+                    </div>
+                  </div>
+                </div>
 
-      <div class="setup-section">
-        <label>TRACTION CONTROL</label>
-        <div class="pill-row" id="setup-tc">
-          <button class="pill" data-val="0">OFF</button>
-          <button class="pill active" data-val="1">LOW</button>
-          <button class="pill" data-val="2">MED</button>
-        </div>
-      </div>
+                <div class="g-card">
+                  <div class="g-card-head"><span class="g-card-title">VISUAL TRACK AIDS</span></div>
+                  <div class="g-subgrid-3">
+                    <div class="setup-section" style="margin-bottom:0;">
+                      <label>RACING LINE (L)</label>
+                      <div class="pill-row" id="setup-line">
+                        <button class="pill active" data-val="off">Off</button>
+                        <button class="pill" data-val="corners">Corners</button>
+                        <button class="pill" data-val="full">Full Lap</button>
+                      </div>
+                    </div>
+                    <div class="setup-section" style="margin-bottom:0;">
+                      <label>GHOST CAR (G)</label>
+                      <div class="pill-row" id="setup-ghost">
+                        <button class="pill" data-val="off">Off</button>
+                        <button class="pill active" data-val="on">On (L2+)</button>
+                      </div>
+                    </div>
+                    <div class="setup-section" style="margin-bottom:0;">
+                      <label>RADAR</label>
+                      <div class="pill-row" id="setup-radar">
+                        <button class="pill" data-val="off">Off</button>
+                        <button class="pill active" data-val="auto">Auto</button>
+                        <button class="pill" data-val="on">On</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-      <div class="setup-section">
-        <label>ABS BRAKING</label>
-        <div class="pill-row" id="setup-abs">
-          <button class="pill" data-val="0">OFF (Aero-Realistic)</button>
-          <button class="pill active" data-val="1">LOW</button>
-        </div>
-      </div>
+              <div class="g-card g-controls-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">CONTROLS &amp; SHORTCUTS</span>
+                  <span class="mono g-card-sub">KB + GAMEPAD AUTO</span>
+                </div>
+                <div class="g-keymap-grid">
+                  <div class="g-key"><span class="g-keys"><kbd>Q</kbd> / <kbd>↑</kbd></span><em>Throttle</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>A</kbd> / <kbd>↓</kbd></span><em>Brake / Reverse</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>,</kbd><kbd>.</kbd> / <kbd>←</kbd><kbd>→</kbd></span><em>Steer Left / Right</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>Space</kbd></span><em>Upshift Gear</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>Tab</kbd></span><em>Active Aero (SM)</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>W</kbd></span><em>ERS Boost / Overtake</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>C</kbd></span><em>Cycle Camera</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>V</kbd></span><em>Full-Race TV Replay</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>B</kbd></span><em>Box / Pit Stop</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>L</kbd></span><em>Racing Line</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>G</kbd></span><em>Best-Lap Ghost</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>T</kbd></span><em>Standings Tower</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>H</kbd></span><em>HUD Mode</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>O</kbd></span><em>Garage Setup Hub</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>R</kbd></span><em>Reset On Track</em></div>
+                  <div class="g-key"><span class="g-keys"><kbd>Esc</kbd></span><em>Pause / Main Menu</em></div>
+                </div>
+                <div class="g-gamepad-strip">
+                  <strong>🎮 Controller / Wheel Auto-Detected</strong>
+                  <span class="mono">RT/R2 Throttle • LT/L2 Brake • L-Stick Steer • LB Straight Mode • RB Overtake Boost</span>
+                </div>
+              </div>
+            </div>
+          </section>
 
-      <div class="setup-section">
-        <label>GRAND PRIX RACE DISTANCE</label>
-        <div class="pill-row" id="setup-laps">
-          <button class="pill" data-val="3">3L</button>
-          <button class="pill active" data-val="5">5L</button>
-          <button class="pill" data-val="10">10L</button>
-          <button class="pill" data-val="18">18L</button>
-          <button class="pill" data-val="36">36L</button>
-        </div>
-        <button id="btn-restart-race" class="tp-btn" style="width:100%;margin-top:6px;font-weight:800;border-color:rgba(225,6,0,0.65);background:rgba(225,6,0,0.18);">🚦 START / RESTART STANDING RACE</button>
-      </div>
+          <!-- TAB 3: RACE & TRACK -->
+          <section class="g-pane hidden" id="g-pane-race">
+            <div class="g-grid-race">
+              <div class="g-col">
+                <div class="g-card g-circuit-banner">
+                  <div>
+                    <div class="g-card-sub mono">ROUND 01 • BRAZILIAN GRAND PRIX</div>
+                    <h3>Autódromo José Carlos Pace</h3>
+                    <p class="mono">4.309 KM • 15 TURNS • COUNTER-CLOCKWISE • 43M ELEVATION DROP</p>
+                  </div>
+                  <span class="pm-soon mono">MORE TRACKS • PHASE 2</span>
+                </div>
 
-      <div class="setup-section">
-        <label class="label-split">
-          <span>OTHER DRIVERS LEVEL</span>
-          <span id="setup-ai-desc" class="label-meta mono">~1:17.2</span>
-        </label>
-        <div class="pill-row" id="setup-ai">
-          <button class="pill pill-stack" data-val="rookie"><span>Rookie</span><small class="pill-sub mono">1:25</small></button>
-          <button class="pill pill-stack active" data-val="club"><span>Club</span><small class="pill-sub mono">1:17</small></button>
-          <button class="pill pill-stack" data-val="pro"><span>Pro</span><small class="pill-sub mono">1:11</small></button>
-          <button class="pill pill-stack" data-val="legend"><span>Legend</span><small class="pill-sub mono">1:07</small></button>
-        </div>
-      </div>
+                <div class="g-card">
+                  <div class="setup-section">
+                    <label>GRAND PRIX RACE DISTANCE</label>
+                    <div class="pill-row" id="setup-laps">
+                      <button class="pill" data-val="3">3 Laps</button>
+                      <button class="pill active" data-val="5">5 Laps</button>
+                      <button class="pill" data-val="10">10 Laps</button>
+                      <button class="pill" data-val="18">18 Laps</button>
+                      <button class="pill" data-val="36">36 Laps</button>
+                    </div>
+                  </div>
+                  <div class="setup-section">
+                    <label class="label-split">
+                      <span>OTHER DRIVERS LEVEL</span>
+                      <span id="setup-ai-desc" class="label-meta mono">~1:17.2</span>
+                    </label>
+                    <div class="pill-row" id="setup-ai">
+                      <button class="pill pill-stack" data-val="rookie"><span>Rookie</span><small class="pill-sub mono">1:25</small></button>
+                      <button class="pill pill-stack active" data-val="club"><span>Club</span><small class="pill-sub mono">1:17</small></button>
+                      <button class="pill pill-stack" data-val="pro"><span>Pro</span><small class="pill-sub mono">1:11</small></button>
+                      <button class="pill pill-stack" data-val="legend"><span>Legend</span><small class="pill-sub mono">1:07</small></button>
+                    </div>
+                  </div>
+                  <div class="setup-section" style="margin-bottom:0;">
+                    <label>WEATHER / LIGHTING</label>
+                    <div class="pill-row" id="setup-weather">
+                      <button class="pill" data-val="afternoon">☀ São Paulo Sun</button>
+                      <button class="pill active" data-val="golden">🌅 Golden Hour</button>
+                      <button class="pill" data-val="overcast">☁ Overcast GP</button>
+                    </div>
+                  </div>
+                </div>
 
-      <div class="setup-section">
-        <label>DYNAMIC RACING LINE (L)</label>
-        <div class="pill-row" id="setup-line">
-          <button class="pill active" data-val="off">Off</button>
-          <button class="pill" data-val="corners">Corners</button>
-          <button class="pill" data-val="full">Full Lap</button>
-        </div>
-      </div>
+                <button id="btn-restart-race" class="g-start-race-btn">🚦 START / RESTART STANDING RACE</button>
+              </div>
 
-      <div class="setup-section">
-        <label>GHOST CAR (G)</label>
-        <div class="pill-row" id="setup-ghost">
-          <button class="pill" data-val="off">Off</button>
-          <button class="pill active" data-val="on">On (Lap 2+)</button>
-        </div>
-      </div>
+              <!-- Interactive Interlagos SVG Corner Teleport Map -->
+              <div class="g-card g-trackmap-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">CLICK CORNER TO TELEPORT (PRACTICE)</span>
+                  <span class="mono g-card-sub">INTERLAGOS</span>
+                </div>
+                <div class="g-svg-track-wrap">
+                  <svg viewBox="104 12 172 236" class="g-track-svg" aria-label="Interactive Interlagos Corner Teleport Map">
+                    <path d="M137,175.3 L138.8,182.2 L140.6,189.1 L142.4,196 L144.1,202.8 L145.9,209.7 L147.7,216.6 L149.5,223.5 L152.4,229.9 L157.9,234 L164.4,231.7 L169.3,226.5 L175.6,224.1 L181.9,227.3 L188.4,230.2 L195.4,231.4 L202.4,230.8 L209.1,228.5 L215,224.4 L219.7,219.1 L223.1,212.9 L225.3,206.2 L227.4,199.4 L229.4,192.5 L231.2,185.7 L232.9,178.8 L234.7,171.9 L236.4,165 L238.1,158.1 L239.8,151.2 L241.5,144.3 L243.3,137.4 L245.2,130.6 L247,123.7 L248.8,116.8 L250.6,109.9 L252.4,103.1 L254.2,96.2 L255.7,89.3 L252.9,83 L246.3,80.5 L239.4,79.1 L232.4,77.8 L225.3,78 L218.6,80.2 L212.8,84.2 L208.1,89.6 L203.8,95.3 L199.6,101 L195.4,106.7 L191.2,112.5 L187.2,118.3 L183.1,124.1 L178.8,129.8 L174.5,135.5 L170.3,141.2 L164.4,144.8 L157.3,145.2 L150.4,143.6 L144.2,140.2 L140.5,134.2 L138.7,127.3 L137.4,120.4 L136.4,113.3 L137,106.3 L143.1,103.8 L149.1,107.5 L155.6,110.1 L161.9,107.3 L164.3,100.8 L161.5,94.4 L156.5,89.3 L151.5,84.3 L147.5,78.4 L145.5,71.6 L144.2,64.6 L146.2,58.2 L152.6,59.5 L157.2,64.9 L161.9,70.2 L166.9,75.3 L173.3,78.3 L180.3,78.9 L187.2,77.2 L193,73.1 L197.2,67.4 L201,61.4 L204.7,55.3 L208.3,49.2 L212.1,43.2 L213.6,36.6 L208.3,32.2 L201.6,29.7 L195,27.2 L188,26 L181,27 L174,28.4 L167.2,30.4 L160.7,33.2 L154.3,36.4 L148.3,40.1 L143.1,44.9 L139,50.8 L136.5,57.4 L134.6,64.2 L132.9,71.1 L131.6,78.1 L130.4,85.1 L128.6,92 L126.9,98.9 L125.1,105.8 L124.3,112.8 L124.4,119.9 L125.4,127 L127,133.9 L128.7,140.8 L130.4,147.7 L132,154.6 L133.6,161.5 L135.3,168.4 Z" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="9" stroke-linejoin="round"/>
+                    <path d="M137,175.3 L138.8,182.2 L140.6,189.1 L142.4,196 L144.1,202.8 L145.9,209.7 L147.7,216.6 L149.5,223.5 L152.4,229.9 L157.9,234 L164.4,231.7 L169.3,226.5 L175.6,224.1 L181.9,227.3 L188.4,230.2 L195.4,231.4 L202.4,230.8 L209.1,228.5 L215,224.4 L219.7,219.1 L223.1,212.9 L225.3,206.2 L227.4,199.4 L229.4,192.5 L231.2,185.7 L232.9,178.8 L234.7,171.9 L236.4,165 L238.1,158.1 L239.8,151.2 L241.5,144.3 L243.3,137.4 L245.2,130.6 L247,123.7 L248.8,116.8 L250.6,109.9 L252.4,103.1 L254.2,96.2 L255.7,89.3 L252.9,83 L246.3,80.5 L239.4,79.1 L232.4,77.8 L225.3,78 L218.6,80.2 L212.8,84.2 L208.1,89.6 L203.8,95.3 L199.6,101 L195.4,106.7 L191.2,112.5 L187.2,118.3 L183.1,124.1 L178.8,129.8 L174.5,135.5 L170.3,141.2 L164.4,144.8 L157.3,145.2 L150.4,143.6 L144.2,140.2 L140.5,134.2 L138.7,127.3 L137.4,120.4 L136.4,113.3 L137,106.3 L143.1,103.8 L149.1,107.5 L155.6,110.1 L161.9,107.3 L164.3,100.8 L161.5,94.4 L156.5,89.3 L151.5,84.3 L147.5,78.4 L145.5,71.6 L144.2,64.6 L146.2,58.2 L152.6,59.5 L157.2,64.9 L161.9,70.2 L166.9,75.3 L173.3,78.3 L180.3,78.9 L187.2,77.2 L193,73.1 L197.2,67.4 L201,61.4 L204.7,55.3 L208.3,49.2 L212.1,43.2 L213.6,36.6 L208.3,32.2 L201.6,29.7 L195,27.2 L188,26 L181,27 L174,28.4 L167.2,30.4 L160.7,33.2 L154.3,36.4 L148.3,40.1 L143.1,44.9 L139,50.8 L136.5,57.4 L134.6,64.2 L132.9,71.1 L131.6,78.1 L130.4,85.1 L128.6,92 L126.9,98.9 L125.1,105.8 L124.3,112.8 L124.4,119.9 L125.4,127 L127,133.9 L128.7,140.8 L130.4,147.7 L132,154.6 L133.6,161.5 L135.3,168.4 Z" fill="none" stroke="#00d66c" stroke-width="3.2" stroke-linejoin="round"/>
+                    <g class="g-map-pins">
+                      <g class="g-pin" data-s="4260" data-label="Start/Finish"><circle cx="134.8" cy="166.5" r="5.5"/><text x="125" y="169" text-anchor="end">S/F</text></g>
+                      <g class="g-pin" data-s="160" data-label="T1 Senna S"><circle cx="145" cy="206" r="5.5"/><text x="135" y="210" text-anchor="end">T1</text></g>
+                      <g class="g-pin" data-s="1220" data-label="T4 Lago"><circle cx="248.8" cy="116.8" r="5.5"/><text x="258" y="120">T4</text></g>
+                      <g class="g-pin" data-s="1860" data-label="T6 Ferradura"><circle cx="183.8" cy="123.2" r="5.5"/><text x="193" y="127">T6</text></g>
+                      <g class="g-pin" data-s="2340" data-label="T9 Pinheirinho"><circle cx="144.5" cy="104.3" r="5.5"/><text x="135" y="108" text-anchor="end">T9</text></g>
+                      <g class="g-pin" data-s="2600" data-label="T10 Bico de Pato"><circle cx="149.5" cy="81.7" r="5.5"/><text x="158" y="85">T10</text></g>
+                      <g class="g-pin" data-s="2810" data-label="T11 Mergulho"><circle cx="158.6" cy="66.5" r="5.5"/><text x="159" y="56" text-anchor="middle">T11</text></g>
+                      <g class="g-pin" data-s="3090" data-label="T12 Junção"><circle cx="201.4" cy="60.7" r="5.5"/><text x="211" y="64">T12</text></g>
+                    </g>
+                  </svg>
+                </div>
+                <div class="tp-grid g-tp-chips" id="tp-grid">
+                  <button class="tp-btn" data-s="4260">S/F Grid</button>
+                  <button class="tp-btn" data-s="160">T1 Senna S</button>
+                  <button class="tp-btn" data-s="1220">T4 Lago</button>
+                  <button class="tp-btn" data-s="1860">T6 Ferradura</button>
+                  <button class="tp-btn" data-s="2340">T9 Pinheirinho</button>
+                  <button class="tp-btn" data-s="2600">T10 Bico</button>
+                  <button class="tp-btn" data-s="2810">T11 Mergulho</button>
+                  <button class="tp-btn" data-s="3090">T12 Junção</button>
+                </div>
+              </div>
+            </div>
+          </section>
 
-      <div class="setup-section">
-        <label>PROXIMITY RADAR</label>
-        <div class="pill-row" id="setup-radar">
-          <button class="pill" data-val="off">Off</button>
-          <button class="pill active" data-val="auto">Auto</button>
-          <button class="pill" data-val="on">Always On</button>
-        </div>
-      </div>
+          <!-- TAB 4: LIVERY & GARAGE -->
+          <section class="g-pane hidden" id="g-pane-livery">
+            <div class="g-livery-wrap">
+              <div class="g-card-head" style="margin-bottom:4px;">
+                <span class="g-card-title">SELECT CONSTRUCTOR CHASSIS LIVERY</span>
+                <span class="mono g-card-sub">UPDATES LIVE 3D CAR INSTANTLY</span>
+              </div>
+              <div class="g-livery-grid" id="setup-livery">
+                <button class="pill g-liv-card active" data-val="brasil">
+                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></div>
+                  <strong>Brasil Emerald</strong>
+                  <span class="mono">#12 • INTERLAGOS WORKS</span>
+                </button>
+                <button class="pill g-liv-card" data-val="crimson">
+                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#990610 0%,#d90a17 52%,#ffd000 52%,#ffd000 57%,#18181b 57%,#3f060a 100%)"></div>
+                  <strong>Scuderia Red</strong>
+                  <span class="mono">#16 • MARANELLO ROSSO</span>
+                </button>
+                <button class="pill g-liv-card" data-val="papaya">
+                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#cc5f00 0%,#ff8000 52%,#38bdf8 52%,#38bdf8 58%,#0f172a 58%,#1e293b 100%)"></div>
+                  <strong>Papaya Gold</strong>
+                  <span class="mono">#04 • WOKING AERO</span>
+                </button>
+                <button class="pill g-liv-card" data-val="silver">
+                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#475569 0%,#cbd5e1 52%,#00d2be 52%,#00d2be 58%,#0f172a 58%,#1e293b 100%)"></div>
+                  <strong>Silver Arrow</strong>
+                  <span class="mono">#63 • BRACKLEY PETRONAS</span>
+                </button>
+              </div>
 
-      <div class="setup-section">
-        <label>GEARBOX (SPACE SHIFT)</label>
-        <div class="pill-row" id="setup-gearbox">
-          <button class="pill active" data-val="hybrid">Auto + Space</button>
-          <button class="pill" data-val="manual">Manual (Space)</button>
-        </div>
-      </div>
+              <div class="pm-nano-teaser g-nano-banner">
+                <div>
+                  <strong>✨ Custom Driver Portrait, 3D Helmet &amp; Team Crest Studio (Nano Banana)</strong>
+                  <p>Edit your Driver Name, 3-letter FIA code, car number &amp; team identity now — AI-generated driver portraits &amp; custom helmet liveries arrive in Phase 3.</p>
+                </div>
+                <button id="btn-garage-driver-card" class="btn-acct-ghost" type="button">EDIT DRIVER CARD →</button>
+              </div>
+            </div>
+          </section>
 
-      <div class="setup-section">
-        <label>ENGINE SOUND PROFILE</label>
-        <div class="pill-row" id="setup-sound">
-          <button class="pill active" data-val="v6">2025 V6 Turbo</button>
-          <button class="pill" data-val="v10">Classic V10</button>
-        </div>
-      </div>
+          <!-- TAB 5: AUDIO & ENGINE -->
+          <section class="g-pane hidden" id="g-pane-audio">
+            <div class="g-audio-wrap">
+              <div class="g-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">ENGINE SYNTHESIS PROFILE</span>
+                  <span class="mono g-card-sub">REAL-TIME AUDIOWORKLET + TV DOPPLER</span>
+                </div>
+                <div class="g-sound-grid" id="setup-sound">
+                  <button class="pill g-sound-card active" data-val="v6">
+                    <strong>2025 1.6L V6 Turbo Hybrid</strong>
+                    <span>Deep modern bass, MGU-K electric whine, turbo spool &amp; wastegate flutter</span>
+                  </button>
+                  <button class="pill g-sound-card" data-val="v10">
+                    <strong>Classic 3.0L V10 Scream</strong>
+                    <span>18,500 RPM naturally-aspirated golden-era harmonics &amp; howling downshifts</span>
+                  </button>
+                </div>
+              </div>
 
-      <div class="setup-section">
-        <div class="sl-head" style="margin-bottom:6px;">
-          <label style="margin:0;">AUDIO MIXER</label>
-          <button id="btn-reset-mix" class="tp-btn" style="padding:2px 8px;font-size:10px;">Reset Mix</button>
+              <div class="g-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">6-CHANNEL BROADCAST AUDIO MIXER</span>
+                  <button id="btn-reset-mix" class="tp-btn g-mini-btn">Reset Mix</button>
+                </div>
+                <div class="g-mixer-grid">
+                  <div class="slider-row">
+                    <div class="sl-head"><span>Master Volume</span><strong id="val-vol-master" class="mono">90%</strong></div>
+                    <input id="sl-vol-master" type="range" min="0" max="150" step="5" value="90" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="sl-head"><span>Player Engine</span><strong id="val-vol-engine" class="mono">60%</strong></div>
+                    <input id="sl-vol-engine" type="range" min="0" max="150" step="5" value="60" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="sl-head"><span>Tires &amp; Wheelspin</span><strong id="val-vol-tires" class="mono">85%</strong></div>
+                    <input id="sl-vol-tires" type="range" min="0" max="150" step="5" value="85" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="sl-head"><span>Kerbs &amp; Impacts</span><strong id="val-vol-kerbs" class="mono">95%</strong></div>
+                    <input id="sl-vol-kerbs" type="range" min="0" max="150" step="5" value="95" />
+                  </div>
+                  <div class="slider-row" style="margin-bottom:0;">
+                    <div class="sl-head"><span>Other Cars (Rivals)</span><strong id="val-vol-rivals" class="mono">55%</strong></div>
+                    <input id="sl-vol-rivals" type="range" min="0" max="150" step="5" value="55" />
+                  </div>
+                  <div class="slider-row" style="margin-bottom:0;">
+                    <div class="sl-head"><span>Wind / Aero</span><strong id="val-vol-wind" class="mono">70%</strong></div>
+                    <input id="sl-vol-wind" type="range" min="0" max="150" step="5" value="70" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
-        <div class="slider-row" style="margin-bottom:7px;">
-          <div class="sl-head"><span>Master Volume</span><strong id="val-vol-master" class="mono">90%</strong></div>
-          <input id="sl-vol-master" type="range" min="0" max="150" step="5" value="90" />
-        </div>
-        <div class="slider-row" style="margin-bottom:7px;">
-          <div class="sl-head"><span>Player Engine</span><strong id="val-vol-engine" class="mono">60%</strong></div>
-          <input id="sl-vol-engine" type="range" min="0" max="150" step="5" value="60" />
-        </div>
-        <div class="slider-row" style="margin-bottom:7px;">
-          <div class="sl-head"><span>Tires &amp; Wheelspin</span><strong id="val-vol-tires" class="mono">85%</strong></div>
-          <input id="sl-vol-tires" type="range" min="0" max="150" step="5" value="85" />
-        </div>
-        <div class="slider-row" style="margin-bottom:7px;">
-          <div class="sl-head"><span>Kerbs &amp; Impacts</span><strong id="val-vol-kerbs" class="mono">95%</strong></div>
-          <input id="sl-vol-kerbs" type="range" min="0" max="150" step="5" value="95" />
-        </div>
-        <div class="slider-row" style="margin-bottom:7px;">
-          <div class="sl-head"><span>Other Cars (Rivals)</span><strong id="val-vol-rivals" class="mono">55%</strong></div>
-          <input id="sl-vol-rivals" type="range" min="0" max="150" step="5" value="55" />
-        </div>
-        <div class="slider-row" style="margin-bottom:2px;">
-          <div class="sl-head"><span>Wind / Aero</span><strong id="val-vol-wind" class="mono">70%</strong></div>
-          <input id="sl-vol-wind" type="range" min="0" max="150" step="5" value="70" />
-        </div>
-      </div>
 
-      <div class="setup-section">
-        <label>WEATHER / LIGHTING</label>
-        <div class="pill-row" id="setup-weather">
-          <button class="pill" data-val="afternoon">Sun</button>
-          <button class="pill active" data-val="golden">Golden</button>
-          <button class="pill" data-val="overcast">Overcast</button>
-        </div>
+        <!-- Persistent Footer Action Bar -->
+        <footer class="garage-footer">
+          <span id="garage-sync-pill" class="acct-sync mono">AUTO-SAVED LOCALLY • KEYS 1–5 SWITCH TABS</span>
+          <div class="garage-footer-actions">
+            <button id="btn-garage-profile" class="btn-acct-ghost" type="button">🏆 PROFILE &amp; HISTORY</button>
+            <button id="btn-garage-replay" class="btn-acct-ghost hidden" type="button">📺 REPLAY (V)</button>
+            <button id="btn-garage-done" class="btn-primary garage-done-btn" type="button">✓ DONE &amp; BACK TO TRACK</button>
+          </div>
+        </footer>
       </div>
-
-      <div class="setup-section">
-        <label>LIVERY</label>
-        <div class="pill-row" id="setup-livery">
-          <button class="pill active" data-val="brasil">Brasil</button>
-          <button class="pill" data-val="crimson">Red</button>
-          <button class="pill" data-val="papaya">Papaya</button>
-          <button class="pill" data-val="silver">Silver</button>
-        </div>
-      </div>
-
-      <div class="setup-section">
-        <label>TELEPORT TO CORNER (PRACTICE)</label>
-        <div class="tp-grid" id="tp-grid">
-          <button class="tp-btn" data-s="4260">Start/Finish</button>
-          <button class="tp-btn" data-s="160">T1 Senna S</button>
-          <button class="tp-btn" data-s="1220">T4 Lago</button>
-          <button class="tp-btn" data-s="1860">T6 Ferradura</button>
-          <button class="tp-btn" data-s="2340">T9 Pinheirinho</button>
-          <button class="tp-btn" data-s="2600">T10 Bico de Pato</button>
-          <button class="tp-btn" data-s="2810">T11 Mergulho</button>
-          <button class="tp-btn" data-s="3090">T12 Junção</button>
-        </div>
-      </div>
-    </aside>
+    </div>
 
     <!-- Official F1 2026 Checkered Flag Race Classification & Timing Board Overlay -->
     <div id="race-results" class="overlay hidden">

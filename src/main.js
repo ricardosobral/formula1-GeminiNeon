@@ -894,6 +894,7 @@ class InterlagosSim {
       this.carModel.setLivery(val);
       this._syncPillGroup('start-livery', val);
       this._syncPillGroup('setup-livery', val);
+      this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
     };
     this._setLiveryUI = setLivery;
@@ -999,6 +1000,7 @@ class InterlagosSim {
       this.physics.setup.compound = val;
       this.physics.resetTires(92);
       this.carModel.setCompound(val);
+      this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
       this.hud.showToast(`FRESH ${val.toUpperCase()} TIRES FITTED (100%)`, 1.7);
     });
@@ -1126,6 +1128,7 @@ class InterlagosSim {
       });
       this._syncSetupSlidersFromPhysics();
       this._saveSetupToStorage();
+      this._updateGarageBlueprint?.();
       this.hud.showToast(`SETUP PRESET: ${pre.label.toUpperCase()}`, 1.5);
     });
     document.getElementById('btn-clear-pb')?.addEventListener('click', () => {
@@ -1173,20 +1176,25 @@ class InterlagosSim {
     }
     this._syncAudioSlidersUI = syncAudioSliders;
     syncAudioSliders();
+    this._initGarageHub();
     this._initAccountAndCloudSync();
 
-    // Corner practice teleports!
+    // Corner practice teleports (both interactive SVG circuit pins & quick corner chip buttons!)
+    const teleportToS = (s, label) => {
+      this.physics.resetAtS(s, s === 4260 ? 0 : 190, 0);
+      this.vfx.resetMarks();
+      this.camSmoothYaw = this.physics.yaw;
+      this.camSmoothPitch = this.physics.roadPitch || 0;
+      this._syncTimingAfterJump(this.physics.trackS);
+      this.race.prevRaceS = this.physics.trackS;
+      if (this.started) this._setSetupDrawerOpen(false);
+      this.hud.showToast(`TELEPORTED: ${label.toUpperCase()}`, 1.6);
+    };
     document.querySelectorAll('#tp-grid .tp-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const s = Number(btn.dataset.s);
-        this.physics.resetAtS(s, s === 4260 ? 0 : 190, 0);
-        this.vfx.resetMarks();
-        this.camSmoothYaw = this.physics.yaw;
-        this.camSmoothPitch = this.physics.roadPitch || 0;
-        this._syncTimingAfterJump(this.physics.trackS);
-        this.race.prevRaceS = this.physics.trackS;
-        this.hud.showToast(`TELEPORTED: ${btn.textContent.toUpperCase()}`, 1.6);
-      });
+      btn.addEventListener('click', () => teleportToS(Number(btn.dataset.s), btn.textContent || 'CORNER'));
+    });
+    document.querySelectorAll('.g-map-pins .g-pin').forEach((pin) => {
+      pin.addEventListener('click', () => teleportToS(Number(pin.dataset.s), pin.dataset.label || 'CORNER'));
     });
 
     document.getElementById('btn-resume')?.addEventListener('click', () => this.resumeFromMenu());
@@ -2296,11 +2304,135 @@ class InterlagosSim {
     const drawer = document.getElementById('setup-drawer');
     const overlay = document.getElementById('title-overlay');
     const menuBtn = document.getElementById('btn-menu-setup');
-    if (drawer) drawer.classList.toggle('hidden', !open);
-    if (overlay) overlay.classList.toggle('drawer-open', Boolean(open));
+    const isOpen = Boolean(open);
+    if (drawer) drawer.classList.toggle('hidden', !isOpen);
+    if (overlay) overlay.classList.toggle('drawer-open', isOpen);
     if (menuBtn) {
-      menuBtn.classList.toggle('active', Boolean(open));
-      menuBtn.textContent = open ? '✕ HIDE SETUP' : '⚙ FULL SETUP';
+      menuBtn.classList.toggle('active', isOpen);
+      menuBtn.textContent = isOpen ? '✕ HIDE SETUP' : '⚙ FULL SETUP';
+    }
+    const rpBtn = document.getElementById('btn-garage-replay');
+    if (rpBtn) rpBtn.classList.toggle('hidden', !this.started);
+    if (isOpen) this._updateGarageBlueprint?.();
+  }
+
+  _initGarageHub() {
+    const order = ['car', 'assists', 'race', 'livery', 'audio'];
+    const switchTab = (tab) => {
+      const valid = order.includes(tab) ? tab : 'car';
+      this._garageActiveTab = valid;
+      document.querySelectorAll('#garage-tabs .g-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.gtab === valid);
+      });
+      for (const id of order) {
+        document.getElementById(`g-pane-${id}`)?.classList.toggle('hidden', id !== valid);
+      }
+      if (valid === 'car') this._updateGarageBlueprint();
+    };
+    this._switchGarageTab = switchTab;
+
+    document.querySelectorAll('#garage-tabs .g-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.gtab));
+    });
+
+    const overlay = document.getElementById('setup-drawer');
+    overlay?.addEventListener('click', (ev) => {
+      if (ev.target === overlay) this._setSetupDrawerOpen(false);
+    });
+    document.getElementById('btn-garage-done')?.addEventListener('click', () => {
+      this._setSetupDrawerOpen(false);
+    });
+    document.getElementById('btn-garage-profile')?.addEventListener('click', () => {
+      this._setSetupDrawerOpen(false);
+      this._openProfileModal('history');
+    });
+    document.getElementById('btn-garage-driver-card')?.addEventListener('click', () => {
+      this._setSetupDrawerOpen(false);
+      this._openProfileModal('driver');
+    });
+    document.getElementById('btn-garage-replay')?.addEventListener('click', () => {
+      if (this.started) {
+        this._setSetupDrawerOpen(false);
+        this.enterReplay({ fromPause: this.menuOpen });
+      }
+    });
+
+    // Number keys 1-5 quickly switch Garage Setup Hub tabs while open
+    window.addEventListener('keydown', (ev) => {
+      if (!overlay || overlay.classList.contains('hidden')) return;
+      if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
+      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
+      if (idx >= 0) {
+        ev.preventDefault();
+        switchTab(order[idx]);
+      }
+    });
+
+    // Hover/focus highlighting between Car Setup sliders & interactive SVG car zones
+    const zoneLabels = {
+      wing: 'FRONT WING AERO',
+      brakes: 'BRAKE BIAS',
+      arb: 'ANTI-ROLL BAR',
+      diff: 'REAR DIFFERENTIAL',
+    };
+    const setLitZone = (zone) => {
+      document.querySelectorAll('.g-sliders-card .g-sl').forEach((row) => {
+        row.classList.toggle('is-active', Boolean(zone) && row.dataset.zone === zone);
+      });
+      for (const z of ['wing', 'brakes', 'arb', 'diff']) {
+        document.getElementById(`gcar-zone-${z}`)?.classList.toggle('is-lit', zone === z);
+      }
+      const badge = document.getElementById('gcar-zone-badge');
+      if (badge) badge.textContent = zone ? zoneLabels[zone] : this._garageBalShort || 'BALANCED';
+    };
+    document.querySelectorAll('.g-sliders-card .g-sl').forEach((row) => {
+      const z = row.dataset.zone;
+      row.addEventListener('mouseenter', () => setLitZone(z));
+      row.addEventListener('mouseleave', () => setLitZone(null));
+      const inp = row.querySelector('input');
+      inp?.addEventListener('focus', () => setLitZone(z));
+      inp?.addEventListener('blur', () => setLitZone(null));
+      inp?.addEventListener('input', () => this._updateGarageBlueprint());
+    });
+    this._updateGarageBlueprint();
+  }
+
+  _updateGarageBlueprint() {
+    const s = this.physics?.setup;
+    if (!s) return;
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt('gcar-t-wing', `${s.frontWingPct}%`);
+    setTxt('gcar-t-brk', `${s.brakeBiasPct}%`);
+    setTxt('gcar-t-arb', `${s.arbFrontPct}%`);
+    setTxt('gcar-t-diff', `${s.diffLockPct}%`);
+
+    // Tint SVG body to match active constructor livery
+    const liveryColors = { brasil: '#0d6e43', crimson: '#c80815', papaya: '#f97316', silver: '#94a3b8' };
+    const bodyEl = document.getElementById('gcar-body');
+    if (bodyEl) bodyEl.setAttribute('fill', liveryColors[this._currentLivery] || '#0d6e43');
+
+    // Tint 4 tire sidewall rings to match active Pirelli compound
+    const compColors = { soft: '#ef4444', medium: '#facc15', hard: '#f8fafc' };
+    const cHex = compColors[s.compound] || '#ef4444';
+    document.querySelectorAll('#gcar-tires .gcar-tire').forEach((el) => el.setAttribute('stroke', cHex));
+
+    // Calculate live net balance score (-1 = strong understeer, 0 = neutral, +1 = sharp oversteer)
+    const fwN = (s.frontWingPct - 44) / 8;     // + = more front bite (oversteer)
+    const bbN = -(s.brakeBiasPct - 57) / 7;    // lower front bias = looser entry (oversteer)
+    const arbN = -(s.arbFrontPct - 50) / 15;   // softer front ARB = sharper rotation (oversteer)
+    const diffN = (s.diffLockPct - 60) / 35;   // higher lock = more exit snap (oversteer)
+    const score = Math.max(-1, Math.min(1, fwN * 0.44 + arbN * 0.24 + bbN * 0.18 + diffN * 0.14));
+    const pct = Math.round(50 + score * 44);
+    const pin = document.getElementById('gcar-bal-pin');
+    if (pin) pin.style.left = `${pct}%`;
+
+    const shortLbl = score < -0.35 ? 'UNDERSTEER' : score < -0.12 ? 'STABLE' : score <= 0.12 ? 'BALANCED' : score <= 0.35 ? 'AGILE' : 'OVERSTEER';
+    const fullLbl = score < -0.35 ? 'UNDERSTEER • VERY STABLE' : score < -0.12 ? 'SLIGHT UNDERSTEER • PLANTED' : score <= 0.12 ? 'NEUTRAL • BALANCED' : score <= 0.35 ? 'POINTY • AGILE ROTATION' : 'OVERSTEER • AGGRESSIVE';
+    this._garageBalShort = shortLbl;
+    setTxt('gcar-bal-text', fullLbl);
+    const badge = document.getElementById('gcar-zone-badge');
+    if (badge && !document.querySelector('.g-sliders-card .g-sl.is-active')) {
+      badge.textContent = shortLbl;
     }
   }
 
@@ -2735,6 +2867,12 @@ class InterlagosSim {
       } else {
         syncEl.textContent = 'LOCAL SAVE • SIGN IN TO SYNC';
       }
+    }
+
+    const gSync = document.getElementById('garage-sync-pill');
+    if (gSync && syncEl) {
+      gSync.className = syncEl.className;
+      gSync.textContent = `${syncEl.textContent} • KEYS 1–5 SWITCH TABS`;
     }
 
     document.getElementById('btn-google-signin')?.classList.toggle('hidden', isSignedIn);
