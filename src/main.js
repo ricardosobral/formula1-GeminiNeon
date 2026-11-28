@@ -494,6 +494,32 @@ class InterlagosSim {
         c.model.root.position.set(c.worldX, c.worldY, c.worldZ);
         c.model.root.rotation.set(-Math.asin(sp.fy), c.yaw, -sp.bank);
       });
+    } else if (shot === 'crash_debris') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      api.setCameraMode('CHASE');
+      api.teleport(120, 140, -1.0);
+      this.ai.setVisible(true);
+      const spC = this.track.sampleSmoothAtS(123.6);
+      const rival = this.ai.cars[1]; // crimson Ferrari-style car
+      rival.gridHold = false;
+      rival.s = 123.6;
+      rival.worldX = spC.x + spC.rx * 0.85;
+      rival.worldY = spC.y + spC.ry * 0.85;
+      rival.worldZ = spC.z + spC.rz * 0.85;
+      rival.yaw = Math.atan2(spC.fx, spC.fz) - 0.34;
+      rival.model.root.position.set(rival.worldX, rival.worldY, rival.worldZ);
+      rival.model.root.rotation.set(-Math.asin(spC.fy), rival.yaw, -spC.bank);
+      this.ai.cars.forEach((cc, idx) => {
+        if (idx !== 1) cc.model.root.position.set(0, -999, 0);
+      });
+      const mx = 0.5 * (this.physics.x + rival.worldX);
+      const mz = 0.5 * (this.physics.z + rival.worldZ);
+      this.vfx.emitContactSparks(mx, this.physics.y, mz, spC.fx * 18, spC.fz * 18, 0.95);
+      this.vfx.emitCarbonDebris(mx, this.physics.y, mz, spC.fx * 12, spC.fz * 12, 0.95, 0x0b7a3e, 0xef4444);
+      for (let k = 0; k < 14; k++) this.vfx.update(0.016, this.physics, 'afternoon', this.ai);
+      this._updateCamera(0.016);
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
@@ -1659,7 +1685,7 @@ class InterlagosSim {
    * 2D Oriented Bounding Box (OBB) SAT intersection + manifold contact point.
    * Returns { nx, nz, pen, cpX, cpZ } with unit normal pointing FROM B -> A, or null if separated.
    */
-  _computeObbContact(ax, az, aYaw, bx, bz, bYaw, hl = 2.48, hw = 0.96) {
+  _computeObbContact(ax, az, aYaw, bx, bz, bYaw, hlA = 2.48, hwA = 0.96, hlB = hlA, hwB = hwA) {
     const afx = Math.sin(aYaw), afz = Math.cos(aYaw);
     const arx = -afz, arz = afx;
     const bfx = Math.sin(bYaw), bfz = Math.cos(bYaw);
@@ -1680,8 +1706,8 @@ class InterlagosSim {
 
     for (let k = 0; k < 4; k++) {
       const ux = axes[k][0], uz = axes[k][1];
-      const rA = Math.abs(afx * ux + afz * uz) * hl + Math.abs(arx * ux + arz * uz) * hw;
-      const rB = Math.abs(bfx * ux + bfz * uz) * hl + Math.abs(brx * ux + brz * uz) * hw;
+      const rA = Math.abs(afx * ux + afz * uz) * hlA + Math.abs(arx * ux + arz * uz) * hwA;
+      const rB = Math.abs(bfx * ux + bfz * uz) * hlB + Math.abs(brx * ux + brz * uz) * hwB;
       const dist = dx * ux + dz * uz;
       const pen = rA + rB - Math.abs(dist);
       if (pen <= 0) return null;
@@ -1694,16 +1720,14 @@ class InterlagosSim {
       }
     }
 
-    // Exact 1D clipped incident-face manifold midpoint (Box2D-style):
-    // - Flush bumper/sidepod contacts -> centered midpoint (zero spurious spin!)
-    // - Offset rear-quarter / partial side overlaps -> exact clipped overlap center (authentic PIT torque on BOTH cars!)
-    const computeClippedMidpoint = (incX, incZ, ifx, ifz, irx, irz, dirX, dirZ, refX, refZ, rfx, rfz, rrx, rrz) => {
+    // Exact 1D clipped incident-face manifold midpoint (Box2D-style) supporting asymmetric part extents
+    const computeClippedMidpoint = (incX, incZ, ifx, ifz, irx, irz, iHl, iHw, dirX, dirZ, refX, refZ, rfx, rfz, rrx, rrz, rHl, rHw) => {
       let best = -Infinity;
       const pts = [];
       for (let sf = -1; sf <= 1; sf += 2) {
         for (let sr = -1; sr <= 1; sr += 2) {
-          const px = incX + ifx * (sf * hl) + irx * (sr * hw);
-          const pz = incZ + ifz * (sf * hl) + irz * (sr * hw);
+          const px = incX + ifx * (sf * iHl) + irx * (sr * iHw);
+          const pz = incZ + ifz * (sf * iHl) + irz * (sr * iHw);
           const d = (px - incX) * dirX + (pz - incZ) * dirZ;
           pts.push([px, pz, d]);
           if (d > best) best = d;
@@ -1717,7 +1741,7 @@ class InterlagosSim {
       const refTanIsFwd = Math.abs(rfx * dirX + rfz * dirZ) < Math.abs(rrx * dirX + rrz * dirZ);
       const tx = refTanIsFwd ? rfx : rrx;
       const tz = refTanIsFwd ? rfz : rrz;
-      const tHalf = refTanIsFwd ? hl : hw;
+      const tHalf = refTanIsFwd ? rHl : rHw;
       const p0 = deep[0], p1 = deep[1];
       const t0 = (p0[0] - refX) * tx + (p0[1] - refZ) * tz;
       const t1 = (p1[0] - refX) * tx + (p1[1] - refZ) * tz;
@@ -1732,15 +1756,54 @@ class InterlagosSim {
     };
 
     const [cpX, cpZ] = refIdx === 0
-      ? computeClippedMidpoint(bx, bz, bfx, bfz, brx, brz, nx, nz, ax, az, afx, afz, arx, arz)
-      : computeClippedMidpoint(ax, az, afx, afz, arx, arz, -nx, -nz, bx, bz, bfx, bfz, brx, brz);
+      ? computeClippedMidpoint(bx, bz, bfx, bfz, brx, brz, hlB, hwB, nx, nz, ax, az, afx, afz, arx, arz, hlA, hwA)
+      : computeClippedMidpoint(ax, az, afx, afz, arx, arz, hlA, hwA, -nx, -nz, bx, bz, bfx, bfz, brx, brz, hlB, hwB);
 
     return { nx, nz, pen: minPen, cpX, cpZ };
   }
 
   /**
-   * Equal-mass 2D rigid-body F1 car-to-car collision solver (normal + Coulomb friction + r × J yaw torque!).
-   * Resolves both Player-vs-AI and AI-vs-AI contacts with realistic low carbon-chassis restitution (no pinball bounce!).
+   * 8-Part Compound F1 Silhouette Collider (replaces single 4.96x1.92 rectangle!).
+   * Leaves real open air behind front wing endplates, beside the narrow nose, and outside the 0.98m rear wing!
+   * Returns deepest contact { nx, nz, pen, cpX, cpZ, kindA, kindB } or null if separated.
+   */
+  _computeCompoundCarContact(ax, az, aYaw, bx, bz, bYaw) {
+    const parts = InterlagosSim.CAR_COLLIDER_PARTS;
+    const afx = Math.sin(aYaw), afz = Math.cos(aYaw);
+    const arx = -afz, arz = afx;
+    const bfx = Math.sin(bYaw), bfz = Math.cos(bYaw);
+    const brx = -bfz, brz = bfx;
+
+    let best = null;
+    for (let i = 0; i < parts.length; i++) {
+      const pa = parts[i];
+      const pax = ax + afx * pa.lx + arx * pa.lz;
+      const paz = az + afz * pa.lx + arz * pa.lz;
+      for (let j = 0; j < parts.length; j++) {
+        const pb = parts[j];
+        const pbx = bx + bfx * pb.lx + brx * pb.lz;
+        const pbz = bz + bfz * pb.lx + brz * pb.lz;
+        const dx = pax - pbx;
+        const dz = paz - pbz;
+        const rSum = pa.r + pb.r;
+        if (dx * dx + dz * dz >= rSum * rSum) continue;
+        const c = this._computeObbContact(pax, paz, aYaw, pbx, pbz, bYaw, pa.hl, pa.hw, pb.hl, pb.hw);
+        if (c && (!best || c.pen > best.pen)) {
+          c.kindA = pa.kind;
+          c.kindB = pb.kind;
+          best = c;
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Compliant Multi-Part Equal-Mass 2D F1 Collision Solver:
+   * - Uses exact 8-primitive F1 silhouette (4 open wheels, front wing, nosecone, sidepod core, rear wing)
+   * - Progressive penetration compliance: 1mm micro-graze = gentle elastic rub (~8% impulse), >=5cm or fast slam = 100% impact!
+   * - Part-specific material properties: compliant low-friction carbon wings, grippy tire-on-tire sidewalls, smooth body rub
+   * - 3-tier sparks, audio, camera shake & tumbling carbon-fiber debris chips (cosmetic only — no mechanical car damage!)
    */
   _resolveCarContacts() {
     if (!this.ai || !this.ai.visible || !this.ai.cars.length) return;
@@ -1749,9 +1812,36 @@ class InterlagosSim {
     const iz = p.iz || 1040;
     const invM = 1 / mass;
     const invI = 1 / iz;
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+    const parseColorHex = (hexStr, fallback = 0x252c37) => {
+      if (typeof hexStr === 'number' && Number.isFinite(hexStr)) return hexStr;
+      if (typeof hexStr === 'string' && hexStr.startsWith('#')) {
+        const n = parseInt(hexStr.slice(1), 16);
+        if (Number.isFinite(n)) return n;
+      }
+      return fallback;
+    };
+    const playerTint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
+
+    // Classify part-pair physics properties (tire-to-tire vs wing flex vs sidepod paint rub!)
+    const getMaterialProfile = (kindA, kindB) => {
+      if (kindA === 'tire' && kindB === 'tire') {
+        return { muC: 0.44, yawScale: 1.05, stiffScale: 1.04, restMult: 1.35 };
+      }
+      if (kindA === 'wing' || kindB === 'wing') {
+        return { muC: 0.10, yawScale: 0.45, stiffScale: 0.62, restMult: 0.65 };
+      }
+      if (kindA === 'body' && kindB === 'body') {
+        return { muC: 0.15, yawScale: 0.72, stiffScale: 0.92, restMult: 0.90 };
+      }
+      return { muC: 0.26, yawScale: 0.88, stiffScale: 0.96, restMult: 1.00 };
+    };
 
     const solveImpulse = (ax, az, aVx, aVz, aOmega, bx, bz, bVx, bVz, bOmega, contact) => {
-      const { nx, nz, cpX, cpZ } = contact;
+      const { nx, nz, cpX, cpZ, pen, kindA, kindB } = contact;
       const rAx = cpX - ax, rAz = cpZ - az;
       const rBx = cpX - bx, rBz = cpZ - bz;
 
@@ -1762,42 +1852,70 @@ class InterlagosSim {
       if (vN >= 0) return null; // separating
 
       const impactSpeed = -vN;
-      // Realistic low carbon-chassis restitution: absorbs ~80-90% of impact energy instead of bouncing like bumper cars!
-      const e = impactSpeed < 1.5 ? 0.04 : impactSpeed < 9.0 ? 0.09 : 0.14;
+      const mat = getMaterialProfile(kindA, kindB);
+      // Progressive penetration compliance: 1mm micro-graze flexes sidewall/wing gently (~8% impulse),
+      // ramping smoothly across 0..50mm overlap or high closing speeds (0.25..4.8 m/s) up to 100%!
+      const penFrac = smoothstep(0.0, 0.050, pen);
+      const velFrac = smoothstep(0.25, 4.8, impactSpeed);
+      const compliance = Math.max(0.08, Math.min(1.0, penFrac * 0.78 + velFrac * 0.52));
+
+      const baseE = impactSpeed < 1.5 ? 0.04 : impactSpeed < 9.0 ? 0.09 : 0.14;
+      const e = Math.min(0.24, baseE * mat.restMult);
       const rnA = rAz * nx - rAx * nz;
       const rnB = rBz * nx - rBx * nz;
       const invMassN = 2 * invM + (rnA * rnA + rnB * rnB) * invI;
-      const jN = (-(1 + e) * vN) / invMassN;
+      const jN = ((-(1 + e) * vN) / invMassN) * compliance * mat.stiffScale;
 
-      // Coulomb tangential friction (tire / sidepod rub — produces authentic PIT & rear-quarter spin torque!)
+      // Part-specific Coulomb tangential friction (also softened smoothly on micro-grazes!)
       const tx = -nz, tz = nx;
       const vT = vRelX * tx + vRelZ * tz;
       const rtA = rAz * tx - rAx * tz;
       const rtB = rBz * tx - rBx * tz;
       const invMassT = 2 * invM + (rtA * rtA + rtB * rtB) * invI;
-      const muC = 0.28;
+      const effMu = mat.muC * (0.35 + 0.65 * compliance);
       const jTRaw = -vT / invMassT;
-      const jT = Math.max(-muC * jN, Math.min(muC * jN, jTRaw));
+      const jT = Math.max(-effMu * jN, Math.min(effMu * jN, jTRaw));
+
+      // Yaw transfer scaled subtly down on tiny grazes & flexible wing endplate clips
+      const yawScale = mat.yawScale * (0.38 + 0.62 * compliance);
+      const effectiveImpact = impactSpeed * compliance * mat.stiffScale;
 
       return {
         jx: jN * nx + jT * tx,
         jz: jN * nz + jT * tz,
         rAx, rAz, rBx, rBz,
+        yawScale,
+        compliance,
         impactSpeed,
+        effectiveImpact,
       };
     };
 
-    // 1. Player vs AI rival equal-mass rigid-body contacts
+    const emitImpactFx = (x, y, z, midVx, midVz, severity, kindA, kindB, tintA, tintB, allowDebris) => {
+      if (!this.vfx) return;
+      const isWing = kindA === 'wing' || kindB === 'wing';
+      if (severity >= 0.08 && this.vfx.emitContactSparks) {
+        this.vfx.emitContactSparks(x, y, z, midVx, midVz, Math.min(1.0, severity * 1.15));
+      }
+      // Tier 2/3 flying carbon-fiber & painted livery debris chips (cooldown-guarded to 1 dramatic burst per hit!)
+      const debrisThresh = isWing ? 0.16 : 0.24;
+      if (allowDebris && severity >= debrisThresh && this.vfx.emitCarbonDebris && (this._debrisCd || 0) <= 0) {
+        this.vfx.emitCarbonDebris(x, y, z, midVx, midVz, Math.min(1.0, (severity - 0.10) * 1.25), tintA, tintB);
+        this._debrisCd = 0.22;
+      }
+    };
+
+    // 1. Player vs AI rival multi-part compliant contacts
     const cars = this.ai.cars;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c.gridHold) continue;
       const dx = p.x - c.worldX;
       const dz = p.z - c.worldZ;
-      if (dx * dx + dz * dz > 31) continue;
+      if (dx * dx + dz * dz > 35) continue;
 
       const cYaw = c.yaw ?? p.yaw;
-      const contact = this._computeObbContact(p.x, p.z, p.yaw, c.worldX, c.worldZ, cYaw);
+      const contact = this._computeCompoundCarContact(p.x, p.z, p.yaw, c.worldX, c.worldZ, cYaw);
       if (!contact) continue;
 
       const cVel = this.ai.getCarWorldVelocity(c);
@@ -1807,15 +1925,19 @@ class InterlagosSim {
         contact
       );
 
-      // Symmetric 50/50 positional separation with small slop (prevents resting-contact jitter!)
-      const corr = Math.max(0, contact.pen - 0.015) * 0.92;
+      // Progressive separation rate: gentle micro-grazes push apart softly instead of snapping!
+      const penFrac = smoothstep(0.0, 0.050, contact.pen);
+      const sepScale = 0.26 + 0.66 * Math.min(1.0, penFrac + (imp ? imp.compliance * 0.45 : 0));
+      const corr = Math.max(0, contact.pen - 0.004) * sepScale;
       const halfSepX = contact.nx * corr * 0.5;
       const halfSepZ = contact.nz * corr * 0.5;
       p.x += halfSepX;
       p.z += halfSepZ;
 
-      // Grant 4.2s FIA track-limit grace whenever another car pushes/contacts the player!
-      if (this.race && ((imp && imp.impactSpeed > 0.35) || contact.pen > 0.025)) {
+      const effImp = imp ? imp.effectiveImpact : 0;
+
+      // Grant 4.2s FIA track-limit grace on genuine pushes/contacts (ignore sub-2mm brushes for contactCount)
+      if (this.race && (effImp > 0.45 || contact.pen > 0.025)) {
         if ((this.race.contactDebouncer || 0) <= 0 && this.race.isRace && this.race.phase === 'racing') {
           this.race.contactCount = (this.race.contactCount || 0) + 1;
           this.race.contactDebouncer = 1.8;
@@ -1825,10 +1947,10 @@ class InterlagosSim {
       }
 
       if (imp) {
-        // Player gets +J (linear + r × J yaw spin torque)
+        // Player gets +J (linear + compliance/material-scaled r × J yaw torque)
         p.vx += imp.jx * invM;
         p.vz += imp.jz * invM;
-        const tauP = imp.rAz * imp.jx - imp.rAx * imp.jz;
+        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale;
         p.yawRate = Math.max(-5.8, Math.min(5.8, p.yawRate + tauP * invI));
 
         // Sync body-local velocity telemetry immediately inside this substep
@@ -1838,29 +1960,29 @@ class InterlagosSim {
         p.speed = Math.hypot(p.vx, p.vz);
         p.speedKmh = p.speed * 3.6;
 
-        // AI rival gets equal & opposite -J (slows down on rear-end, slides sideways, spins on corner taps!)
+        // AI rival gets equal & opposite -J (with scaled effectiveImpact so 1mm rubs don't stall AI throttle!)
         this.ai.applyContactImpulse(
-          c, -imp.jx, -imp.jz, imp.rBx, imp.rBz,
-          -halfSepX, -halfSepZ, imp.impactSpeed
+          c, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale,
+          -halfSepX, -halfSepZ, effImp
         );
 
-        if (imp.impactSpeed > 1.1) {
-          const hitNorm = Math.min(0.95, imp.impactSpeed / 15.0);
-          p.barrierHit = Math.max(p.barrierHit, hitNorm);
-          if (imp.impactSpeed > 2.2 && this.vfx?.emitContactSparks) {
-            this.vfx.emitContactSparks(
-              contact.cpX, p.y, contact.cpZ,
-              0.5 * (p.vx + cVel.vx), 0.5 * (p.vz + cVel.vz),
-              hitNorm
-            );
-          }
+        // 3-tier sensory feedback: subtle brush (0.05..0.18), firm rub (0.18..0.44), heavy crash (>=0.44)
+        const severity = Math.min(1.0, effImp / 11.5);
+        if (severity > 0.045) {
+          p.barrierHit = Math.max(p.barrierHit, severity);
+          emitImpactFx(
+            contact.cpX, p.y, contact.cpZ,
+            0.5 * (p.vx + cVel.vx), 0.5 * (p.vz + cVel.vz),
+            severity, contact.kindA, contact.kindB,
+            playerTint, parseColorHex(c.dotColor, 0x252c37), true
+          );
         }
       } else if (corr > 0) {
         this.ai.applyContactImpulse(c, 0, 0, 0, 0, -halfSepX, -halfSepZ, 0);
       }
     }
 
-    // 2. AI vs AI contacts (so spinning one car into the pack creates realistic multi-car reactions!)
+    // 2. AI vs AI multi-part compliant contacts (realistic pack battles & debris on multi-car wrecks!)
     for (let i = 0; i < cars.length; i++) {
       const a = cars[i];
       if (a.gridHold) continue;
@@ -1869,9 +1991,9 @@ class InterlagosSim {
         if (b.gridHold) continue;
         const dx = a.worldX - b.worldX;
         const dz = a.worldZ - b.worldZ;
-        if (dx * dx + dz * dz > 30) continue;
+        if (dx * dx + dz * dz > 35) continue;
 
-        const contact = this._computeObbContact(a.worldX, a.worldZ, a.yaw ?? 0, b.worldX, b.worldZ, b.yaw ?? 0);
+        const contact = this._computeCompoundCarContact(a.worldX, a.worldZ, a.yaw ?? 0, b.worldX, b.worldZ, b.yaw ?? 0);
         if (!contact) continue;
         const vA = this.ai.getCarWorldVelocity(a);
         const vB = this.ai.getCarWorldVelocity(b);
@@ -1880,12 +2002,23 @@ class InterlagosSim {
           b.worldX, b.worldZ, vB.vx, vB.vz, b.spinVel || 0,
           contact
         );
-        const corr = Math.max(0, contact.pen - 0.02) * 0.88;
+        const penFrac = smoothstep(0.0, 0.050, contact.pen);
+        const sepScale = 0.26 + 0.64 * Math.min(1.0, penFrac + (imp ? imp.compliance * 0.45 : 0));
+        const corr = Math.max(0, contact.pen - 0.005) * sepScale;
         const sx = contact.nx * corr * 0.5;
         const sz = contact.nz * corr * 0.5;
         if (imp) {
-          this.ai.applyContactImpulse(a, imp.jx, imp.jz, imp.rAx, imp.rAz, sx, sz, imp.impactSpeed);
-          this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx, imp.rBz, -sx, -sz, imp.impactSpeed);
+          this.ai.applyContactImpulse(a, imp.jx, imp.jz, imp.rAx * imp.yawScale, imp.rAz * imp.yawScale, sx, sz, imp.effectiveImpact);
+          this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale, -sx, -sz, imp.effectiveImpact);
+          const aiSev = Math.min(1.0, imp.effectiveImpact / 11.5);
+          if (aiSev >= 0.20) {
+            emitImpactFx(
+              contact.cpX, a.worldY ?? p.y, contact.cpZ,
+              0.5 * (vA.vx + vB.vx), 0.5 * (vA.vz + vB.vz),
+              aiSev, contact.kindA, contact.kindB,
+              parseColorHex(a.dotColor, 0x252c37), parseColorHex(b.dotColor, 0x252c37), true
+            );
+          }
         } else if (corr > 0) {
           this.ai.applyContactImpulse(a, 0, 0, 0, 0, sx, sz, 0);
           this.ai.applyContactImpulse(b, 0, 0, 0, 0, -sx, -sz, 0);
@@ -4546,6 +4679,17 @@ class InterlagosSim {
         if (!holdingGrid) {
           this._updateLapTiming(rawDt);
           this._updateRaceProgress(rawDt);
+          this._debrisCd = Math.max(0, (this._debrisCd || 0) - rawDt);
+          // Heavy guardrail/barrier hits also burst tumbling carbon-fiber debris chips (cosmetic only!)
+          if (this.physics.barrierHit >= 0.44 && this._debrisCd <= 0 && this.vfx?.emitCarbonDebris) {
+            const pTint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
+            this.vfx.emitCarbonDebris(
+              this.physics.x, this.physics.y, this.physics.z,
+              this.physics.vx * 0.45, this.physics.vz * 0.45,
+              this.physics.barrierHit, pTint, 0xffd000
+            );
+            this._debrisCd = 0.28;
+          }
           this.vfx.update(rawDt, this.physics, this.sky.currentPreset, this.ai);
           this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
           // 180° F1 Burnout Flick-Spin feedback & wrong-way recovery hint toast
@@ -4706,5 +4850,17 @@ class InterlagosSim {
     this.lastTriangles = this.renderer.info.render.triangles;
   }
 }
+
+// 8-primitive exact 2D F1 compound collider (4 open wheels + front wing + nosecone + sidepod core + rear wing)
+InterlagosSim.CAR_COLLIDER_PARTS = [
+  { kind: 'tire', lx:  1.68, lz: -0.84, hl: 0.365, hw: 0.165, r: 0.401 }, // FL
+  { kind: 'tire', lx:  1.68, lz:  0.84, hl: 0.365, hw: 0.165, r: 0.401 }, // FR
+  { kind: 'tire', lx: -1.92, lz: -0.83, hl: 0.365, hw: 0.210, r: 0.422 }, // RL
+  { kind: 'tire', lx: -1.92, lz:  0.83, hl: 0.365, hw: 0.210, r: 0.422 }, // RR
+  { kind: 'wing', lx:  2.60, lz:  0.00, hl: 0.210, hw: 0.990, r: 1.012 }, // Front wing blade
+  { kind: 'body', lx:  1.58, lz:  0.00, hl: 0.840, hw: 0.230, r: 0.871 }, // Central nosecone
+  { kind: 'body', lx: -0.25, lz:  0.00, hl: 1.540, hw: 0.775, r: 1.725 }, // Monocoque / sidepods / floor
+  { kind: 'wing', lx: -2.18, lz:  0.00, hl: 0.255, hw: 0.490, r: 0.553 }, // Narrow rear wing / diffuser
+];
 
 new InterlagosSim();

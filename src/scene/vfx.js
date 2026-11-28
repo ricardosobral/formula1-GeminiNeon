@@ -4,6 +4,7 @@ import { SURFACE } from '../track/trackSpline.js';
 const MAX_SKID_QUADS = 2200;
 const MAX_SMOKE = 260;
 const MAX_SPARKS = 80;
+const MAX_DEBRIS = 72;
 
 export class VFXSystem {
   constructor(scene, smokeMap, skidMap) {
@@ -81,6 +82,104 @@ export class VFXSystem {
     }));
     this.sparkCursor = 0;
     this._hideAllSparks();
+
+    // 4. Flying Tumbling Carbon-Fiber & Livery Paint Debris Chips on heavy impacts (1 InstancedMesh draw call!)
+    const shardShape = new THREE.Shape();
+    shardShape.moveTo(-0.085, -0.032);
+    shardShape.lineTo(0.068, -0.048);
+    shardShape.lineTo(0.095, 0.018);
+    shardShape.lineTo(-0.015, 0.052);
+    shardShape.lineTo(-0.092, 0.022);
+    shardShape.closePath();
+    const debrisGeo = new THREE.ExtrudeGeometry(shardShape, {
+      depth: 0.012,
+      bevelEnabled: false,
+    });
+    debrisGeo.center();
+    const debrisMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+    });
+    this.debrisInst = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
+    this.debrisInst.frustumCulled = false;
+    this.debrisInst.visible = false;
+    this._debrisDummy = new THREE.Object3D();
+    this._debrisColor = new THREE.Color();
+    scene.add(this.debrisInst);
+
+    this.debris = Array.from({ length: MAX_DEBRIS }, () => ({
+      active: false,
+      x: 0, y: -999, z: 0, groundY: 0,
+      vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, rz: 0,
+      vrx: 0, vry: 0, vrz: 0,
+      sx: 1, sy: 1, sz: 1,
+      flutterPhase: 0,
+      age: 0, life: 2.8,
+    }));
+    this.debrisCursor = 0;
+    this.activeDebrisCount = 0;
+    this._hideAllDebris();
+  }
+
+  _hideAllDebris() {
+    this._debrisDummy.position.set(0, -999, 0);
+    this._debrisDummy.scale.set(0.0001, 0.0001, 0.0001);
+    this._debrisDummy.updateMatrix();
+    this._debrisColor.setHex(0x1f242d);
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.debrisInst.setMatrixAt(i, this._debrisDummy.matrix);
+      this.debrisInst.setColorAt(i, this._debrisColor);
+    }
+    this.debrisInst.instanceMatrix.needsUpdate = true;
+    if (this.debrisInst.instanceColor) this.debrisInst.instanceColor.needsUpdate = true;
+    this.debrisInst.visible = false;
+  }
+
+  /** Scatter fluttering, tumbling carbon-fiber & painted livery shards on firm/heavy impacts (cosmetic only — no car damage!) */
+  emitCarbonDebris(x, groundY, z, vx, vz, intensity = 0.6, tintHexA = 0x0b7a3e, tintHexB = 0x252c37) {
+    const k = Math.max(0.15, Math.min(1.0, intensity));
+    const count = Math.min(28, Math.max(3, Math.round(3 + k * 23)));
+    const carbonPalette = [0x171b22, 0x212731, 0x2d3542, 0x11141a];
+    for (let i = 0; i < count; i++) {
+      const idx = this.debrisCursor;
+      this.debrisCursor = (this.debrisCursor + 1) % MAX_DEBRIS;
+      const p = this.debris[idx];
+      if (!p.active) this.activeDebrisCount++;
+      p.active = true;
+      const spreadAng = Math.random() * Math.PI * 2;
+      const burstSpd = (1.6 + Math.random() * (4.8 + k * 8.2));
+      p.x = x + (Math.random() - 0.5) * 0.42;
+      p.groundY = groundY;
+      p.y = groundY + 0.16 + Math.random() * 0.42;
+      p.z = z + (Math.random() - 0.5) * 0.42;
+      p.vx = vx * (0.35 + Math.random() * 0.45) + Math.cos(spreadAng) * burstSpd;
+      p.vy = 2.1 + Math.random() * (3.6 + k * 4.8);
+      p.vz = vz * (0.35 + Math.random() * 0.45) + Math.sin(spreadAng) * burstSpd;
+      p.rx = Math.random() * Math.PI * 2;
+      p.ry = Math.random() * Math.PI * 2;
+      p.rz = Math.random() * Math.PI * 2;
+      p.vrx = (Math.random() - 0.5) * 24;
+      p.vry = (Math.random() - 0.5) * 24;
+      p.vrz = (Math.random() - 0.5) * 24;
+      const baseSz = 0.48 + Math.random() * (0.85 + k * 0.55);
+      p.sx = baseSz * (0.7 + Math.random() * 0.85);
+      p.sy = baseSz * (0.55 + Math.random() * 0.75);
+      p.sz = 0.7 + Math.random() * 0.6;
+      p.flutterPhase = Math.random() * Math.PI * 2;
+      p.age = 0;
+      p.life = 2.2 + Math.random() * 1.6;
+
+      // ~68% raw dark carbon-fiber weave shards + ~32% painted livery flecks from the two cars!
+      const roll = Math.random();
+      const hex = roll < 0.68
+        ? carbonPalette[i % carbonPalette.length]
+        : (roll < 0.84 ? tintHexA : tintHexB);
+      this._debrisColor.setHex(hex);
+      this.debrisInst.setColorAt(idx, this._debrisColor);
+    }
+    if (this.debrisInst.instanceColor) this.debrisInst.instanceColor.needsUpdate = true;
+    this.debrisInst.visible = true;
   }
 
   _hideAllSparks() {
@@ -464,5 +563,79 @@ export class VFXSystem {
       this.sparkInst.setMatrixAt(i, d.matrix);
     }
     this.sparkInst.instanceMatrix.needsUpdate = true;
+
+    // 4. Update tumbling carbon-fiber debris chips (0 CPU/GPU cost when none are active!)
+    if (this.activeDebrisCount > 0) {
+      const dd = this._debrisDummy;
+      const drag = Math.exp(-1.45 * dt);
+      let alive = 0;
+      for (let i = 0; i < MAX_DEBRIS; i++) {
+        const p = this.debris[i];
+        if (!p.active) continue;
+        p.age += dt;
+        if (p.age >= p.life) {
+          p.active = false;
+          dd.position.set(0, -999, 0);
+          dd.scale.set(0.0001, 0.0001, 0.0001);
+          dd.updateMatrix();
+          this.debrisInst.setMatrixAt(i, dd.matrix);
+          continue;
+        }
+        alive++;
+        const airborne = p.y > p.groundY + 0.016 || p.vy > 0.1;
+        if (airborne) {
+          // Ballistic gravity + subtle aerodynamic wafer flutter lift
+          const flutter = Math.sin(p.flutterPhase + p.age * 16.0) * 1.35;
+          p.vy -= (11.5 - flutter) * dt;
+          p.vx *= drag;
+          p.vz *= drag;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.z += p.vz * dt;
+          p.rx += p.vrx * dt;
+          p.ry += p.vry * dt;
+          p.rz += p.vrz * dt;
+          if (p.y <= p.groundY + 0.012) {
+            p.y = p.groundY + 0.012;
+            if (Math.abs(p.vy) > 0.75) {
+              // Crisp asphalt skip bounce!
+              p.vy = Math.abs(p.vy) * 0.34;
+              p.vx *= 0.62;
+              p.vz *= 0.62;
+              p.vrx *= 0.65;
+              p.vry *= 0.70;
+              p.vrz *= 0.65;
+            } else {
+              // Settle flat onto the tarmac
+              p.vy = 0;
+              p.rx = Math.PI * 0.5;
+              p.rz = 0;
+              p.vrx = 0;
+              p.vrz = 0;
+              p.vry *= 0.25;
+            }
+          }
+        } else {
+          // Slide gently to rest along asphalt
+          const groundScrub = Math.exp(-5.5 * dt);
+          p.vx *= groundScrub;
+          p.vz *= groundScrub;
+          p.vry *= groundScrub;
+          p.x += p.vx * dt;
+          p.z += p.vz * dt;
+          p.ry += p.vry * dt;
+        }
+        const rem = p.life - p.age;
+        const shrink = rem < 0.45 ? Math.max(0.01, rem / 0.45) : 1.0;
+        dd.position.set(p.x, p.y, p.z);
+        dd.rotation.set(p.rx, p.ry, p.rz);
+        dd.scale.set(p.sx * shrink, p.sy * shrink, p.sz * shrink);
+        dd.updateMatrix();
+        this.debrisInst.setMatrixAt(i, dd.matrix);
+      }
+      this.activeDebrisCount = alive;
+      this.debrisInst.instanceMatrix.needsUpdate = true;
+      if (alive === 0) this.debrisInst.visible = false;
+    }
   }
 }

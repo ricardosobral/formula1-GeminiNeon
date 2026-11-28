@@ -1119,20 +1119,56 @@ export class F1Audio {
     src.start(t, Math.random() * 1.8, 0.04);
   }
 
-  /** Deep carbon-chassis thud on guardrail contact */
+  /** 3-tier contact audio: soft carbon/sidewall brush (<0.18), firm thump (0.18..0.44), heavy carbon crunch + debris snap (>=0.44) */
   _triggerBarrierHit(mag) {
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    const k = Math.max(0.04, Math.min(1.0, mag));
+    if (k < 0.18) {
+      // Tier 1: Subtle glancing carbon-weave / Pirelli sidewall brush chirp (no loud crash thud!)
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1250 + Math.random() * 900;
+      bp.Q.value = 2.4;
+      const g = ctx.createGain();
+      const amp = 0.045 + k * 0.36;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(amp, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      src.connect(bp).connect(g).connect(this.busKerbs || this.master);
+      src.start(t, Math.random() * 1.4, 0.10);
+      return;
+    }
+
+    // Tier 2/3: Carbon-chassis low thump
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(115, t);
-    osc.frequency.exponentialRampToValueAtTime(32, t + 0.16);
-    g.gain.setValueAtTime(Math.min(0.45, mag * 0.42), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+    osc.frequency.setValueAtTime(108 + k * 28, t);
+    osc.frequency.exponentialRampToValueAtTime(30, t + 0.15 + k * 0.06);
+    g.gain.setValueAtTime(Math.min(0.46, k * 0.44), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18 + k * 0.08);
     osc.connect(g).connect(this.busKerbs || this.master);
     osc.start(t);
-    osc.stop(t + 0.21);
+    osc.stop(t + 0.28);
+
+    // Tier 3: Crisp shattering carbon-fiber crackle burst on firm/heavy hits!
+    if (k >= 0.34) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2400 + k * 1100, t);
+      bp.frequency.exponentialRampToValueAtTime(920, t + 0.16);
+      bp.Q.value = 1.4;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(Math.min(0.32, (k - 0.24) * 0.42), t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14 + k * 0.11);
+      src.connect(bp).connect(ng).connect(this.busKerbs || this.master);
+      src.start(t, Math.random() * 1.4, 0.28);
+    }
   }
 
   /** Subtle authentic F1 cockpit earpiece telemetry beep when crossing a DRS activation line */
@@ -1418,11 +1454,11 @@ export class F1Audio {
       }
     }
 
-    // --- Guardrail Impact Thud ---
+    // --- 3-Tier Impact / Carbon Scrape Audio ---
     this.barrierCooldown = Math.max(0, this.barrierCooldown - dt);
-    if (phys.barrierHit > 0.15 && this.barrierCooldown <= 0) {
+    if (phys.barrierHit > 0.045 && this.barrierCooldown <= 0) {
       this._triggerBarrierHit(phys.barrierHit);
-      this.barrierCooldown = 0.18;
+      this.barrierCooldown = phys.barrierHit < 0.18 ? 0.14 : 0.19;
     }
 
     // --- Subtle F1 Earpiece Beep (driver onboard helmet only — suppressed on external TV trackside mics!) ---
