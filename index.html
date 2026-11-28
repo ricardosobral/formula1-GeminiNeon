@@ -252,8 +252,8 @@
       </div>
       <div id="hud-toast" class="hud-toast"></div>
 
-      <!-- Subtle Blind-Spot Proximity Radar (auto-fades in ONLY when a rival is within ±14 m!) -->
-      <canvas id="radar-canvas" class="radar-canvas" width="138" height="138" aria-hidden="true"></canvas>
+      <!-- F1-style Directional Proximity Arrows orbiting the lower-center halo arc (White → Yellow → Orange → Red) -->
+      <canvas id="prox-arrows-canvas" class="prox-arrows-canvas" width="1040" height="520" aria-hidden="true"></canvas>
 
       <!-- Authentic FIA 5-Pod Standing-Start Lights Overlay (synced with 3D gantry pods!) -->
       <div id="race-lights" class="race-lights hidden" aria-live="assertive">
@@ -731,11 +731,11 @@
                       </div>
                     </div>
                     <div class="setup-section" style="margin-bottom:0;">
-                      <label>RADAR</label>
+                      <label>PROXIMITY ARROWS</label>
                       <div class="pill-row" id="setup-radar">
                         <button class="pill" data-val="off">Off</button>
                         <button class="pill active" data-val="auto">Auto</button>
-                        <button class="pill" data-val="on">On</button>
+                        <button class="pill" data-val="on">Wide</button>
                       </div>
                     </div>
                   </div>

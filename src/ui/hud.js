@@ -131,8 +131,9 @@ export class TelemetryHUD {
     this.elPenalty = document.getElementById('hud-penalty');
     this.elFlagBanner = document.getElementById('flag-banner');
     this.elFlagDetail = document.getElementById('flag-detail');
-    this.radarCanvas = document.getElementById('radar-canvas');
-    this.radarCtx = this.radarCanvas ? this.radarCanvas.getContext('2d') : null;
+    this.proxCanvas = document.getElementById('prox-arrows-canvas');
+    this.proxCtx = this.proxCanvas ? this.proxCanvas.getContext('2d') : null;
+    this._proxHasDrawn = false;
     this.elStandingsTower = document.getElementById('standings-tower');
     this.elStandingsRows = document.getElementById('st-rows');
     this.elTowerBtn = document.getElementById('btn-tower');
@@ -925,9 +926,9 @@ export class TelemetryHUD {
       }
     }
 
-    // Draw live Minimap dots, Blind-Spot Proximity Radar & Expandable P1-P10 Standings Tower (5 Hz)
+    // Draw live Minimap dots, Directional F1 Proximity Arrows & Expandable P1-P10 Standings Tower (5 Hz)
     this._drawMinimap(phys, aiCars, timeSec);
-    this._drawProximityRadar(phys, aiCars, race);
+    this._drawProximityArrows(phys, aiCars, race, timeSec);
     this._updateStandingsTower(dt, phys, timing, aiCars, race);
   }
 
@@ -1113,137 +1114,190 @@ export class TelemetryHUD {
     ctx.restore();
   }
 
-  /** Set proximity radar mode: 'off' | 'auto' (±14.5m fade-in) | 'on' (always visible) */
+  /** Set proximity arrows mode: 'off' | 'auto' (24m range) | 'on' (wide 34m range, also shown on grid) */
   setRadarMode(mode) {
     this.radarMode = mode === 'off' || mode === 'on' ? mode : 'auto';
-    if (this.radarMode === 'off' && this.radarCanvas) {
-      this.radarCanvas.style.opacity = '0';
+    if (this.radarMode === 'off' && this.proxCanvas) {
+      this.proxCanvas.style.opacity = '0';
     }
   }
 
-  /** Assetto-style blind-spot proximity radar (Off / Auto ±14.5m / Always On) */
-  _drawProximityRadar(phys, aiCars, race = null) {
-    if (!this.radarCanvas || !this.radarCtx) return;
+  /** EA F1-style directional proximity chevron arrows orbiting the halo/cockpit ring.
+   *  Color smoothly transitions White (far) → Yellow → Orange → Red (wheel-to-wheel / bumper close). */
+  _drawProximityArrows(phys, aiCars, race = null, timeSec = 0) {
+    if (!this.proxCanvas || !this.proxCtx) return;
     const mode = this.radarMode || 'auto';
-    if (mode === 'off') {
-      this.radarCanvas.style.opacity = '0';
-      return;
-    }
-    const alwaysOn = mode === 'on';
     const hasRivals = Boolean(aiCars && aiCars.visible && aiCars.cars && aiCars.cars.length);
-    if (!alwaysOn && (!hasRivals || (race && race.phase === 'lights'))) {
-      this.radarCanvas.style.opacity = '0';
+    const hideOnLights = mode !== 'on' && race && race.phase === 'lights';
+    if (mode === 'off' || !hasRivals || hideOnLights) {
+      this.proxCanvas.style.opacity = '0';
       return;
     }
 
+    const maxGapM = mode === 'on' ? 34.0 : 24.0;
     const sinY = Math.sin(phys.yaw), cosY = Math.cos(phys.yaw);
     const fwdX = sinY, fwdZ = cosY;
     const rgtX = -cosY, rgtZ = sinY;
-    const rangeM = 14.5;
-    const nearby = [];
-    let closest = Infinity;
-    let warnLeft = false, warnRight = false;
 
-    if (hasRivals) {
-      for (let i = 0; i < aiCars.cars.length; i++) {
-        const c = aiCars.cars[i];
-        if (!c) continue;
-        const dx = c.worldX - phys.x;
-        const dz = c.worldZ - phys.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > rangeM) continue;
-        const along = dx * fwdX + dz * fwdZ;   // + = rival ahead
-        const across = dx * rgtX + dz * rgtZ;  // + = rival to RIGHT
-        if (Math.abs(across) > 8.8) continue;
-        const overlap = Math.abs(along) < 5.5 && Math.abs(across) < 5.0;
-        if (overlap) {
-          if (across < 0) warnLeft = true;
-          else warnRight = true;
-        }
-        if (dist < closest) closest = dist;
-        nearby.push({ along, across, relYaw: phys.yaw - (c.yaw ?? phys.yaw), overlap, color: c.dotColor || '#fbbf24' });
-      }
+    const arrows = [];
+    for (let i = 0; i < aiCars.cars.length; i++) {
+      const c = aiCars.cars[i];
+      if (!c) continue;
+      const dx = c.worldX - phys.x;
+      const dz = c.worldZ - phys.z;
+      const along = dx * fwdX + dz * fwdZ;   // + = rival ahead, - = behind
+      const across = dx * rgtX + dz * rgtZ;  // + = rival to RIGHT, - = LEFT
+      // Hide cars clearly visible ahead in the forward windshield (> 5.6 m nose-ahead)
+      if (along > 5.6) continue;
+      if (Math.abs(across) > 15.0) continue;
+
+      // Edge-to-edge car footprint clearance (4.96 m long x 1.92 m wide)
+      const gapLong = Math.max(0, Math.abs(along) - 4.96);
+      const gapLat = Math.max(0, Math.abs(across) - 1.92);
+      const gapM = Math.hypot(gapLong, gapLat);
+      if (gapM > maxGapM) continue;
+
+      // Fade smoothly as rival pulls cleanly ahead of front wing or approaches outer range limit
+      const fwdFade = along > 2.6 ? Math.max(0, 1 - (along - 2.6) / 3.0) : 1.0;
+      const distFadeStart = maxGapM * 0.72;
+      const distFade = gapM > distFadeStart
+        ? Math.max(0, 1 - (gapM - distFadeStart) / (maxGapM - distFadeStart))
+        : 1.0;
+      const vis = fwdFade * distFade;
+      if (vis < 0.04) continue;
+
+      // Bearing in canvas space (+X = right, +Y = behind/down)
+      const bearing = Math.atan2(-along, across);
+      arrows.push({ bearing, gapM, vis });
     }
 
-    if (!nearby.length && !alwaysOn) {
-      this.radarCanvas.style.opacity = '0';
+    if (!arrows.length) {
+      this.proxCanvas.style.opacity = '0';
+      if (this._proxHasDrawn) {
+        this.proxCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.proxCtx.clearRect(0, 0, this.proxCanvas.width, this.proxCanvas.height);
+        this._proxHasDrawn = false;
+      }
       return;
     }
 
-    const fade = nearby.length
-      ? Math.max(alwaysOn ? 0.72 : 0.28, Math.min(0.92, 1 - (closest - 5.5) / (rangeM - 4.5)))
-      : 0.68;
-    this.radarCanvas.style.opacity = fade.toFixed(2);
+    this.proxCanvas.style.opacity = '1';
+    this._proxHasDrawn = true;
 
-    const ctx = this.radarCtx;
-    const sz = this.radarCanvas.width;
-    const cx = sz * 0.5, cy = sz * 0.5;
-    const pxPerM = (sz * 0.44) / rangeM;
+    // Sort farthest -> closest so urgent RED/ORANGE arrows always render crisp on top
+    arrows.sort((a, b) => b.gapM - a.gapM);
 
-    ctx.clearRect(0, 0, sz, sz);
+    const ctx = this.proxCtx;
+    const dprX = this.proxCanvas.width / 520;
+    const dprY = this.proxCanvas.height / 260;
+    ctx.setTransform(dprX, 0, 0, dprY, 0, 0);
+    ctx.clearRect(0, 0, 520, 260);
 
-    // Subtle dark circular backdrop & concentric distance rings (5.5 m overlap / 12 m approach)
-    const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, sz * 0.48);
-    grad.addColorStop(0, 'rgba(6, 10, 18, 0.52)');
-    grad.addColorStop(0.78, 'rgba(6, 10, 18, 0.34)');
-    grad.addColorStop(1, 'rgba(6, 10, 18, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, sz * 0.48, 0, Math.PI * 2);
-    ctx.fill();
+    // Wide halo-hugging orbit ellipse centered over the cockpit opening
+    const cx = 260;
+    const cy = 130;
+    const rx = 206;
+    const ry = 88;
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 1;
-    for (const rM of [5.5, 11.5]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, rM * pxPerM, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    // Smooth 4-tier proximity color ramp: White (far) -> Yellow -> Orange -> Red (wheel-to-wheel!)
+    const lerpRgb = (a, b, t) => [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t),
+    ];
+    const cRed    = [255,  38,  56];
+    const cOrange = [255, 140,  26];
+    const cYellow = [255, 214,  41];
+    const cWhite  = [244, 248, 255];
 
-    // Glowing side blind-spot arcs when a rival overlaps your rear wheels!
-    if (warnLeft) {
-      ctx.strokeStyle = '#ff2236';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, sz * 0.44, Math.PI * 0.72, Math.PI * 1.28);
-      ctx.stroke();
-    }
-    if (warnRight) {
-      ctx.strokeStyle = '#ff2236';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, sz * 0.44, -Math.PI * 0.28, Math.PI * 0.28);
-      ctx.stroke();
-    }
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
+      const g = a.gapM;
+      let rgb;
+      let baseAlpha;
+      let scale;
+      let glowAlpha = 0;
+      let glowBlur = 6;
 
-    const carW = Math.max(7.2, 1.92 * pxPerM);
-    const carL = Math.max(18.5, 4.96 * pxPerM);
-    const drawCarBox = (x, y, ang, fill, stroke) => {
+      if (g <= 1.8) {
+        rgb = cRed;
+        baseAlpha = 0.96;
+        scale = 1.14 + (g < 0.9 ? Math.sin(timeSec * 14) * 0.045 : 0);
+        glowAlpha = 0.62;
+        glowBlur = 13;
+      } else if (g <= 5.0) {
+        const t = (g - 1.8) / 3.2;
+        rgb = lerpRgb(cRed, cOrange, t);
+        baseAlpha = 0.95 - t * 0.07;
+        scale = 1.13 - t * 0.08;
+        glowAlpha = 0.56 - t * 0.22;
+        glowBlur = 12 - t * 3;
+      } else if (g <= 10.0) {
+        const t = (g - 5.0) / 5.0;
+        rgb = lerpRgb(cOrange, cYellow, t);
+        baseAlpha = 0.88 - t * 0.10;
+        scale = 1.05 - t * 0.08;
+        glowAlpha = 0.32 - t * 0.14;
+        glowBlur = 8;
+      } else if (g <= 15.5) {
+        const t = (g - 10.0) / 5.5;
+        rgb = lerpRgb(cYellow, cWhite, t);
+        baseAlpha = 0.78 - t * 0.18;
+        scale = 0.97 - t * 0.09;
+        glowAlpha = 0.14 * (1 - t);
+        glowBlur = 6;
+      } else {
+        rgb = cWhite;
+        baseAlpha = 0.60;
+        scale = 0.88;
+      }
+
+      const alpha = Math.max(0.05, Math.min(0.98, baseAlpha * a.vis));
+      const px = cx + Math.cos(a.bearing) * rx;
+      const py = cy + Math.sin(a.bearing) * ry;
+
       ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(ang);
-      ctx.fillStyle = fill;
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.2;
+      ctx.translate(px, py);
+      ctx.rotate(a.bearing);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Dark contrast shadow (or warm urgency glow for Orange/Red!)
+      if (glowAlpha > 0.08) {
+        ctx.shadowColor = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(glowAlpha * a.vis).toFixed(2)})`;
+        ctx.shadowBlur = glowBlur;
+      } else {
+        ctx.shadowColor = `rgba(0, 0, 0, ${(0.72 * a.vis).toFixed(2)})`;
+        ctx.shadowBlur = 7;
+      }
+
+      // 1) Bold outer open chevron bracket (>) pointing outward toward rival
+      ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(2)})`;
+      ctx.strokeStyle = `rgba(4, 8, 14, ${(0.52 * alpha).toFixed(2)})`;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
-      ctx.roundRect(-carW * 0.5, -carL * 0.5, carW, carL, 2.2);
+      ctx.moveTo(11.5, 0);
+      ctx.lineTo(-6.8, -17.2);
+      ctx.lineTo(-11.2, -13.0);
+      ctx.lineTo(2.4, 0);
+      ctx.lineTo(-11.2, 13.0);
+      ctx.lineTo(-6.8, 17.2);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      // 2) Nested solid directional inner triangle (▸) inside the chevron mouth
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.78).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(-1.2, 0);
+      ctx.lineTo(-12.6, -6.8);
+      ctx.lineTo(-12.6, 6.8);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.restore();
-    };
-
-    // Nearby rival silhouettes (red when wheel-to-wheel overlapping, amber when closing!)
-    for (const r of nearby) {
-      const rx = cx + r.across * pxPerM;
-      const ry = cy - r.along * pxPerM;
-      drawCarBox(
-        rx, ry, r.relYaw,
-        r.overlap ? 'rgba(255, 34, 54, 0.88)' : 'rgba(251, 191, 36, 0.80)',
-        r.overlap ? '#ffffff' : 'rgba(255, 255, 255, 0.55)'
-      );
     }
-
-    // Player car silhouette at center
-    drawCarBox(cx, cy, 0, 'rgba(0, 230, 118, 0.86)', '#ffffff');
   }
 }

@@ -465,6 +465,35 @@ class InterlagosSim {
       this.ghost.model.root.position.set(gsp.x + gsp.rx * 0.9, gsp.y + gsp.ry * 0.9 + 0.02, gsp.z + gsp.rz * 0.9);
       this.ghost.model.root.rotation.order = 'YXZ';
       this.ghost.model.root.rotation.set(-Math.asin(gsp.fy), Math.atan2(gsp.fx, gsp.fz), -gsp.bank);
+    } else if (shot === 'prox_arrows') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      api.setCameraMode('T-CAM');
+      api.teleport(120, 240, 0);
+      this.ai.setVisible(true);
+      this.hud.setRadarMode('auto');
+      // Place 4 rivals showcasing all 4 proximity tiers: Red (left alongside), Orange (right close), Yellow (left-rear), White (direct rear)
+      const placements = [
+        { ds: -0.4, lat: -2.9 },  // RED   (gap ~1.0m, directly left alongside)
+        { ds: -5.4, lat:  6.2 },  // ORANGE (gap ~4.3m, right-rear close)
+        { ds: -13.0, lat: -5.6 }, // YELLOW (gap ~8.8m, left-rear closing)
+        { ds: -21.0, lat:  0.0 }, // WHITE  (gap ~16.0m, direct rear draft)
+      ];
+      this.ai.cars.forEach((c, idx) => {
+        const pl = placements[idx];
+        const s = pl ? (120 + pl.ds) : (600 + idx * 140);
+        const lat = pl ? pl.lat : 0;
+        const sp = this.track.sampleSmoothAtS(s);
+        c.gridHold = false;
+        c.s = s;
+        c.worldX = sp.x + sp.rx * lat;
+        c.worldY = sp.y + sp.ry * lat;
+        c.worldZ = sp.z + sp.rz * lat;
+        c.yaw = Math.atan2(sp.fx, sp.fz);
+        c.model.root.position.set(c.worldX, c.worldY, c.worldZ);
+        c.model.root.rotation.set(-Math.asin(sp.fy), c.yaw, -sp.bank);
+      });
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
@@ -2545,8 +2574,8 @@ class InterlagosSim {
     if (this.hud) {
       this.hud.setRadarMode(valid);
       if (announce) {
-        const lbl = valid === 'on' ? 'ALWAYS ON' : valid === 'off' ? 'OFF' : 'AUTO (±14.5M)';
-        this.hud.showToast(`PROXIMITY RADAR: ${lbl}`, 1.4);
+        const lbl = valid === 'on' ? 'WIDE (34M)' : valid === 'off' ? 'OFF' : 'AUTO (24M)';
+        this.hud.showToast(`PROXIMITY ARROWS: ${lbl}`, 1.4);
       }
     }
   }

@@ -1438,18 +1438,18 @@ kbd {
   to   { box-shadow: 0 0 26px rgba(255, 208, 0, 0.62); border-color: #ffe033; }
 }
 
-/* Subtle Translucent Blind-Spot Proximity Radar (auto-fades in ONLY when rival is within ±14 m!) */
-.radar-canvas {
+/* F1-style Directional Proximity Arrows orbiting the lower-center halo/cockpit ring */
+.prox-arrows-canvas {
   position: absolute;
-  bottom: calc(14px * var(--ui-scale));
-  left: calc(280px * var(--ui-scale));
-  transform: scale(var(--ui-scale));
-  transform-origin: bottom left;
-  width: 138px;
-  height: 138px;
+  bottom: calc(106px * var(--ui-scale));
+  left: 50%;
+  transform: translateX(-50%) scale(var(--ui-scale));
+  transform-origin: bottom center;
+  width: 520px;
+  height: 260px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.16s ease;
+  transition: opacity 0.14s ease;
   z-index: 16;
 }
 
