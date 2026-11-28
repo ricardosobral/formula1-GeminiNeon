@@ -4969,9 +4969,9 @@ class InterlagosSim {
     const rgt = this._tmpCamRgt.set(-cosY, Math.sin(p.roadBank), sinY).normalize();
     const up = this._tmpCamUp.crossVectors(rgt, fwd).normalize();
 
-    // Controlled chassis tremor on kerbs, scrub & rear axle-tramp wheelspin (zero jitter when parked with no throttle!)
+    // Controlled chassis tremor on kerbs, scrub & rear axle-tramp wheelspin (completely frozen when paused or parked!)
     const spinAmt = p.wheelspinAmount || 0;
-    const isActiveMotion = p.speed > 0.25 || spinAmt > 0.08;
+    const isActiveMotion = !this.paused && (p.speed > 0.25 || spinAmt > 0.08);
     if (isActiveMotion) {
       this.shakePhase += dt * (38 + p.speed * 0.45 + spinAmt * 22);
     }
@@ -5843,7 +5843,11 @@ class InterlagosSim {
     this.frameRing[this.frameRingIdx] = Math.min(100, elapsedMs);
     this.frameRingIdx = (this.frameRingIdx + 1) % this.frameRing.length;
     if (this.frameRingFilled < this.frameRing.length) this.frameRingFilled++;
-    this.simTime += rawDt;
+    // Freeze simulation clock when paused mid-session so car vibration, helmet bob & clouds stop cleanly
+    // (keep ticking before start so the title-screen cinematic orbit around the P1 grid stays alive!)
+    if (!this.paused || !this.started) {
+      this.simTime += rawDt;
+    }
 
     const simStartMs = performance.now();
 
@@ -5961,16 +5965,18 @@ class InterlagosSim {
       }
     }
 
-    this.carModel.syncFromPhysics(this.physics, this.simTime);
-    if (this.pit && this.pit.jackLiftY) {
-      this.carModel.root.position.y += this.pit.jackLiftY;
+    if (!this.paused || !this.started) {
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      if (this.pit && this.pit.jackLiftY) {
+        this.carModel.root.position.y += this.pit.jackLiftY;
+      }
+      this.sky.update(
+        { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+        this.simTime,
+        { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+      );
     }
-    this.sky.update(
-      { x: this.physics.x, y: this.physics.y, z: this.physics.z },
-      this.simTime,
-      { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
-    );
-    this._updateCamera(rawDt);
+    this._updateCamera(this.paused && this.started ? 0 : rawDt);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;
 
