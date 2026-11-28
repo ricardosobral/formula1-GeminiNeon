@@ -32,19 +32,40 @@ body {
   width: 100vw;
   height: 100dvh;
   overflow: hidden;
-  background: #080b10;
+  background: #020306;
   color: var(--text-main);
   font-family: 'Avenir Next', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Roboto, sans-serif;
   user-select: none;
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Hybrid 16:9 Broadcast Stage: letterboxed on narrow/tall windows (<16:9), full native Hor+ on wide/ultrawide (>=16:9) */
+#game-stage {
+  position: relative;
+  width: var(--stage-w, 100vw);
+  height: var(--stage-h, 100dvh);
+  overflow: hidden;
+  background: #080b10;
+  flex-shrink: 0;
+  /* Containing block anchors all position:fixed game layers (canvas, HUD, modals, replay dock) cleanly inside the stage */
+  transform: translateZ(0);
+}
+#game-stage.is-letterboxed {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 0 56px rgba(0, 0, 0, 0.96);
+}
+
 #sim-canvas {
   position: fixed;
   inset: 0;
   display: block;
-  width: 100vw;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
 }
 
 #speed-rush {
@@ -170,8 +191,8 @@ body {
 
 .title-card {
   width: 776px;
-  max-width: calc(95vw / min(1, var(--ui-scale)));
-  max-height: calc(95dvh / min(1, var(--ui-scale)));
+  max-width: calc(var(--stage-w, 100vw) * 0.95 / min(1, var(--ui-scale)));
+  max-height: calc(var(--stage-h, 100dvh) * 0.95 / min(1, var(--ui-scale)));
   overflow-y: auto;
   transform: scale(min(1, var(--ui-scale)));
   transform-origin: center center;
@@ -765,7 +786,7 @@ kbd {
   left: 50%;
   transform: translateX(-50%) translateY(-10px) scale(var(--ui-scale));
   transform-origin: top center;
-  max-width: calc((100vw - 520px * var(--ui-scale)) / var(--ui-scale));
+  max-width: calc((var(--stage-w, 100vw) - 520px * var(--ui-scale)) / var(--ui-scale));
   padding: 6px 16px;
   border-radius: 2px 10px 2px 10px;
   background: rgba(10, 13, 20, 0.88);
@@ -2040,8 +2061,8 @@ kbd {
 /* ==================== CHECKERED FLAG F1 BROADCAST SUMMARY & TIMING BOARD ==================== */
 .results-card {
   width: 1064px;
-  max-width: calc(96vw / min(1, var(--ui-scale)));
-  max-height: calc(94dvh / min(1, var(--ui-scale)));
+  max-width: calc(var(--stage-w, 100vw) * 0.96 / min(1, var(--ui-scale)));
+  max-height: calc(var(--stage-h, 100dvh) * 0.94 / min(1, var(--ui-scale)));
   overflow-y: auto;
   transform: scale(min(1, var(--ui-scale)));
   transform-origin: center center;
@@ -2608,7 +2629,7 @@ kbd {
   align-items: center;
   gap: 9px;
   padding: 8px 12px;
-  max-width: calc(96vw / min(1, var(--ui-scale)));
+  max-width: calc(var(--stage-w, 100vw) * 0.96 / min(1, var(--ui-scale)));
   border-top: 2px solid var(--f1-red);
   background: rgba(8, 11, 18, 0.92);
   backdrop-filter: none;
@@ -2841,8 +2862,10 @@ kbd {
 }
 .pm-card {
   width: 780px;
-  max-width: 96vw;
-  max-height: 88dvh;
+  max-width: calc(var(--stage-w, 100vw) * 0.96 / min(1, var(--ui-scale)));
+  max-height: calc(var(--stage-h, 100dvh) * 0.90 / min(1, var(--ui-scale)));
+  transform: scale(min(1, var(--ui-scale)));
+  transform-origin: center center;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3118,8 +3141,10 @@ kbd {
 }
 .garage-shell {
   width: 1068px;
-  max-width: 96vw;
-  max-height: 92dvh;
+  max-width: calc(var(--stage-w, 100vw) * 0.96 / min(1, var(--ui-scale)));
+  max-height: calc(var(--stage-h, 100dvh) * 0.93 / min(1, var(--ui-scale)));
+  transform: scale(min(1, var(--ui-scale)));
+  transform-origin: center center;
   display: flex;
   flex-direction: column;
   border-radius: 6px 20px 6px 20px;

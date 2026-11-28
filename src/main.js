@@ -137,13 +137,15 @@ const REPLAY_MAX_FRAMES = 60 * 60 * REPLAY_HZ; // up to 60 full minutes (covers 
 class InterlagosSim {
   constructor() {
     this.canvas = document.getElementById('sim-canvas');
+    this.stageEl = document.getElementById('game-stage');
+    const initStage = this._computeStageSize();
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.setSize(initStage.w, initStage.h, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -152,14 +154,14 @@ class InterlagosSim {
     this.renderer.info.autoReset = false; // report cumulative draw calls & triangles across shadow + scene + bloom passes!
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 4800);
+    this.camera = new THREE.PerspectiveCamera(62, initStage.w / initStage.h, 0.12, 4800);
 
     // Half-resolution HDR Bloom Post-Processing (high 1.45 threshold -> glows ONLY emissives like brake rotors & sparks, never metallic paint!)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.floor(window.innerWidth * 0.5), Math.floor(window.innerHeight * 0.5)),
+      new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
       0.14,
       0.26,
       1.45
@@ -712,12 +714,25 @@ class InterlagosSim {
     }
   }
 
+  /** Hybrid 16:9 broadcast floor: letterbox top/bottom on narrow windows (<16:9), fill natively (Hor+) on >=16:9 / ultrawide. */
+  _computeStageSize() {
+    const MIN_ASPECT = 16 / 9;
+    const winW = Math.max(1, window.innerWidth || document.documentElement.clientWidth);
+    const winH = Math.max(1, window.innerHeight || document.documentElement.clientHeight);
+    const letterboxed = winW / winH < MIN_ASPECT - 0.002;
+    const w = winW;
+    const h = letterboxed ? Math.max(1, Math.round(winW / MIN_ASPECT)) : winH;
+    return { w, h, letterboxed };
+  }
+
   _bindEvents() {
     const resize = () => {
-      const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth);
-      const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight);
+      const { w, h, letterboxed } = this._computeStageSize();
       this.viewportW = w;
       this.viewportH = h;
+      document.documentElement.style.setProperty('--stage-w', `${w}px`);
+      document.documentElement.style.setProperty('--stage-h', `${h}px`);
+      this.stageEl?.classList.toggle('is-letterboxed', letterboxed);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
@@ -725,8 +740,8 @@ class InterlagosSim {
         this.composer.setSize(w, h);
         if (this.bloomPass) this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
       }
-      // Continuously scale the entire HUD, start overlay & setup drawer proportionally with window size!
-      const uiScale = Math.max(0.42, Math.min(1.18, Math.min(w / 1280, h / 720)));
+      // Continuously scale the entire HUD, start overlay, Driver Passport & Garage Hub proportionally inside the stage!
+      const uiScale = Math.max(0.36, Math.min(1.18, Math.min(w / 1280, h / 720)));
       document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(4));
     };
     window.addEventListener('resize', resize);
@@ -3549,18 +3564,11 @@ class InterlagosSim {
       this.carModel.tCamPod.visible = mode !== 'T-CAM';
     }
 
-    // Velocity-coupled dynamic FOV + horizontal-FOV preservation on narrow/small windows!
-    const baseTargetFov =
+    // Fixed broadcast vertical FOV (Hor+): Hybrid 16:9 stage guarantees aspect >= 16:9, eliminating narrow-window fisheye!
+    const targetFov =
       mode === 'COCKPIT' ? 68 + p.speed * 0.11 :
       mode === 'T-CAM'   ? 72 + p.speed * 0.11 :
                            58 + p.speed * 0.17;
-    const aspect = this.camera.aspect || 16 / 9;
-    let targetFov = baseTargetFov;
-    if (aspect < 1.55) {
-      const halfRad = (baseTargetFov * Math.PI) / 360;
-      const adapted = (2 * Math.atan(Math.tan(halfRad) * (1.55 / Math.max(0.62, aspect))) * 180) / Math.PI;
-      targetFov = Math.min(96, adapted);
-    }
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
 
