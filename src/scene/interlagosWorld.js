@@ -1014,25 +1014,32 @@ function _buildDynamicRacingLine(world, track) {
   // Faint painted centerline guide seam (subtle weathered paint, NOT a bright glowing ribbon!)
   const sideGrad = ctx.createLinearGradient(0, 0, 256, 0);
   sideGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
-  sideGrad.addColorStop(0.32, 'rgba(255,255,255,0.06)');
-  sideGrad.addColorStop(0.50, 'rgba(255,255,255,0.22)');
-  sideGrad.addColorStop(0.68, 'rgba(255,255,255,0.06)');
+  sideGrad.addColorStop(0.30, 'rgba(255,255,255,0.035)');
+  sideGrad.addColorStop(0.50, 'rgba(255,255,255,0.13)');
+  sideGrad.addColorStop(0.70, 'rgba(255,255,255,0.035)');
   sideGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
   ctx.fillStyle = sideGrad;
   ctx.fillRect(0, 0, 256, 512);
 
-  // Crisp stenciled forward-pointing painted chevrons (^ pointing toward top y=0 = +s forward!)
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  // Soft, gentle-angled rounded chevrons (curved apex + rounded tips + feathered stencil edge, pointing up = +s forward!)
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   for (const cy of [144, 400]) {
-    ctx.beginPath();
-    ctx.moveTo(128, cy - 74);
-    ctx.lineTo(212, cy + 24);
-    ctx.lineTo(182, cy + 52);
-    ctx.lineTo(128, cy - 10);
-    ctx.lineTo(74, cy + 52);
-    ctx.lineTo(44, cy + 24);
-    ctx.closePath();
-    ctx.fill();
+    const drawArc = () => {
+      ctx.beginPath();
+      ctx.moveTo(56, cy + 16);
+      ctx.quadraticCurveTo(128, cy - 42, 200, cy + 16);
+    };
+    // Subtle feathered outer paint halo for softer edges against sunlit tarmac
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 34;
+    drawArc();
+    ctx.stroke();
+    // Main satin stencil stroke (gentler & less prominent than sharp hard polygons)
+    ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+    ctx.lineWidth = 22;
+    drawArc();
+    ctx.stroke();
   }
 
   // Punch subtle micro-asphalt stone pore stippling so tarmac pebbles show right through the paint
@@ -1059,7 +1066,7 @@ function _buildDynamicRacingLine(world, track) {
   const colorsFull = new Float32Array(N * 2 * 4);
   const colorsCorners = new Float32Array(N * 2 * 4);
   const indices = [];
-  const halfW = 0.56; // sleek 1.12m wide painted guide strip
+  const halfW = 0.54; // sleek 1.08m wide painted guide strip
   const flushY = 0.005; // 5mm flush with road (down from 32mm hover!) — zero parallax gap!
 
   // Authentic matte/satin FIA road-paint pigments (lit by sun & shadowed by cars/trees/grandstands!)
@@ -1094,8 +1101,8 @@ function _buildDynamicRacingLine(world, track) {
     } else {
       tmpCol.copy(cAmber).lerp(cRed, (h - 0.45) / 0.55);
     }
-    const alphaFull = 0.82 + h * 0.12;
-    const alphaCorner = Math.min(1, maskS[i] * 1.45) * (0.85 + h * 0.11);
+    const alphaFull = 0.62 + h * 0.18;
+    const alphaCorner = Math.min(1, maskS[i] * 1.45) * (0.64 + h * 0.18);
 
     const ci = i * 8;
     for (let k = 0; k < 2; k++) {
@@ -1156,6 +1163,7 @@ function _buildDynamicRacingLine(world, track) {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        if (diffuseColor.a < 0.012) discard;
         // Isotropic world-space asphalt pebble micro-relief & tire-scuff wear so paint locks visually into the tarmac!
         float pebble = noiseRL(vWorldPosRL.xz * 26.0);
         float fineGrit = hashRL(floor(vWorldPosRL.xz * 52.0));
@@ -1168,8 +1176,7 @@ function _buildDynamicRacingLine(world, track) {
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float rPebble = noiseRL(vWorldPosRL.xz * 26.0);
-        roughnessFactor = clamp(roughnessFactor * (0.86 + rPebble * 0.24), 0.56, 0.98);`
+        roughnessFactor = clamp(roughnessFactor * (0.86 + pebble * 0.24), 0.56, 0.98);`
       );
   };
 
