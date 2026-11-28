@@ -288,16 +288,43 @@
           </div>
         </div>
 
-        <div class="quick-btns">
-          <button id="btn-cam" class="qbtn f1-chip" title="Cycle Camera (C)"><strong id="hud-cam-name">T-CAM</strong></button>
-          <button id="btn-replay" class="qbtn f1-chip" title="Watch F1 TV Broadcast Replay (V)">REPLAY</button>
-          <button id="btn-tower" class="qbtn f1-chip" title="Toggle Live P1-P10 Standings Tower (T)">GRID</button>
-          <button id="btn-box" class="qbtn f1-chip" title="Call Pit Stop / Box This Lap (B)">BOX</button>
-          <button id="btn-line" class="qbtn f1-chip" title="Cycle Dynamic Racing Line (L)">LINE</button>
-          <button id="btn-hud-mode" class="qbtn f1-chip" title="Toggle HUD Layout (H)">HUD</button>
-          <button id="btn-setup" class="qbtn f1-chip" title="Car Setup & Audio Mixer (O)">SETUP</button>
+        <!-- Compact minimap-width micro-dock (keeps right windshield & horizon 100% open!) -->
+        <div class="quick-btns quick-dock-compact">
           <button id="btn-fps-toggle" class="qbtn f1-chip fps-chip" title="Toggle Frame Profiler (F)"><strong id="hud-fps" class="mono">60</strong><span>FPS</span></button>
           <button id="btn-sound" class="qbtn f1-chip icon-chip" title="Toggle Audio (M)">🔊</button>
+          <button id="btn-hud-tools" class="qbtn f1-chip tools-chip" aria-expanded="false" aria-controls="quick-tools-menu" title="Quick Track Controls (Camera, Replay, Grid, Pit, Line, HUD, Setup)">☰ <span>TOOLS</span></button>
+        </div>
+
+        <!-- Collapsible vertical Quick Tools popover (hugged cleanly to far-right edge) -->
+        <div id="quick-tools-menu" class="quick-tools-menu f1-panel hidden" role="menu">
+          <div class="qt-item">
+            <button id="btn-cam" class="qt-btn" title="Cycle Camera (C)"><span>CAMERA</span><strong id="hud-cam-name" class="mono">T-CAM</strong></button>
+            <kbd>C</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-replay" class="qt-btn" title="Watch F1 TV Broadcast Replay (V)">REPLAY</button>
+            <kbd>V</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-tower" class="qt-btn" title="Toggle Live P1-P10 Standings Tower (T)">GRID</button>
+            <kbd>T</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-box" class="qt-btn" title="Call Pit Stop / Box This Lap (B)">BOX</button>
+            <kbd>B</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-line" class="qt-btn" title="Cycle Dynamic Racing Line (L)">LINE</button>
+            <kbd>L</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-hud-mode" class="qt-btn" title="Toggle HUD Layout (H)">HUD</button>
+            <kbd>H</kbd>
+          </div>
+          <div class="qt-item">
+            <button id="btn-setup" class="qt-btn" title="Garage Setup Hub &amp; Audio Mixer (O)">SETUP</button>
+            <kbd>O</kbd>
+          </div>
         </div>
 
         <div id="perf-panel" class="perf-panel f1-panel hidden" title="Toggle extended frame monitor (F)">

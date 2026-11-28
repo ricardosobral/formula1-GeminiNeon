@@ -1240,7 +1240,31 @@ class InterlagosSim {
       const shown = this.hud.togglePerfPanel();
       this.hud.showToast(shown ? 'PERF PROFILER: ON' : 'PERF PROFILER: OFF', 1.2);
     });
-    document.getElementById('btn-setup').addEventListener('click', () => this._toggleSetupDrawer());
+    document.getElementById('btn-setup').addEventListener('click', () => {
+      this._setQuickToolsOpen?.(false);
+      this._toggleSetupDrawer();
+    });
+    const toolsBtn = document.getElementById('btn-hud-tools');
+    const toolsMenu = document.getElementById('quick-tools-menu');
+    const setQuickToolsOpen = (open) => {
+      if (!toolsMenu || !toolsBtn) return;
+      const isOpen = Boolean(open);
+      toolsMenu.classList.toggle('hidden', !isOpen);
+      toolsBtn.classList.toggle('active', isOpen);
+      toolsBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    };
+    this._setQuickToolsOpen = setQuickToolsOpen;
+    toolsBtn?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setQuickToolsOpen(toolsMenu?.classList.contains('hidden'));
+    });
+    document.getElementById('btn-replay')?.addEventListener('click', () => setQuickToolsOpen(false));
+    document.addEventListener('click', (ev) => {
+      if (!toolsMenu || toolsMenu.classList.contains('hidden')) return;
+      if (!toolsMenu.contains(ev.target) && ev.target !== toolsBtn && !toolsBtn?.contains(ev.target)) {
+        setQuickToolsOpen(false);
+      }
+    });
     document.getElementById('btn-close-setup').addEventListener('click', () => {
       this._setSetupDrawerOpen(false);
     });
