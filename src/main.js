@@ -99,6 +99,7 @@ import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
 import { F1CarModel, LIVERIES } from './car/carModel.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
+import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
 import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
@@ -399,8 +400,12 @@ class InterlagosSim {
     };
     this.docHidden = false;
 
+    this.keyBindings = new KeyBindingsManager();
+    this._listeningKeyAction = null;
+
     this._bindEvents();
     this._bindUI();
+    this._initKeybindingsUI();
     this._initMultiplayer();
     this._applyTrackChrome();
     this._exposeDebugAPI();
@@ -565,6 +570,169 @@ class InterlagosSim {
       if (b2) b2.textContent = chipTxt.replace(/^~/, '');
     }
     this._setAiDifficultyUI?.(this.ai.difficulty, false);
+  }
+
+  _initKeybindingsUI() {
+    const applyPresetAndSync = (presetId) => {
+      if (!this.keyBindings.applyPreset(presetId)) return;
+      this._setListeningKeyAction(null);
+      this._syncKeybindUI();
+      const pr = KEY_PRESETS[presetId];
+      if (pr) this.hud?.showToast?.(`⌨ KEYS: ${pr.name.toUpperCase()}`, 1.9);
+    };
+
+    for (const containerId of ['start-key-preset', 'setup-key-preset']) {
+      document.getElementById(containerId)?.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-val]');
+        if (!btn) return;
+        applyPresetAndSync(btn.dataset.val);
+      });
+    }
+
+    document.getElementById('btn-start-custom-keys')?.addEventListener('click', () => {
+      this._setSetupDrawerOpen(true);
+      this._switchGarageTab?.('assists');
+    });
+
+    const altChk = document.getElementById('chk-kb-arrow-alt');
+    if (altChk) {
+      altChk.checked = Boolean(this.keyBindings.arrowAltEnabled);
+      altChk.addEventListener('change', () => {
+        this.keyBindings.arrowAltEnabled = altChk.checked;
+        this.keyBindings.save();
+        this._syncKeybindUI();
+      });
+    }
+
+    document.getElementById('btn-kb-reset')?.addEventListener('click', () => {
+      this._setListeningKeyAction(null);
+      this.keyBindings.resetDefaults();
+      this._syncKeybindUI();
+      this.hud?.showToast?.('⌨ KEYBINDINGS RESET TO Q/A + O/P DEFAULTS', 2.0);
+    });
+
+    document.getElementById('g-keymap-grid')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-kb-action]');
+      if (!btn) return;
+      const act = btn.dataset.kbAction;
+      if (this._listeningKeyAction === act) {
+        this._setListeningKeyAction(null);
+      } else {
+        this._setListeningKeyAction(act);
+      }
+    });
+
+    this._syncKeybindUI();
+  }
+
+  _setListeningKeyAction(actionId) {
+    this._listeningKeyAction = actionId || null;
+    const hint = document.getElementById('kb-status-hint');
+    if (hint) {
+      if (actionId) {
+        const def = ACTION_DEFS.find((d) => d.id === actionId);
+        hint.textContent = `PRESS NEW KEY FOR ${(def?.short || actionId).toUpperCase()}… (ESC TO CANCEL)`;
+        hint.classList.add('is-listening');
+      } else {
+        hint.textContent = 'CLICK ANY KEY TO REBIND';
+        hint.classList.remove('is-listening');
+      }
+    }
+    const grid = document.getElementById('g-keymap-grid');
+    if (grid) {
+      for (const b of grid.querySelectorAll('button[data-kb-action]')) {
+        const isMe = b.dataset.kbAction === actionId;
+        b.classList.toggle('listening', isMe);
+        const kbdEl = b.querySelector('kbd');
+        if (kbdEl) {
+          kbdEl.textContent = isMe ? 'PRESS…' : this.keyBindings.label(b.dataset.kbAction);
+        }
+      }
+    }
+  }
+
+  _syncKeybindUI() {
+    const kb = this.keyBindings;
+    const activePreset = kb.getActivePresetId();
+
+    for (const containerId of ['start-key-preset', 'setup-key-preset']) {
+      const wrap = document.getElementById(containerId);
+      if (!wrap) continue;
+      for (const b of wrap.querySelectorAll('button[data-val]')) {
+        b.classList.toggle('active', b.dataset.val === activePreset);
+      }
+    }
+
+    const altChk = document.getElementById('chk-kb-arrow-alt');
+    if (altChk) altChk.checked = Boolean(kb.arrowAltEnabled);
+
+    // 1. Rebuild interactive click-to-rebind grid inside Garage Setup Hub -> Assists & Keys
+    const grid = document.getElementById('g-keymap-grid');
+    if (grid) {
+      grid.innerHTML = ACTION_DEFS.map((def) => {
+        const isListening = this._listeningKeyAction === def.id;
+        const keyTxt = isListening ? 'PRESS…' : kb.label(def.id);
+        return (
+          `<button type="button" class="g-key g-keybind-btn${isListening ? ' listening' : ''}" data-kb-action="${def.id}" title="Click to rebind ${escapeHtml(def.label)}">` +
+            `<span class="g-keys"><kbd>${escapeHtml(keyTxt)}</kbd></span>` +
+            `<em>${escapeHtml(def.label)}</em>` +
+          `</button>`
+        );
+      }).join('');
+    }
+
+    // 2. Sync Start Screen bottom controls-strip dynamically!
+    const strip = document.getElementById('title-controls-strip');
+    if (strip) {
+      const altArrows = kb.arrowAltEnabled;
+      const thrKey = kb.get('throttle');
+      const brkKey = kb.get('brake');
+      const lKey = kb.get('steerLeft');
+      const rKey = kb.get('steerRight');
+      const thrHtml = altArrows && thrKey !== 'ArrowUp' ? `<kbd>${escapeHtml(kb.label('throttle'))}</kbd>/<kbd>↑</kbd>` : `<kbd>${escapeHtml(kb.label('throttle'))}</kbd>`;
+      const brkHtml = altArrows && brkKey !== 'ArrowDown' ? `<kbd>${escapeHtml(kb.label('brake'))}</kbd>/<kbd>↓</kbd>` : `<kbd>${escapeHtml(kb.label('brake'))}</kbd>`;
+      const steerHtml =
+        altArrows && (lKey !== 'ArrowLeft' || rKey !== 'ArrowRight')
+          ? `<kbd>${escapeHtml(kb.label('steerLeft'))}</kbd><kbd>${escapeHtml(kb.label('steerRight'))}</kbd>/<kbd>←</kbd><kbd>→</kbd>`
+          : `<kbd>${escapeHtml(kb.label('steerLeft'))}</kbd><kbd>${escapeHtml(kb.label('steerRight'))}</kbd>`;
+
+      strip.innerHTML =
+        `<span>${thrHtml} Throttle</span>` +
+        `<span>${brkHtml} Brake / Reverse</span>` +
+        `<span>${steerHtml} Steer</span>` +
+        `<span><kbd>${escapeHtml(kb.label('shift'))}</kbd> Shift Gears</span>` +
+        `<span><kbd>${escapeHtml(kb.label('drs'))}</kbd> Straight Mode</span>` +
+        `<span><kbd>${escapeHtml(kb.label('ers'))}</kbd> Boost / Overtake</span>` +
+        `<span><kbd>${escapeHtml(kb.label('camera'))}</kbd> Camera</span>` +
+        `<span><kbd>${escapeHtml(kb.label('standings'))}</kbd> Standings</span>` +
+        `<span><kbd>${escapeHtml(kb.label('pit'))}</kbd> Box / Pit</span>` +
+        `<span><kbd>${escapeHtml(kb.label('racingLine'))}</kbd> Racing Line</span>` +
+        `<span><kbd>${escapeHtml(kb.label('ghost'))}</kbd> Ghost</span>` +
+        `<span><kbd>${escapeHtml(kb.label('hudMode'))}</kbd> HUD Mode</span>` +
+        `<span><kbd>${escapeHtml(kb.label('setup'))}</kbd> Car Setup</span>` +
+        `<span><kbd>${escapeHtml(kb.label('pause'))}</kbd> Pause</span>` +
+        `<span><kbd>${escapeHtml(kb.label('perf'))}</kbd> Perf</span>` +
+        `<span><kbd>${escapeHtml(kb.label('reset'))}</kbd> Reset</span>` +
+        `<span><kbd>Esc</kbd> Menu</span>` +
+        `<span>🎮 Gamepad Auto-Detected</span>`;
+    }
+
+    // 3. Sync HUD Quick Tools <kbd> badges & key tooltips
+    for (const el of document.querySelectorAll('[data-kb-badge]')) {
+      const act = el.dataset.kbBadge;
+      if (act) el.textContent = kb.label(act);
+    }
+    const setupLbl = kb.label('setup');
+    const menuSetupBtn = document.getElementById('btn-menu-setup');
+    if (menuSetupBtn) menuSetupBtn.title = `Open Full Car Setup, Assists & Keybindings (${setupLbl})`;
+    const hudSetupBtn = document.getElementById('btn-setup');
+    if (hudSetupBtn) hudSetupBtn.title = `Garage Setup Hub & Keybindings (${setupLbl})`;
+    const closeSetupBtn = document.getElementById('btn-close-setup');
+    if (closeSetupBtn) closeSetupBtn.title = `Close Garage Hub (Esc / ${setupLbl})`;
+    const fpsBtn = document.getElementById('btn-fps-toggle');
+    if (fpsBtn) fpsBtn.title = `Toggle Frame Profiler (${kb.label('perf')})`;
+    const sndBtn = document.getElementById('btn-sound');
+    if (sndBtn) sndBtn.title = `Toggle Audio (${kb.label('mute')})`;
   }
 
   _initMultiplayer() {
@@ -1556,18 +1724,58 @@ class InterlagosSim {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
+      // 1. Keybinding capture mode inside Garage Setup Hub -> Assists & Keys
+      if (this._listeningKeyAction) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const actId = this._listeningKeyAction;
+        if (e.code === 'Escape') {
+          this._setListeningKeyAction(null);
+          return;
+        }
+        const res = this.keyBindings.rebind(actId, e.code);
+        this._setListeningKeyAction(null);
+        if (res.ok) {
+          const def = ACTION_DEFS.find((d) => d.id === actId);
+          const swapMsg = res.swappedWith ? ` (swapped with ${res.swappedWith.short})` : '';
+          this.hud?.showToast?.(`⌨ ${def?.label?.toUpperCase() || actId} → ${formatKeyCode(e.code)}${swapMsg}`, 2.1);
+          this._syncKeybindUI();
+        } else {
+          this.hud?.showToast?.('⚠ THAT KEY IS RESERVED — CHOOSE ANOTHER', 1.8);
+        }
+        return;
+      }
+
+      // 2. Ignore global hotkeys while typing in text inputs (e.g. Paddock Chat, Driver Name, Server URL)
+      const activeEl = document.activeElement;
+      const isTyping = Boolean(
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable) &&
+        activeEl.type !== 'checkbox' &&
+        activeEl.type !== 'range' &&
+        activeEl.type !== 'button'
+      );
+      if (isTyping) {
+        if (e.code === 'Escape') activeEl.blur();
+        return;
+      }
+
+      const kb = this.keyBindings;
+      if (kb.shouldPreventDefault(e.code)) {
         e.preventDefault();
       }
       if (!this.keys.has(e.code)) {
         if (this.replay?.active) {
-          if (e.code === 'KeyV' || e.code === 'Escape') {
+          if (kb.matches('replay', e.code) || e.code === 'Escape') {
             e.preventDefault();
             this.exitReplay();
           } else if (e.code === 'Space') {
             e.preventDefault();
             this._toggleReplayPlay();
-          } else if (e.code === 'KeyC') {
+          } else if (kb.matches('camera', e.code)) {
             this._cycleReplayCamera();
           } else if (e.code === 'ArrowLeft') {
             this._seekReplayBy(-10.0);
@@ -1575,40 +1783,41 @@ class InterlagosSim {
             this._seekReplayBy(10.0);
           } else if (e.code === 'Home' || e.code === 'Digit0') {
             this._seekReplayTo(0);
-          } else if (e.code === 'KeyM') {
+          } else if (kb.matches('mute', e.code)) {
             this._toggleAudio();
           }
           this.keys.add(e.code);
           return;
         }
-        if (e.code === 'Tab' || e.code === 'KeyE') this.drsToggleQueued = true;
-        if (e.code === 'Space' && this.started) this.shiftQueued = 'smart';
-        if (e.code === 'KeyC' && this.started) this.cycleCamera();
-        if (e.code === 'KeyV' && this.started) {
+        const keyEBoundElsewhere = Object.entries(kb.bindings).some(([k, v]) => k !== 'drs' && v === 'KeyE');
+        if (kb.matches('drs', e.code) || (!keyEBoundElsewhere && e.code === 'KeyE')) this.drsToggleQueued = true;
+        if (kb.matches('shift', e.code) && this.started) this.shiftQueued = 'smart';
+        if (kb.matches('camera', e.code) && this.started) this.cycleCamera();
+        if (kb.matches('replay', e.code) && this.started) {
           this.enterReplay({ fromPause: this.menuOpen });
         }
-        if (e.code === 'KeyR' && this.started) this.resetOnTrack();
-        if (e.code === 'KeyM') this._toggleAudio();
-        if (e.code === 'KeyO') this._toggleSetupDrawer();
+        if (kb.matches('reset', e.code) && this.started) this.resetOnTrack();
+        if (kb.matches('mute', e.code)) this._toggleAudio();
+        if (kb.matches('setup', e.code)) this._toggleSetupDrawer();
         const setupOpenNow = !document.getElementById('setup-drawer')?.classList.contains('hidden');
-        if (e.code === 'KeyP' && this.started && !this.menuOpen && !setupOpenNow) {
+        if ((kb.matches('pause', e.code) || e.code === 'Pause') && this.started && !this.menuOpen && !setupOpenNow) {
           this.paused = !this.paused;
           this.audio.setPaused(this.paused);
           this.hud.showToast(this.paused ? 'PAUSED' : 'RESUMED', 1.4);
         }
-        if (e.code === 'KeyF' && this.started) {
+        if (kb.matches('perf', e.code) && this.started) {
           const shown = this.hud.togglePerfPanel();
           this.hud.showToast(shown ? 'PERF PROFILER: ON' : 'PERF PROFILER: OFF', 1.2);
         }
-        if (e.code === 'KeyH' && this.started) {
+        if (kb.matches('hudMode', e.code) && this.started) {
           const minimal = this.hud.toggleMinimalMode();
           this.hud.showToast(minimal ? 'HUD: MINIMAL BROADCAST' : 'HUD: F1 2026 FULL', 1.2);
         }
-        if (e.code === 'KeyT' && this.started) {
+        if (kb.matches('standings', e.code) && this.started) {
           const shown = this.hud.toggleStandingsTower();
           this.hud.showToast(shown ? 'STANDINGS TOWER: ON' : 'STANDINGS TOWER: OFF', 1.2);
         }
-        if (e.code === 'KeyB' && this.started && !this.menuOpen) {
+        if (kb.matches('pit', e.code) && this.started && !this.menuOpen) {
           this._togglePitRequest();
         }
         if (this.started && (this.pit.requested || this.pit.phase === 'entry')) {
@@ -1616,18 +1825,22 @@ class InterlagosSim {
           if (e.code === 'Digit2') this._setPitNextCompound('medium');
           if (e.code === 'Digit3') this._setPitNextCompound('hard');
         }
-        if (e.code === 'KeyL' && this.started) {
+        if (kb.matches('racingLine', e.code) && this.started) {
           const order = ['off', 'corners', 'full'];
           const next = order[(order.indexOf(this.racingLineMode) + 1) % order.length];
           this._applyRacingLineMode(next, true);
         }
-        if (e.code === 'KeyG' && this.started) {
+        if (kb.matches('ghost', e.code) && this.started) {
           this._setGhostEnabled(!this.ghostEnabled, true);
         }
         if (e.code === 'Escape') {
           e.preventDefault();
+          const isMpOpen = !document.getElementById('mp-overlay')?.classList.contains('hidden');
           const isSetupOpen = !document.getElementById('setup-drawer')?.classList.contains('hidden');
-          if (isSetupOpen) {
+          if (isMpOpen) {
+            this.mpOverlay?.close();
+            if (!this.started) document.getElementById('title-overlay')?.classList.remove('hidden');
+          } else if (isSetupOpen) {
             this._setSetupDrawerOpen(false);
           } else if (this.started) {
             if (this.menuOpen) {
@@ -4518,14 +4731,15 @@ class InterlagosSim {
   }
 
   _readControls() {
-    // Classic Grand Prix layout: Q = Throttle, A = Brake, W = ERS Boost, ',' / '.' = Steer Left / Right, Space = Shift, Tab = DRS
-    // Arrow keys remain available as secondary alternates.
-    let throttle = this.keys.has('KeyQ') || this.keys.has('ArrowUp') ? 1 : 0;
-    let brake = this.keys.has('KeyA') || this.keys.has('ArrowDown') ? 1 : 0;
+    // Customizable driving layout (default: Q = Throttle, A = Brake, O = Steer Left, P = Steer Right).
+    // Arrow keys also remain active as an accessibility alternate when arrowAltEnabled is checked.
+    const kb = this.keyBindings;
+    let throttle = kb.isDriveHeld(this.keys, 'throttle') ? 1 : 0;
+    let brake = kb.isDriveHeld(this.keys, 'brake') ? 1 : 0;
     let steer = 0;
-    if (this.keys.has('Comma') || this.keys.has('ArrowLeft')) steer -= 1;
-    if (this.keys.has('Period') || this.keys.has('ArrowRight')) steer += 1;
-    let ers = this.keys.has('KeyW');
+    if (kb.isDriveHeld(this.keys, 'steerLeft')) steer -= 1;
+    if (kb.isDriveHeld(this.keys, 'steerRight')) steer += 1;
+    let ers = this.keys.has(kb.get('ers'));
     let drsToggle = this.drsToggleQueued;
     this.drsToggleQueued = false;
     let shiftDir = this.shiftQueued;

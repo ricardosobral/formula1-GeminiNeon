@@ -132,15 +132,26 @@
         <div class="title-actions">
           <button id="btn-resume" class="btn-primary hidden">RESUME (ESC)</button>
           <button id="btn-menu-replay" class="btn-setup-action hidden" title="Watch Full-Race F1 TV Broadcast Replay (V)">📺 REPLAY (V)</button>
-          <button id="btn-menu-setup" class="btn-setup-action" title="Open Full Car Setup, Assists & Audio Mixer (O)">⚙ FULL SETUP</button>
+          <button id="btn-menu-setup" class="btn-setup-action" title="Open Full Car Setup, Assists &amp; Keybindings (U)">⚙ FULL SETUP</button>
           <button id="btn-multiplayer" class="btn-mp-action" title="Public &amp; Private Real-Time Multiplayer powered by Google Cloud Run &amp; Firebase">🌐 MULTIPLAYER</button>
           <button id="btn-drive" class="btn-primary">DRIVE INTERLAGOS</button>
         </div>
 
-        <div class="controls-strip">
+        <div class="kb-quick-bar" role="group" aria-label="Quick driving keyboard preset">
+          <span class="kb-qb-lbl mono">⌨ DRIVING KEYS</span>
+          <div class="pill-row kb-qb-pills" id="start-key-preset">
+            <button class="pill active" data-val="qaop" title="Default two-hand F1 layout: Q Throttle, A Brake, O Left, P Right">Q/A + O/P</button>
+            <button class="pill" data-val="arrows" title="Accessible single-hand Arrow Keys driving: ↑ Throttle, ↓ Brake, ← Left, → Right">♿ ↑↓←→ Arrows</button>
+            <button class="pill" data-val="wasd" title="PC gamer layout: W/S pedals, A/D steering, L-Shift boost">WASD</button>
+            <button class="pill" data-val="legacy" title="Legacy comma / period steering">Q/A + ,/.</button>
+          </div>
+          <button id="btn-start-custom-keys" class="tp-btn g-mini-btn" title="Customize every keybinding in Garage Setup Hub">⚙ Customize…</button>
+        </div>
+
+        <div class="controls-strip" id="title-controls-strip">
           <span><kbd>Q</kbd>/<kbd>↑</kbd> Throttle</span>
           <span><kbd>A</kbd>/<kbd>↓</kbd> Brake / Reverse</span>
-          <span><kbd>,</kbd><kbd>.</kbd>/<kbd>←</kbd><kbd>→</kbd> Steer</span>
+          <span><kbd>O</kbd><kbd>P</kbd>/<kbd>←</kbd><kbd>→</kbd> Steer</span>
           <span><kbd>Space</kbd> Shift Gears</span>
           <span><kbd>Tab</kbd> Straight Mode</span>
           <span><kbd>W</kbd> Boost / Overtake</span>
@@ -150,7 +161,8 @@
           <span><kbd>L</kbd> Racing Line</span>
           <span><kbd>G</kbd> Ghost</span>
           <span><kbd>H</kbd> HUD Mode</span>
-          <span><kbd>O</kbd> Car Setup</span>
+          <span><kbd>U</kbd> Car Setup</span>
+          <span><kbd>K</kbd> Pause</span>
           <span><kbd>F</kbd> Perf</span>
           <span><kbd>R</kbd> Reset</span>
           <span><kbd>Esc</kbd> Menu</span>
@@ -311,31 +323,31 @@
         <div id="quick-tools-menu" class="quick-tools-menu f1-panel hidden" role="menu">
           <div class="qt-item">
             <button id="btn-cam" class="qt-btn" title="Cycle Camera (C)"><span>CAMERA</span><strong id="hud-cam-name" class="mono">T-CAM</strong></button>
-            <kbd>C</kbd>
+            <kbd data-kb-badge="camera">C</kbd>
           </div>
           <div class="qt-item">
             <button id="btn-replay" class="qt-btn" title="Watch F1 TV Broadcast Replay (V)">REPLAY</button>
-            <kbd>V</kbd>
+            <kbd data-kb-badge="replay">V</kbd>
           </div>
           <div class="qt-item">
             <button id="btn-tower" class="qt-btn" title="Toggle Live P1-P10 Standings Tower (T)">GRID</button>
-            <kbd>T</kbd>
+            <kbd data-kb-badge="standings">T</kbd>
           </div>
           <div class="qt-item">
             <button id="btn-box" class="qt-btn" title="Call Pit Stop / Box This Lap (B)">BOX</button>
-            <kbd>B</kbd>
+            <kbd data-kb-badge="pit">B</kbd>
           </div>
           <div class="qt-item">
             <button id="btn-line" class="qt-btn" title="Cycle Dynamic Racing Line (L)">LINE</button>
-            <kbd>L</kbd>
+            <kbd data-kb-badge="racingLine">L</kbd>
           </div>
           <div class="qt-item">
             <button id="btn-hud-mode" class="qt-btn" title="Toggle HUD Layout (H)">HUD</button>
-            <kbd>H</kbd>
+            <kbd data-kb-badge="hudMode">H</kbd>
           </div>
           <div class="qt-item">
-            <button id="btn-setup" class="qt-btn" title="Garage Setup Hub &amp; Audio Mixer (O)">SETUP</button>
-            <kbd>O</kbd>
+            <button id="btn-setup" class="qt-btn" title="Garage Setup Hub &amp; Keybindings (U)">SETUP</button>
+            <kbd data-kb-badge="setup">U</kbd>
           </div>
         </div>
 
@@ -516,13 +528,13 @@
 
           <nav class="garage-tabs" id="garage-tabs" aria-label="Garage Setup Sections">
             <button class="g-tab active" data-gtab="car"><span>🏎</span> Car &amp; Tires</button>
-            <button class="g-tab" data-gtab="assists"><span>🎮</span> Assists</button>
+            <button class="g-tab" data-gtab="assists"><span>🎮</span> Assists &amp; Keys</button>
             <button class="g-tab" data-gtab="race"><span>🏁</span> Race &amp; Track</button>
             <button class="g-tab" data-gtab="livery"><span>🎨</span> Livery</button>
             <button class="g-tab" data-gtab="audio"><span>🔊</span> Audio</button>
           </nav>
 
-          <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / O)">✕</button>
+          <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / U)">✕</button>
         </header>
 
         <!-- Tab Body (Fits cleanly in 1280x720 with zero vertical scroll!) -->
@@ -756,30 +768,28 @@
 
               <div class="g-card g-controls-card">
                 <div class="g-card-head">
-                  <span class="g-card-title">CONTROLS &amp; SHORTCUTS</span>
-                  <span class="mono g-card-sub">KB + GAMEPAD AUTO</span>
+                  <span class="g-card-title">⌨ CONTROLS &amp; KEYBINDINGS</span>
+                  <div class="kb-head-actions">
+                    <span id="kb-status-hint" class="mono g-card-sub" role="status" aria-live="polite">CLICK ANY KEY TO REBIND</span>
+                    <button id="btn-kb-reset" class="tp-btn g-mini-btn" title="Reset all keys to Q/A + O/P defaults (Setup=U, Pause=K)">↺ Reset</button>
+                  </div>
                 </div>
-                <div class="g-keymap-grid">
-                  <div class="g-key"><span class="g-keys"><kbd>Q</kbd> / <kbd>↑</kbd></span><em>Throttle</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>A</kbd> / <kbd>↓</kbd></span><em>Brake / Reverse</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>,</kbd><kbd>.</kbd> / <kbd>←</kbd><kbd>→</kbd></span><em>Steer Left / Right</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>Space</kbd></span><em>Upshift Gear</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>Tab</kbd></span><em>Active Aero (SM)</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>W</kbd></span><em>ERS Boost / Overtake</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>C</kbd></span><em>Cycle Camera</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>V</kbd></span><em>Full-Race TV Replay</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>B</kbd></span><em>Box / Pit Stop</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>L</kbd></span><em>Racing Line</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>G</kbd></span><em>Best-Lap Ghost</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>T</kbd></span><em>Standings Tower</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>H</kbd></span><em>HUD Mode</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>O</kbd></span><em>Garage Setup Hub</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>R</kbd></span><em>Reset On Track</em></div>
-                  <div class="g-key"><span class="g-keys"><kbd>Esc</kbd></span><em>Pause / Main Menu</em></div>
+                <div class="kb-preset-bar">
+                  <div class="pill-row" id="setup-key-preset" role="group" aria-label="Keyboard layout preset">
+                    <button class="pill active" data-val="qaop">Q/A + O/P</button>
+                    <button class="pill" data-val="arrows">♿ ↑↓←→ Arrows</button>
+                    <button class="pill" data-val="wasd">WASD</button>
+                    <button class="pill" data-val="legacy">Q/A + ,/.</button>
+                  </div>
+                  <label class="kb-alt-toggle" title="Accessibility: keep Arrow Keys working as alternate driving keys alongside your custom bindings">
+                    <input id="chk-kb-arrow-alt" type="checkbox" checked />
+                    <span>Also allow ↑↓←→ Arrows</span>
+                  </label>
                 </div>
+                <div class="g-keymap-grid g-keymap-editable" id="g-keymap-grid"></div>
                 <div class="g-gamepad-strip">
                   <strong>🎮 Controller / Wheel Auto-Detected</strong>
-                  <span class="mono">RT/R2 Throttle • LT/L2 Brake • L-Stick Steer • LB Straight Mode • RB Overtake Boost</span>
+                  <span class="mono">RT/R2 Throttle • LT/L2 Brake • L-Stick Steer • Esc = Menu (Fixed)</span>
                 </div>
               </div>
             </div>

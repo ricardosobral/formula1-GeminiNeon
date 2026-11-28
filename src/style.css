@@ -4416,3 +4416,89 @@ kbd {
 @media (max-width: 860px) {
   .mp-browser-grid, .mp-room-grid { grid-template-columns: 1fr; }
 }
+
+
+/* === Customizable Keybindings & Accessibility Preset Bar === */
+.kb-quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.kb-qb-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+.kb-qb-pills .pill {
+  padding: 4px 9px;
+  font-size: 10.5px;
+}
+.kb-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#kb-status-hint.is-listening {
+  color: #fde68a;
+  font-weight: 800;
+}
+.kb-preset-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.kb-preset-bar .pill {
+  padding: 4px 8px;
+  font-size: 10px;
+}
+.kb-alt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+.kb-alt-toggle input {
+  accent-color: #10b981;
+  cursor: pointer;
+}
+.g-keymap-editable {
+  max-height: 332px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.g-keybind-btn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.1s ease;
+}
+.g-keybind-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  background: rgba(56, 189, 248, 0.12) !important;
+}
+.g-keybind-btn.listening {
+  border-color: #fbbf24 !important;
+  background: rgba(245, 158, 11, 0.20) !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35);
+}
+.g-keybind-btn.listening kbd {
+  background: #f59e0b !important;
+  color: #0f172a !important;
+  border-color: #fde68a !important;
+}
