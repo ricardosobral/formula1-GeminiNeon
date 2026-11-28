@@ -158,6 +158,11 @@ export class F1Physics {
     this.launchQualityTimer = 0;
     this.launchGripBonus = 0;
     this.launchMuMod = 0;
+    this.launchControlTimer = 0; // Active on standing starts (blocks low-speed 180° flick-spin recovery!)
+    this.flickSpinActive = false;
+    this.headingAlign = 1.0;     // cos(angle) vs track forward tangent (+1 straight, -1 wrong-way)
+    this._flickSpinDir = 0;
+    this._flickCatchTimer = 0;
     this.offWheelCount = 0;
     this.slipstream = 0;        // 0..1 smoothed aerodynamic wake intensity
     this.slipstreamTarget = 0;  // 0..1 raw geometric wake behind nearest car ahead
@@ -369,7 +374,7 @@ export class F1Physics {
     const absBeta = Math.abs(this.beta);
     const releasingWheel = Math.abs(rawSteer) < 0.08;
     const isRearSliding = absBeta > (releasingWheel ? 0.055 : 0.072) && (releasingWheel || this.rearSlipDeg > this.frontSlipDeg + 0.4);
-    if (!isPro && vAbs > 12 && isRearSliding) {
+    if (!isPro && !this.flickSpinActive && vAbs > 12 && isRearSliding) {
       const thresh = releasingWheel ? 0.055 : 0.072;
       const excessBeta = Math.sign(this.beta) * (absBeta - thresh);
       const slipAssist = usingGamepad ? 0.24 : (releasingWheel ? 0.72 : 0.60);
@@ -385,6 +390,12 @@ export class F1Physics {
         this.launchGripBonus = 0;
         this.launchMuMod = 0;
       }
+    }
+    if (this.launchControlTimer > 0) {
+      this.launchControlTimer = vAbs > 28 ? 0 : Math.max(0, this.launchControlTimer - dt);
+    }
+    if (this._flickCatchTimer > 0) {
+      this._flickCatchTimer = Math.max(0, this._flickCatchTimer - dt);
     }
     if (controls.drsToggle) {
       if (this.drsAvailable) this.drsRequested = !this.drsRequested;
@@ -435,6 +446,7 @@ export class F1Physics {
 
     // Align road slope & banking into car's local frame (gentler filter off-track so tight inside-hairpin projection never jerks pitch/roll!)
     const alignFwd = fwdX * s.fx + fwdZ * s.fz;
+    this.headingAlign = alignFwd;
     const alignRgt = rgtX * s.fx + rgtZ * s.fz;
     const roadSlopeFwd = alignFwd * s.fy + (fwdX * s.rx + fwdZ * s.rz) * s.ry;
     const roadSlopeRgt = alignRgt * s.fy + (rgtX * s.rx + rgtZ * s.rz) * s.ry;
@@ -613,12 +625,37 @@ export class F1Physics {
     }
     this.limiterCut = this.rpm > 12820;
 
+    // F1 180° Burnout "Flick-Spin" Recovery:
+    // ONLY engages when pointing sideways/wrong-way (> ~52° off track forward), moving very slowly (< 34 km/h),
+    // holding high throttle + full steering lock, AND Launch Control is NOT active (standing starts are protected!).
+    const prevFlick = this.flickSpinActive;
+    const lcLocked = this.launchControlTimer > 0;
+    const wantFlickStart =
+      !lcLocked && !inReverse && this.gear >= 1 &&
+      alignFwd < 0.62 && this.speed < 9.5 &&
+      this.throttle > 0.60 && Math.abs(rawSteer) > 0.55;
+    const keepFlickGoing =
+      prevFlick && !lcLocked && !inReverse && this.gear >= 1 &&
+      alignFwd < 0.88 && this.speed < 13.5 &&
+      this.throttle > 0.35 && Math.abs(rawSteer) > 0.25;
+    this.flickSpinActive = wantFlickStart || keepFlickGoing;
+    if (this.flickSpinActive) {
+      // +yawRate rotates nose LEFT (when rawSteer < 0); -yawRate rotates nose RIGHT (when rawSteer > 0)
+      this._flickSpinDir = -Math.sign(rawSteer);
+    } else {
+      if (prevFlick && alignFwd >= 0.80) {
+        this._flickCatchTimer = 0.45; // brief smooth exit damping so car hooks straight without over-spinning!
+      }
+      this._flickSpinDir = 0;
+    }
+
     // Option A Balanced Motorsport Traction Control:
     // TC: LOW lets playful controlled rear wheelspin & powerslides (kappa up to 0.215) step out smoothly before feathering!
     // TC: MED catches slip early (0.105); TC: OFF / PRO leaves 100% raw unfiltered launch/exit torque!
+    // Temporarily bypassed during an intentional low-speed 180° flick-spin so assists never block recovery!
     let effThrottle = this.throttle;
     let tcCutNow = 0;
-    if (!isPro && this.setup.tcLevel > 0 && this.throttle > 0.18) {
+    if (!isPro && !this.flickSpinActive && this.setup.tcLevel > 0 && this.throttle > 0.18) {
       const maxRearSlip = Math.max(this.wheels[2].kappa, this.wheels[3].kappa);
       const tcThresh = this.setup.tcLevel === 2 ? 0.105 : 0.172;
       if (maxRearSlip > tcThresh) {
@@ -787,7 +824,8 @@ export class F1Physics {
       const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchMuMod !== 0 && this.speed < 52
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
-      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus;
+      const flickMuScale = !w.isFront && this.flickSpinActive ? 0.44 : 1.0;
+      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale;
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
       const effPeakAlpha = compound.peakAlpha * (isPro ? 1.0 : 1.05) * (1 - 0.10 * (w.wear || 0));
@@ -829,7 +867,8 @@ export class F1Physics {
       let driveT = 0;
       if (!w.isFront) {
         const launchMod = this.speed < 5 ? 0.78 + 0.22 * (this.speed / 5) : 1.0;
-        driveT = (0.5 * totalRearDriveTorque + (i === 2 ? -lockTorque : lockTorque)) * launchMod;
+        const flickTorqueBoost = this.flickSpinActive ? 1.32 : 1.0;
+        driveT = (0.5 * totalRearDriveTorque + (i === 2 ? -lockTorque : lockTorque)) * launchMod * flickTorqueBoost;
       }
       let brakeT = w.isFront ? baseBrakeF : baseBrakeR;
       // Real F1 FIA Brake-By-Wire (BBW): automatically trims rear hydraulic caliper pressure by engine braking
@@ -854,6 +893,10 @@ export class F1Physics {
       }
       if (!inReverse && vxTire >= -0.3 && w.omega < 0) w.omega = 0;
       if (inReverse && vxTire <= 0.3 && w.omega > 0) w.omega = 0;
+      if (!w.isFront && this.flickSpinActive) {
+        // Real burnout clutch-kick overspin on both rear slicks -> billowing smoke, doughnut rubber & wheelspin audio!
+        w.omega = Math.max(w.omega, 46 + this.throttle * 14);
+      }
       w.omega = clamp(w.omega, -62, 295);
       w.spinAngle += w.omega * dt;
 
@@ -919,6 +962,19 @@ export class F1Physics {
     // Yaw aerodynamic & pneumatic trail damping (natural progressive damping at high slip, zero artificial snap wall!)
     const driftDamp = 1 + clamp((Math.abs(this.beta) - 0.11) / 0.30, 0, isPro ? 0.25 : 0.75);
     sumMz -= this.yawRate * (420 + this.speed * 18.0) * driftDamp;
+    // Front-axle-pivoted 180° burnout flick-spin torque (whips rear around tight inside track width!)
+    if (this.flickSpinActive && this._flickSpinDir !== 0) {
+      const alignBlend = clamp((0.92 - alignFwd) / 0.28, 0.34, 1.0);
+      const targetFlickYaw = this._flickSpinDir * 3.85 * alignBlend;
+      sumMz += (targetFlickYaw - this.yawRate) * 5200;
+      // Front tire pivot drag prevents plowing nose-first straight into the barrier while spinning the tail
+      if (this.vLong > 2.6) {
+        sumFx -= (this.vLong - 2.6) * 1850;
+      }
+    } else if (this._flickCatchTimer > 0 && this.speed < 18) {
+      // Smoothly stabilize nose when catching straight out of a 180° flick-spin
+      sumMz -= this.yawRate * 1750 * (this._flickCatchTimer / 0.45);
+    }
     // Subtle realistic kerb yaw tug (tactile without snapping the whole car!)
     sumMz += kerbBumpImpulse * this.speed * 11;
 

@@ -244,7 +244,7 @@ export class VFXSystem {
     s.life = 0.15 + Math.random() * 0.22;
   }
 
-  update(dt, phys, weather = 'afternoon') {
+  update(dt, phys, weather = 'afternoon', aiCars = null) {
     const sinY = Math.sin(phys.yaw);
     const cosY = Math.cos(phys.yaw);
     const rgtX = -cosY;
@@ -346,6 +346,57 @@ export class VFXSystem {
             0.55, 3.4, 0.52,
             isGravel ? 0xc8b89b : 0x5d6e44, 0.88
           );
+        }
+      }
+    }
+
+    // Emit billowing rear burnout smoke & curved dark doughnut skidmarks for AI rivals executing 180° flick-spins or hard skids!
+    if (aiCars && aiCars.visible && aiCars.cars) {
+      for (let ci = 0; ci < aiCars.cars.length; ci++) {
+        const c = aiCars.cars[ci];
+        if (!c || c.gridHold || !c.flickSpinActive) {
+          c._prevSkid = null;
+          continue;
+        }
+        const cYaw = c.yaw ?? 0;
+        const cFx = Math.sin(cYaw), cFz = Math.cos(cYaw);
+        const cRx = -cFz, cRz = cFx;
+        const baseY = (c.worldY ?? 0) + 0.022;
+        if (!c._prevSkid) c._prevSkid = [null, null];
+        for (let rIdx = 0; rIdx < 2; rIdx++) {
+          const outSign = rIdx === 0 ? -1 : 1;
+          const wx = c.worldX - cFx * 1.92 + cRx * (outSign * 0.83);
+          const wz = c.worldZ - cFz * 1.92 + cRz * (outSign * 0.83);
+          const curPt = { x: wx, y: baseY, z: wz, rx: cRx, rz: cRz };
+          const prevPt = c._prevSkid[rIdx];
+          if (prevPt) {
+            const dSq = (wx - prevPt.x) * (wx - prevPt.x) + (wz - prevPt.z) * (wz - prevPt.z);
+            if (dSq > 0.06 && dSq < 12.0) {
+              const markA = c.flickSpinActive ? 0.72 : 0.46;
+              this._addSkidQuad(prevPt, curPt, 0.21, markA, markA, false);
+              c._prevSkid[rIdx] = curPt;
+            } else if (dSq >= 12.0) {
+              c._prevSkid[rIdx] = curPt;
+            }
+          } else {
+            c._prevSkid[rIdx] = curPt;
+          }
+          if (emitSmoke) {
+            const puffs = c.flickSpinActive ? 2 : 1;
+            for (let pf = 0; pf < puffs; pf++) {
+              this._spawnSmoke(
+                wx - cFx * (0.28 + pf * 0.22) + cRx * (outSign * (0.20 + Math.random() * 0.26)),
+                baseY + 0.08 + Math.random() * 0.22,
+                wz - cFz * (0.28 + pf * 0.22) + cRz * (outSign * (0.20 + Math.random() * 0.26)),
+                -cFx * 1.2 + cRx * outSign * (1.2 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.4,
+                1.15 + Math.random() * 1.25,
+                -cFz * 1.2 + cRz * outSign * (1.2 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.4,
+                0.54, c.flickSpinActive ? 3.55 : 2.95,
+                c.flickSpinActive ? 0.72 : 0.46,
+                driftTint, c.flickSpinActive ? 1.15 : 0.86
+              );
+            }
+          }
         }
       }
     }

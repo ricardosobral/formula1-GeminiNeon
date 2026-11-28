@@ -1608,6 +1608,7 @@ class InterlagosSim {
       r.phase = 'racing';
       r.goBannerTimer = 0.85;
       p.limiterCut = false;
+      p.launchControlTimer = 4.2; // Launch control shields standing starts from low-speed 180° flick-spin!
       const launchRpm = Math.round(p.rpm);
       r.launchRpm = launchRpm;
       r.launchLabel = 'NORMAL';
@@ -4458,7 +4459,7 @@ class InterlagosSim {
         const steps = Math.max(1, Math.round(seconds / this.fixedDt));
         for (let i = 0; i < steps; i++) {
           this.physics.step(this.fixedDt, controls);
-          if (i % 4 === 0) this.vfx.update(this.fixedDt * 4, this.physics, this.sky.currentPreset);
+          if (i % 4 === 0) this.vfx.update(this.fixedDt * 4, this.physics, this.sky.currentPreset, this.ai);
         }
         this.carModel.syncFromPhysics(this.physics, this.simTime);
         this.sky.update({ x: this.physics.x, y: this.physics.y, z: this.physics.z }, this.simTime);
@@ -4552,8 +4553,26 @@ class InterlagosSim {
         if (!holdingGrid) {
           this._updateLapTiming(rawDt);
           this._updateRaceProgress(rawDt);
-          this.vfx.update(rawDt, this.physics, this.sky.currentPreset);
+          this.vfx.update(rawDt, this.physics, this.sky.currentPreset, this.ai);
           this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
+          // 180° F1 Burnout Flick-Spin feedback & wrong-way recovery hint toast
+          if (this.physics.flickSpinActive && !this._wasFlickSpin) {
+            this.hud.showToast('🔥 180° FLICK SPIN', 1.2);
+          }
+          this._wasFlickSpin = Boolean(this.physics.flickSpinActive);
+          this._wrongWayHintCd = Math.max(0, (this._wrongWayHintCd || 0) - rawDt);
+          if (
+            this._wrongWayHintCd <= 0 &&
+            !this.physics.flickSpinActive &&
+            this.physics.launchControlTimer <= 0 &&
+            this.physics.headingAlign < 0.25 &&
+            this.physics.speed < 4.0 &&
+            !this.pit?.inPitLane &&
+            !this.race?.finished
+          ) {
+            this._wrongWayHintCd = 12.0;
+            this.hud.showToast('🔄 WRONG WAY — HOLD THROTTLE + STEER FOR 180° FLICK', 2.6);
+          }
         }
         const liveCamMode = CAMERA_MODES[this.camIndex];
         let liveCamListener = null;
