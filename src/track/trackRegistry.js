@@ -1,0 +1,63 @@
+// Lightweight static track catalog with Vite code-split dynamic loaders!
+// Each circuit's GPS sample array & metadata lives in its own separate chunk loaded ONLY when selected.
+
+export const TRACK_CATALOG = [
+  {
+    id: 'interlagos',
+    shortName: 'INTERLAGOS',
+    name: 'Autódromo José Carlos Pace',
+    gpName: 'SÃO PAULO GP',
+    country: 'Brazil',
+    flag: '🇧🇷',
+    lengthKm: '4.309 km',
+    turns: 15,
+    direction: 'CCW',
+    elevationDeltaM: 43,
+    comingSoon: false,
+    load: () => import('./interlagosData.js').then((m) => m.TRACK_DEF || m.default),
+  },
+  {
+    id: 'imola',
+    shortName: 'IMOLA',
+    name: 'Autodromo Enzo e Dino Ferrari',
+    gpName: 'EMILIA-ROMAGNA GP',
+    country: 'Italy',
+    flag: '🇮🇹',
+    lengthKm: '4.909 km',
+    turns: 19,
+    direction: 'CCW',
+    elevationDeltaM: 33,
+    comingSoon: false,
+    load: () => import('./imolaData.js').then((m) => m.TRACK_DEF || m.default),
+  },
+  {
+    id: 'silverstone',
+    shortName: 'SILVERSTONE',
+    name: 'Silverstone Circuit',
+    gpName: 'BRITISH GP',
+    country: 'United Kingdom',
+    flag: '🇬🇧',
+    lengthKm: '5.891 km',
+    turns: 18,
+    direction: 'CW',
+    elevationDeltaM: 11,
+    comingSoon: true,
+    load: null,
+  },
+];
+
+const _loadedCache = new Map();
+
+export function getTrackCatalogEntry(trackId) {
+  return TRACK_CATALOG.find((t) => t.id === trackId && !t.comingSoon) || TRACK_CATALOG[0];
+}
+
+export async function loadTrackDefinition(trackId = 'interlagos') {
+  const entry = getTrackCatalogEntry(trackId);
+  if (_loadedCache.has(entry.id)) {
+    return _loadedCache.get(entry.id);
+  }
+  const def = await entry.load();
+  _loadedCache.set(entry.id, def);
+  return def;
+}

@@ -1,23 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {
-  KERB_ZONES,
-  GRAVEL_ZONES,
-  BRAKING_ZONES,
-  GRANDSTANDS,
-  DRS_ZONES,
-  SECTORS,
-} from '../track/interlagosData.js';
 import { wrapS } from '../track/trackSpline.js';
 import {
-  AI_PIT_BOX_S,
-  PLAYER_PIT_BOX_S,
-  PIT_WALL_START_S,
-  PIT_LIMIT_START_S,
-  PIT_LIMIT_END_S,
-  PIT_EXIT_WALL_END_S,
-  PIT_EXIT_BLEND_END_S,
-  PIT_EXIT_RIBBON_END_S,
+  resolvePitConfig,
+  orderLatPair,
+  isInPitWrapSpan,
   getPitAsphaltEdges,
   getPitWallOffset,
   pitSmoothstep,
@@ -201,10 +188,69 @@ function buildFenceRibbon(track, steps, getOffset, baseH = 1.05, topH = 3.55) {
   return geo;
 }
 
+export function disposeWorld(scene, world, sharedTex = null) {
+  if (!world) return;
+  if (scene) scene.remove(world);
+  const sharedSet = new Set();
+  if (sharedTex && typeof sharedTex === 'object') {
+    for (const v of Object.values(sharedTex)) {
+      if (v && v.isTexture) sharedSet.add(v);
+      else if (v && typeof v === 'object') {
+        for (const sub of Object.values(v)) {
+          if (sub && sub.isTexture) sharedSet.add(sub);
+        }
+      }
+    }
+  }
+  const disposedGeos = new Set();
+  const disposedMats = new Set();
+  const disposeMat = (m) => {
+    if (!m || disposedMats.has(m)) return;
+    disposedMats.add(m);
+    for (const key of ['map', 'normalMap', 'roughnessMap', 'alphaMap', 'emissiveMap']) {
+      const t = m[key];
+      if (t && t.isTexture && !sharedSet.has(t) && !t._isSharedCircuitTex) {
+        t.dispose();
+      }
+    }
+    m.dispose?.();
+  };
+  world.traverse((obj) => {
+    if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+      disposedGeos.add(obj.geometry);
+      obj.geometry.dispose?.();
+    }
+    if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
+    else if (obj.material) disposeMat(obj.material);
+  });
+}
+
 export function buildInterlagosWorld(scene, track, tex) {
   const world = new THREE.Group();
   scene.add(world);
-  const rng = mulberry32(1940);
+  const rng = mulberry32(track.id === 'imola' ? 1953 : 1940);
+  const pitCfg = resolvePitConfig(track);
+  const pitSide = pitCfg.side ?? -1;
+  const isInterlagos = (track.theme?.scenery || 'interlagos') === 'interlagos';
+  const circuitBoards = tex.createCircuitBoards
+    ? tex.createCircuitBoards(track.id, track.theme?.boards)
+    : {
+        main: tex.boards.spgp,
+        alt: tex.boards.interlagos,
+        event: tex.boards.velocidade,
+        pirelli: tex.boards.pirelli,
+        drs: tex.boards.drs,
+        d150: tex.boards.d150,
+        d100: tex.boards.d100,
+        d50: tex.boards.d50,
+      };
+  for (const bt of Object.values(circuitBoards)) {
+    if (bt && bt.isTexture) bt._isSharedCircuitTex = true;
+  }
+  const kerbTex = tex.createKerbTexture
+    ? tex.createKerbTexture(track.theme?.kerbPalette)
+    : tex.kerbMap;
+  if (kerbTex && kerbTex.isTexture) kerbTex._isSharedCircuitTex = true;
 
   // 1. Main Banked Asphalt Ribbon (2150 C1 Catmull-Rom segments = ~2.0m arcs -> silky-smooth white lines at every hairpin!)
   const asphaltGeo = buildTrackRibbon(
@@ -264,7 +310,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   asphaltMesh.receiveShadow = true;
   world.add(asphaltMesh);
 
-  // Heavy dark braking-zone rubber deposits approaching Interlagos's 4 hardest stops (T1, T4, T10, T12)!
+  // Heavy dark braking-zone rubber deposits approaching the circuit's hardest stops!
   if (tex.brakingRubberMap) {
     const bzMat = new THREE.MeshStandardMaterial({
       map: tex.brakingRubberMap,
@@ -276,12 +322,10 @@ export function buildInterlagosWorld(scene, track, tex) {
       polygonOffset: true,
       polygonOffsetFactor: -3,
     });
-    for (const [bStart, bEnd] of [
-      [155, 295],   // T1 S do Senna braking zone
-      [1215, 1345], // T4 Descida do Lago braking zone
-      [2565, 2675], // T10 Bico de Pato hairpin braking
-      [3085, 3195], // T12 Juncao heavy braking
-    ]) {
+    const brakePairs = isInterlagos
+      ? [[155, 295], [1215, 1345], [2565, 2675], [3085, 3195]]
+      : (track.brakingZones || []).map((bz) => [wrapS(bz.turnInS - 115, track.totalLength), wrapS(bz.turnInS + 10, track.totalLength)]);
+    for (const [bStart, bEnd] of brakePairs) {
       const bzGeo = buildTrackRibbon(
         track, bStart, bEnd, 22,
         (sp) => [sp.racingLine - 2.6, sp.racingLine + 2.6],
@@ -393,12 +437,12 @@ export function buildInterlagosWorld(scene, track, tex) {
         const maxAllowed = otherY - 0.85;
         if (y > maxAllowed) y = maxAllowed;
       }
-      // Keep pit lane corridor (s >= 4060 || s <= 285, left side lat ~ -12..-28m) completely clear!
+      // Keep pit lane corridor completely clear (supports both left -1 and right +1 pits!)
       const sj = track.sValues[j];
-      if (sj >= 4060 || sj <= 285) {
+      if (isInPitWrapSpan(sj, pitCfg.ribbonStartS ?? 4060, (pitCfg.limitEndS ?? 222) + 65)) {
         const r = track.rights[j];
-        const px = p.x + r.x * -20;
-        const pz = p.z + r.z * -20;
+        const px = p.x + r.x * (pitSide * 20);
+        const pz = p.z + r.z * (pitSide * 20);
         const pd2 = (vx - px) * (vx - px) + (vz - pz) * (vz - pz);
         if (pd2 < 14 * 14) {
           const maxPitY = p.y - 0.85;
@@ -449,7 +493,9 @@ export function buildInterlagosWorld(scene, track, tex) {
   for (const side of [-1, 1]) {
     const getWallDist = (sp, s) => {
       const insideCurv = side * sp.curvature;
-      const baseWall = side === -1 ? sp.hw + 13.0 : sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 22.2 : 14.0);
+      const baseWall = side === -1
+        ? sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 22.2 : 13.0)
+        : sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 22.2 : 14.0);
       return insideCurv > 0.015
         ? Math.min(baseWall, Math.max(sp.hw + 8.5, 0.86 / insideCurv))
         : baseWall;
@@ -488,9 +534,9 @@ export function buildInterlagosWorld(scene, track, tex) {
     });
   }
 
-  // 4. Raised Beveled 3D Interlagos Green / Yellow / White Sawtooth Kerbs (shared exact height profile with physics!)
+  // 4. Raised Beveled 3D Circuit Sawtooth Kerbs (dynamic per-circuit palette, shared exact height profile with physics!)
   const kerbMat = new THREE.MeshStandardMaterial({
-    map: tex.kerbMap,
+    map: kerbTex,
     normalMap: tex.kerbNormal,
     normalScale: new THREE.Vector2(1.25, 1.25),
     roughness: 0.64,
@@ -499,8 +545,8 @@ export function buildInterlagosWorld(scene, track, tex) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  for (const k of KERB_ZONES) {
-    const len = k.end - k.start;
+  for (const k of track.kerbs || []) {
+    const len = k.end >= k.start ? k.end - k.start : k.end + track.totalLength - k.start;
     const steps = Math.max(24, Math.round(len / 1.05));
     const kGeo = buildTrackRibbon(
       track, k.start, k.end, steps,
@@ -528,7 +574,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-  for (const g of GRAVEL_ZONES) {
+  for (const g of track.gravel || []) {
     const steps = Math.max(16, Math.round((g.end - g.start) / 3.2));
     const gGeo = buildTrackRibbon(
       track, g.start, g.end, steps,
@@ -623,8 +669,9 @@ export function buildInterlagosWorld(scene, track, tex) {
     return t;
   };
 
-  const drsSpan = 9.4; // 7.0m big "DRS" tarmac lettering + 2.4m thick solid white activation bar
-  [DRS_ZONES[0], DRS_ZONES[1]].forEach((dz, idx) => {
+  const drsSpan = 9.4; // 7.0m big "SM" tarmac lettering + 2.4m thick solid white activation bar
+  const activeDrsStarts = (track.drsZones || []).filter((dz) => dz && dz.start > 0);
+  activeDrsStarts.forEach((dz, idx) => {
     const drsPaintMat = new THREE.MeshStandardMaterial({
       map: createDrsZoneTexture(701 + idx * 37),
       transparent: true,
@@ -702,10 +749,11 @@ export function buildInterlagosWorld(scene, track, tex) {
     return t;
   };
 
+  const sectors = track.sectors || [];
   const sectorMarkings = [
-    { label: 'S1', s: 6.8, seed: 101 },              // immediately after Start/Finish checkered strip (0..3.8m)
-    { label: 'S2', s: SECTORS[1].start, seed: 202 }, // 1315m — end of Reta Oposta / entry to T4 Descida do Lago
-    { label: 'S3', s: SECTORS[2].start, seed: 303 }, // 3165m — entry to T12 Junção
+    { label: 'S1', s: 6.8, seed: 101 },
+    ...(sectors[1] ? [{ label: 'S2', s: sectors[1].start, seed: 202 }] : []),
+    ...(sectors[2] ? [{ label: 'S3', s: sectors[2].start, seed: 303 }] : []),
   ];
   const secSpan = 5.4;
   for (const sm of sectorMarkings) {
@@ -743,8 +791,16 @@ export function buildInterlagosWorld(scene, track, tex) {
     metalness: 0.0,
     envMapIntensity: 0.22,
   });
-  const getLeftOff = (sp) => -(sp.hw + 12.6);
-  const getRightOff = (sp, s) => sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 21.8 : 13.6);
+  const getLeftOff = (sp, s) => {
+    const base = sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 21.8 : 12.6);
+    const inK = -sp.curvature;
+    return -(inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base);
+  };
+  const getRightOff = (sp, s) => {
+    const base = sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 21.8 : 13.6);
+    const inK = sp.curvature;
+    return inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base;
+  };
 
   const lw = new THREE.Mesh(buildBarrierWall(track, 0, track.totalLength, 1080, getLeftOff, 1.18, true), wallMat);
   const rw = new THREE.Mesh(buildBarrierWall(track, 0, track.totalLength, 1080, getRightOff, 1.18, true), wallMat);
@@ -774,7 +830,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   for (let s = 0; s < track.totalLength; s += 16) {
     const sp = track.sampleSmoothAtS(s);
     for (const side of [-1, 1]) {
-      const off = side === -1 ? getLeftOff(sp) : getRightOff(sp, s);
+      const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
       dummy.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 1.85, sp.z + sp.rz * off);
       dummy.rotation.set(0, Math.atan2(sp.fx, sp.fz), 0);
       dummy.scale.set(1, 1, 1);
@@ -792,11 +848,11 @@ export function buildInterlagosWorld(scene, track, tex) {
   const whiteTireMat = new THREE.MeshStandardMaterial({ color: 0xebeef2, roughness: 0.72 });
   const redMatrices = [];
   const whiteMatrices = [];
-  for (const g of GRAVEL_ZONES) {
+  for (const g of track.gravel || []) {
     let idx = 0;
     for (let s = g.start; s <= g.end; s += 1.05) {
       const sp = track.sampleSmoothAtS(s);
-      const off = g.side === -1 ? -(sp.hw + 11.7) : sp.hw + 20.8;
+      const off = g.side === -1 ? -(sp.hw + (isInterlagos ? 11.7 : 20.8)) : sp.hw + 20.8;
       dummy.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 0.46, sp.z + sp.rz * off);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -819,27 +875,26 @@ export function buildInterlagosWorld(scene, track, tex) {
     world.add(wInst);
   }
 
-  // 8. Authentic Interlagos Pit Lane, Illuminated Recessed Garages & Race Control Tower (ZERO roof z-fighting!)
-  _buildPitComplex(world, track, tex);
+  // 8. Authentic Pit Lane (left or right side!), Illuminated Recessed Garages & Race Control Tower
+  _buildPitComplex(world, track, tex, circuitBoards);
 
-  // 9. Start/Finish Steel Box-Truss FIA Gantry + Authentic Interlagos Overhead Sponsor Bridges!
-  const startLightMats = _buildStartGantry(world, track, tex);
-  _buildOverheadBridge(world, track, 745, tex.boards.velocidade);  // Curva do Sol exit -> Reta Oposta!
-  _buildOverheadBridge(world, track, 1040, tex.boards.spgp);       // Mid Reta Oposta
-  _buildOverheadBridge(world, track, 1285, tex.boards.pirelli);    // T4 Descida do Lago braking approach!
-  _buildOverheadBridge(world, track, 1790, tex.boards.pirelli);    // Climbing toward Ferradura
-  _buildOverheadBridge(world, track, 3780, tex.boards.interlagos); // Subida dos Boxes crest!
+  // 9. Start/Finish Steel Box-Truss FIA Gantry + Circuit Overhead Sponsor Bridges!
+  const startLightMats = _buildStartGantry(world, track, tex, circuitBoards);
+  for (const br of track.bridges || []) {
+    const bTex = circuitBoards[br.boardKey] || circuitBoards.main;
+    _buildOverheadBridge(world, track, br.s, bTex);
+  }
 
-  // 10. Structural Grandstands with Truss Roofs, Floodlights & Matte Crowds (ZERO colliding Setor D bays!)
+  // 10. Structural Grandstands with Truss Roofs, Floodlights & Matte Crowds
   _buildGrandstands(world, track, tex);
 
-  // 11. Prominent 150 / 100 / 50 Braking Distance Boards + DRS & Sponsor Boards (ZERO stray O PAU sign!)
-  _buildTracksideSignage(world, track, tex);
+  // 11. Prominent 150 / 100 / 50 Braking Distance Boards + DRS & Sponsor Boards
+  _buildTracksideSignage(world, track, tex, circuitBoards);
 
-  // 12. Extended 6000m Organic Bowl Terrain + Guarapiranga Lakes + Kartódromo + Windowed São Paulo Skyline
+  // 12. Extended 6000m Organic Bowl Terrain + Circuit Scenery (Interlagos Lakes/Skyline vs Imola Santerno/Villas!)
   _buildTerrainLakesAndSkyline(world, track, tex);
 
-  // 13. Botanical Layered-Foliage Atlantic Forest Trees (alpha-masked leaf canopies + golden Ipê accents!)
+  // 13. Botanical Layered-Foliage Trees (Atlantic Forest / Ipê on Interlagos vs Cypress + Emilia Woodland on Imola!)
   _buildTrees(world, track, rng, tex);
 
   // 13b. Spatially-chunked lossless static geometry batching (collapses ~1,288 static world meshes -> ~100-140 draw calls!)
@@ -1236,14 +1291,18 @@ function _makePitSignTexture(topTxt, mainTxt, bgHex, accentHex, textHex = '#ffff
   return t;
 }
 
-function _buildPitComplex(world, track, tex) {
-  // 1. Continuous authentic Interlagos Pit Lane Asphalt Ribbon:
-  //    - Pit Entry peel-off & subtle deceleration chicane off Arquibancadas (s = 3972 .. 4160 m)
-  //    - Full-width Main Garage & Fast Lane (s = 4160 .. wrap .. 218 m)
-  //    - Iconic long downhill Pit Exit hugging INSIDE S do Senna (T1/T2) & Curva do Sol (T3), rejoining Reta Oposta (s = 218 .. 736 m)!
+function _buildPitComplex(world, track, tex, circuitBoards) {
+  const pitCfg = resolvePitConfig(track);
+  const pitSide = pitCfg.side ?? -1; // -1 = LEFT (Interlagos), +1 = RIGHT (Imola / Silverstone)
+  const trimPrimaryHex = track.theme?.trimPrimary ?? 0x00843d;
+  const trimSecondaryHex = track.theme?.trimSecondary ?? 0xf2c300;
+  const isRightPit = pitSide > 0;
+  const yawFlip = isRightPit ? Math.PI : 0;
+
+  // 1. Continuous Pit Lane Asphalt Ribbon (supports both left-side & right-side pit complexes!)
   const pitAsphaltGeo = buildTrackRibbon(
-    track, 3972, PIT_EXIT_RIBBON_END_S, 190,
-    (sp, s) => getPitAsphaltEdges(sp, s),
+    track, pitCfg.ribbonStartS, pitCfg.exitRibbonEndS, 190,
+    (sp, s) => getPitAsphaltEdges(sp, s, pitCfg),
     () => [0.014, 0.014],
     0.08,
     false
@@ -1264,15 +1323,16 @@ function _buildPitComplex(world, track, tex) {
 
   // 2. Painted white Pit Fast-Lane Separation Line along garage apron
   const fastLineGeo = buildTrackRibbon(
-    track, PIT_LIMIT_START_S - 2, PIT_LIMIT_END_S, 38,
-    (sp) => [-(sp.hw + 6.95), -(sp.hw + 6.70)],
+    track, pitCfg.limitStartS - 2, pitCfg.limitEndS, 38,
+    (sp) => orderLatPair(pitSide * (sp.hw + 6.95), pitSide * (sp.hw + 6.70)),
     () => [0.025, 0.025],
     1,
     false
   );
   world.add(new THREE.Mesh(fastLineGeo, whitePaintMat));
 
-  // 3. Painted Pit Entry Gore Chevron Island (separates main straight left edge from pit entry mouth s = 4050..4158)
+  // 3. Painted Pit Entry Gore Chevron Island (separates main straight edge from pit entry mouth)
+  const goreStartS = Math.round(pitCfg.ribbonStartS + (pitCfg.limitStartS - pitCfg.ribbonStartS) * 0.43);
   {
     const gc = document.createElement('canvas');
     gc.width = 128;
@@ -1292,10 +1352,10 @@ function _buildPitComplex(world, track, tex) {
     goreTex.colorSpace = THREE.SRGBColorSpace;
     goreTex.wrapS = goreTex.wrapT = THREE.RepeatWrapping;
     const goreGeo = buildTrackRibbon(
-      track, 4052, PIT_WALL_START_S, 20,
+      track, goreStartS, pitCfg.wallStartS, 20,
       (sp, s) => {
-        const t = pitSmoothstep(4052, PIT_WALL_START_S, s);
-        return [-(sp.hw + 0.10 + 1.48 * t), -(sp.hw - 0.08)];
+        const t = pitSmoothstep(goreStartS, pitCfg.wallStartS, s);
+        return orderLatPair(pitSide * (sp.hw + 0.10 + 1.48 * t), pitSide * (sp.hw - 0.08));
       },
       () => [0.026, 0.026],
       0.16,
@@ -1304,7 +1364,9 @@ function _buildPitComplex(world, track, tex) {
     world.add(new THREE.Mesh(goreGeo, new THREE.MeshBasicMaterial({ map: goreTex })));
   }
 
-  // 4. Painted "PIT >>>" entry guidance decal on Arquibancadas left peel-off (s = 4002..4046)
+  // 4. Painted "PIT IN" entry guidance arrow decal on peel-off apron
+  const decalStartS = goreStartS;
+  const decalEndS = Math.min(pitCfg.limitStartS - 18, decalStartS + 58);
   {
     const ec = document.createElement('canvas');
     ec.width = 256;
@@ -1330,10 +1392,10 @@ function _buildPitComplex(world, track, tex) {
     entryTex.colorSpace = THREE.SRGBColorSpace;
     entryTex.anisotropy = 4;
     const entryDecalGeo = buildTrackRibbon(
-      track, 4050, 4108, 10,
+      track, decalStartS, decalEndS, 10,
       (sp, s) => {
-        const t = pitSmoothstep(4050, 4108, s);
-        const cx = -(sp.hw + 4.3 + 0.9 * t);
+        const t = pitSmoothstep(decalStartS, decalEndS, s);
+        const cx = pitSide * (sp.hw + 4.3 + 0.9 * t);
         return [cx - 2.1, cx + 2.1];
       },
       () => [0.032, 0.032],
@@ -1348,12 +1410,13 @@ function _buildPitComplex(world, track, tex) {
     world.add(entryDecal);
   }
 
-  // 5. Pit Entry Outer Edge Line & Long Pit Exit Edge + Solid FIA White Blend Line (s = 220 .. 716 m)
+  // 5. Pit Exit Outer Edge Line & Solid FIA White Blend Line
   const exitOuterLineGeo = buildTrackRibbon(
-    track, PIT_LIMIT_END_S, PIT_EXIT_BLEND_END_S, 92,
+    track, pitCfg.limitEndS, pitCfg.exitBlendEndS, 92,
     (sp, s) => {
-      const [e0] = getPitAsphaltEdges(sp, s);
-      return [e0 + 0.14, e0 + 0.36];
+      const [e0, e1] = getPitAsphaltEdges(sp, s, pitCfg);
+      const outerEdge = pitSide < 0 ? e0 : e1;
+      return orderLatPair(outerEdge - pitSide * 0.14, outerEdge - pitSide * 0.36);
     },
     () => [0.025, 0.025],
     1,
@@ -1361,12 +1424,13 @@ function _buildPitComplex(world, track, tex) {
   );
   world.add(new THREE.Mesh(exitOuterLineGeo, whitePaintMat));
 
-  // Solid FIA Pit Exit White Blend Line (extends past concrete divider wall s = 618 -> 716 m exiting Curva do Sol!)
+  // Solid FIA Pit Exit White Blend Line (extends past concrete divider wall)
   const exitBlendLineGeo = buildTrackRibbon(
-    track, PIT_EXIT_WALL_END_S - 2, PIT_EXIT_BLEND_END_S, 28,
+    track, pitCfg.exitWallEndS - 2, pitCfg.exitBlendEndS, 28,
     (sp, s) => {
-      const [, e1] = getPitAsphaltEdges(sp, s);
-      return [e1 - 0.18, e1 + 0.12];
+      const [e0, e1] = getPitAsphaltEdges(sp, s, pitCfg);
+      const innerEdge = pitSide < 0 ? e1 : e0;
+      return orderLatPair(innerEdge - pitSide * 0.12, innerEdge + pitSide * 0.18);
     },
     () => [0.028, 0.028],
     1,
@@ -1374,39 +1438,43 @@ function _buildPitComplex(world, track, tex) {
   );
   world.add(new THREE.Mesh(exitBlendLineGeo, whitePaintMat));
 
-  // Soft FIA orange/white flexi-bollards along the Curva do Sol pit exit blend zone (s = 626..692)
+  // Soft FIA orange/white flexi-bollards along the pit exit blend zone
   {
     const bolGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.72, 8);
     const bolMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.45 });
-    for (let bs = 626; bs <= 692; bs += 11) {
+    const bStart = pitCfg.exitWallEndS + 8;
+    const bEnd = pitCfg.exitBlendEndS - 18;
+    for (let bs = bStart; bs <= bEnd; bs += 11) {
       const bsp = track.sampleSmoothAtS(bs);
-      const [, e1] = getPitAsphaltEdges(bsp, bs);
+      const [e0, e1] = getPitAsphaltEdges(bsp, bs, pitCfg);
+      const innerEdge = pitSide < 0 ? e1 : e0;
+      const latB = innerEdge + pitSide * 0.04;
       const bm = new THREE.Mesh(bolGeo, bolMat);
-      bm.position.set(bsp.x + bsp.rx * (e1 - 0.04), bsp.y + bsp.ry * (e1 - 0.04) + 0.36, bsp.z + bsp.rz * (e1 - 0.04));
+      bm.position.set(bsp.x + bsp.rx * latB, bsp.y + bsp.ry * latB + 0.36, bsp.z + bsp.rz * latB);
       world.add(bm);
     }
   }
 
-  // 6. FIA 80 KM/H Pit Speed Limit Start Line (s = 4158) & SC Line 2 "LIMITER OFF" Line (s = 222) + Trackside Sign Boards!
+  // 6. FIA 80 KM/H Pit Speed Limit Start Line & SC Line 2 "LIMITER OFF" Line + Trackside Sign Boards!
   const makeTransverseLine = (sCenter, colorHex, widthM = 0.65) => {
     const geo = buildTrackRibbon(
       track, sCenter - widthM * 0.5, sCenter + widthM * 0.5, 2,
-      (sp) => [-(sp.hw + 12.2), -(sp.hw + 1.65)],
+      (sp) => orderLatPair(pitSide * (sp.hw + 12.2), pitSide * (sp.hw + 1.65)),
       () => [0.031, 0.031],
       1,
       false
     );
     world.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colorHex })));
   };
-  makeTransverseLine(PIT_LIMIT_START_S, 0xffffff, 0.75);
-  makeTransverseLine(PIT_LIMIT_START_S - 0.85, 0xe10600, 0.35);
-  makeTransverseLine(PIT_LIMIT_END_S, 0xffffff, 0.75);
-  makeTransverseLine(PIT_LIMIT_END_S + 0.85, 0x00e676, 0.38);
+  makeTransverseLine(pitCfg.limitStartS, 0xffffff, 0.75);
+  makeTransverseLine(pitCfg.limitStartS - 0.85, 0xe10600, 0.35);
+  makeTransverseLine(pitCfg.limitEndS, 0xffffff, 0.75);
+  makeTransverseLine(pitCfg.limitEndS + 0.85, 0x00e676, 0.38);
 
   const placePitBoard = (sPos, offFromWall, texMap) => {
     const bsp = track.sampleSmoothAtS(sPos);
     const grp = new THREE.Group();
-    const lat = getPitWallOffset(bsp, sPos) + offFromWall;
+    const lat = getPitWallOffset(bsp, sPos, pitCfg) + offFromWall;
     grp.position.set(bsp.x + bsp.rx * lat, bsp.y + bsp.ry * lat, bsp.z + bsp.rz * lat);
     grp.rotation.y = Math.atan2(bsp.fx, bsp.fz);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
@@ -1427,12 +1495,12 @@ function _buildPitComplex(world, track, tex) {
   };
   const limitInTex = _makePitSignTexture('PIT SPEED LIMIT', '80', '#111827', '#ffd000', '#ffffff');
   const limitOutTex = _makePitSignTexture('LIMITER OFF', 'GO!', '#052e16', '#00e676', '#ffffff');
-  placePitBoard(PIT_LIMIT_START_S, -0.05, limitInTex);
-  placePitBoard(PIT_LIMIT_START_S, -10.8, limitInTex);
-  placePitBoard(PIT_LIMIT_END_S, -0.05, limitOutTex);
-  placePitBoard(PIT_LIMIT_END_S, -10.4, limitOutTex);
+  placePitBoard(pitCfg.limitStartS, pitSide * 0.05, limitInTex);
+  placePitBoard(pitCfg.limitStartS, pitSide * 10.8, limitInTex);
+  placePitBoard(pitCfg.limitEndS, pitSide * 0.05, limitOutTex);
+  placePitBoard(pitCfg.limitEndS, pitSide * 10.4, limitOutTex);
 
-  // 7. Painted Emerald/Gold "BOX #12" Player Target Stall (s = 4260 m) + Subtle Rival Garage Bay Frames!
+  // 7. Painted "BOX #12" Player Target Stall + Subtle Rival Garage Bay Frames!
   {
     const c = document.createElement('canvas');
     c.width = 256;
@@ -1450,13 +1518,13 @@ function _buildPitComplex(world, track, tex) {
     g.textAlign = 'center';
     g.fillText('BOX #12', 128, 252);
     g.fillStyle = '#00e676';
-    g.font = '800 22px -apple-system, sans-serif';
-    g.fillText('BRASIL GP', 128, 292);
+    g.font = '800 21px -apple-system, sans-serif';
+    g.fillText(track.id === 'imola' ? 'IMOLA GP' : 'BRASIL GP', 128, 292);
     const boxTex = new THREE.CanvasTexture(c);
     boxTex.anisotropy = 4;
     const pitBoxGeo = buildTrackRibbon(
-      track, PLAYER_PIT_BOX_S - 4.5, PLAYER_PIT_BOX_S + 4.5, 4,
-      (sp) => [-(sp.hw + 11.1), -(sp.hw + 7.7)],
+      track, pitCfg.playerBoxS - 4.5, pitCfg.playerBoxS + 4.5, 4,
+      (sp) => orderLatPair(pitSide * (sp.hw + 11.1), pitSide * (sp.hw + 7.7)),
       () => [0.032, 0.032],
       1,
       false
@@ -1470,19 +1538,19 @@ function _buildPitComplex(world, track, tex) {
 
     // Subtle white/yellow pit-stop target frames for the 9 staggered AI garage stalls
     const aiStopMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.45, depthWrite: false });
-    for (const bs of AI_PIT_BOX_S) {
+    for (const bs of pitCfg.aiBoxS || []) {
       const s0 = wrapS(bs - 3.6, track.totalLength);
       const s1 = wrapS(bs + 3.6, track.totalLength);
       const frontGeo = buildTrackRibbon(
         track, wrapS(bs + 2.8, track.totalLength), s1, 2,
-        (sp) => [-(sp.hw + 10.9), -(sp.hw + 7.9)],
+        (sp) => orderLatPair(pitSide * (sp.hw + 10.9), pitSide * (sp.hw + 7.9)),
         () => [0.029, 0.029],
         1,
         false
       );
       const sideGeo = buildTrackRibbon(
         track, s0, s1, 2,
-        (sp) => [-(sp.hw + 7.95), -(sp.hw + 7.75)],
+        (sp) => orderLatPair(pitSide * (sp.hw + 7.95), pitSide * (sp.hw + 7.75)),
         () => [0.029, 0.029],
         1,
         false
@@ -1491,11 +1559,10 @@ function _buildPitComplex(world, track, tex) {
     }
   }
 
-  // 8. Extended Continuous Concrete Pit Divider Wall:
-  //    Separates pit lane & long downhill Senna S / Curva do Sol pit exit from main racing track (s = 4160 -> wrap -> 618 m)!
+  // 8. Extended Continuous Concrete Pit Divider Wall
   const pitWallGeo = buildBarrierWall(
-    track, PIT_WALL_START_S, PIT_EXIT_WALL_END_S, 145,
-    (sp, s) => getPitWallOffset(sp, s),
+    track, pitCfg.wallStartS, pitCfg.exitWallEndS, 145,
+    (sp, s) => getPitWallOffset(sp, s, pitCfg),
     1.05,
     false
   );
@@ -1503,7 +1570,7 @@ function _buildPitComplex(world, track, tex) {
   pitWall.castShadow = pitWall.receiveShadow = true;
   world.add(pitWall);
 
-  // Signature red/white FIA safety rail cap atop the downhill Senna S / Curva do Sol pit exit wall (s = 222..618)
+  // Signature red/white FIA safety rail cap atop the pit exit wall
   {
     const capC = document.createElement('canvas');
     capC.width = 64;
@@ -1517,9 +1584,9 @@ function _buildPitComplex(world, track, tex) {
     capTex.colorSpace = THREE.SRGBColorSpace;
     capTex.wrapS = capTex.wrapT = THREE.RepeatWrapping;
     const capGeo = buildTrackRibbon(
-      track, PIT_LIMIT_END_S, PIT_EXIT_WALL_END_S, 80,
+      track, pitCfg.limitEndS, pitCfg.exitWallEndS, 80,
       (sp, s) => {
-        const wOff = getPitWallOffset(sp, s);
+        const wOff = getPitWallOffset(sp, s, pitCfg);
         return [wOff - 0.25, wOff + 0.25];
       },
       () => [1.068, 1.068],
@@ -1532,13 +1599,16 @@ function _buildPitComplex(world, track, tex) {
   // Team Pit-Wall Telemetry Consoles & Canopies
   const canopyColors = [0x008749, 0xd40c1e, 0xff7700, 0x0ea5e9, 0x1e293b];
   const screenGlow = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  for (let i = 0; i < 8; i++) {
-    const s = wrapS(4205 + i * 38, track.totalLength);
+  const standCount = pitCfg.standCount ?? 8;
+  const standStartS = pitCfg.standStartS ?? 4205;
+  const standStepS = pitCfg.standStepS ?? 38;
+  for (let i = 0; i < standCount; i++) {
+    const s = wrapS(standStartS + i * standStepS, track.totalLength);
     const sp = track.sampleAtS(s);
     const stand = new THREE.Group();
-    const off = -(sp.hw + 2.2);
+    const off = pitSide * (sp.hw + 2.2);
     stand.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
-    stand.rotation.y = Math.atan2(sp.fx, sp.fz);
+    stand.rotation.y = Math.atan2(sp.fx, sp.fz) + yawFlip;
 
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(1.6, 0.14, 5.4),
@@ -1564,8 +1634,8 @@ function _buildPitComplex(world, track, tex) {
     world.add(stand);
   }
 
-  // Multi-Story Interlagos Pit Garage & Paddock Club Complex (RECESSED LIT BAYS + ARCHITECTURAL CONCRETE + ZERO ROOF Z-FIGHTING!)
-  const bldgMat = new THREE.MeshStandardMaterial({ color: 0xc2c9d2, roughness: 0.80, metalness: 0.05 });
+  // Multi-Story Pit Garage & Paddock Club Complex (RECESSED LIT BAYS + CIRCUIT TRIM COLORS!)
+  const bldgMat = new THREE.MeshStandardMaterial({ color: isRightPit ? 0xcfd3d8 : 0xc2c9d2, roughness: 0.80, metalness: 0.05 });
   const pilasterMat = new THREE.MeshStandardMaterial({ color: 0x8f98a4, roughness: 0.86, metalness: 0.06 });
   const roofDarkMat = new THREE.MeshStandardMaterial({ color: 0x7c8693, roughness: 0.88 });
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -1578,40 +1648,39 @@ function _buildPitComplex(world, track, tex) {
     envMapIntensity: 1.55,
   });
   const mullionMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.3 });
-  const trimGreen = new THREE.MeshStandardMaterial({ color: 0x00843d, roughness: 0.42 });
-  const trimYellow = new THREE.MeshStandardMaterial({ color: 0xf2c300, roughness: 0.42 });
+  const trimPrimary = new THREE.MeshStandardMaterial({ color: trimPrimaryHex, roughness: 0.42 });
+  const trimSecondary = new THREE.MeshStandardMaterial({ color: trimSecondaryHex, roughness: 0.42 });
   const garageBackMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.85 });
   const garageLightMat = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
   const pitBoxPaint = new THREE.MeshBasicMaterial({ color: 0xffd000 });
 
-  for (let i = 0; i < 12; i++) {
-    const s = wrapS(4165 + i * 26.8, track.totalLength);
+  const garageCount = pitCfg.garageCount ?? 12;
+  const garageStartS = pitCfg.garageStartS ?? 4165;
+  const garageStepS = pitCfg.garageStepS ?? 26.8;
+  for (let i = 0; i < garageCount; i++) {
+    const s = wrapS(garageStartS + i * garageStepS, track.totalLength);
     const sp = track.sampleAtS(s);
     const seg = new THREE.Group();
-    const off = -(sp.hw + 21.8);
+    const off = pitSide * (sp.hw + 21.8);
     seg.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off - 0.5, sp.z + sp.rz * off);
-    seg.rotation.y = Math.atan2(sp.fx, sp.fz);
+    seg.rotation.y = Math.atan2(sp.fx, sp.fz) + yawFlip;
 
-    // Upper VIP Paddock Club block (y = 3.8 .. 10.6)
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, 26.8), bldgMat);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, garageStepS), bldgMat);
     upper.position.y = 7.2;
     upper.castShadow = upper.receiveShadow = true;
     seg.add(upper);
 
-    // Ground floor back core (recessed 3.2m inward from front x=-8 so garage bays have real 3D depth!)
-    const lowerCore = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, 26.8), garageBackMat);
+    const lowerCore = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, garageStepS), garageBackMat);
     lowerCore.position.set(1.7, 1.9, 0);
     lowerCore.castShadow = lowerCore.receiveShadow = true;
     seg.add(lowerCore);
 
-    // Front concrete piers separating the 3 recessed lit garage bays per segment
     for (const pz of [-13.0, -4.4, 4.4, 13.0]) {
       const pier = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.8, 1.2), bldgMat);
       pier.position.set(-6.3, 1.9, pz);
       pier.castShadow = true;
       seg.add(pier);
     }
-    // Warm overhead fluorescent light strips inside each recessed bay + painted pit box marks!
     for (const bz of [-8.7, 0, 8.7]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 4.8), garageLightMat);
       strip.position.set(-5.8, 3.65, bz);
@@ -1623,11 +1692,10 @@ function _buildPitComplex(world, track, tex) {
       seg.add(boxLine);
     }
 
-    // Reflective tinted VIP glass window ribbon with vertical aluminum mullions (both pit-lane & paddock/infield facades!)
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.4, 26.2), glassMat);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.4, garageStepS - 0.6), glassMat);
     glass.position.set(-8.04, 6.9, 0);
     seg.add(glass);
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.8, 25.8), glassMat);
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.8, garageStepS - 1.0), glassMat);
     rearGlass.position.set(8.04, 7.1, 0);
     seg.add(rearGlass);
     for (let mz = -12; mz <= 12; mz += 4) {
@@ -1641,24 +1709,21 @@ function _buildPitComplex(world, track, tex) {
       seg.add(rPil);
     }
 
-    // Distinct non-coplanar roof deck & perimeter parapet fascia (ZERO z-fighting!)
-    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.22, 26.8), roofDarkMat);
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.22, garageStepS), roofDarkMat);
     roofDeck.position.y = 10.71;
     roofDeck.receiveShadow = true;
     seg.add(roofDeck);
 
-    // Front & rear green/yellow parapet fascia strictly OUTSIDE x = ±8.1
     for (const sx of [-8.18, 8.18]) {
-      const gBand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 26.8), trimGreen);
+      const gBand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, garageStepS), trimPrimary);
       gBand.position.set(sx, 10.65, 0);
       seg.add(gBand);
-      const yBand = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 26.8), trimYellow);
+      const yBand = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, garageStepS), trimSecondary);
       yBand.position.set(sx, 10.12, 0);
       seg.add(yBand);
     }
 
-    // Cantilevered rooftop awning canopy facing pit lane
-    const overhang = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.26, 26.8), bldgMat);
+    const overhang = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.26, garageStepS), bldgMat);
     overhang.position.set(-9.9, 10.95, 0);
     overhang.castShadow = true;
     seg.add(overhang);
@@ -1666,12 +1731,12 @@ function _buildPitComplex(world, track, tex) {
     world.add(seg);
   }
 
-  // Iconic FIA Race Control & Podium Glass Tower at Start/Finish (s = 18) — NO stray side banner clipping HUD!
+  // Iconic FIA Race Control & Podium Glass Tower at Start/Finish (s = 18)
   const sp0 = track.sampleAtS(18);
   const tower = new THREE.Group();
-  const tOff = -(sp0.hw + 21.8);
+  const tOff = pitSide * (sp0.hw + 21.8);
   tower.position.set(sp0.x + sp0.rx * tOff, sp0.y + sp0.ry * tOff, sp0.z + sp0.rz * tOff);
-  tower.rotation.y = Math.atan2(sp0.fx, sp0.fz);
+  tower.rotation.y = Math.atan2(sp0.fx, sp0.fz) + yawFlip;
 
   const tCore = new THREE.Mesh(new THREE.BoxGeometry(11.5, 22.5, 13.5), bldgMat);
   tCore.position.y = 11.25;
@@ -1682,21 +1747,22 @@ function _buildPitComplex(world, track, tex) {
   tDeck.position.set(-1.4, 19.6, 0);
   tower.add(tDeck);
 
-  // Balcony railing collar around Race Control glass deck
   const balcony = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.45, 16.8), bldgMat);
   balcony.position.set(-1.4, 17.3, 0);
   tower.add(balcony);
 
-  const tRoof = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.85, 17.2), trimGreen);
+  const tRoof = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.85, 17.2), trimPrimary);
   tRoof.position.set(-1.4, 22.25, 0);
   tower.add(tRoof);
 
   world.add(tower);
 
   // Paved Grey Asphalt Paddock Apron beneath the F1 Team Transporter Trailers!
+  const paddockStartS = wrapS(garageStartS - 10, track.totalLength);
+  const paddockEndS = wrapS(garageStartS + garageCount * garageStepS - 12, track.totalLength);
   const paddockApronGeo = buildTrackRibbon(
-    track, 4155, 195, 24,
-    (sp) => [-(sp.hw + 62), -(sp.hw + 29)],
+    track, paddockStartS, paddockEndS, 24,
+    (sp) => orderLatPair(pitSide * (sp.hw + 62), pitSide * (sp.hw + 29)),
     () => [-0.35, -0.35],
     0.05,
     false
@@ -1708,22 +1774,22 @@ function _buildPitComplex(world, track, tex) {
   paddockApron.receiveShadow = true;
   world.add(paddockApron);
 
-  // Decorative emerald/yellow fascia banner on the South Pit Complex end wall (facing S do Senna!)
-  const spEnd = track.sampleAtS(wrapS(4165 + 11 * 26.8, track.totalLength));
+  // Decorative fascia banner on the Pit Complex exit end wall
+  const spEnd = track.sampleAtS(wrapS(garageStartS + (garageCount - 1) * garageStepS, track.totalLength));
   const endSign = new THREE.Mesh(
     new THREE.PlaneGeometry(14.5, 2.5),
-    new THREE.MeshBasicMaterial({ map: tex.boards.interlagos })
+    new THREE.MeshBasicMaterial({ map: circuitBoards.alt })
   );
-  const eOff = -(spEnd.hw + 21.8);
+  const eOff = pitSide * (spEnd.hw + 21.8);
   endSign.position.set(
-    spEnd.x + spEnd.rx * eOff + spEnd.fx * 13.6,
+    spEnd.x + spEnd.rx * eOff + spEnd.fx * (garageStepS * 0.5 + 0.2),
     spEnd.y + spEnd.ry * eOff + 7.2,
-    spEnd.z + spEnd.rz * eOff + spEnd.fz * 13.6
+    spEnd.z + spEnd.rz * eOff + spEnd.fz * (garageStepS * 0.5 + 0.2)
   );
   endSign.rotation.y = Math.atan2(spEnd.fx, spEnd.fz);
   world.add(endSign);
 
-  // Paddock Team Transporter Trailers parked neatly on the paved Paddock Apron (realistic weathered fleet tones!)
+  // Paddock Team Transporter Trailers parked neatly on the paved Paddock Apron
   const trailerGeo = new THREE.BoxGeometry(2.6, 3.8, 13.5);
   const hvacGeo = new THREE.BoxGeometry(1.75, 0.42, 2.8);
   const hvacMat = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.78, metalness: 0.25 });
@@ -1732,9 +1798,9 @@ function _buildPitComplex(world, track, tex) {
     (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.66, metalness: 0.18 })
   );
   for (let i = 0; i < 12; i++) {
-    const s = wrapS(4175 + i * 24, track.totalLength);
+    const s = wrapS(garageStartS + 10 + i * 24, track.totalLength);
     const sp = track.sampleAtS(s);
-    const off = -(sp.hw + 44 + (i % 2) * 8);
+    const off = pitSide * (sp.hw + 44 + (i % 2) * 8);
     const tr = new THREE.Mesh(trailerGeo, trailerMats[i % trailerMats.length]);
     const tx = sp.x + sp.rx * off;
     const ty = sp.y + sp.ry * off + 1.55;
@@ -1751,34 +1817,37 @@ function _buildPitComplex(world, track, tex) {
   }
 }
 
-function _buildStartGantry(world, track, tex) {
+function _buildStartGantry(world, track, tex, circuitBoards) {
   const sp = track.sampleAtS(1.8);
+  const pitCfg = resolvePitConfig(track);
+  const pitSide = pitCfg.side ?? -1; // -1 = LEFT (local +X), +1 = RIGHT (local -X)
   const g = new THREE.Group();
   g.position.set(sp.x, sp.y, sp.z);
   g.rotation.y = Math.atan2(sp.fx, sp.fz);
 
-  // Place LEFT pillar (+X in local group) directly atop the concrete pit divider wall (lat = -(hw + 1.40)),
-  // keeping the entire pit fast lane & working lane 100% unobstructed (ZERO driving through gantry posts!),
-  // while keeping RIGHT pillar outside the right verge and overhead banner + 5 FIA red light pods centered at x = 0!
-  const leftLegX = sp.hw + 1.40;
-  const rightLegX = -(sp.hw + 3.40);
-  const span = leftLegX - rightLegX;
-  const beamCenterX = 0.5 * (leftLegX + rightLegX);
+  // Place pit-side pillar directly atop the concrete pit divider wall (lat = pitSide*(hw + 1.40)),
+  // keeping the entire pit fast lane & working lane 100% unobstructed on BOTH left & right pit circuits!
+  const pitWallLegX = -pitSide * (sp.hw + 1.40);
+  const oppLegX = pitSide * (sp.hw + 3.40);
+  const minX = Math.min(pitWallLegX, oppLegX);
+  const maxX = Math.max(pitWallLegX, oppLegX);
+  const span = maxX - minX;
+  const beamCenterX = 0.5 * (minX + maxX);
   const steel = new THREE.MeshStandardMaterial({ color: 0x1f2733, metalness: 0.78, roughness: 0.28 });
 
-  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.58, 8.15, 0.85), steel);
-  leftLeg.position.set(leftLegX, 1.02 + 4.075, 0);
-  leftLeg.castShadow = true;
-  g.add(leftLeg);
+  const pitWallLeg = new THREE.Mesh(new THREE.BoxGeometry(0.58, 8.15, 0.85), steel);
+  pitWallLeg.position.set(pitWallLegX, 1.02 + 4.075, 0);
+  pitWallLeg.castShadow = true;
+  g.add(pitWallLeg);
 
-  const leftBase = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 1.08), steel);
-  leftBase.position.set(leftLegX, 1.04, 0);
-  g.add(leftBase);
+  const pitWallBase = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 1.08), steel);
+  pitWallBase.position.set(pitWallLegX, 1.04, 0);
+  g.add(pitWallBase);
 
-  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 9.1, 0.85), steel);
-  rightLeg.position.set(rightLegX, 4.55, 0);
-  rightLeg.castShadow = true;
-  g.add(rightLeg);
+  const oppLeg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 9.1, 0.85), steel);
+  oppLeg.position.set(oppLegX, 4.55, 0);
+  oppLeg.castShadow = true;
+  g.add(oppLeg);
 
   // Structural box-truss beam frame bridging both pillars cleanly
   const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 1.2, 1.95, 1.35), steel);
@@ -1786,12 +1855,12 @@ function _buildStartGantry(world, track, tex) {
   beam.castShadow = true;
   g.add(beam);
 
-  // Perfectly aspect-matched & centered padded SÃO PAULO GP banner (1024x160 -> 14.5m x 2.26m -> 11.4m x 1.78m!)
+  // Perfectly aspect-matched & centered padded GP banner
   const bannerW = Math.min(span - 2.0, 12.2);
   const bannerH = bannerW * (160 / 1024);
   const frontBanner = new THREE.Mesh(
     new THREE.PlaneGeometry(bannerW, bannerH),
-    new THREE.MeshBasicMaterial({ map: tex.boards.spgp })
+    new THREE.MeshBasicMaterial({ map: circuitBoards.main })
   );
   frontBanner.position.set(0, 8.35, -0.69);
   frontBanner.rotation.y = Math.PI;
@@ -1799,7 +1868,7 @@ function _buildStartGantry(world, track, tex) {
 
   const backBanner = new THREE.Mesh(
     new THREE.PlaneGeometry(bannerW, bannerH),
-    new THREE.MeshBasicMaterial({ map: tex.boards.interlagos })
+    new THREE.MeshBasicMaterial({ map: circuitBoards.alt })
   );
   backBanner.position.set(0, 8.35, 0.69);
   g.add(backBanner);
@@ -1874,17 +1943,23 @@ function _buildGrandstands(world, track, tex) {
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0xbec6cf, roughness: 0.88, metalness: 0.02 });
   // Matte weathered corrugated steel roofs (ZERO blinding #fff specular bloom blowout!)
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xc4ccd4, roughness: 0.88, metalness: 0.04 });
-  const fasciaMat = new THREE.MeshStandardMaterial({ color: 0x00843d, roughness: 0.45 });
+  const fasciaMat = new THREE.MeshStandardMaterial({ color: track.theme?.trimPrimary ?? 0x00843d, roughness: 0.45 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.32 });
   // MATTE crowd material (roughness 0.96, metalness 0.0 — zero glossy wrapping paper!)
   const crowdMat = new THREE.MeshStandardMaterial({ map: tex.crowdMap, roughness: 0.96, metalness: 0.0 });
   const floodMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
 
-  for (const gs of GRANDSTANDS) {
-    // Give tight curved corners (Setor D at S do Senna) wider outer offset & explicit arc spacing so ZERO roofs collide!
+  for (const gs of track.grandstands || []) {
+    // Give tight curved corners wider outer offset & explicit arc spacing so ZERO roofs collide!
     const isCurvedSenna = gs.name.includes('Senna');
-    const isCurved = isCurvedSenna || gs.name.includes('Lago') || gs.name.includes('Junção');
-    const span = gs.end - gs.start;
+    const isCurved = isCurvedSenna ||
+      gs.name.includes('Lago') ||
+      gs.name.includes('Junção') ||
+      gs.name.includes('Tamburello') ||
+      gs.name.includes('Tosa') ||
+      gs.name.includes('Acque') ||
+      gs.name.includes('Rivazza');
+    const span = gs.end >= gs.start ? gs.end - gs.start : gs.end + track.totalLength - gs.start;
     const segCount = isCurvedSenna ? 3 : Math.max(3, Math.round(span / (isCurved ? 38 : 26)));
     const segLen = span / segCount;
     const buildLen = isCurvedSenna ? 24.0 : isCurved ? segLen - 4.5 : segLen + 0.35; // +0.35 welds straight roofs seamlessly!
@@ -1989,16 +2064,19 @@ function _buildGrandstands(world, track, tex) {
   }
 }
 
-function _buildTracksideSignage(world, track, tex) {
+function _buildTracksideSignage(world, track, tex, circuitBoards) {
   const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.38 });
+  const pitCfg = resolvePitConfig(track);
+  const pitSide = pitCfg.side ?? -1;
+  const isInterlagos = (track.theme?.scenery || 'interlagos') === 'interlagos';
 
   // Prominent Polystyrene Braking Distance Marker Boards (150m, 100m, 50m) before EVERY major corner!
   const distDefs = [
-    { d: 150, map: tex.boards.d150 },
-    { d: 100, map: tex.boards.d100 },
-    { d: 50,  map: tex.boards.d50 },
+    { d: 150, map: circuitBoards.d150 },
+    { d: 100, map: circuitBoards.d100 },
+    { d: 50,  map: circuitBoards.d50 },
   ];
-  for (const bz of BRAKING_ZONES) {
+  for (const bz of track.brakingZones || []) {
     for (const dd of distDefs) {
       const s = wrapS(bz.turnInS - dd.d, track.totalLength);
       const sp = track.sampleAtS(s);
@@ -2024,14 +2102,16 @@ function _buildTracksideSignage(world, track, tex) {
     }
   }
 
-  // DRS Activation Boards on Reta Oposta & Subida dos Boxes
-  for (const dz of [DRS_ZONES[0], DRS_ZONES[1]]) {
+  // DRS Activation Boards (kept opposite the pit lane if activation falls beside pit entry!)
+  for (const dz of (track.drsZones || []).filter((z) => z && z.start > 0)) {
     const sp = track.sampleAtS(dz.start);
-    const off = sp.hw + 3.2;
+    const nearPit = isInPitWrapSpan(dz.start, pitCfg.ribbonStartS - 25, pitCfg.exitHandoffS + 25);
+    const bSide = nearPit ? -pitSide : 1;
+    const off = bSide * (sp.hw + 3.2);
     const grp = new THREE.Group();
     grp.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
     grp.rotation.y = Math.atan2(sp.fx, sp.fz);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.95, 0.16), new THREE.MeshBasicMaterial({ map: tex.boards.drs }));
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.95, 0.16), new THREE.MeshBasicMaterial({ map: circuitBoards.drs }));
     sign.position.y = 1.85;
     grp.add(sign);
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.6, 6), postMat);
@@ -2041,15 +2121,17 @@ function _buildTracksideSignage(world, track, tex) {
   }
 
   // Trackside Barrier Sponsor Hoardings flush on concrete wall face
-  const sponsorTexes = [tex.boards.spgp, tex.boards.interlagos, tex.boards.pirelli, tex.boards.velocidade];
+  const sponsorTexes = [circuitBoards.main, circuitBoards.alt, circuitBoards.pirelli, circuitBoards.event];
   const spGeo = new THREE.PlaneGeometry(11.0, 1.25);
   let k = 0;
   for (let s = 80; s < track.totalLength - 40; s += 46) {
     const sp = track.sampleAtS(s);
     const side = k % 2 === 0 ? 1 : -1;
-    // Skip pit-wall open section on left along Start/Finish
-    if (side === -1 && (s > 4120 || s < 240)) { k++; continue; }
-    const off = side === -1 ? -(sp.hw + 12.22) : sp.hw + (track.hasGravelAt(s, 1, 8) ? 21.3 : 13.22);
+    // Skip pit-wall open section on the pit side along Start/Finish
+    if (side === pitSide && isInPitWrapSpan(s, pitCfg.ribbonStartS - 30, pitCfg.limitEndS + 30)) { k++; continue; }
+    const off = side === -1
+      ? -(sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8) ? 21.3 : 12.22))
+      : sp.hw + (track.hasGravelAt(s, 1, 8) ? 21.3 : 13.22);
     const panel = new THREE.Mesh(spGeo, new THREE.MeshBasicMaterial({ map: sponsorTexes[k % sponsorTexes.length], side: THREE.DoubleSide }));
     panel.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 0.65, sp.z + sp.rz * off);
     panel.rotation.y = Math.atan2(sp.fx, sp.fz) + Math.PI * 0.5;
@@ -2060,9 +2142,13 @@ function _buildTracksideSignage(world, track, tex) {
   // Marshal Observation Huts (safety orange roofs around infield!)
   const hutBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
   const hutRoofMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5 });
-  for (const ms of [355, 650, 1410, 2060, 2450, 2740, 2970, 3260]) {
+  const hutList = isInterlagos
+    ? [355, 650, 1410, 2060, 2450, 2740, 2970, 3260]
+    : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
+  for (const ms of hutList) {
     const sp = track.sampleAtS(ms);
-    const off = -(sp.hw + 15.8);
+    const hSide = !isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1;
+    const off = hSide * (sp.hw + 15.8);
     const hut = new THREE.Group();
     hut.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
     hut.rotation.y = Math.atan2(sp.fx, sp.fz);
@@ -2100,6 +2186,12 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   const terrain = new THREE.Mesh(geo, terrainMat);
   terrain.receiveShadow = true;
   world.add(terrain);
+
+  const scenery = track.theme?.scenery || 'interlagos';
+  if (scenery === 'imola') {
+    _buildImolaScenery(world, track);
+    return;
+  }
 
   // 2. Shimmering Guarapiranga & Billings Reservoirs ("Interlagos" = Between the Lakes!)
   const lakeMat = new THREE.MeshPhysicalMaterial({
@@ -2206,6 +2298,104 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   world.add(skyInst);
 }
 
+/** Authentic Emilia-Romagna scenery for Imola: winding Fiume Santerno river + terracotta-roofed hillside villas! */
+function _buildImolaScenery(world, track) {
+  // 1. Shimmering Fiume Santerno River Ribbon flowing East -> West north of the Start/Finish straight & Tamburello
+  const riverSteps = 90;
+  const xMin = -2200;
+  const xMax = 2200;
+  const halfRiverW = 46;
+  const rPos = new Float32Array((riverSteps + 1) * 2 * 3);
+  const rIdx = [];
+  for (let i = 0; i <= riverSteps; i++) {
+    const x = xMin + (i / riverSteps) * (xMax - xMin);
+    const zCenter = -565 + Math.sin(x * 0.0028) * 32;
+    const vi = i * 6;
+    rPos[vi] = x; rPos[vi + 1] = 4.6; rPos[vi + 2] = zCenter - halfRiverW;
+    rPos[vi + 3] = x; rPos[vi + 4] = 4.6; rPos[vi + 5] = zCenter + halfRiverW;
+    if (i < riverSteps) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      rIdx.push(a, b, c, b, d, c);
+    }
+  }
+  const riverGeo = new THREE.BufferGeometry();
+  riverGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+  riverGeo.setIndex(rIdx);
+  riverGeo.computeVertexNormals();
+  const riverMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1b647a,
+    roughness: 0.11,
+    metalness: 0.52,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.5,
+  });
+  world.add(new THREE.Mesh(riverGeo, riverMat));
+
+  // 2. Emilia-Romagna Stucco & Terracotta-Roofed Hillside Villas (2 ultra-light InstancedMeshes, 0 skyscrapers!)
+  const rng = mulberry32(19532);
+  const villas = [];
+  for (let i = 0; i < 1600 && villas.length < 155; i++) {
+    const x = (rng() - 0.5) * 2900;
+    const z = (rng() - 0.5) * 2500 + 80;
+    const santernoZ = -565 + Math.sin(x * 0.0028) * 32;
+    if (Math.abs(z - santernoZ) < 84) continue; // keep out of Fiume Santerno water!
+
+    let minD2 = Infinity;
+    for (let k = 0; k < track.count; k += 3) {
+      const p = track.points[k];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD2) minD2 = d2;
+    }
+    if (minD2 < 105 * 105 || minD2 > 1450 * 1450) continue;
+
+    const y = track.sampleTerrainElevation(x, z);
+    const w = 10 + rng() * 14;
+    const d = 9 + rng() * 11;
+    const h = 5.5 + rng() * 5.8;
+    villas.push({ x, y, z, w, d, h, rot: rng() * Math.PI * 2 });
+  }
+
+  if (villas.length > 0) {
+    const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
+    const roofGeo = new THREE.ConeGeometry(0.76, 1, 4);
+    roofGeo.rotateY(Math.PI * 0.25);
+    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.04 });
+
+    const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, villas.length);
+    const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, villas.length);
+    const stuccoPalette = [0xe8d5b7, 0xdcc49c, 0xecdcc4, 0xd4b28a, 0xe3cbb0, 0xcab89d];
+    const roofPalette = [0xa64b2a, 0xb85635, 0x943f23, 0xc2633e];
+    const dummy = new THREE.Object3D();
+    const cTmp = new THREE.Color();
+
+    villas.forEach((v, i) => {
+      dummy.position.set(v.x, v.y + v.h * 0.5 - 1.2, v.z);
+      dummy.rotation.set(0, v.rot, 0);
+      dummy.scale.set(v.w, v.h, v.d);
+      dummy.updateMatrix();
+      bodyInst.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(stuccoPalette[i % stuccoPalette.length]);
+      bodyInst.setColorAt(i, cTmp);
+
+      const rH = 2.6 + (v.w + v.d) * 0.08;
+      dummy.position.set(v.x, v.y + v.h - 1.2 + rH * 0.48, v.z);
+      dummy.rotation.set(0, v.rot, 0);
+      dummy.scale.set(v.w * 1.12, rH, v.d * 1.12);
+      dummy.updateMatrix();
+      roofInst.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(roofPalette[i % roofPalette.length]);
+      roofInst.setColorAt(i, cTmp);
+    });
+    bodyInst.instanceColor.needsUpdate = true;
+    roofInst.instanceColor.needsUpdate = true;
+    world.add(bodyInst, roofInst);
+  }
+}
+
 /** World-space multi-octave botanical turf & Brazilian terracotta dirt variation (eliminates flat tiled green!) */
 function _injectOrganicGrassShader(mat) {
   mat.onBeforeCompile = (shader) => {
@@ -2301,10 +2491,12 @@ function _buildTrees(world, track, rng, tex) {
     metalness: 0.0,
   });
 
+  const isImola = (track.theme?.scenery || 'interlagos') === 'imola';
   const candidates = [];
-  for (let i = 0; i < 4200 && candidates.length < 1380; i++) {
-    const x = (rng() - 0.5) * 2300;
-    const z = (rng() - 0.5) * 2300 + 40;
+  const cypressCandidates = [];
+  for (let i = 0; i < 4800 && candidates.length < 1380; i++) {
+    const x = (rng() - 0.5) * 2600;
+    const z = (rng() - 0.5) * 2400 + 40;
 
     let minD2 = Infinity;
     for (let k = 0; k < track.count; k += 2) {
@@ -2314,19 +2506,31 @@ function _buildTrees(world, track, rng, tex) {
       const d2 = dx * dx + dz * dz;
       if (d2 < minD2) minD2 = d2;
     }
-    if (minD2 < 56 * 56) continue;
-    if (Math.hypot(x - 85, z - 310) < 88) continue;
-    if (Math.hypot((x - 1120) / 0.9, (z - 80) / 1.35) < 820) continue;
-    if (Math.hypot((x + 420) / 1.4, (z - 1180) / 0.85) < 760) continue;
+    const minClear = isImola ? 64 : 56;
+    if (minD2 < minClear * minClear) continue;
+    if (isImola) {
+      const santernoZ = -565 + Math.sin(x * 0.0028) * 32;
+      if (Math.abs(z - santernoZ) < 60) continue; // keep Fiume Santerno water clear of trees
+      // Keep north paddock apron clear behind the right-side pit complex
+      if (x > -240 && x < 590 && z < -360 && z > -465) continue;
+    } else {
+      if (Math.hypot(x - 85, z - 310) < 88) continue;
+      if (Math.hypot((x - 1120) / 0.9, (z - 80) / 1.35) < 820) continue;
+      if (Math.hypot((x + 420) / 1.4, (z - 1180) / 0.85) < 760) continue;
+    }
 
     const y = track.sampleTerrainElevation(x, z);
     const scale = 0.78 + rng() * 0.96;
-    candidates.push({ x, y, z, scale, rot: rng() * Math.PI * 2, isIpe: rng() > 0.945 });
+    if (isImola && rng() < 0.22 && cypressCandidates.length < 280) {
+      cypressCandidates.push({ x, y, z, scale: 0.9 + rng() * 0.85, rot: rng() * Math.PI * 2 });
+    } else {
+      candidates.push({ x, y, z, scale, rot: rng() * Math.PI * 2, isIpe: !isImola && rng() > 0.945 });
+    }
   }
 
-  // Iconic "Pinheirinho" landmark placed gracefully inside Turn 9 (safe 34m inside — keeps its cast shadow!)
+  // Iconic "Pinheirinho" landmark on Interlagos (inside Turn 9)
   const spT9 = track.sampleAtS(2445);
-  const pinheirinho = {
+  const pinheirinho = isImola ? null : {
     x: spT9.x + spT9.rx * -34,
     y: track.sampleTerrainElevation(spT9.x + spT9.rx * -34, spT9.z + spT9.rz * -34),
     z: spT9.z + spT9.rz * -34,
@@ -2335,19 +2539,17 @@ function _buildTrees(world, track, rng, tex) {
     isIpe: false,
   };
 
-  // Background forest trees are >= 56m from the track centerline (outside the ±46m sun shadow frustum),
-  // so keeping castShadow off for the 2,760 distant alpha-tested canopies avoids wasted shadow-pass rasterization
-  // while Pinheirinho retains full dynamic shadow casting!
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, candidates.length + 1);
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, candidates.length + (pinheirinho ? 1 : 0));
   const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, candidates.length * 2);
   canopies.castShadow = false;
-  const pinCanopy = new THREE.InstancedMesh(canopyGeo, canopyMat, 2);
-  pinCanopy.castShadow = true;
+  const pinCanopy = pinheirinho ? new THREE.InstancedMesh(canopyGeo, canopyMat, 2) : null;
+  if (pinCanopy) pinCanopy.castShadow = true;
 
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
-  // Rich São Paulo Mata Atlântica tint multipliers (multiplies bright foliageMap leaf shading!)
-  const leafPalette = [0xc2d8b4, 0x9ec094, 0xd8e0b0, 0x8bb084, 0xb2cc9e, 0x7ea076];
+  const leafPalette = isImola
+    ? [0x8fae76, 0x769862, 0xa8be82, 0x678556, 0x99b37d, 0x5c784c]
+    : [0xc2d8b4, 0x9ec094, 0xd8e0b0, 0x8bb084, 0xb2cc9e, 0x7ea076];
 
   candidates.forEach((c, i) => {
     dummy.position.set(c.x, c.y + 1.9 * c.scale, c.z);
@@ -2372,28 +2574,49 @@ function _buildTrees(world, track, rng, tex) {
       canopies.setColorAt(pi, cTmp);
     }
   });
-  // Place Pinheirinho trunk & shadow-casting canopy pair
-  dummy.position.set(pinheirinho.x, pinheirinho.y + 1.9 * pinheirinho.scale, pinheirinho.z);
-  dummy.rotation.set(0, pinheirinho.rot, 0);
-  dummy.scale.set(pinheirinho.scale, pinheirinho.scale, pinheirinho.scale);
-  dummy.updateMatrix();
-  trunks.setMatrixAt(candidates.length, dummy.matrix);
-  const pinLayers = [
-    [0, 5.1, 0, 1.16, 1.06],
-    [Math.cos(pinheirinho.rot) * 1.15, 3.85, Math.sin(pinheirinho.rot) * 1.15, 0.92, 0.84],
-  ];
-  for (let k = 0; k < 2; k++) {
-    const [ox, oy, oz, sx, sy] = pinLayers[k];
-    dummy.position.set(pinheirinho.x + ox * pinheirinho.scale, pinheirinho.y + oy * pinheirinho.scale, pinheirinho.z + oz * pinheirinho.scale);
-    dummy.rotation.set(0, pinheirinho.rot + k * 1.55, 0);
-    dummy.scale.set(pinheirinho.scale * sx, pinheirinho.scale * sy, pinheirinho.scale * sx);
+  if (pinheirinho && pinCanopy) {
+    dummy.position.set(pinheirinho.x, pinheirinho.y + 1.9 * pinheirinho.scale, pinheirinho.z);
+    dummy.rotation.set(0, pinheirinho.rot, 0);
+    dummy.scale.set(pinheirinho.scale, pinheirinho.scale, pinheirinho.scale);
     dummy.updateMatrix();
-    pinCanopy.setMatrixAt(k, dummy.matrix);
-    cTmp.setHex(leafPalette[k]);
-    pinCanopy.setColorAt(k, cTmp);
+    trunks.setMatrixAt(candidates.length, dummy.matrix);
+    const pinLayers = [
+      [0, 5.1, 0, 1.16, 1.06],
+      [Math.cos(pinheirinho.rot) * 1.15, 3.85, Math.sin(pinheirinho.rot) * 1.15, 0.92, 0.84],
+    ];
+    for (let k = 0; k < 2; k++) {
+      const [ox, oy, oz, sx, sy] = pinLayers[k];
+      dummy.position.set(pinheirinho.x + ox * pinheirinho.scale, pinheirinho.y + oy * pinheirinho.scale, pinheirinho.z + oz * pinheirinho.scale);
+      dummy.rotation.set(0, pinheirinho.rot + k * 1.55, 0);
+      dummy.scale.set(pinheirinho.scale * sx, pinheirinho.scale * sy, pinheirinho.scale * sx);
+      dummy.updateMatrix();
+      pinCanopy.setMatrixAt(k, dummy.matrix);
+      cTmp.setHex(leafPalette[k]);
+      pinCanopy.setColorAt(k, cTmp);
+    }
+    pinCanopy.instanceColor.needsUpdate = true;
+    world.add(pinCanopy);
   }
   canopies.instanceColor.needsUpdate = true;
-  pinCanopy.instanceColor.needsUpdate = true;
+  world.add(trunks, canopies);
 
-  world.add(trunks, canopies, pinCanopy);
+  // Tall slender Mediterranean Italian Cypress spires for Imola!
+  if (cypressCandidates.length > 0) {
+    const cypGeo = new THREE.ConeGeometry(1.55, 11.8, 7);
+    const cypMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.0 });
+    const cypInst = new THREE.InstancedMesh(cypGeo, cypMat, cypressCandidates.length);
+    const cypPalette = [0x264428, 0x2e4f2d, 0x203a23, 0x355832];
+    cypressCandidates.forEach((c, i) => {
+      const hScale = c.scale * (0.95 + (i % 5) * 0.07);
+      dummy.position.set(c.x, c.y + 5.6 * hScale, c.z);
+      dummy.rotation.set(0, c.rot, 0);
+      dummy.scale.set(c.scale * 0.9, hScale, c.scale * 0.9);
+      dummy.updateMatrix();
+      cypInst.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(cypPalette[i % cypPalette.length]);
+      cypInst.setColorAt(i, cTmp);
+    });
+    cypInst.instanceColor.needsUpdate = true;
+    world.add(cypInst);
+  }
 }

@@ -95,28 +95,23 @@ import { TrackSpline } from './track/trackSpline.js';
 import { F1Physics } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
-import { buildInterlagosWorld } from './scene/interlagosWorld.js';
+import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
 import { F1CarModel } from './car/carModel.js';
 import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
-import { SECTORS } from './track/interlagosData.js';
+import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
 import { PitCrewRig } from './scene/pitCrewRig.js';
 import {
-  PLAYER_PIT_BOX_S,
-  PIT_WORK_BOX_OFF,
-  PIT_ENTRY_START_S,
-  PIT_ENTRY_MANUAL_START_S,
-  PIT_LIMIT_START_S,
-  PIT_LIMIT_END_S,
+  resolvePitConfig,
   PIT_LIMIT_MPS,
   MANDATORY_PIT_MIN_LAPS,
   MANDATORY_RULE_PENALTY_SEC,
   getPitEntryTarget,
   getPitExitTarget,
 } from './track/pitLanePath.js';
-import { profileStore, DEFAULT_TRACK_ID, DEFAULT_TRACK_NAME } from './services/profileStore.js';
+import { profileStore } from './services/profileStore.js';
 
 const SETUP_PRESETS = {
   highdf:   { label: 'High DF',  frontWingPct: 50, brakeBiasPct: 57, arbFrontPct: 50, diffLockPct: 55 },
@@ -125,31 +120,13 @@ const SETUP_PRESETS = {
 };
 
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
-
-// 14 Curated Interlagos F1 TV Broadcast Camera Towers (auto-cutting telephoto + low apex angles!)
-const TV_CAMERAS = [
-  { id: '01', s: 20,   lat: -15, h: 5.4,  name: 'Start/Finish Pit Wall' },
-  { id: '02', s: 295,  lat:  20, h: 8.6,  name: 'Senna S Downhill' },
-  { id: '03', s: 590,  lat: -16, h: 3.6,  name: 'Curva do Sol Apex' },
-  { id: '04', s: 960,  lat:  18, h: 10.0, name: 'Reta Oposta Bridge' },
-  { id: '05', s: 1385, lat:  22, h: 7.8,  name: 'Descida do Lago' },
-  { id: '06', s: 1710, lat: -19, h: 9.4,  name: 'Lago Exit Crane' },
-  { id: '07', s: 2030, lat: -18, h: 8.5,  name: 'Ferradura Bowl' },
-  { id: '08', s: 2260, lat:  15, h: 2.9,  name: 'Laranjinha Kerb' },
-  { id: '09', s: 2445, lat: -16, h: 6.2,  name: 'Pinheirinho Hairpin' },
-  { id: '10', s: 2735, lat: -17, h: 7.0,  name: 'Bico de Pato' },
-  { id: '11', s: 2965, lat:  19, h: 8.2,  name: 'Mergulho Plunge' },
-  { id: '12', s: 3245, lat:  21, h: 8.8,  name: 'Junção Valley' },
-  { id: '13', s: 3650, lat: -18, h: 9.5,  name: 'Arquibancadas Climb' },
-  { id: '14', s: 4010, lat:  16, h: 7.2,  name: 'Subida dos Boxes' },
-];
 const REPLAY_CAMS = ['tv', 'heli', 'low', 'tcam', 'chase'];
 const REPLAY_HZ = 20; // 20 Hz smoothly interpolated at display FPS -> ~3.5 MB for a full 5L GP, ~26 MB for a full 36L GP!
 const REPLAY_CHUNK_FRAMES = 1200; // 60s per flat Float32Array chunk (zero GC during recording!)
-const REPLAY_MAX_FRAMES = 60 * 60 * REPLAY_HZ; // up to 60 full minutes (covers a full 36-lap São Paulo GP!)
+const REPLAY_MAX_FRAMES = 60 * 60 * REPLAY_HZ; // up to 60 full minutes (covers a full 36-lap GP!)
 
 class InterlagosSim {
-  constructor() {
+  constructor(initialTrackDef) {
     this.canvas = document.getElementById('sim-canvas');
     this.stageEl = document.getElementById('game-stage');
     const initStage = this._computeStageSize();
@@ -208,11 +185,15 @@ class InterlagosSim {
     this._tmpMirrorUp = new THREE.Vector3();
 
     // Core systems
-    this.track = new TrackSpline();
+    this.track = new TrackSpline(initialTrackDef);
+    this.trackId = this.track.id;
+    this.tvCameras = this.track.tvCameras || [];
+    this._switchingTrack = false;
     const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createTrackTextures(maxAniso);
     this.sky = new SkyAndLighting(this.scene, this.renderer);
     const built = buildInterlagosWorld(this.scene, this.track, this.textures);
+    this.world = built.world;
     this.startLightMats = built.startLightMats;
     this.setRacingLineWorldMode = built.setRacingLineMode;
     this.racingLineMode = 'off';
@@ -347,7 +328,7 @@ class InterlagosSim {
       lastSectors: [0, 0, 0],
       bestSectors: [Infinity, Infinity, Infinity],
       bestSplitsByS: null,
-      curSplitsByS: new Float32Array(44), // split time every ~100m
+      curSplitsByS: new Float32Array(Math.max(44, Math.ceil(this.track.totalLength / 100))), // split time every ~100m
       liveDelta: NaN,
       lapValid: true,
       lastTrackS: this.physics.trackS,
@@ -418,12 +399,168 @@ class InterlagosSim {
 
     this._bindEvents();
     this._bindUI();
+    this._applyTrackChrome();
     this._exposeDebugAPI();
 
     // Sync initial visual pose
     this.carModel.syncFromPhysics(this.physics, 0);
     this._applyUrlShotPreset();
     this._loop(performance.now());
+  }
+
+  /** Dynamically lazy-load another circuit chunk, dispose old 3D world GPU buffers & rebuild cleanly! */
+  async selectTrack(trackId, opts = {}) {
+    const entry = getTrackCatalogEntry(trackId);
+    if (this._switchingTrack) return;
+    if (entry.id === this.trackId && !opts.force) {
+      this._applyTrackChrome();
+      return;
+    }
+    this._switchingTrack = true;
+    const driveBtn = document.getElementById('btn-drive');
+    const metaEl = document.getElementById('start-track-meta');
+    if (metaEl) metaEl.textContent = `LOADING ${entry.shortName} CHUNK…`;
+    if (driveBtn && !this.started) {
+      driveBtn.disabled = true;
+      driveBtn.textContent = `LOADING ${entry.shortName}…`;
+    }
+    try {
+      const def = await loadTrackDefinition(entry.id);
+      try { localStorage.setItem('f1_gn_active_track_v1', def.id); } catch {}
+
+      this._resetPitState();
+      if (this.pitCrewRig) {
+        this.pitCrewRig.dispose();
+        this.pitCrewRig = null;
+      }
+      if (this.world) {
+        disposeWorld(this.scene, this.world, this.textures);
+        this.world = null;
+      }
+
+      this.track = new TrackSpline(def);
+      this.trackId = this.track.id;
+      this.tvCameras = this.track.tvCameras || [];
+
+      const built = buildInterlagosWorld(this.scene, this.track, this.textures);
+      this.world = built.world;
+      this.startLightMats = built.startLightMats;
+      this.setRacingLineWorldMode = built.setRacingLineWorldMode;
+      if (this.setRacingLineWorldMode) this.setRacingLineWorldMode(this.racingLineMode);
+
+      this.physics.setTrack(this.track);
+      this.ai.setTrack(this.track);
+      this.hud.setTrack(this.track);
+      this.vfx.resetMarks();
+      this.ghost.resetSession();
+      this._clearReplayBuffer();
+
+      const splitBins = Math.max(44, Math.ceil(this.track.totalLength / 100));
+      this.timing.curSplitsByS = new Float32Array(splitBins);
+      this.timing.recentLaps = [];
+      this.timing.sessionLapsCompleted = 0;
+      this.timing.sessionBestLap = Infinity;
+      this._loadPersonalBest(this.physics.setup.handling);
+      this._syncTimingAfterJump(this.physics.trackS);
+
+      if (this.started) {
+        if (this.sessionMode === 'race') {
+          this.startStandingRace(this.race.totalLaps);
+        } else {
+          this.race.isRace = false;
+          this.race.phase = 'free';
+          this.ai.setVisible(this.sessionMode !== 'timetrial');
+        }
+      }
+
+      this.camSmoothYaw = this.physics.yaw;
+      this.camSmoothPitch = this.physics.roadPitch || 0;
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      this.sky.update(
+        { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+        this.simTime,
+        { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+      );
+      this._updateCamera(0.016);
+      this.renderer.shadowMap.needsUpdate = true;
+
+      this._applyTrackChrome();
+      this._renderAccountUI(profileStore.getSnapshot());
+      if (!opts.silent) {
+        this.hud.showToast(`🏁 LOADED ${this.track.shortName} • ${this.track.gpName}`, 2.1);
+      }
+    } catch (err) {
+      console.error('[TrackSwitch] failed to load circuit:', err);
+      this.hud?.showToast('FAILED TO LOAD CIRCUIT MODULE', 2.4);
+    } finally {
+      this._switchingTrack = false;
+      if (driveBtn) driveBtn.disabled = false;
+      this._setMenuPausedChrome(Boolean(this.started && this.menuOpen));
+    }
+  }
+
+  /** Sync Title Screen, Flag Stripe, HUD labels, Garage Hub & AI time estimates to the active circuit. */
+  _applyTrackChrome() {
+    const tr = this.track;
+    const km = ((tr.def?.lengthM || tr.totalLength) / 1000).toFixed(3);
+    const dirWord = tr.direction === 'CW' ? 'Clockwise' : 'Counter-Clockwise';
+    const colors = tr.theme?.flagColors || ['#00843d', '#ffd000', '#0b3b9c'];
+
+    document.title = `${tr.shortName} F1 — ${tr.gpName} Driving Simulator`;
+    const f1 = document.getElementById('flag-s1');
+    const f2 = document.getElementById('flag-s2');
+    const f3 = document.getElementById('flag-s3');
+    if (f1) f1.style.background = colors[0];
+    if (f2) f2.style.background = colors[1];
+    if (f3) f3.style.background = colors[2];
+
+    const titleMain = document.getElementById('title-main');
+    if (titleMain) titleMain.innerHTML = `${this._escapeHtml(tr.shortName)} <span class="accent">F1</span>`;
+    const titleSub = document.getElementById('title-sub');
+    if (titleSub) {
+      titleSub.innerHTML = `${km} km • ${tr.turns} Turns • ${dirWord} • ${tr.elevationDeltaM}m Elevation Drop<br />240 Hz 4-Wheel Pacejka Combined-Slip Tire &amp; Load-Transfer Physics`;
+    }
+    const metaEl = document.getElementById('start-track-meta');
+    if (metaEl) metaEl.textContent = `SEPARATE TRACK MODULE • ${km} KM • ${tr.turns} TURNS`;
+
+    const isPausedMenu = Boolean(this.started && this.menuOpen);
+    this._setMenuPausedChrome(isPausedMenu);
+    this._syncPillGroup('start-track', tr.id);
+    this._syncPillGroup('setup-track', tr.id);
+
+    const gEye = document.getElementById('garage-circuit-eyebrow');
+    if (gEye) gEye.textContent = `ACTIVE CIRCUIT • ${tr.gpName}`;
+    const gName = document.getElementById('garage-circuit-name');
+    if (gName) gName.textContent = tr.name;
+    const gMeta = document.getElementById('garage-circuit-meta');
+    if (gMeta) gMeta.textContent = `${km} KM • ${tr.turns} TURNS • ${dirWord.toUpperCase()} • ${tr.elevationDeltaM}M ELEVATION DROP`;
+
+    const hudCircuit = document.getElementById('hud-circuit-name');
+    if (hudCircuit) hudCircuit.textContent = tr.gpName;
+    const hudCap = document.getElementById('hud-map-caption');
+    if (hudCap) hudCap.textContent = `${tr.direction || 'CCW'} • ${km} KM`;
+    const rlEye = document.getElementById('rl-eyebrow');
+    if (rlEye) rlEye.textContent = `${tr.gpName} • STANDING START`;
+
+    // Update weather afternoon label (e.g. São Paulo Sun ↔ Emilia Sun)
+    const sunLbl = tr.theme?.weatherLabels?.afternoon || 'Afternoon Sun';
+    const startSun = document.querySelector('#start-weather .pill[data-val="afternoon"]');
+    if (startSun) startSun.textContent = sunLbl;
+    const setupSun = document.querySelector('#setup-weather .pill[data-val="afternoon"]');
+    if (setupSun) setupSun.textContent = `☀ ${sunLbl}`;
+
+    // Update AI difficulty lap-time chip labels dynamically from real physics speed tables
+    for (const key of Object.keys(AI_DIFFICULTY)) {
+      const est = this.ai.estimateLapTimeSec(key);
+      const m = Math.floor(est / 60);
+      const s = Math.round(est - m * 60);
+      const chipTxt = tr.theme?.aiLabels?.[key] || `~${m}:${String(s).padStart(2, '0')}`;
+      const b1 = document.querySelector(`#start-ai .pill[data-val="${key}"] .pill-sub`);
+      if (b1) b1.textContent = chipTxt;
+      const b2 = document.querySelector(`#setup-ai .pill[data-val="${key}"] .pill-sub`);
+      if (b2) b2.textContent = chipTxt.replace(/^~/, '');
+    }
+    this._setAiDifficultyUI?.(this.ai.difficulty, false);
   }
 
   _applyUrlShotPreset() {
@@ -567,9 +704,11 @@ class InterlagosSim {
       api.setPaused(true);
       api.setWeather('afternoon');
       this.ai.setVisible(false);
-      const sApp = PLAYER_PIT_BOX_S - 9.5; // 9.5m before BOX #12 stop line, angling into stall!
+      const pCfg = resolvePitConfig(this.track);
+      const pSide = pCfg.side ?? -1;
+      const sApp = pCfg.playerBoxS - 9.5; // 9.5m before BOX #12 stop line, angling into stall!
       const spA = this.track.sampleSmoothAtS(sApp);
-      const appLat = -(spA.hw + PIT_WORK_BOX_OFF - 1.15);
+      const appLat = pSide * (spA.hw + pCfg.workBoxOff - 1.15);
       api.teleport(sApp, 34, appLat);
       this.pit.phase = 'entry';
       this.pit.prevCompound = 'soft';
@@ -583,8 +722,8 @@ class InterlagosSim {
       this._renderPitOverlay();
       this.carModel.syncFromPhysics(this.physics, this.simTime);
       api.setCustomCamera(
-        [this.physics.x - spA.fx * 6.5 + spA.rx * 1.4, this.physics.y + 2.4, this.physics.z - spA.fz * 6.5 + spA.rz * 1.4],
-        [this.physics.x + spA.fx * 11.5 - spA.rx * 0.8, this.physics.y + 0.85, this.physics.z + spA.fz * 11.5 - spA.rz * 0.8],
+        [this.physics.x - spA.fx * 6.5 - pSide * spA.rx * 1.4, this.physics.y + 2.4, this.physics.z - spA.fz * 6.5 - pSide * spA.rz * 1.4],
+        [this.physics.x + spA.fx * 11.5 + pSide * spA.rx * 0.8, this.physics.y + 0.85, this.physics.z + spA.fz * 11.5 + pSide * spA.rz * 0.8],
         52
       );
     } else if (shot === 'pit_box_service') {
@@ -592,16 +731,18 @@ class InterlagosSim {
       api.setPaused(true);
       api.setWeather('afternoon');
       this.ai.setVisible(false);
-      const spB = this.track.sampleSmoothAtS(PLAYER_PIT_BOX_S);
-      const workLat = -(spB.hw + PIT_WORK_BOX_OFF);
+      const pCfg = resolvePitConfig(this.track);
+      const pSide = pCfg.side ?? -1;
+      const spB = this.track.sampleSmoothAtS(pCfg.playerBoxS);
+      const workLat = pSide * (spB.hw + pCfg.workBoxOff);
       this.physics.setup.compound = 'soft';
       this.carModel.setCompound('soft');
       this.carModel._pitSwappedCompound = null;
-      api.teleport(PLAYER_PIT_BOX_S, 0, workLat);
+      api.teleport(pCfg.playerBoxS, 0, workLat);
       this.pit.phase = 'service';
       this.pit.prevCompound = 'soft';
       this.pit.nextCompound = 'hard';
-      this.pit.s = PLAYER_PIT_BOX_S;
+      this.pit.s = pCfg.playerBoxS;
       this.pit.lat = workLat;
       this.pit.speed = 0;
       this.pit.serviceTimer = 1.24; // mid tire-swap: old RED soft pulled off, fresh WHITE hard rolling onto exposed brake rotor!
@@ -619,10 +760,35 @@ class InterlagosSim {
       if (this.pit && this.pit.jackLiftY) {
         this.carModel.root.position.y += this.pit.jackLiftY;
       }
+      // Position camera on track/fast-lane side (-pSide) looking across the car toward the recessed garages!
       api.setCustomCamera(
-        [this.physics.x + spB.rx * 4.5 + spB.fx * 5.2, this.physics.y + 2.15, this.physics.z + spB.rz * 4.5 + spB.fz * 5.2],
+        [this.physics.x - pSide * spB.rx * 4.5 + spB.fx * 5.2, this.physics.y + 2.15, this.physics.z - pSide * spB.rz * 4.5 + spB.fz * 5.2],
         [this.physics.x + spB.fx * 0.25, this.physics.y + 0.72, this.physics.z + spB.fz * 0.25],
         44
+      );
+    } else if (shot === 'imola_tamburello') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(true);
+      api.teleport(855, 162, -2.4);
+      const spT = this.track.sampleSmoothAtS(860);
+      const spLook = this.track.sampleSmoothAtS(892);
+      api.setCustomCamera(
+        [spT.x - spT.fx * 18 + spT.rx * 11.5, spT.y + 5.8, spT.z - spT.fz * 18 + spT.rz * 11.5],
+        [spLook.x, spLook.y + 0.7, spLook.z],
+        46
+      );
+    } else if (shot === 'imola_aerial') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('golden');
+      api.setHudVisible(false);
+      api.teleport(4860, 290, 0);
+      api.setCustomCamera(
+        [240, 290, -1080],
+        [-120, 18, 40],
+        48
       );
     } else if (shot === 'pit_exit_senna') {
       api.start();
@@ -1197,6 +1363,12 @@ class InterlagosSim {
       this._scheduleCloudSettings();
     };
     this._setRaceLapsUI = setRaceLaps;
+    this._bindPillGroup('start-track', (val) => {
+      if (val && val !== 'silverstone') this.selectTrack(val);
+    });
+    this._bindPillGroup('setup-track', (val) => {
+      if (val && val !== 'silverstone') this.selectTrack(val);
+    });
     this._bindPillGroup('start-laps', setRaceLaps);
     this._bindPillGroup('setup-laps', (val) => {
       setRaceLaps(val);
@@ -1542,12 +1714,14 @@ class InterlagosSim {
     }
     if (driveBtn) {
       driveBtn.className = isPauseMenu ? 'btn-secondary-action' : 'btn-primary';
-      driveBtn.textContent = isPauseMenu ? 'RESTART / NEW SESSION' : 'DRIVE INTERLAGOS';
+      driveBtn.textContent = isPauseMenu ? 'RESTART / NEW SESSION' : `DRIVE ${this.track?.shortName || 'INTERLAGOS'}`;
     }
     if (eyebrow) {
+      const loc = this.track?.location || 'SÃO PAULO, BRAZIL';
+      const fullName = (this.track?.name || 'AUTÓDROMO JOSÉ CARLOS PACE').toUpperCase();
       eyebrow.textContent = isPauseMenu
         ? '⏸ SESSION PAUSED • PRESS ESC TO RESUME'
-        : 'AUTÓDROMO JOSÉ CARLOS PACE • SÃO PAULO, BRAZIL';
+        : `${fullName} • ${loc}`;
     }
   }
 
@@ -1623,7 +1797,9 @@ class InterlagosSim {
       lm.emissiveIntensity = 0.0;
     }
     this.hud.showToast(
-      this.sessionMode === 'timetrial' ? 'TIME TRIAL — BEAT YOUR GHOST!' : 'LIGHTS OUT AT INTERLAGOS! — PUSH TO TURN 1',
+      this.sessionMode === 'timetrial'
+        ? 'TIME TRIAL — BEAT YOUR GHOST!'
+        : `LIGHTS OUT AT ${this.track.shortName}! — PUSH TO TURN 1`,
       2.2
     );
   }
@@ -1833,7 +2009,7 @@ class InterlagosSim {
       const launchRpm = Math.round(p.rpm);
       r.launchRpm = launchRpm;
       r.launchLabel = 'NORMAL';
-      let launchMsg = `LIGHTS OUT! — ${r.totalLaps}-LAP SÃO PAULO GP`;
+      let launchMsg = `LIGHTS OUT! — ${r.totalLaps}-LAP ${this.track.gpName}`;
       if (launchRpm >= 9350 && launchRpm <= 10600) {
         p.launchQualityTimer = 1.65;
         p.launchGripBonus = 0.14;
@@ -2497,8 +2673,8 @@ class InterlagosSim {
 
     if (!this._isShotPreview) {
       profileStore.recordCompletedRace({
-        trackId: DEFAULT_TRACK_ID,
-        trackName: DEFAULT_TRACK_NAME,
+        trackId: this.trackId,
+        trackName: this.track.name,
         handling: this.physics.setup.handling,
         sessionType: this.sessionMode || 'race',
         aiLevel: this.ai.difficulty || 'club',
@@ -2532,7 +2708,7 @@ class InterlagosSim {
     }
     const hl = document.getElementById('res-headline');
     if (hl) {
-      hl.textContent = pPos === 1 ? 'VICTORY AT INTERLAGOS!' : pPos <= 3 ? `PODIUM FINISH — P${pPos}!` : `FINISHED P${pPos} / 10`;
+      hl.textContent = pPos === 1 ? `VICTORY AT ${this.track.shortName}!` : pPos <= 3 ? `PODIUM FINISH — P${pPos}!` : `FINISHED P${pPos} / 10`;
     }
     const sub = document.getElementById('res-sub');
     if (sub) {
@@ -2732,7 +2908,8 @@ class InterlagosSim {
     t.lapTime = 0;
     t.sectorStartTime = 0;
     t.sectorsHit = 0;
-    t.currentSector = newS < SECTORS[0].end ? 0 : newS < SECTORS[1].end ? 1 : 2;
+    const secs = this.track.sectors;
+    t.currentSector = newS < secs[0].end ? 0 : newS < secs[1].end ? 1 : 2;
     t.curSplitsByS.fill(0);
     t.liveDelta = NaN;
   }
@@ -2999,8 +3176,10 @@ class InterlagosSim {
     } catch {}
   }
 
-  _pbKey(handling = this.physics.setup.handling) {
-    return `interlagos_pb_${handling === 'pro' ? 'pro' : 'simfun'}_v1`;
+  _pbKey(handling = this.physics.setup.handling, trackId = this.trackId) {
+    const mode = handling === 'pro' ? 'pro' : 'simfun';
+    const tid = trackId || 'interlagos';
+    return tid === 'interlagos' ? `interlagos_pb_${mode}_v1` : `f1_pb_${tid}_${mode}_v1`;
   }
 
   _savePersonalBest() {
@@ -3014,7 +3193,7 @@ class InterlagosSim {
         ghost: this.ghost.exportBestFrames(),
       };
       localStorage.setItem(this._pbKey(), JSON.stringify(payload));
-      profileStore.saveTrackRecord(DEFAULT_TRACK_ID, this.physics.setup.handling, payload);
+      profileStore.saveTrackRecord(this.trackId, this.physics.setup.handling, payload);
     } catch {}
   }
 
@@ -3033,7 +3212,7 @@ class InterlagosSim {
         if (Array.isArray(d.bestSectors) && d.bestSectors.length === 3) {
           t.bestSectors = d.bestSectors.map((v) => (Number.isFinite(v) && v > 5 ? v : Infinity));
         }
-        if (Array.isArray(d.splits) && d.splits.length === 44) {
+        if (Array.isArray(d.splits) && d.splits.length === t.curSplitsByS.length) {
           t.bestSplitsByS = new Float32Array(d.splits);
         }
         if (Array.isArray(d.ghost)) {
@@ -3045,7 +3224,7 @@ class InterlagosSim {
 
   _clearPersonalBest() {
     try { localStorage.removeItem(this._pbKey()); } catch {}
-    profileStore.clearTrackRecord(DEFAULT_TRACK_ID, this.physics.setup.handling);
+    profileStore.clearTrackRecord(this.trackId, this.physics.setup.handling);
     this.timing.bestLap = Infinity;
     this.timing.bestSectors = [Infinity, Infinity, Infinity];
     this.timing.bestSplitsByS = null;
@@ -3177,19 +3356,19 @@ class InterlagosSim {
     profileStore.bindHooks({
       collectSettings: () => this._collectAllSettings(),
       applySettings: (settings) => this._applyCloudSettings(settings),
-      readLocalPB: (handling) => {
+      readLocalPB: (handling, trackId = this.trackId) => {
         try {
-          const raw = localStorage.getItem(this._pbKey(handling));
+          const raw = localStorage.getItem(this._pbKey(handling, trackId));
           return raw ? JSON.parse(raw) : null;
         } catch {
           return null;
         }
       },
-      writeLocalPB: (handling, payload) => {
+      writeLocalPB: (handling, payload, trackId = this.trackId) => {
         try {
-          localStorage.setItem(this._pbKey(handling), JSON.stringify(payload));
+          localStorage.setItem(this._pbKey(handling, trackId), JSON.stringify(payload));
         } catch {}
-        if ((handling === 'pro') === (this.physics.setup.handling === 'pro')) {
+        if ((trackId || 'interlagos') === this.trackId && (handling === 'pro') === (this.physics.setup.handling === 'pro')) {
           this._loadPersonalBest(handling);
         }
       },
@@ -3372,10 +3551,10 @@ class InterlagosSim {
     setTxt('pm-k-poles', String(c.poles || 0));
 
     const readPbTime = (mode) => {
-      const rec = snap.trackRecords?.[`${DEFAULT_TRACK_ID}_${mode}`];
+      const rec = snap.trackRecords?.[`${this.trackId}_${mode}`];
       if (rec && Number.isFinite(rec.bestLap)) return rec.bestLap;
       try {
-        const raw = localStorage.getItem(this._pbKey(mode));
+        const raw = localStorage.getItem(this._pbKey(mode, this.trackId));
         const parsed = raw ? JSON.parse(raw) : null;
         return parsed && Number.isFinite(parsed.bestLap) ? parsed.bestLap : null;
       } catch {
@@ -3420,10 +3599,11 @@ class InterlagosSim {
       lbEl.innerHTML = `<div class="pm-empty">Global hotlap leaderboards go live once Firebase environment keys are connected.</div>`;
       return;
     }
-    lbEl.innerHTML = `<div class="pm-empty mono">Loading Interlagos ${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'} leaderboard…</div>`;
-    const rows = await profileStore.fetchLeaderboard(DEFAULT_TRACK_ID, handling, 25);
+    const labelTrack = this.track?.shortName || 'INTERLAGOS';
+    lbEl.innerHTML = `<div class="pm-empty mono">Loading ${this._escapeHtml(labelTrack)} ${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'} leaderboard…</div>`;
+    const rows = await profileStore.fetchLeaderboard(this.trackId, handling, 25);
     if (!rows.length) {
-      lbEl.innerHTML = `<div class="pm-empty">No times posted yet on Interlagos (${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'}).<br/>Sign in with Google and set a clean lap to claim P1!</div>`;
+      lbEl.innerHTML = `<div class="pm-empty">No times posted yet on ${this._escapeHtml(labelTrack)} (${handling === 'pro' ? 'Pro Sim' : 'Sim-Fun'}).<br/>Sign in with Google and set a clean lap to claim P1!</div>`;
       return;
     }
     const myUid = profileStore.user?.uid;
@@ -3449,7 +3629,8 @@ class InterlagosSim {
   /** Lazy-instantiate the lightweight animated pit-crew & wheel-swap rig strictly on first pit entry! */
   _ensurePitCrewRig() {
     if (!this.pitCrewRig) {
-      this.pitCrewRig = new PitCrewRig(this.scene, this.track, PLAYER_PIT_BOX_S, PIT_WORK_BOX_OFF);
+      const pCfg = resolvePitConfig(this.track);
+      this.pitCrewRig = new PitCrewRig(this.scene, this.track, pCfg.playerBoxS, pCfg.workBoxOff, pCfg.side);
     }
     return this.pitCrewRig;
   }
@@ -3503,9 +3684,10 @@ class InterlagosSim {
       const hint = mandatory ? ' (2 COMPOUNDS REQ)' : '';
       this.hud.showToast(`📻 BOX THIS LAP — SELECT NEXT TIRE 1/2/3${hint}`, 2.4);
     } else {
-      // Second press of B near Arquibancadas pit entry immediately smoothly guides into pit lane!
+      // Second press of B near pit entry immediately smoothly guides into pit lane!
       const s = this.physics.trackS;
-      if (s >= 3955 && s <= 4238) {
+      const pCfg = resolvePitConfig(this.track);
+      if (s >= pCfg.entryStartS - 27 && s <= pCfg.playerBoxS - 22) {
         this._enterPitLane(false);
       } else {
         this.pit.requested = false;
@@ -3548,7 +3730,7 @@ class InterlagosSim {
     this.hud.showToast(
       manualEntry
         ? '🟣 PIT ENTRY — BRAKING TO 80 KM/H LINE (SELECT TIRE 1/2/3)'
-        : '🟣 BOXING NOW — ENTERING INTERLAGOS PIT CHICANE TO BOX #12',
+        : `🟣 BOXING NOW — ENTERING ${this.track.shortName} PIT LANE TO BOX #12`,
       2.2
     );
   }
@@ -3567,6 +3749,8 @@ class InterlagosSim {
       return;
     }
     ov.classList.remove('hidden', 'in-pit', 'go');
+    const pCfg = resolvePitConfig(this.track);
+    const pSideWord = (pCfg.side ?? -1) > 0 ? 'right' : 'left';
     const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
     const usedSet = new Set(this.race?.stints && this.race.stints.length ? this.race.stints : [this.physics.setup.compound || 'soft']);
     const needDiff = mandatory && usedSet.size < 2 && usedSet.has(this.pit.nextCompound);
@@ -3577,18 +3761,18 @@ class InterlagosSim {
       if (sub) {
         sub.textContent = needDiff
           ? '⚠ Choose a DIFFERENT compound to satisfy FIA 2-compound rule!'
-          : 'Auto-steers left off Arquibancadas (or drive in manually) • Next tire:';
+          : `Auto-steers ${pSideWord} ${pCfg.entryLabel || 'into pit lane'} (or drive in manually) • Next tire:`;
       }
       trackEl?.classList.add('hidden');
     } else if (this.pit.phase === 'entry') {
       ov.classList.add('in-pit');
-      const underLim = this.pit.s >= PIT_LIMIT_START_S || this.pit.s < 500;
-      if (tag) tag.textContent = underLim ? '🟣 PIT LIMITER' : '🟡 PIT ENTRY CHICANE';
+      const underLim = this.pit.s >= pCfg.limitStartS || this.pit.s < 500;
+      if (tag) tag.textContent = underLim ? '🟣 PIT LIMITER' : '🟡 PIT ENTRY';
       if (timer) timer.textContent = `${Math.round(this.pit.speed * 3.6)} / 80 KM/H`;
       if (sub) {
         sub.textContent = needDiff
           ? '⚠ Same compound selected! Press 1/2/3 for 2nd legal compound:'
-          : (underLim ? 'Cruising to BRASIL GP #12 Pit Box • Next tire:' : 'Braking for white 80 km/h FIA line • Next tire:');
+          : (underLim ? 'Cruising to BOX #12 Pit Stall • Next tire:' : 'Braking for white 80 km/h FIA line • Next tire:');
       }
       trackEl?.classList.add('hidden');
     } else if (this.pit.phase === 'service') {
@@ -3602,12 +3786,12 @@ class InterlagosSim {
       if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
     } else if (this.pit.phase === 'exit') {
       ov.classList.add('go');
-      const pastLim = this.pit.s >= PIT_LIMIT_END_S && this.pit.s < 1200;
+      const pastLim = this.pit.s >= pCfg.limitEndS && this.pit.s < 1200;
       if (tag) tag.textContent = pastLim ? '🟢 PIT EXIT — LIMITER OFF' : '🟢 GO! RELEASED';
       if (timer) timer.textContent = pastLim ? `${Math.round(this.pit.speed * 3.6)} KM/H` : '80 KM/H LIMITER';
       if (sub) {
         sub.textContent = pastLim
-          ? 'Descending inside S do Senna & Curva do Sol → rejoining Reta Oposta…'
+          ? `${pCfg.exitLabel ? pCfg.exitLabel[0].toUpperCase() + pCfg.exitLabel.slice(1) : 'Accelerating down pit exit'}…`
           : 'Stay in fast lane until green LIMITER OFF line past garages…';
       }
       trackEl?.classList.remove('hidden');
@@ -3615,21 +3799,24 @@ class InterlagosSim {
     }
   }
 
-  /** Step authentic Interlagos Pit Entry Chicane -> Lazy-Loaded Animated Box #12 Wheel Swap -> Long Inner Senna S / Curva do Sol Pit Exit! */
+  /** Step Pit Entry -> Lazy-Loaded Animated Box #12 Wheel Swap -> Pit Exit (left OR right pit lanes!). */
   _stepPitSequence(dt) {
     const pit = this.pit;
     const p = this.physics;
     const total = this.track.totalLength;
-    const boxS = PLAYER_PIT_BOX_S;
+    const pCfg = resolvePitConfig(this.track);
+    const pSide = pCfg.side ?? -1;
+    const boxS = pCfg.playerBoxS;
 
     if (pit.phase === 'none') {
-      // 1) Auto-guided entry when player pressed B ("BOX THIS LAP") peeling off left at Arquibancadas (s >= 3982 m)
-      if (pit.requested && p.trackS >= PIT_ENTRY_START_S && p.trackS <= 4170) {
+      // 1) Auto-guided entry when player pressed B ("BOX THIS LAP")
+      if (pit.requested && p.trackS >= pCfg.entryStartS && p.trackS <= pCfg.wallStartS + 10) {
         this._enterPitLane(false);
-      } else if (p.trackS >= PIT_ENTRY_MANUAL_START_S && p.trackS <= 4166 && p.speed > 5) {
-        // 2) Authentic manual entry: simply drive left into the open pit entrance mouth!
+      } else if (p.trackS >= pCfg.entryManualStartS && p.trackS <= pCfg.wallStartS + 6 && p.speed > 5) {
+        // 2) Authentic manual entry: simply drive into the open pit entrance mouth!
         const spChk = this.track.sampleSmoothAtS(p.trackS);
-        if (p.trackLat < -(spChk.hw + 1.48)) {
+        const insideMouth = pSide < 0 ? (p.trackLat < -(spChk.hw + 1.48)) : (p.trackLat > (spChk.hw + 1.48));
+        if (insideMouth) {
           this._enterPitLane(true);
         } else {
           return false;
@@ -3653,7 +3840,7 @@ class InterlagosSim {
       if (tgt.distToBox <= 0.38 || (pit.speed < 0.4 && tgt.distToBox < 2.2)) {
         const spBox = this.track.sampleSmoothAtS(boxS);
         pit.s = boxS;
-        pit.lat = -(spBox.hw + PIT_WORK_BOX_OFF);
+        pit.lat = pSide * (spBox.hw + pCfg.workBoxOff);
         pit.speed = 0;
         pit.phase = 'service';
         pit.serviceTimer = 0;
@@ -3700,7 +3887,7 @@ class InterlagosSim {
       underLimiterNow = tgt.underLimiter;
       if (!tgt.underLimiter && !pit.limiterOffAnnounced) {
         pit.limiterOffAnnounced = true;
-        this.hud.showToast('🟢 PIT LIMITER OFF — DESCENDING SENNA S EXIT CHUTE', 2.0);
+        this.hud.showToast(`🟢 PIT LIMITER OFF — ${(pCfg.exitLabel || 'EXITING PIT LANE').toUpperCase()}`, 2.0);
       }
       const accelRate = tgt.underLimiter ? 14.8 : (tgt.targetSpeed > pit.speed ? 12.2 : 14.5);
       pit.speed += Math.sign(tgt.targetSpeed - pit.speed) * Math.min(Math.abs(tgt.targetSpeed - pit.speed), accelRate * dt);
@@ -3708,14 +3895,14 @@ class InterlagosSim {
       pit.lat += (tgt.lat - pit.lat) * Math.min(1, dt * (tgt.segment === 'merge' ? 4.0 : 4.9));
 
       if (tgt.rejoinReady) {
-        // Hand seamless control back to 240 Hz F1Physics exiting Curva do Sol onto Reta Oposta (~198 km/h)!
+        // Hand seamless control back to 240 Hz F1Physics at the end of the pit exit blend!
         const spOut = this.track.sampleSmoothAtS(pit.s);
         const rejoinYaw = Math.atan2(spOut.fx, spOut.fz);
         p.resetAtS(pit.s, pit.speed * 3.6, pit.lat);
         p.gear = p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : 5;
         p.yaw = rejoinYaw;
         this._resetPitState();
-        this.hud.showToast('⚡ REJOINED AT CURVA DO SOL EXIT — FULL CONTROL!', 1.8);
+        this.hud.showToast('⚡ REJOINED MAIN TRACK — FULL CONTROL!', 1.8);
         return true;
       }
     }
@@ -3967,7 +4154,7 @@ class InterlagosSim {
 
     // Record live 100m split table for instant delta display (only while moving forward!)
     if (p.vLong > 1) {
-      const bin = Math.min(43, Math.floor(s / 100));
+      const bin = Math.min(t.curSplitsByS.length - 1, Math.floor(s / 100));
       if (t.curSplitsByS[bin] === 0) {
         t.curSplitsByS[bin] = t.lapTime;
       }
@@ -3977,9 +4164,10 @@ class InterlagosSim {
     }
 
     // Reliable frame-persistent sector transitions (never clobbered by 240 Hz substeps!)
-    if (p.vLong > 0) {
-      if (t.currentSector === 0 && prevS < SECTORS[0].end && s >= SECTORS[0].end && s < SECTORS[1].end) {
-        const frac = (SECTORS[0].end - prevS) / Math.max(1e-4, s - prevS);
+    const secs = this.track.sectors;
+    if (p.vLong > 0 && secs.length >= 2) {
+      if (t.currentSector === 0 && prevS < secs[0].end && s >= secs[0].end && s < secs[1].end) {
+        const frac = (secs[0].end - prevS) / Math.max(1e-4, s - prevS);
         const crossT = prevLapTime + dt * Math.max(0, Math.min(1, frac));
         const st = crossT - t.sectorStartTime;
         t.lastSectors[0] = st;
@@ -3987,8 +4175,8 @@ class InterlagosSim {
         t.sectorStartTime = crossT;
         t.currentSector = 1;
         t.sectorsHit++;
-      } else if (t.currentSector === 1 && prevS < SECTORS[1].end && s >= SECTORS[1].end) {
-        const frac = (SECTORS[1].end - prevS) / Math.max(1e-4, s - prevS);
+      } else if (t.currentSector === 1 && prevS < secs[1].end && s >= secs[1].end) {
+        const frac = (secs[1].end - prevS) / Math.max(1e-4, s - prevS);
         const crossT = prevLapTime + dt * Math.max(0, Math.min(1, frac));
         const st = crossT - t.sectorStartTime;
         t.lastSectors[1] = st;
@@ -4259,10 +4447,11 @@ class InterlagosSim {
     }
 
     // TRACKSIDE TV broadcast cameras!
-    let bestCam = TV_CAMERAS[0];
+    const cams = this.tvCameras.length ? this.tvCameras : [{ id: '01', s: 20, lat: -15, h: 5.4, name: 'Start/Finish' }];
+    let bestCam = cams[0];
     let bestDist = Infinity;
     const total = this.track.totalLength;
-    for (const tc of TV_CAMERAS) {
+    for (const tc of cams) {
       let ds = Math.abs(p.trackS - tc.s);
       ds = Math.min(ds, total - ds);
       if (ds < bestDist) {
@@ -4775,22 +4964,23 @@ class InterlagosSim {
     let slug = 'CAM 01 • TV DIRECTOR';
 
     if (rp.camMode === 'tv') {
+      const cams = this.tvCameras.length ? this.tvCameras : [{ id: '01', s: 20, lat: -15, h: 5.4, name: 'Start/Finish' }];
       rp.towerHoldSec += dt;
       let bestIdx = 0, bestDist = Infinity;
-      for (let ti = 0; ti < TV_CAMERAS.length; ti++) {
-        let ds = Math.abs(pp.trackS - TV_CAMERAS[ti].s);
+      for (let ti = 0; ti < cams.length; ti++) {
+        let ds = Math.abs(pp.trackS - cams[ti].s);
         ds = Math.min(ds, total - ds);
         if (ds < bestDist) { bestDist = ds; bestIdx = ti; }
       }
       // Hysteresis: hold current shot for at least 2.0s (unless car is > 240m away!) so cuts feel like a real F1 TV director
-      const curTower = rp.activeTowerIdx >= 0 ? TV_CAMERAS[rp.activeTowerIdx] : null;
+      const curTower = rp.activeTowerIdx >= 0 && rp.activeTowerIdx < cams.length ? cams[rp.activeTowerIdx] : null;
       let curDist = curTower ? Math.min(Math.abs(pp.trackS - curTower.s), total - Math.abs(pp.trackS - curTower.s)) : 999;
-      if (rp.activeTowerIdx < 0 || curDist > 250 || (bestIdx !== rp.activeTowerIdx && rp.towerHoldSec >= 2.0 && bestDist + 24 < curDist)) {
+      if (rp.activeTowerIdx < 0 || rp.activeTowerIdx >= cams.length || curDist > 250 || (bestIdx !== rp.activeTowerIdx && rp.towerHoldSec >= 2.0 && bestDist + 24 < curDist)) {
         rp.activeTowerIdx = bestIdx;
         rp.towerHoldSec = 0;
         rp.smoothLookInit = false;
       }
-      const tc = TV_CAMERAS[rp.activeTowerIdx];
+      const tc = cams[rp.activeTowerIdx];
       const sp = this.track.sampleAtS(tc.s);
       const cx = sp.x + sp.rx * tc.lat;
       const cy = sp.y + sp.ry * tc.lat + tc.h;
@@ -4825,7 +5015,7 @@ class InterlagosSim {
       this.camera.fov += (42 - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
       this.camera.lookAt(pp.x + sinY * 4.5, pp.y + 0.6, pp.z + cosY * 4.5);
-      slug = 'HELI CAM • INTERLAGOS AERIAL BOOM';
+      slug = `HELI CAM • ${this.track.shortName} AERIAL BOOM`;
     } else if (rp.camMode === 'low') {
       // Ground-level kerbside action cam 0.55m off asphalt, leaping 110m ahead once car passes!
       let dsSigned = pp.trackS - rp.lowCamS;
@@ -4877,8 +5067,8 @@ class InterlagosSim {
       if (els) {
         if (els.lap) {
           const lapTxt = this.race?.isRace
-            ? `LAP ${replayLap} / ${this.race.totalLaps} • SÃO PAULO GP`
-            : `LAP ${replayLap} • INTERLAGOS`;
+            ? `LAP ${replayLap} / ${this.race.totalLaps} • ${this.track.gpName}`
+            : `LAP ${replayLap} • ${this.track.shortName}`;
           if (els.lap.textContent !== lapTxt) els.lap.textContent = lapTxt;
         }
         if (els.slug && els.slug.textContent !== slug) els.slug.textContent = slug;
@@ -4906,6 +5096,8 @@ class InterlagosSim {
     // Inspection & visual-critic screenshot hook (keeps gameplay pure while allowing precise corner snapshots!)
     window.__INTERLAGOS__ = {
       start: () => this.startDrive({ instant: true }),
+      selectTrack: (id, opts) => this.selectTrack(id, opts),
+      getTrackId: () => this.trackId,
       setPaused: (v) => { this.paused = Boolean(v); },
       setCameraMode: (nameOrIndex) => {
         this.customCamera = null;
@@ -5074,8 +5266,8 @@ class InterlagosSim {
             this.physics.launchControlTimer <= 0 &&
             this.physics.headingAlign < 0.25 &&
             this.physics.speed < 4.0 &&
-            !this.pit?.inPitLane &&
-            !this.race?.finished
+            !this.race?.inPitLane &&
+            this.race?.phase !== 'finished'
           ) {
             this._wrongWayHintCd = 12.0;
             this.hud.showToast('🔄 WRONG WAY — HOLD THROTTLE + STEER FOR 180° FLICK', 2.6);
@@ -5240,4 +5432,14 @@ InterlagosSim.CAR_COLLIDER_PARTS = [
   { kind: 'wing', lx: -2.18, lz:  0.00, hl: 0.255, hw: 0.490, r: 0.553 }, // Narrow rear wing / diffuser
 ];
 
-new InterlagosSim();
+(async () => {
+  const urlTrack = new URLSearchParams(window.location.search).get('track');
+  let savedTrack = 'interlagos';
+  try {
+    const st = localStorage.getItem('f1_gn_active_track_v1');
+    if (st) savedTrack = st;
+  } catch {}
+  const initialId = getTrackCatalogEntry(urlTrack || savedTrack).id;
+  const initialDef = await loadTrackDefinition(initialId);
+  new InterlagosSim(initialDef);
+})();

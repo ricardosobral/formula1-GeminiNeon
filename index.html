@@ -41,19 +41,30 @@
             <button id="btn-google-signout" class="btn-acct-ghost danger hidden" title="Sign out of Google account">SIGN OUT</button>
           </div>
         </div>
-        <div class="brazil-stripe">
-          <span class="s-green"></span>
-          <span class="s-yellow"></span>
-          <span class="s-blue"></span>
+        <div class="brazil-stripe" id="title-flag-stripe">
+          <span class="s-green" id="flag-s1"></span>
+          <span class="s-yellow" id="flag-s2"></span>
+          <span class="s-blue" id="flag-s3"></span>
         </div>
         <div id="title-eyebrow" class="title-eyebrow">AUTÓDROMO JOSÉ CARLOS PACE • SÃO PAULO, BRAZIL</div>
-        <h1 class="title-main">INTERLAGOS <span class="accent">F1</span></h1>
-        <p class="title-sub">
+        <h1 class="title-main" id="title-main">INTERLAGOS <span class="accent">F1</span></h1>
+        <p class="title-sub" id="title-sub">
           4.309 km • 15 Turns • Counter-Clockwise • 43m Elevation Drop<br />
           240 Hz 4-Wheel Pacejka Combined-Slip Tire &amp; Load-Transfer Physics
         </p>
 
         <div class="mode-grid">
+          <div class="selector-group selector-full">
+            <label class="label-split">
+              <span>CIRCUIT</span>
+              <span id="start-track-meta" class="label-meta mono">SEPARATE TRACK MODULE • 4.309 KM • 15 TURNS</span>
+            </label>
+            <div class="pill-row" id="start-track">
+              <button class="pill pill-stack active" data-val="interlagos"><span>🇧🇷 Interlagos</span><small class="pill-sub mono">4.309 km • 15T</small></button>
+              <button class="pill pill-stack" data-val="imola"><span>🇮🇹 Imola</span><small class="pill-sub mono">4.909 km • 19T</small></button>
+              <button class="pill pill-stack pill-soon" data-val="silverstone" disabled title="Coming soon in next update!"><span>🇬🇧 Silverstone</span><small class="pill-sub mono">SOON • 5.891 km</small></button>
+            </div>
+          </div>
           <div class="selector-group">
             <label>HANDLING MODEL</label>
             <div class="pill-row" id="start-handling">
@@ -158,7 +169,7 @@
               <span id="hud-pos" class="pos-main">P10</span><span id="hud-pos-total" class="pos-of">/10</span>
             </div>
             <div class="circuit-meta">
-              <span class="circuit-tag">SÃO PAULO GP <em id="hud-penalty" class="pen-badge hidden mono">+5s</em></span>
+              <span class="circuit-tag"><span id="hud-circuit-name">SÃO PAULO GP</span> <em id="hud-penalty" class="pen-badge hidden mono">+5s</em></span>
               <span class="lap-sub">LAP <strong id="hud-lap" class="mono">1</strong><span id="hud-lap-total" class="lap-total mono"> / 5</span> <em id="hud-strat-badge" class="strat-badge hidden mono" title="FIA Mandatory Rule: at least 1 pit stop &amp; 2 distinct tire compounds required on 18L/36L races">PIT 0/1 • 2 COMP</em></span>
             </div>
             <span id="hud-mode-badge" class="badge">SIM-FUN</span>
@@ -257,7 +268,7 @@
 
       <!-- Authentic FIA 5-Pod Standing-Start Lights Overlay (synced with 3D gantry pods!) -->
       <div id="race-lights" class="race-lights hidden" aria-live="assertive">
-        <div class="rl-eyebrow">SÃO PAULO GRAND PRIX • STANDING START</div>
+        <div id="rl-eyebrow" class="rl-eyebrow">SÃO PAULO GRAND PRIX • STANDING START</div>
         <div class="rl-gantry">
           <div class="rl-pod" id="rl-pod-0"><span></span><span></span></div>
           <div class="rl-pod" id="rl-pod-1"><span></span><span></span></div>
@@ -283,7 +294,7 @@
         <div class="minimap-float">
           <canvas id="minimap-canvas" width="166" height="166"></canvas>
           <div class="minimap-caption">
-            <span>CCW • 4.309 KM</span>
+            <span id="hud-map-caption">CCW • 4.309 KM</span>
             <span id="hud-elev" class="mono">+41m</span>
           </div>
         </div>
@@ -779,14 +790,22 @@
               <div class="g-col">
                 <div class="g-card g-circuit-banner">
                   <div>
-                    <div class="g-card-sub mono">ROUND 01 • BRAZILIAN GRAND PRIX</div>
-                    <h3>Autódromo José Carlos Pace</h3>
-                    <p class="mono">4.309 KM • 15 TURNS • COUNTER-CLOCKWISE • 43M ELEVATION DROP</p>
+                    <div id="garage-circuit-eyebrow" class="g-card-sub mono">ROUND 01 • SÃO PAULO GP</div>
+                    <h3 id="garage-circuit-name">Autódromo José Carlos Pace</h3>
+                    <p id="garage-circuit-meta" class="mono">4.309 KM • 15 TURNS • COUNTER-CLOCKWISE • 43M ELEVATION DROP</p>
                   </div>
-                  <span class="pm-soon mono">MORE TRACKS • PHASE 2</span>
+                  <span class="pm-soon mono">LAZY-LOADED TRACKS</span>
                 </div>
 
                 <div class="g-card">
+                  <div class="setup-section">
+                    <label>ACTIVE CIRCUIT</label>
+                    <div class="pill-row" id="setup-track">
+                      <button class="pill active" data-val="interlagos">🇧🇷 Interlagos</button>
+                      <button class="pill" data-val="imola">🇮🇹 Imola</button>
+                      <button class="pill pill-soon" data-val="silverstone" disabled title="Coming soon!">🇬🇧 Silverstone (Soon)</button>
+                    </div>
+                  </div>
                   <div class="setup-section">
                     <label>GRAND PRIX RACE DISTANCE</label>
                     <div class="pill-row" id="setup-laps">

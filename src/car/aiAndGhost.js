@@ -1,10 +1,9 @@
 import { F1CarModel } from './carModel.js';
 import { wrapS } from '../track/trackSpline.js';
 import {
-  AI_PIT_BOX_S,
-  PIT_ENTRY_START_S,
   PIT_LIMIT_MPS,
   MANDATORY_PIT_MIN_LAPS,
+  resolvePitConfig,
   isInPitWallSpan,
   getPitWallOffset,
   getPitEntryTarget,
@@ -17,10 +16,10 @@ const AI_COMPOUND_PACE = {
   medium: 1.0000,
   hard:   0.9922,
 };
-const AI_COMPOUND_WEAR_PER_M = {
-  soft:   0.65 / (11.6 * 4306.03), // ~11.6 laps to 65% Pirelli cliff
-  medium: 0.65 / (18.8 * 4306.03), // ~18.8 laps to 65% Pirelli cliff
-  hard:   0.65 / (26.2 * 4306.03), // ~26.2 laps to 65% Pirelli cliff
+const AI_COMPOUND_CLIFF_LAPS = {
+  soft:   11.6, // ~11.6 laps to 65% Pirelli cliff (scaled by active track length!)
+  medium: 18.8, // ~18.8 laps to 65% Pirelli cliff
+  hard:   26.2, // ~26.2 laps to 65% Pirelli cliff
 };
 
 // Varied authentic 1-stop 2-compound strategies across the 9 AI cars (undercutters, overcutters & late chargers!)
@@ -129,24 +128,27 @@ export class AIRivalManager {
     }
     this.speedTable = this.speedTables[this.difficulty];
 
+    const initPitCfg = resolvePitConfig(track);
+    const initBoxes = initPitCfg.aiBoxS || [4184, 4202, 4220, 4238, 4282, 4300, 14, 34, 54];
     this.cars = specs.map((sp, idx) => {
       const model = new F1CarModel(carbonMap, { livery: sp.livery, isAI: true, ...extraOpts });
       model.setCompound(sp.compound);
       scene.add(model.root);
-      const startIdx = Math.floor((sp.s / track.totalLength) * track.count) % track.count;
+      const startS = wrapS((sp.s / 4306.03) * track.totalLength, track.totalLength);
+      const startIdx = Math.floor((startS / track.totalLength) * track.count) % track.count;
       return {
         model,
         code: sp.code,
         team: sp.team,
         compound: sp.compound,
-        s: sp.s,
+        s: startS,
         speed: this.speedTable[startIdx] * sp.relPace,
         relPace: sp.relPace,
         dotColor: sp.dotColor,
         avoidOffset: 0,
         avoidVel: 0,
         // Staggered garage bay & pit-stop strategy telemetry
-        pitBoxS: AI_PIT_BOX_S[idx % AI_PIT_BOX_S.length],
+        pitBoxS: initBoxes[idx % initBoxes.length],
         pitPhase: 'none', // 'none' | 'entry' | 'service' | 'exit'
         inPit: false,
         pitLat: 0,
@@ -301,6 +303,36 @@ export class AIRivalManager {
     }
   }
 
+  /** Rebuild racing-line curvature, speed profiles & staggered pit stalls when switching circuits! */
+  setTrack(newTrack) {
+    this.track = newTrack;
+    this.lineCurv = this._computeRacingLineCurvature();
+    this.speedTables = {};
+    for (const key of Object.keys(AI_DIFFICULTY)) {
+      this.speedTables[key] = this._computeRealisticSpeedProfile(AI_DIFFICULTY[key]);
+    }
+    this.speedTable = this.speedTables[this.difficulty] || this.speedTables.club;
+    const pitCfg = resolvePitConfig(newTrack);
+    const boxes = pitCfg.aiBoxS || [0];
+    this.cars.forEach((c, idx) => {
+      c.pitBoxS = boxes[idx % boxes.length];
+    });
+    this.setupRollingPack();
+  }
+
+  _getTrackWallBounds(sp, s) {
+    const pitCfg = resolvePitConfig(this.track);
+    const pitSide = pitCfg.side ?? -1;
+    let leftWall = -(sp.hw + 2.8);
+    let rightWall = sp.hw + 2.8;
+    if (isInPitWallSpan(s, pitCfg)) {
+      const wOff = getPitWallOffset(sp, s, pitCfg);
+      if (pitSide < 0) leftWall = wOff + 1.26;
+      else rightWall = wOff - 1.26;
+    }
+    return [leftWall, rightWall];
+  }
+
   /** Spread AI rivals back into rolling Track Day lapping positions */
   setupRollingPack() {
     const total = this.track.totalLength;
@@ -308,7 +340,7 @@ export class AIRivalManager {
     this.raceClock = 0;
     this.cars.forEach((c, i) => {
       const spSpec = this.defaultSpecs[i];
-      c.s = spSpec.s;
+      c.s = wrapS((spSpec.s / 4306.03) * total, total);
       const startIdx = Math.floor((c.s / total) * this.track.count) % this.track.count;
       c.speed = this.speedTable[startIdx] * c.relPace;
       c.gridHold = false;
@@ -666,9 +698,7 @@ export class AIRivalManager {
     const sepRgt = sepX * sp.rx + sepZ * sp.rz;
     c.s = wrapS(c.s + sepFwd, total);
     c.raceDist += sepFwd;
-    const inPitSpan = isInPitWallSpan(c.s);
-    const minLatBound = inPitSpan ? (getPitWallOffset(sp, c.s) + 1.26) : -(sp.hw + 2.8);
-    const maxLatBound = sp.hw + 2.8;
+    const [minLatBound, maxLatBound] = this._getTrackWallBounds(sp, c.s);
     const nextLat = Math.max(minLatBound, Math.min(maxLatBound, sp.racingLine + c.avoidOffset + sepRgt));
     c.avoidOffset = nextLat - sp.racingLine;
     c.worldX += sepX;
@@ -702,15 +732,17 @@ export class AIRivalManager {
       c.launchElapsed += dt;
       c.contactThrottleHold = Math.max(0, (c.contactThrottleHold || 0) - dt);
 
-      // Trigger planned strategic AI pit stop when approaching Arquibancadas pit entry mouth!
+      // Trigger planned strategic AI pit stop when approaching pit entry mouth!
+      const pitCfgNow = resolvePitConfig(this.track);
+      const entryStart = pitCfgNow.entryStartS;
       const spPre = this.track.sampleAtS(c.s);
       if (
         c.pitPhase === 'none' &&
         c.plannedPitLap !== null &&
         !c.finished &&
         c.pitStops === 0 &&
-        c.s >= PIT_ENTRY_START_S &&
-        c.s <= PIT_ENTRY_START_S + 75 &&
+        c.s >= entryStart &&
+        c.s <= entryStart + 75 &&
         Math.abs(c.spinAngle || 0) < 0.25
       ) {
         const aiLap = Math.floor(Math.max(0, c.raceDist) / total) + 1;
@@ -804,9 +836,7 @@ export class AIRivalManager {
 
       // Authentic physical crash recovery & F1 180° burnout "flick-spin" state machine
       // (ZERO magic in-place turntable rotation while wheels are stopped!)
-      const inPitWallPre = isInPitWallSpan(c.s);
-      const leftWallPre = inPitWallPre ? (getPitWallOffset(spPre, c.s) + 1.26) : -(spPre.hw + 2.8);
-      const rightWallPre = spPre.hw + 2.8;
+      const [leftWallPre, rightWallPre] = this._getTrackWallBounds(spPre, c.s);
       const wrapPi = (ang) => {
         while (ang > Math.PI) ang -= Math.PI * 2;
         while (ang < -Math.PI) ang += Math.PI * 2;
@@ -1037,7 +1067,8 @@ export class AIRivalManager {
         c.s = wrapS(c.s + stepDist, total);
         c.raceDist += stepDist;
         if (Number.isFinite(this.raceTargetDist) && !c.finished && stepDist > 0) {
-          const wRate = AI_COMPOUND_WEAR_PER_M[c.compound] || AI_COMPOUND_WEAR_PER_M.medium;
+          const cliffLaps = AI_COMPOUND_CLIFF_LAPS[c.compound] || AI_COMPOUND_CLIFF_LAPS.medium;
+          const wRate = 0.65 / (cliffLaps * Math.max(1000, total));
           c.tireWear = Math.min(1, (c.tireWear || 0) + stepDist * wRate);
         }
         if (driveSin !== 0) {
@@ -1152,9 +1183,7 @@ export class AIRivalManager {
       if (Math.abs(c.latKnockVel || 0) > 1e-4) {
         c.avoidOffset += c.latKnockVel * dt;
         c.latKnockVel *= Math.exp(-3.4 * dt);
-        const inPitSpan = isInPitWallSpan(c.s);
-        const leftWallLat = inPitSpan ? (getPitWallOffset(spNow, c.s) + 1.26) : -(spNow.hw + 2.8);
-        const rightWallLat = spNow.hw + 2.8;
+        const [leftWallLat, rightWallLat] = this._getTrackWallBounds(spNow, c.s);
         const curLat = spNow.racingLine + c.avoidOffset;
         if (curLat > rightWallLat) {
           c.avoidOffset = rightWallLat - spNow.racingLine;

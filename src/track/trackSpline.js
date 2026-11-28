@@ -1,12 +1,4 @@
-import * as THREE from 'three';
-import {
-  INTERLAGOS_SAMPLES,
-  TRACK_LENGTH,
-  CORNERS,
-  DRS_ZONES,
-  KERB_ZONES,
-  GRAVEL_ZONES,
-} from './interlagosData.js';
+import { INTERLAGOS_PIT_CONFIG, isInPitWrapSpan } from './pitLanePath.js';
 
 export const SURFACE = {
   RACING_LINE: 'RACING LINE',
@@ -17,7 +9,7 @@ export const SURFACE = {
   GRASS: 'GRASS',
 };
 
-export function wrapS(s, total = TRACK_LENGTH) {
+export function wrapS(s, total = 4306.03) {
   let r = s % total;
   if (r < 0) r += total;
   return r;
@@ -30,8 +22,36 @@ function inRangePeriodic(s, start, end, total) {
 }
 
 export class TrackSpline {
-  constructor() {
-    this.raw = INTERLAGOS_SAMPLES;
+  constructor(trackDef) {
+    if (!trackDef || !Array.isArray(trackDef.samples) || trackDef.samples.length < 16) {
+      throw new Error('TrackSpline requires a loaded trackDef with samples[]');
+    }
+    this.def = trackDef;
+    this.id = trackDef.id || 'interlagos';
+    this.name = trackDef.name || 'Autódromo José Carlos Pace';
+    this.shortName = trackDef.shortName || this.id.toUpperCase();
+    this.gpName = trackDef.gpName || 'GRAND PRIX';
+    this.subtitle = trackDef.subtitle || '';
+    this.country = trackDef.country || '';
+    this.location = trackDef.location || '';
+    this.direction = trackDef.direction || 'CCW';
+    this.turns = trackDef.turns || 15;
+    this.elevationDeltaM = trackDef.elevationDeltaM || 0;
+    this.defaultTeleportS = trackDef.defaultTeleportS ?? 0;
+
+    this.raw = trackDef.samples;
+    this.corners = trackDef.corners || [];
+    this.sectors = trackDef.sectors || [];
+    this.drsZones = trackDef.drsZones || [];
+    this.kerbs = trackDef.kerbs || [];
+    this.gravel = trackDef.gravel || [];
+    this.brakingZones = trackDef.brakingZones || [];
+    this.grandstands = trackDef.grandstands || [];
+    this.bridges = trackDef.bridges || [];
+    this.tvCameras = trackDef.tvCameras || [];
+    this.pitConfig = trackDef.pitConfig || INTERLAGOS_PIT_CONFIG;
+    this.theme = trackDef.theme || {};
+
     this.count = this.raw.length;
     this.points = [];
     this.sValues = [];
@@ -57,7 +77,6 @@ export class TrackSpline {
     }
     this.totalLength = accum;
 
-    const worldUp = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i < n; i++) {
       const prev = this.points[(i - 1 + n) % n];
       const curr = this.points[i];
@@ -66,22 +85,38 @@ export class TrackSpline {
       const tx = next.x - prev.x;
       const ty = next.y - prev.y;
       const tz = next.z - prev.z;
-      const tangent = new THREE.Vector3(tx, ty, tz).normalize();
+      const tLen = Math.hypot(tx, ty, tz) || 1;
+      const fx = tx / tLen, fy = ty / tLen, fz = tz / tLen;
 
-      // Flat horizontal right vector: cross(tangent, worldUp)
-      // For forward=(0,0,1) South, right=(-1,0,0) West, left=(+1,0,0) East (inside CCW!)
-      const flatRight = new THREE.Vector3().crossVectors(tangent, worldUp).normalize();
-      const flatUp = new THREE.Vector3().crossVectors(flatRight, tangent).normalize();
+      // Flat horizontal right vector: cross(tangent, worldUp(0,1,0)) = (-fz, 0, fx)
+      const hLen = Math.hypot(fx, fz) || 1;
+      const frx = -fz / hLen;
+      const frz = fx / hLen;
+      // flatUp = cross(flatRight, tangent)
+      const fux = -frz * fy;
+      const fuy = frz * fx - frx * fz;
+      const fuz = frx * fy;
+      const fuLen = Math.hypot(fux, fuy, fuz) || 1;
 
       // Apply road banking (positive bank lifts RIGHT side up, lowering LEFT inside)
       const c = Math.cos(curr.bank);
       const s = Math.sin(curr.bank);
-      const right = flatRight.clone().multiplyScalar(c).addScaledVector(flatUp, s).normalize();
-      const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
+      let rx = frx * c + (fux / fuLen) * s;
+      let ry = (fuy / fuLen) * s;
+      let rz = frz * c + (fuz / fuLen) * s;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rLen; ry /= rLen; rz /= rLen;
 
-      this.tangents.push(tangent);
-      this.rights.push(right);
-      this.ups.push(up);
+      // Orthogonal up = cross(right, tangent)
+      let ux = ry * fz - rz * fy;
+      let uy = rz * fx - rx * fz;
+      let uz = rx * fy - ry * fx;
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      ux /= uLen; uy /= uLen; uz /= uLen;
+
+      this.tangents.push({ x: fx, y: fy, z: fz });
+      this.rights.push({ x: rx, y: ry, z: rz });
+      this.ups.push({ x: ux, y: uy, z: uz });
 
       // Horizontal signed curvature (negative = left turn, positive = right turn)
       const v1x = curr.x - prev.x;
@@ -403,8 +438,9 @@ export class TrackSpline {
   }
 
   hasKerbAt(s, side) {
-    for (let i = 0; i < KERB_ZONES.length; i++) {
-      const k = KERB_ZONES[i];
+    const kerbs = this.kerbs;
+    for (let i = 0; i < kerbs.length; i++) {
+      const k = kerbs[i];
       if (k.side === side && inRangePeriodic(s, k.start, k.end, this.totalLength)) {
         return k;
       }
@@ -413,8 +449,9 @@ export class TrackSpline {
   }
 
   hasGravelAt(s, side, absOverEdge) {
-    for (let i = 0; i < GRAVEL_ZONES.length; i++) {
-      const g = GRAVEL_ZONES[i];
+    const gravel = this.gravel;
+    for (let i = 0; i < gravel.length; i++) {
+      const g = gravel[i];
       if (
         g.side === side &&
         inRangePeriodic(s, g.start, g.end, this.totalLength) &&
@@ -480,8 +517,8 @@ export class TrackSpline {
     const absLat = Math.abs(lat);
     const side = lat < 0 ? -1 : 1;
 
-    // Barrier lateral limit (keeps car inside circuit corridor)
-    const leftBarrier = -(hw + 12.5);
+    // Barrier lateral limit (keeps car inside circuit corridor — supports gravel on both sides!)
+    const leftBarrier = -(hw + (this.hasGravelAt(s, -1, 8.0) && this.id !== 'interlagos' ? 21.5 : 12.5));
     const rightBarrier = hw + (this.hasGravelAt(s, 1, 8.0) ? 21.5 : 13.5);
     const kerbH = this.getKerbHeightAt(s, lat, hw, 0.17);
 
@@ -573,24 +610,18 @@ export class TrackSpline {
 
   getCornerAtS(sInput) {
     const s = wrapS(sInput, this.totalLength);
-    for (const c of CORNERS) {
+    for (const c of this.corners) {
       if (s >= c.start && s <= c.end) return c;
     }
-    if (s > 715 && s < 1315) {
-      return { id: 'SM 1', name: 'Reta Oposta', dir: 'S', gear: 8, speed: 335, note: 'Back straight — Active Aero Straight Mode (Tab)' };
+    if (typeof this.theme?.straightFallback === 'function') {
+      return this.theme.straightFallback(s);
     }
-    if (s >= 4100 || s < 245) {
-      return { id: 'SM 2', name: 'Reta dos Boxes', dir: 'S', gear: 8, speed: 325, note: 'Main straight — Active Aero Straight Mode (Tab)' };
-    }
-    if (s >= 1645 && s < 1930) {
-      return { id: 'S2', name: 'Lago → Ferradura', dir: 'S', gear: 6, speed: 265, note: 'Climbing back up to the infield ridge' };
-    }
-    return { id: 'INFIELD', name: 'Interlagos Bowl', dir: 'S', gear: 5, speed: 220, note: 'Flow smoothly — set up the next apex' };
+    return { id: 'SECTOR', name: this.shortName, dir: 'S', gear: 6, speed: 240, note: 'Flow smoothly — set up the next apex' };
   }
 
   isInDrsZone(sInput) {
     const s = wrapS(sInput, this.totalLength);
-    for (const z of DRS_ZONES) {
+    for (const z of this.drsZones) {
       if (s >= z.start && s <= z.end) return true;
     }
     return false;
@@ -605,6 +636,10 @@ export class TrackSpline {
     let lowestNearY = Infinity;
     let pitMinD2 = Infinity;
     let pitLowestY = Infinity;
+    const pCfg = this.pitConfig || INTERLAGOS_PIT_CONFIG;
+    const pitSide = pCfg.side ?? -1;
+    const pitSpanStart = pCfg.ribbonStartS ?? 4060;
+    const pitSpanEnd = (pCfg.limitEndS ?? 222) + 65;
 
     for (let i = 0; i < this.count; i++) {
       const p = this.points[i];
@@ -615,19 +650,19 @@ export class TrackSpline {
         minD2 = d2;
         nearestY = p.y;
       }
-      // Track lowest asphalt elevation within 62m so tight S-curves (Senna S!) never bridge across slopes!
+      // Track lowest asphalt elevation within 62m so tight S-curves never bridge across slopes!
       if (d2 < 62 * 62 && p.y < lowestNearY) {
         lowestNearY = p.y;
       }
-      // Pit lane & Pit Complex corridor (s >= 4060 or s <= 285)
+      // Pit lane & Pit Complex corridor (both left -1 and right +1 pit sides!)
       const s = this.sValues[i];
-      if (s >= 4060 || s <= 285) {
+      if (isInPitWrapSpan(s, pitSpanStart, pitSpanEnd)) {
         const r = this.rights[i];
-        const px = p.x + r.x * -22;
-        const pz = p.z + r.z * -22;
+        const px = p.x + r.x * (pitSide * 22);
+        const pz = p.z + r.z * (pitSide * 22);
         const pd2 = (x - px) * (x - px) + (z - pz) * (z - pz);
         if (pd2 < pitMinD2) pitMinD2 = pd2;
-        if (pd2 < 45 * 45 && p.y < pitLowestY) pitLowestY = p.y;
+        if (pd2 < 48 * 48 && p.y < pitLowestY) pitLowestY = p.y;
       }
 
       if (i % 2 === 0) {
@@ -653,11 +688,31 @@ export class TrackSpline {
         Math.sin((x * 0.7 - z * 0.6) * 0.0045) * 7.5 +
         Math.cos(x * 0.015 + z * 0.013) * 2.4);
 
-    // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
-    const eastLake = x > 490 ? -smooth(490, 920, x) * 28.0 : 0;
-    const southLake = z > 690 ? -smooth(690, 1150, z) * 22.0 : 0;
-
-    let y = base + hills + eastLake + southLake;
+    let y = base + hills;
+    const scenery = this.theme?.scenery || 'interlagos';
+    if (scenery === 'interlagos') {
+      // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
+      const eastLake = x > 490 ? -smooth(490, 920, x) * 28.0 : 0;
+      const southLake = z > 690 ? -smooth(690, 1150, z) * 22.0 : 0;
+      y += eastLake + southLake;
+    } else if (scenery === 'imola') {
+      // Rolling southern Emilia-Romagna Apennine hills + continuous carved Fiume Santerno riverbed (water @ y = 4.6m)!
+      if (z > 520) y += smooth(520, 1350, z) * 34.0 * blend;
+      const santernoZ = -565 + Math.sin(x * 0.0028) * 32;
+      const distRiver = Math.abs(z - santernoZ);
+      const trackSafe = smooth(58, 108, minD);
+      // Raise low exterior banks gently above water surface (y >= 7.6m) outside channel
+      if (distRiver >= 44 && distRiver < 220) {
+        const bankMask = (1 - smooth(95, 220, distRiver)) * trackSafe;
+        y = Math.max(y, y * (1 - bankMask) + 8.4 * bankMask);
+      }
+      // Smoothly carve the riverbed floor to y = 1.4m (3.2m below water @ y = 4.6m) along the entire valley!
+      if (distRiver < 105) {
+        const chBlend = (1 - smooth(32, 95, distRiver)) * trackSafe;
+        const bedTarget = 1.4 + smooth(26, 48, distRiver) * 5.8;
+        y = y * (1 - chBlend) + bedTarget * chBlend;
+      }
+    }
 
     // HARD CARVE under track, runoff, gravel traps & verges — guarantees ZERO bleed-through at S do Senna!
     if (lowestNearY < Infinity) {

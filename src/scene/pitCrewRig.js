@@ -171,17 +171,21 @@ function makeGroundAoTex() {
  * - Rear jack operator waits safely off to the left garage side (+X) during `entry` so the car NEVER drives over him!
  */
 export class PitCrewRig {
-  constructor(scene, track, boxS = 4260, workBoxOffset = 9.4) {
+  constructor(scene, track, boxS = 4260, workBoxOffset = 9.4, pitSide = null) {
     this.scene = scene;
     this.track = track;
     this.boxS = boxS;
     this.workBoxOffset = workBoxOffset;
+    this.pitSide = pitSide ?? track?.pitConfig?.side ?? -1; // -1 = LEFT (Interlagos), +1 = RIGHT (Imola)
+    // In local Three.js frame rotated by atan2(sp.fx, sp.fz): local +X = LEFT, local -X = RIGHT.
+    // So garage building side is always gSign = -this.pitSide!
+    this.gSign = -this.pitSide;
 
     this.root = new THREE.Group();
     this.root.visible = false;
 
     const sp = track.sampleSmoothAtS(boxS);
-    const lat = -(sp.hw + workBoxOffset);
+    const lat = this.pitSide * (sp.hw + workBoxOffset);
     this.root.position.set(
       sp.x + sp.rx * lat,
       sp.y + sp.ry * lat,
@@ -222,17 +226,18 @@ export class PitCrewRig {
     const aoMat = new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
 
     // 1. Overhead Carbon F1 Swing-Boom Pit Gantry + Coiled Air Hoses + Live FIA Traffic Light (RED -> AMBER -> GREEN!)
+    const gSign = this.gSign;
     const gantry = new THREE.Group();
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.72, 0.30), carbonMat);
-    post.position.set(2.95, 1.86, 0.2); // stands on garage building side (+X = LEFT)
+    post.position.set(gSign * 2.95, 1.86, 0.2); // stands on garage building side (+X left, -X right)
     gantry.add(post);
 
     const postStripe = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.85, 0.31), accentMat);
-    postStripe.position.set(2.95, 2.75, 0.2);
+    postStripe.position.set(gSign * 2.95, 2.75, 0.2);
     gantry.add(postStripe);
 
     const boom = new THREE.Mesh(new THREE.BoxGeometry(3.65, 0.16, 0.24), carbonMat);
-    boom.position.set(1.22, 3.60, 0.2);
+    boom.position.set(gSign * 1.22, 3.60, 0.2);
     gantry.add(boom);
 
     // Overhead twin parallel air-line manifold rails spanning left & right wheel hubs
@@ -619,38 +624,64 @@ export class PitCrewRig {
     this.lightMats.green.color.setHex(mode === 'green' ? 0x00ff7f : 0x0a2e1a);
   }
 
-  /** Safe waiting positions while the car is driving INTO BOX #12 (rear jack man stands completely clear on the garage left +X!). */
+  /** Safe waiting positions while the car is driving INTO BOX #12 (rear jack man stands completely clear on the garage side!). */
   _resetCrewWaiting() {
+    const gSign = this.gSign;
     this.jackLiftY = 0;
     // Front jack operator waits directly AHEAD of the stop mark (car nose stops at z=+2.68, jack paddle at z=+2.84!)
-    this.frontJack.position.set(0.10, 0, 2.86);
-    this.frontJack.rotation.set(0, -0.05, 0);
-    this.frontJackMan.fig.position.set(0.14, 0, 4.02);
+    this.frontJack.position.set(gSign * 0.10, 0, 2.86);
+    this.frontJack.rotation.set(0, -gSign * 0.05, 0);
+    this.frontJackMan.fig.position.set(gSign * 0.14, 0, 4.02);
     this.frontJackMan.fig.rotation.y = Math.PI;
 
-    // Rear jack operator stands COMPLETELY CLEAR off to the garage-side LEFT (+X = +1.95 m) watching the car pull in!
-    // (Car sweeps diagonally in from right -X -> center 0, so +1.95 m is 100% clear — NEVER driven over!)
-    this.rearJack.position.set(1.58, 0, -2.62);
-    this.rearJack.rotation.set(0, -0.72, 0);
-    this.rearJackMan.fig.position.set(2.12, 0, -3.48);
-    this.rearJackMan.fig.rotation.y = -0.72;
+    // Rear jack operator stands COMPLETELY CLEAR off to the garage side watching the car pull in (NEVER driven over!)
+    this.rearJack.position.set(gSign * 1.58, 0, -2.62);
+    this.rearJack.rotation.set(0, -gSign * 0.72, 0);
+    this.rearJackMan.fig.position.set(gSign * 2.12, 0, -3.48);
+    this.rearJackMan.fig.rotation.y = -gSign * 0.72;
 
     for (const st of this.stabilizers) {
-      const extraRight = st.side < 0 ? 0.30 : 0; // extra clearance on track/entry side (-X) as car angles in!
-      st.fig.position.set(st.side * (2.06 + extraRight), 0, 0.16);
+      const extraEntrySide = st.side === -gSign ? 0.30 : 0; // extra clearance on track/fast-lane approach side!
+      st.fig.position.set(st.side * (2.06 + extraEntrySide), 0, 0.16);
     }
 
     for (let i = 0; i < this.corners.length; i++) {
       const c = this.corners[i];
-      const extraRight = c.side < 0 ? 0.28 : 0;
+      const extraEntrySide = c.side === -gSign ? 0.28 : 0;
       c.oldWheel.visible = false;
       c.newWheel.visible = true;
-      c.newWheel.position.set(c.side * (2.04 + extraRight), c.r, c.z + 0.64);
+      c.newWheel.position.set(c.side * (2.04 + extraEntrySide), c.r, c.z + 0.64);
       c.newWheel.rotation.set(0, c.side * -0.18, 0);
-      c.gunner.fig.position.set(c.side * (2.02 + extraRight), 0, c.z);
-      c.carrier.fig.position.set(c.side * (2.42 + extraRight), 0, c.z + 0.78);
-      c.catcher.fig.position.set(c.side * (2.34 + extraRight), 0, c.z - 0.78);
+      c.gunner.fig.position.set(c.side * (2.02 + extraEntrySide), 0, c.z);
+      c.carrier.fig.position.set(c.side * (2.42 + extraEntrySide), 0, c.z + 0.78);
+      c.catcher.fig.position.set(c.side * (2.34 + extraEntrySide), 0, c.z - 0.78);
       this.gunFlashes[i].mat.opacity = 0;
+    }
+  }
+
+  dispose() {
+    if (this.scene && this.root) this.scene.remove(this.root);
+    const geos = new Set();
+    const mats = new Set();
+    const texs = new Set();
+    this.root?.traverse((obj) => {
+      if (obj.geometry && !geos.has(obj.geometry)) {
+        geos.add(obj.geometry);
+        obj.geometry.dispose?.();
+      }
+      const list = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const m of list) {
+        if (!m || mats.has(m)) continue;
+        mats.add(m);
+        if (m.map && !texs.has(m.map)) {
+          texs.add(m.map);
+          m.map.dispose?.();
+        }
+        m.dispose?.();
+      }
+    });
+    for (const t of Object.values(this.sidewallTexCache || {})) {
+      if (t && !texs.has(t)) t.dispose?.();
     }
   }
 
@@ -699,14 +730,15 @@ export class PitCrewRig {
     }
 
     if (pitState.phase === 'exit') {
+      const gSign = this.gSign;
       this._setLight('green');
       this.restoreCarWheels(carModel);
       this.jackLiftY = 0;
-      // Front jack man swings swivel jack wide to garage left (+X) well clear of the accelerating nose cone!
-      this.frontJack.position.set(1.68, 0, 3.22);
-      this.frontJack.rotation.set(0, -1.18, 0);
-      this.frontJackMan.fig.position.set(2.12, 0, 3.68);
-      this.frontJackMan.fig.rotation.y = Math.PI - 0.65;
+      // Front jack man swings swivel jack wide to garage side well clear of the accelerating nose cone!
+      this.frontJack.position.set(gSign * 1.68, 0, 3.22);
+      this.frontJack.rotation.set(0, -gSign * 1.18, 0);
+      this.frontJackMan.fig.position.set(gSign * 2.12, 0, 3.68);
+      this.frontJackMan.fig.rotation.y = Math.PI - gSign * 0.65;
       // Rear jack man pulls straight back behind departing diffuser
       this.rearJack.position.set(0, 0, -2.98);
       this.rearJack.rotation.set(0, 0, 0);
@@ -747,19 +779,20 @@ export class PitCrewRig {
     const liftY = jackFactor * 0.082 + dropBounce;
     this.jackLiftY = liftY;
 
-    // Front jack lifts under front wing, then swings wide sideways right before GREEN release!
+    // Front jack lifts under front wing, then swings wide sideways toward garage side right before GREEN release!
+    const gSign = this.gSign;
     const swingOut = easeInOut((p - 0.88) / 0.12);
-    this.frontJack.position.set(lerp(0.0, 1.62, swingOut), 0, 2.74 + swingOut * 0.44);
-    this.frontJack.rotation.set(-jackFactor * 0.20, -swingOut * 1.12, 0);
-    this.frontJackMan.fig.position.set(lerp(0.02, 2.02, swingOut), 0, 3.92 - swingOut * 0.22);
-    this.frontJackMan.fig.rotation.y = Math.PI - swingOut * 0.62;
+    this.frontJack.position.set(lerp(0.0, gSign * 1.62, swingOut), 0, 2.74 + swingOut * 0.44);
+    this.frontJack.rotation.set(-jackFactor * 0.20, -gSign * swingOut * 1.12, 0);
+    this.frontJackMan.fig.position.set(lerp(gSign * 0.02, gSign * 2.02, swingOut), 0, 3.92 - swingOut * 0.22);
+    this.frontJackMan.fig.rotation.y = Math.PI - gSign * swingOut * 0.62;
 
-    // Rear jack glides from safe side waiting spot behind diffuser, lifts, drops & steps back!
+    // Rear jack glides from safe garage-side waiting spot behind diffuser, lifts, drops & steps back!
     const rearPullBack = easeInOut((p - 0.88) / 0.12);
-    this.rearJack.position.set(lerp(1.58, 0.0, rearDash), 0, lerp(-2.62, -2.38, rearDash) - rearPullBack * 0.56);
-    this.rearJack.rotation.set(jackFactor * 0.20, lerp(-0.72, 0.0, rearDash), 0);
-    this.rearJackMan.fig.position.set(lerp(2.12, 0.0, rearDash), 0, lerp(-3.48, -3.56, rearDash) - rearPullBack * 0.52);
-    this.rearJackMan.fig.rotation.y = lerp(-0.72, 0.0, rearDash);
+    this.rearJack.position.set(lerp(gSign * 1.58, 0.0, rearDash), 0, lerp(-2.62, -2.38, rearDash) - rearPullBack * 0.56);
+    this.rearJack.rotation.set(jackFactor * 0.20, lerp(-gSign * 0.72, 0.0, rearDash), 0);
+    this.rearJackMan.fig.position.set(lerp(gSign * 2.12, 0.0, rearDash), 0, lerp(-3.48, -3.56, rearDash) - rearPullBack * 0.52);
+    this.rearJackMan.fig.rotation.y = lerp(-gSign * 0.72, 0.0, rearDash);
 
     // Mid-car stabilizers step in to steady sidepods while on jacks, then release!
     const stabIn = easeOutCubic(p / 0.12) * (1 - easeInOut((p - 0.84) / 0.16));

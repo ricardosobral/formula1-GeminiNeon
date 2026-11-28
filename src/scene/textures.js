@@ -162,27 +162,44 @@ export function createTrackTextures(maxAniso = 16) {
   const asphaltNormal = configureTex(aNormCanvas, 1, 1, false, maxAniso);
   const asphaltRough = configureTex(aRough, 1, 1, false, maxAniso);
 
-  // 2. Authentic Interlagos Green / Yellow / White Sawtooth Kerbs with Heavy Rubber Scuffs + NormalMap
-  const kCol = makeCanvas(256, 512);
-  const kc = kCol.getContext('2d');
-  const kHeight = new Float32Array(256 * 512);
-  const stripeColors = ['#00843d', '#edf1f5', '#f2c300', '#edf1f5'];
-  const segH = 512 / 8;
-  for (let i = 0; i < 8; i++) {
-    kc.fillStyle = stripeColors[i % 4];
-    kc.fillRect(0, i * segH, 256, segH);
-    // Dark concrete drainage curb along outer 12%
-    kc.fillStyle = '#474f59';
-    kc.fillRect(0, i * segH, 26, segH);
-    // Subtle joint seam between blocks
-    kc.fillStyle = 'rgba(0,0,0,0.28)';
-    kc.fillRect(0, i * segH, 256, 3);
-    // Diagonal tire rubber scuff marks across apex face
-    for (let s = 0; s < 8; s++) {
-      kc.fillStyle = `rgba(18, 20, 24, ${0.14 + rng() * 0.24})`;
-      kc.fillRect(40 + rng() * 165, i * segH + rng() * segH * 0.78, 35 + rng() * 85, 4 + rng() * 8);
+  // 2. Authentic Sawtooth Kerbs with Heavy Rubber Scuffs + NormalMap (dynamic per-circuit palette generator!)
+  const kerbTexCache = new Map();
+  const createKerbTexture = (palette = ['#00843d', '#edf1f5', '#f2c300', '#edf1f5']) => {
+    const key = Array.isArray(palette) ? palette.join('|') : 'default';
+    if (kerbTexCache.has(key)) return kerbTexCache.get(key);
+    const c = makeCanvas(256, 512);
+    const ctx = c.getContext('2d');
+    const kRng = mulberry32(4192);
+    const stripes = Array.isArray(palette) && palette.length > 0 ? palette : ['#00843d', '#edf1f5', '#f2c300', '#edf1f5'];
+    // Choose a block count divisible by palette length (6 blocks for 3-color Italian Tricolore, 8 for 2/4-color!)
+    const segCount = stripes.length === 3 ? 6 : 8;
+    const sH = 512 / segCount;
+    for (let i = 0; i < segCount; i++) {
+      ctx.fillStyle = stripes[i % stripes.length];
+      ctx.fillRect(0, i * sH, 256, sH);
+      // Dark concrete drainage curb along outer 10%
+      ctx.fillStyle = '#474f59';
+      ctx.fillRect(0, i * sH, 26, sH);
+      // Subtle joint seam between blocks
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(0, i * sH, 256, 3);
+      // Diagonal tire rubber scuff marks across apex face
+      for (let s = 0; s < 8; s++) {
+        ctx.fillStyle = `rgba(18, 20, 24, ${0.14 + kRng() * 0.24})`;
+        ctx.fillRect(40 + kRng() * 165, i * sH + kRng() * sH * 0.78, 35 + kRng() * 85, 4 + kRng() * 8);
+      }
     }
-  }
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = kRng() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(kRng() * 256, kRng() * 512, 2, 2);
+    }
+    const t = configureTex(c, 1, 1, true, maxAniso);
+    kerbTexCache.set(key, t);
+    return t;
+  };
+  const kerbMap = createKerbTexture(['#00843d', '#edf1f5', '#f2c300', '#edf1f5']);
+  const kHeight = new Float32Array(256 * 512);
+  const segH = 512 / 8;
   for (let y = 0; y < 512; y++) {
     const local = (y % segH) / segH;
     // Sawtooth positive ridge per kerb block!
@@ -192,11 +209,6 @@ export function createTrackTextures(maxAniso = 16) {
       kHeight[y * 256 + x] = tooth * 0.8 + grain;
     }
   }
-  for (let i = 0; i < 3200; i++) {
-    kc.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
-    kc.fillRect(rng() * 256, rng() * 512, 2, 2);
-  }
-  const kerbMap = configureTex(kCol, 1, 1, true, maxAniso);
   const kerbNormal = configureTex(heightToNormalCanvas(kHeight, 256, 512, 4.2), 1, 1, false, maxAniso);
 
   // 3. Asphalt-Grained Painted FIA Emerald Runoff with Weathered Chevrons
@@ -520,6 +532,39 @@ export function createTrackTextures(maxAniso = 16) {
     d50: makeDistBoard('50'),
   };
 
+  const circuitBoardsCache = new Map();
+  const createCircuitBoards = (trackId = 'interlagos', boardDefs = null) => {
+    if (circuitBoardsCache.has(trackId)) return circuitBoardsCache.get(trackId);
+    if (!boardDefs || trackId === 'interlagos') {
+      const bundle = {
+        main: boards.spgp,
+        alt: boards.interlagos,
+        event: boards.velocidade,
+        pirelli: boards.pirelli,
+        drs: boards.drs,
+        d150: boards.d150,
+        d100: boards.d100,
+        d50: boards.d50,
+      };
+      circuitBoardsCache.set(trackId, bundle);
+      return bundle;
+    }
+    const buildBanner = (spec, fallback) =>
+      Array.isArray(spec) && spec.length >= 5 ? makeWideBanner(spec[0], spec[1], spec[2], spec[3], spec[4]) : fallback;
+    const bundle = {
+      main: buildBanner(boardDefs.main, boards.spgp),
+      alt: buildBanner(boardDefs.alt, boards.interlagos),
+      event: buildBanner(boardDefs.event, boards.velocidade),
+      pirelli: boards.pirelli,
+      drs: boards.drs,
+      d150: boards.d150,
+      d100: boards.d100,
+      d50: boards.d50,
+    };
+    circuitBoardsCache.set(trackId, bundle);
+    return bundle;
+  };
+
   // 15. F1-Silhouette-Accurate Baked Under-Car Contact Ambient Occlusion Shadow Decal
   const aoC = makeCanvas(256, 512);
   const aoc = aoC.getContext('2d');
@@ -683,5 +728,7 @@ export function createTrackTextures(maxAniso = 16) {
     pitGlassMap,
     brakingRubberMap,
     boards,
+    createKerbTexture,
+    createCircuitBoards,
   };
 }

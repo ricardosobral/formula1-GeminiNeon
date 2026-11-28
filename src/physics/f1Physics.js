@@ -1,5 +1,5 @@
 import { SURFACE, wrapS } from '../track/trackSpline.js';
-import { isInPitWallSpan, getPitWallOffset, PIT_WALL_START_S, PIT_EXIT_WALL_END_S } from '../track/pitLanePath.js';
+import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
 
 export const COMPOUNDS = {
   // Real 18-inch low-profile F1 slicks: distinct lap-time hierarchy (Soft fastest, Med ~+0.55s/L, Hard ~+1.05s/L)
@@ -67,7 +67,12 @@ export class F1Physics {
       this._makeWheel('RR', -this.b,  this.halfTrackR, false),
     ];
 
-    this.resetAtS(4282); // Start slightly behind Start/Finish line on grid P1!
+    this.resetAtS(track.defaultTeleportS ?? 4282); // Start slightly behind Start/Finish line on grid P1!
+  }
+
+  setTrack(newTrack) {
+    this.track = newTrack;
+    this.resetAtS(newTrack.defaultTeleportS ?? 0);
   }
 
   _makeWheel(name, lx, lz, isFront) {
@@ -1059,9 +1064,12 @@ export class F1Physics {
     let hitRz = baseSp.rz;
     let hitTireWall = false;
 
-    const nearPitSpan = postProj.s >= PIT_WALL_START_S - 12 || postProj.s <= PIT_EXIT_WALL_END_S + 12;
-    const basePitWallLat = getPitWallOffset(baseSp, postProj.s);
-    const onPitSideOfWall = postProj.lat < basePitWallLat;
+    const pitCfg = resolvePitConfig(this.track);
+    const pitSide = pitCfg.side ?? -1;
+    const isInterlagos = (this.track.theme?.scenery || 'interlagos') === 'interlagos';
+    const nearPitSpan = isInPitWrapSpan(postProj.s, pitCfg.wallStartS - 12, pitCfg.exitWallEndS + 12);
+    const basePitWallLat = getPitWallOffset(baseSp, postProj.s, pitCfg);
+    const onPitSideOfWall = pitSide < 0 ? (postProj.lat < basePitWallLat) : (postProj.lat > basePitWallLat);
 
     for (let hi = 0; hi < hullPts.length; hi++) {
       const [lx, lz] = hullPts[hi];
@@ -1069,26 +1077,39 @@ export class F1Physics {
       const pz = this.z + hFwdZ * lx + hRgtZ * lz;
       // Only run exact per-corner projection when near either barrier or pit wall corridor (fast O(1) on track!)
       const approxLat = (px - baseSp.x) * baseSp.rx + (pz - baseSp.z) * baseSp.rz;
-      const leftSkipBound = nearPitSpan ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
-      if (approxLat > leftSkipBound && approxLat < baseSp.hw + 11.2) continue;
+      const leftSkipBound = nearPitSpan && pitSide < 0 ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
+      const rightSkipBound = nearPitSpan && pitSide > 0 ? (baseSp.hw + 0.4) : (baseSp.hw + 11.2);
+      if (approxLat > leftSkipBound && approxLat < rightSkipBound) continue;
 
       const cp = this.track.projectPoint(px, pz, postProj.s);
       const chw = cp.sample.hw;
       const hasLeftTire = this.track.hasGravelAt(cp.s, -1, 8.0);
       const hasRightTire = this.track.hasGravelAt(cp.s, 1, 8.0);
-      const inPitWallSpan = isInPitWallSpan(cp.s);
+      const inPitWallSpan = isInPitWallSpan(cp.s, pitCfg);
       // 0.04m visual paint margin strictly inside inner concrete/tire-stack faces!
-      // Extended pit concrete divider wall (s = 4160..wrap..618, inside Senna S & Curva do Sol!) is solid on BOTH sides!
-      let wallMinLat = -(chw + (hasLeftTire ? 11.18 : 12.30));
+      // Extended pit concrete divider wall is solid on BOTH sides for BOTH left (-1) and right (+1) pit circuits!
+      let wallMinLat = -(chw + (hasLeftTire ? (isInterlagos ? 11.18 : 20.28) : 12.30));
       let wallMaxLat = chw + (hasRightTire ? 20.28 : 13.30);
       let leftIsConcretePit = false;
+      let rightIsConcretePit = false;
       if (inPitWallSpan) {
-        const wallCenter = getPitWallOffset(cp.sample, cp.s);
-        if (!onPitSideOfWall) {
-          wallMinLat = wallCenter + 0.28; // Track-side face of solid concrete pit wall (clears 1.55m left kerb!)
-          leftIsConcretePit = true;
+        const wallCenter = getPitWallOffset(cp.sample, cp.s, pitCfg);
+        if (pitSide < 0) {
+          if (!onPitSideOfWall) {
+            wallMinLat = wallCenter + 0.28;
+            leftIsConcretePit = true;
+          } else {
+            wallMaxLat = wallCenter - 0.28;
+            rightIsConcretePit = true;
+          }
         } else {
-          wallMaxLat = wallCenter - 0.28; // Pit-lane-side face prevents clipping back out through pit wall!
+          if (!onPitSideOfWall) {
+            wallMaxLat = wallCenter - 0.28;
+            rightIsConcretePit = true;
+          } else {
+            wallMinLat = wallCenter + 0.28;
+            leftIsConcretePit = true;
+          }
         }
       }
 
@@ -1110,7 +1131,7 @@ export class F1Physics {
           hitLx = lx;
           hitRx = cp.sample.rx;
           hitRz = cp.sample.rz;
-          hitTireWall = inPitWallSpan && onPitSideOfWall ? false : hasRightTire;
+          hitTireWall = rightIsConcretePit ? false : hasRightTire;
         }
       }
     }

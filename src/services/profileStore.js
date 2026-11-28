@@ -65,7 +65,7 @@ function defaultCareerState() {
     poles: 0,
     fastestLaps: 0,
     reputation: 10,
-    unlockedTracks: ['interlagos'],
+    unlockedTracks: ['interlagos', 'imola'],
   };
 }
 
@@ -123,6 +123,7 @@ function sanitizeCareer(raw) {
     ? c.unlockedTracks.filter((t) => typeof t === 'string' && t.length >= 2 && t.length <= 32).slice(0, 32)
     : base.unlockedTracks;
   if (!tracks.includes('interlagos')) tracks.unshift('interlagos');
+  if (!tracks.includes('imola')) tracks.push('imola');
   return {
     season: sanitizeInt(c.season, 1, 99, base.season),
     round: sanitizeInt(c.round, 1, 30, base.round),
@@ -372,9 +373,11 @@ export class ProfileStore {
         }
       }
 
-      // Merge per-track Personal Bests & Ghosts (both simfun and pro!) — always keep the strictly faster lap!
-      for (const handling of ['simfun', 'pro']) {
-        await this._mergeTrackRecord(user.uid, DEFAULT_TRACK_ID, handling);
+      // Merge per-track Personal Bests & Ghosts across playable circuits (both simfun and pro!)
+      for (const tId of ['interlagos', 'imola']) {
+        for (const handling of ['simfun', 'pro']) {
+          await this._mergeTrackRecord(user.uid, tId, handling);
+        }
       }
 
       // Fetch recent 30 cloud race history records
@@ -389,7 +392,7 @@ export class ProfileStore {
   async _mergeTrackRecord(uid, trackId, handling) {
     const recId = `${trackId}_${handling}`;
     const recRef = doc(db, 'users', uid, 'trackRecords', recId);
-    const localPB = this._hooks.readLocalPB ? this._hooks.readLocalPB(handling) : null;
+    const localPB = this._hooks.readLocalPB ? this._hooks.readLocalPB(handling, trackId) : null;
     const cloudSnap = await getDoc(recRef);
     const cloudPB = cloudSnap.exists() ? cloudSnap.data() : null;
 
@@ -409,7 +412,7 @@ export class ProfileStore {
           bestSectors: cloudPB.bestSectors || [null, null, null],
           splits: cloudPB.splits || null,
           ghost: unflattenGhostFrames(cloudPB.ghost),
-        });
+        }, trackId);
       }
     } else if (Number.isFinite(localBest) && localBest < cloudBest && localPB) {
       this.trackRecords[recId] = {

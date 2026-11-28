@@ -1,5 +1,3 @@
-import { DRS_ZONES } from '../track/interlagosData.js';
-
 // Sample-Accurate 48 kHz Physical-Modeling AudioWorklet Formula 1 Power-Unit & Chassis Foley DSP Engine
 // Replaces simple additive sine waves with:
 //   - Sharp asymmetric Rosenberg-style cylinder blowdown pressure shocks + stochastic per-cycle timing/pressure jitter
@@ -1468,7 +1466,9 @@ export class F1Audio {
       if (!isTrackside && this.prevTrackS !== null && this.drsBeepCooldown <= 0 && (phys.vLong ?? phys.speed ?? 0) > 2.0) {
         const ds = curS - this.prevTrackS;
         if (ds > 0 && ds < 80) {
-          for (const dz of [DRS_ZONES[0], DRS_ZONES[1]]) {
+          const drsZones = phys.track?.drsZones || [];
+          for (const dz of drsZones) {
+            if (!dz || dz.start <= 0) continue;
             if (this.prevTrackS < dz.start && curS >= dz.start) {
               this._triggerDrsBeep();
               this.drsBeepCooldown = 1.5;

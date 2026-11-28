@@ -2,7 +2,12 @@
 // Source geometry: bacinger/f1-circuits br-1940.geojson (4,309 m, 15 turns, counter-clockwise)
 // Format per sample: [x (East m), y (Elevation m), z (South m), bankRad (+ tilts right side up), halfWidth (m)]
 
+import { INTERLAGOS_PIT_CONFIG } from './pitLanePath.js';
+
+export const TRACK_ID = 'interlagos';
 export const TRACK_NAME = 'Autódromo José Carlos Pace';
+export const TRACK_SHORT = 'INTERLAGOS';
+export const GP_NAME = 'SÃO PAULO GP';
 export const TRACK_SUBTITLE = 'Interlagos • São Paulo, Brazil • 4.309 km • 15 Turns • CCW';
 export const TRACK_LENGTH = 4306.03;
 
@@ -97,3 +102,96 @@ export const GRANDSTANDS = [
   { name: 'Setor H • Descida do Lago',  start: 1375, end: 1545, side:  1, offset: 24.0, depth: 12, tiers: 9,  roof: true,  color: '#dfe5ec' },
   { name: 'Setor R • Junção Terrace',   start: 3220, end: 3430, side:  1, offset: 24.0, depth: 12, tiers: 9,  roof: false, color: '#d7dde4' },
 ];
+
+export const BRIDGES = [
+  { s: 745,  boardKey: 'event' },
+  { s: 1040, boardKey: 'main' },
+  { s: 1285, boardKey: 'pirelli' },
+  { s: 1790, boardKey: 'pirelli' },
+  { s: 3780, boardKey: 'alt' },
+];
+
+export const TV_CAMERAS = [
+  { id: '01', s: 20,   lat: -15, h: 5.4,  name: 'Start/Finish Pit Wall' },
+  { id: '02', s: 295,  lat:  20, h: 8.6,  name: 'Senna S Downhill' },
+  { id: '03', s: 590,  lat: -16, h: 3.6,  name: 'Curva do Sol Apex' },
+  { id: '04', s: 960,  lat:  18, h: 10.0, name: 'Reta Oposta Bridge' },
+  { id: '05', s: 1385, lat:  22, h: 7.8,  name: 'Descida do Lago' },
+  { id: '06', s: 1710, lat: -19, h: 9.4,  name: 'Lago Exit Crane' },
+  { id: '07', s: 2030, lat: -18, h: 8.5,  name: 'Ferradura Bowl' },
+  { id: '08', s: 2260, lat:  15, h: 2.9,  name: 'Laranjinha Kerb' },
+  { id: '09', s: 2445, lat: -16, h: 6.2,  name: 'Pinheirinho Hairpin' },
+  { id: '10', s: 2735, lat: -17, h: 7.0,  name: 'Bico de Pato' },
+  { id: '11', s: 2965, lat:  19, h: 8.2,  name: 'Mergulho Plunge' },
+  { id: '12', s: 3245, lat:  21, h: 8.8,  name: 'Junção Valley' },
+  { id: '13', s: 3650, lat: -18, h: 9.5,  name: 'Arquibancadas Climb' },
+  { id: '14', s: 4010, lat:  16, h: 7.2,  name: 'Subida dos Boxes' },
+];
+
+export const PIT_CONFIG = INTERLAGOS_PIT_CONFIG;
+
+export const THEME = {
+  kerbPalette: ['#00843d', '#edf1f5', '#f2c300', '#edf1f5'],
+  flagColors: ['#00843d', '#ffd000', '#0b3b9c'],
+  scenery: 'interlagos',
+  trimPrimary: 0x00843d,
+  trimSecondary: 0xf2c300,
+  boxAccent: '#00e676',
+  boards: {
+    main:  ['SÃO PAULO GP', 'AUTÓDROMO JOSÉ CARLOS PACE • INTERLAGOS', '#091912', '#00b85c', '#ffd000'],
+    alt:   ['INTERLAGOS', 'BRASIL • 4.309 KM • 15 TURNS', '#0b1526', '#00b85c', '#ffd000'],
+    event: ['BRASIL MOTORSPORT', 'GRANDE PRÊMIO DE SÃO PAULO', '#111827', '#ffd000', '#00b85c'],
+  },
+  aiLabels: {
+    rookie: '~1:30',
+    club:   '~1:22',
+    pro:    '~1:15',
+    legend: '~1:11',
+  },
+  weatherLabels: {
+    afternoon: 'São Paulo Sun',
+    golden:    'Golden Hour',
+    overcast:  'Overcast GP',
+  },
+  straightFallback(s) {
+    if (s > 715 && s < 1315) {
+      return { id: 'SM 1', name: 'Reta Oposta', dir: 'S', gear: 8, speed: 335, note: 'Back straight — Active Aero Straight Mode (Tab)' };
+    }
+    if (s >= 4100 || s < 245) {
+      return { id: 'SM 2', name: 'Reta dos Boxes', dir: 'S', gear: 8, speed: 325, note: 'Main straight — Active Aero Straight Mode (Tab)' };
+    }
+    if (s >= 1645 && s < 1930) {
+      return { id: 'S2', name: 'Lago → Ferradura', dir: 'S', gear: 6, speed: 265, note: 'Climbing back up to the infield ridge' };
+    }
+    return { id: 'INFIELD', name: 'Interlagos Bowl', dir: 'S', gear: 5, speed: 220, note: 'Flow smoothly — set up the next apex' };
+  },
+};
+
+export const TRACK_DEF = {
+  id: TRACK_ID,
+  name: TRACK_NAME,
+  shortName: TRACK_SHORT,
+  gpName: GP_NAME,
+  subtitle: TRACK_SUBTITLE,
+  country: 'Brazil',
+  location: 'SÃO PAULO, BRAZIL',
+  lengthM: TRACK_LENGTH,
+  turns: 15,
+  direction: 'CCW',
+  elevationDeltaM: 43,
+  samples: INTERLAGOS_SAMPLES,
+  corners: CORNERS,
+  sectors: SECTORS,
+  drsZones: DRS_ZONES,
+  kerbs: KERB_ZONES,
+  gravel: GRAVEL_ZONES,
+  brakingZones: BRAKING_ZONES,
+  grandstands: GRANDSTANDS,
+  bridges: BRIDGES,
+  tvCameras: TV_CAMERAS,
+  pitConfig: PIT_CONFIG,
+  theme: THEME,
+  defaultTeleportS: 4282,
+};
+
+export default TRACK_DEF;

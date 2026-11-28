@@ -1,13 +1,7 @@
 import { COMPOUNDS } from '../physics/f1Physics.js';
-import { SECTORS } from '../track/interlagosData.js';
 import {
   MANDATORY_PIT_MIN_LAPS,
-  PIT_ENTRY_START_S,
-  PIT_EXIT_HANDOFF_S,
-  PIT_FAST_LANE_OFF,
-  PIT_EXIT_LANE_OFF,
-  PIT_LIMIT_END_S,
-  PIT_WALL_START_S,
+  resolvePitConfig,
   pitSmoothstep,
 } from '../track/pitLanePath.js';
 
@@ -256,24 +250,26 @@ export class TelemetryHUD {
     ctx.lineWidth = 6.2;
     ctx.stroke();
 
-    // Draw authentic Interlagos Pit Entry -> Garage Lane -> long inner Senna S & Curva do Sol Pit Exit bypass!
+    // Draw circuit Pit Entry -> Garage Lane -> Pit Exit bypass loop (supports BOTH left -1 and right +1 pit lanes!)
     {
       const total = this.track.totalLength;
+      const pCfg = resolvePitConfig(this.track);
+      const pSide = pCfg.side ?? -1;
       ctx.beginPath();
-      const span = (total - PIT_ENTRY_START_S) + PIT_EXIT_HANDOFF_S;
+      const span = (total - pCfg.entryStartS) + pCfg.exitHandoffS;
       const steps = 68;
       for (let i = 0; i <= steps; i++) {
-        const s = (PIT_ENTRY_START_S + (i / steps) * span) % total;
+        const s = (pCfg.entryStartS + (i / steps) * span) % total;
         const sp = this.track.sampleSmoothAtS(s);
         let lat;
-        if (s >= PIT_ENTRY_START_S) {
-          const tIn = pitSmoothstep(PIT_ENTRY_START_S, PIT_WALL_START_S, s);
-          lat = -(sp.hw * (1 - tIn) + (sp.hw + PIT_FAST_LANE_OFF + 4.5) * tIn);
-        } else if (s <= PIT_LIMIT_END_S) {
-          lat = -(sp.hw + PIT_FAST_LANE_OFF + 4.5);
+        if (s >= pCfg.entryStartS) {
+          const tIn = pitSmoothstep(pCfg.entryStartS, pCfg.wallStartS, s);
+          lat = pSide * (sp.hw * (1 - tIn) + (sp.hw + pCfg.fastLaneOff + 4.5) * tIn);
+        } else if (s <= pCfg.limitEndS) {
+          lat = pSide * (sp.hw + pCfg.fastLaneOff + 4.5);
         } else {
-          const tOut = pitSmoothstep(615, PIT_EXIT_HANDOFF_S, s);
-          lat = -((sp.hw + PIT_EXIT_LANE_OFF + 4.0) * (1 - tOut) + sp.hw * tOut);
+          const tOut = pitSmoothstep(pCfg.exitWallEndS - 3, pCfg.exitHandoffS, s);
+          lat = pSide * ((sp.hw + pCfg.exitLaneOff + 4.0) * (1 - tOut) + sp.hw * tOut);
         }
         const [mx, my] = this._projectToMinimap(sp.x + sp.rx * lat, sp.z + sp.rz * lat);
         if (i === 0) ctx.moveTo(mx, my);
@@ -289,8 +285,9 @@ export class TelemetryHUD {
 
     // Sector-colored inner ribbon (S1 emerald, S2 F1 gold, S3 cyan)
     const secColors = ['#00e676', '#ffd000', '#00d8ff'];
-    for (let si = 0; si < 3; si++) {
-      const sec = SECTORS[si];
+    const sectors = this.track.sectors || [];
+    for (let si = 0; si < Math.min(3, sectors.length); si++) {
+      const sec = sectors[si];
       ctx.beginPath();
       let started = false;
       for (let i = 0; i <= pts.length; i++) {
@@ -322,12 +319,26 @@ export class TelemetryHUD {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.strokeText('S/F', sx - 21, sy + 3);
     ctx.fillText('S/F', sx - 21, sy + 3);
-    const pT1 = this.track.sampleAtS(328);
+    const t1S = this.track.corners?.[0]?.apex ?? 328;
+    const pT1 = this.track.sampleAtS(t1S);
     const [t1x, t1y] = this._projectToMinimap(pT1.x, pT1.z);
     ctx.strokeText('T1', t1x - 10, t1y + 9);
     ctx.fillText('T1', t1x - 10, t1y + 9);
 
     this.mmBase = off;
+  }
+
+  /** Re-bake minimap and update circuit labels whenever the player switches tracks! */
+  setTrack(newTrack) {
+    this.track = newTrack;
+    this._bakeMinimapBase();
+    const tagEl = document.getElementById('hud-circuit-name');
+    if (tagEl) tagEl.textContent = newTrack.gpName || 'GRAND PRIX';
+    const capEl = document.getElementById('hud-map-caption');
+    if (capEl) {
+      const km = ((newTrack.def?.lengthM || newTrack.totalLength) / 1000).toFixed(3);
+      capEl.textContent = `${newTrack.direction || 'CCW'} • ${km} KM`;
+    }
   }
 
   showToast(text, duration = 2.0) {
