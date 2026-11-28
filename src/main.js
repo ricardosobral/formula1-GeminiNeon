@@ -4204,9 +4204,12 @@ class InterlagosSim {
       cm.root.position.set(pp.x, pp.y, pp.z);
       cm.root.rotation.order = 'YXZ';
       cm.root.rotation.set(-pp.roadPitch, pp.yaw, -pp.roadBank);
-      cm.chassis.position.y = pp.heave;
-      cm.chassis.rotation.x = -pp.pitch;
-      cm.chassis.rotation.z = pp.roll;
+      const rVisY = 0.030 + cm.getVisualHeave(pp.heave || 0);
+      const rRotX = 0.0085 - (pp.pitch || 0);
+      const rRotZ = pp.roll || 0;
+      cm.chassis.position.y = rVisY;
+      cm.chassis.rotation.x = rRotX;
+      cm.chassis.rotation.z = rRotZ;
       if (cm.sidewallBlurMat) {
         const bf = Math.max(0, Math.min(1, (pp.speed - 10) / 22));
         cm.sidewallBlurMat.opacity = bf;
@@ -4233,18 +4236,8 @@ class InterlagosSim {
           cm.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
         }
       }
-      // Keep double-wishbone & pushrod arms accurately linked to wheel kerb lift in exterior replays!
-      for (let li = 0; li < cm.suspLinks.length; li++) {
-        const link = cm.suspLinks[li];
-        const wSide = link.outerBase.x >= 0 ? 1 : -1;
-        const chassisCornerY = (pp.heave || 0) + wSide * 0.84 * (pp.roll || 0);
-        const relY = cm._wheelDispY[link.wheelIdx] - chassisCornerY;
-        cm._tmpOuter.set(link.outerBase.x, link.outerBase.y + relY, link.outerBase.z);
-        cm._tmpDir.subVectors(cm._tmpOuter, link.inner);
-        const curLen = cm._tmpDir.length() || link.restLen;
-        link.mesh.position.copy(link.inner).addScaledVector(cm._tmpDir, 0.5);
-        link.mesh.quaternion.setFromUnitVectors(cm._tmpUp, cm._tmpDir.multiplyScalar(1 / curLen));
-      }
+      // Keep double-wishbone & pushrod arms accurately linked to lifted/raked chassis & wheel kerb lift in exterior replays!
+      cm.updateSuspensionLinks(rVisY, rRotX, rRotZ);
     }
 
     // Sync all 9 AI rivals cleanly to the exact interpolated replay frame!

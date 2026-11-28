@@ -1427,6 +1427,13 @@ function getSharedGeos() {
   return _sharedGeos;
 }
 
+// Purely visual F1 ground-effect stance constants (zero physics impact!):
+// Gives realistic Interlagos static clearances (~40mm front floor, ~69mm rear diffuser, ~93mm front wing)
+// while keeping tires firmly planted on the tarmac and preventing high-speed downforce squat below y=0.
+const VISUAL_RIDE_LIFT = 0.030;  // +30mm sprung chassis lift above asphalt
+const VISUAL_RAKE_RAD = 0.0085;  // +0.49° positive forward rake (rear diffuser higher than nose)
+const VISUAL_HUB_SHIFT = 0.008;  // matches loadedDrop reduction (15mm -> 7mm)
+
 export class F1CarModel {
   constructor(carbonMap, options = {}) {
     this.isGhost = Boolean(options.ghost);
@@ -1703,9 +1710,39 @@ export class F1CarModel {
       });
     }
 
+    // Pre-aim suspension wishbones to the visual lifted & raked chassis stance BEFORE static batching
+    // so AI rivals' batched wishbone arms also seat dead-center inside their wheel hubs!
+    this.chassis.position.y = VISUAL_RIDE_LIFT;
+    this.chassis.rotation.x = VISUAL_RAKE_RAD;
+    this.updateSuspensionLinks(VISUAL_RIDE_LIFT, VISUAL_RAKE_RAD, 0);
+
     // Lossless static draw-call batching: merges non-animated car meshes sharing the same material & shadow flags!
     // Ghost: 143 -> 1 draw call; AI rivals: ~170 -> ~24 each; Player: ~256 -> ~90 (zero visual change!)
     this._batchStaticSubtrees();
+  }
+
+  /** Soften downward aero squat visually (0.55x) while keeping 100% of positive kerb lift intact */
+  getVisualHeave(rawHeave = 0) {
+    return rawHeave < 0 ? rawHeave * 0.55 : rawHeave;
+  }
+
+  /** Re-aim all 18 double-wishbone & pushrod arms from lifted/raked chassis inner mounts to wheel uprights */
+  updateSuspensionLinks(chassisY, chassisRotX, chassisRotZ) {
+    for (let li = 0; li < this.suspLinks.length; li++) {
+      const link = this.suspLinks[li];
+      const relY =
+        (this._wheelDispY[link.wheelIdx] || 0) +
+        VISUAL_HUB_SHIFT -
+        chassisY -
+        link.outerBase.x * chassisRotZ +
+        link.outerBase.z * chassisRotX;
+      this._tmpOuter.set(link.outerBase.x, link.outerBase.y + relY, link.outerBase.z);
+      this._tmpDir.subVectors(this._tmpOuter, link.inner);
+      const curLen = this._tmpDir.length() || link.restLen;
+      link.mesh.position.copy(link.inner).addScaledVector(this._tmpDir, 0.5);
+      link.mesh.quaternion.setFromUnitVectors(this._tmpUp, this._tmpDir.multiplyScalar(1 / curLen));
+      link.mesh.scale.set(0.60, curLen / link.restLen, 1.90);
+    }
   }
 
   /** Ultra-light outer-shell F1 silhouette for the ghost car (~600 tris vs 32,848 tris hero mesh!).
@@ -2007,9 +2044,9 @@ export class F1CarModel {
     floor.position.set(0, 0.046, 0);
     this.chassis.add(floor);
 
-    // Continuous dark carbon under-sidepod tunnel core (completely blocks daylight leaking under sidepods in side view!)
-    const underCore = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.16, 2.75), this.carbonMat));
-    underCore.position.set(0, 0.115, -0.35);
+    // Dark carbon under-sidepod tunnel core (trimmed +18mm higher so low TV replay views show realistic underfloor shadow gap!)
+    const underCore = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.142, 2.75), this.carbonMat));
+    underCore.position.set(0, 0.124, -0.35);
     this.chassis.add(underCore);
 
     for (const s of [-1, 1]) {
@@ -2241,9 +2278,9 @@ export class F1CarModel {
   }
 
   _buildSweptWings() {
-    // 1. Ultra-Low Full-Width 2.02m Cambered 4-Element Front Wing (exact Nano Banana profile!)
+    // 1. Full-Width 2.02m Cambered 4-Element Front Wing (realistic ~93mm static / ~74mm speed FIA clearance!)
     const fwGroup = new THREE.Group();
-    fwGroup.position.set(0, 0.058, 2.74);
+    fwGroup.position.set(0, 0.086, 2.74);
 
     // Carbon lower mainplane with signature gold leading-edge pinstripe & cobalt nose junction!
     const mainPlane = this._shadow(new THREE.Mesh(this.geos.fwMain, this.fwMainMat));
@@ -3105,8 +3142,8 @@ export class F1CarModel {
 
   _buildWheels() {
     // 3600mm wheelbase (1.68 -> -1.92), 2000mm overall track width!
-    // Loaded tire vertical deflection (-0.015m) presses bottom rubber flush into the asphalt (ZERO floating gap!)
-    const loadedDrop = 0.015;
+    // Subtle loaded tire contact flat (-7mm instead of -15mm so Pirelli sidewalls stay crisp & unburied!)
+    const loadedDrop = 0.007;
     const specs = [
       { name: 'FL', x:  0.84, z:  1.68, w: 0.320, r: 0.36, isFront: true },
       { name: 'FR', x: -0.84, z:  1.68, w: 0.320, r: 0.36, isFront: true },
@@ -3288,9 +3325,12 @@ export class F1CarModel {
     this.root.rotation.x = -phys.roadPitch;
     this.root.rotation.z = -phys.roadBank;
 
-    this.chassis.position.y = phys.heave;
-    this.chassis.rotation.x = -phys.pitch;
-    this.chassis.rotation.z = phys.roll;
+    const visHeaveY = VISUAL_RIDE_LIFT + this.getVisualHeave(phys.heave || 0);
+    const visRotX = VISUAL_RAKE_RAD - (phys.pitch || 0);
+    const visRotZ = phys.roll || 0;
+    this.chassis.position.y = visHeaveY;
+    this.chassis.rotation.x = visRotX;
+    this.chassis.rotation.z = visRotZ;
 
     // Crossfade sharp Pirelli sidewall lettering -> smooth shutter-blurred compound ring above ~36 km/h!
     const spd = Math.abs(phys.speed || 0);
@@ -3320,7 +3360,7 @@ export class F1CarModel {
           Math.sin(sTrack * 1.38 + i * 2.91) * 0.0024 +
           Math.sin(sTrack * 3.15 + i * 0.85) * 0.0012) *
         speedBumpGain;
-      const loadSquash = Math.max(-0.010, Math.min(0.008, ((w.fz || 2800) - 2800) * -0.0000014));
+      const loadSquash = Math.max(-0.005, Math.min(0.005, ((w.fz || 2800) - 2800) * -0.0000007));
       const wheelBump = w.bumpY || 0;
       const rawDisp = wheelBump > 0.004
         ? Math.max(wheelBump + 0.006, wheelBump + 0.006 + roadMicro * 0.4 + loadSquash * 0.2)
@@ -3337,19 +3377,8 @@ export class F1CarModel {
       }
     }
 
-    // Re-aim all 18 carbon double-wishbone & pushrod arms dynamically to live single-wheel travel & asymmetric chassis roll!
-    for (let li = 0; li < this.suspLinks.length; li++) {
-      const link = this.suspLinks[li];
-      const wSide = link.outerBase.x >= 0 ? 1 : -1;
-      const chassisCornerY = (phys.heave || 0) + wSide * 0.84 * (phys.roll || 0);
-      const relY = this._wheelDispY[link.wheelIdx] - chassisCornerY;
-      this._tmpOuter.set(link.outerBase.x, link.outerBase.y + relY, link.outerBase.z);
-      this._tmpDir.subVectors(this._tmpOuter, link.inner);
-      const curLen = this._tmpDir.length() || link.restLen;
-      link.mesh.position.copy(link.inner).addScaledVector(this._tmpDir, 0.5);
-      link.mesh.quaternion.setFromUnitVectors(this._tmpUp, this._tmpDir.multiplyScalar(1 / curLen));
-      link.mesh.scale.set(0.60, curLen / link.restLen, 1.90);
-    }
+    // Re-aim all 18 carbon double-wishbone & pushrod arms dynamically to live single-wheel travel & raked chassis!
+    this.updateSuspensionLinks(visHeaveY, visRotX, visRotZ);
 
     // Critically-damped 2nd-order driver helmet neck model:
     // Stone-still when parked (zero boiling-egg Lissajous tremor!), expressive response to turns, braking & acceleration!
