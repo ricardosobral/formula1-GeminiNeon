@@ -1565,8 +1565,9 @@ class InterlagosSim {
       r.launchLabel = 'NORMAL';
       let launchMsg = `LIGHTS OUT! — ${r.totalLaps}-LAP SÃO PAULO GP`;
       if (launchRpm >= 9350 && launchRpm <= 10600) {
-        p.launchQualityTimer = 1.75;
-        p.launchGripBonus = 0.16;
+        p.launchQualityTimer = 1.65;
+        p.launchGripBonus = 0.14;
+        p.launchMuMod = 0.08;
         p.turboBoost = 1.0;
         p.wheels[2].omega = Math.max(p.wheels[2].omega, 11);
         p.wheels[3].omega = Math.max(p.wheels[3].omega, 11);
@@ -1574,18 +1575,29 @@ class InterlagosSim {
         r.events.push({ lap: 1, kind: 'good', text: `⚡ OPTIMAL LAUNCH (${launchRpm.toLocaleString()} RPM)` });
         launchMsg = `⚡ OPTIMAL LAUNCH! (${launchRpm.toLocaleString()} RPM)`;
       } else if (launchRpm < 7600) {
-        p.launchQualityTimer = 1.15;
-        p.launchGripBonus = -0.24;
-        p.turboBoost = 0.18;
+        const bogFrac = Math.max(0, Math.min(1, (7600 - launchRpm) / 3200));
+        p.launchQualityTimer = 1.45 + bogFrac * 0.65;
+        p.launchGripBonus = -(0.34 + bogFrac * 0.16);
+        p.launchMuMod = 0;
+        p.turboBoost = 0.08;
         r.launchLabel = 'BOGGED';
         r.events.push({ lap: 1, kind: 'warn', text: `⚠ BOGGED START (${launchRpm.toLocaleString()} RPM)` });
         launchMsg = `⚠ BOGGED START (${launchRpm.toLocaleString()} RPM) — AIM ~10,000`;
-      } else if (launchRpm > 10850) {
-        p.wheels[2].omega = Math.max(p.wheels[2].omega, 26);
-        p.wheels[3].omega = Math.max(p.wheels[3].omega, 26);
+      } else if (launchRpm > 10600) {
+        const spinFrac = Math.max(0, Math.min(1, (launchRpm - 10600) / 750));
+        p.launchQualityTimer = 1.25 + spinFrac * 0.60;
+        p.launchGripBonus = -(0.14 + spinFrac * 0.14);
+        p.launchMuMod = -(0.12 + spinFrac * 0.13);
+        const spinOmega = 24 + spinFrac * 10;
+        p.wheels[2].omega = Math.max(p.wheels[2].omega, spinOmega);
+        p.wheels[3].omega = Math.max(p.wheels[3].omega, spinOmega);
         r.launchLabel = 'WHEELSPIN';
         r.events.push({ lap: 1, kind: 'info', text: `🔥 WHEELSPIN START (${launchRpm.toLocaleString()} RPM)` });
-        launchMsg = `🔥 WHEELSPIN LAUNCH! (${launchRpm.toLocaleString()} RPM)`;
+        launchMsg = `🔥 WHEELSPIN START! (${launchRpm.toLocaleString()} RPM) — LOST TRACTION`;
+      } else {
+        p.launchQualityTimer = 0;
+        p.launchGripBonus = 0;
+        p.launchMuMod = 0;
       }
       this._setStartLightsVisual(0, true);
       this.audio.triggerStartLightTone(true);

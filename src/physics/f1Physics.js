@@ -157,6 +157,7 @@ export class F1Physics {
     this.ersDeployKw = 0;            // Live extra MGU-K deployment kW for telemetry/tests
     this.launchQualityTimer = 0;
     this.launchGripBonus = 0;
+    this.launchMuMod = 0;
     this.offWheelCount = 0;
     this.slipstream = 0;        // 0..1 smoothed aerodynamic wake intensity
     this.slipstreamTarget = 0;  // 0..1 raw geometric wake behind nearest car ahead
@@ -380,7 +381,10 @@ export class F1Physics {
     this.drsAvailable = this.track.isInDrsZone(this.trackS) && vAbs > 36;
     if (this.launchQualityTimer > 0) {
       this.launchQualityTimer = Math.max(0, this.launchQualityTimer - dt);
-      if (this.launchQualityTimer === 0) this.launchGripBonus = 0;
+      if (this.launchQualityTimer === 0) {
+        this.launchGripBonus = 0;
+        this.launchMuMod = 0;
+      }
     }
     if (controls.drsToggle) {
       if (this.drsAvailable) this.drsRequested = !this.drsRequested;
@@ -629,9 +633,9 @@ export class F1Physics {
     // Snappy authentic F1 low-gear torque map (allows genuine standing-start & hairpin-exit wheelspin!)
     const gearTorqueMap = inReverse ? 0.56 : ([0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0][this.gear] ?? 1.0);
     let iceTorque = this._engineTorque(this.rpm, inReverse ? this.brake : effThrottle) * gearTorqueMap;
-    if (!inReverse && this.launchQualityTimer > 0 && this.speed < 52) {
-      const fade = Math.min(1, this.launchQualityTimer / 0.75);
-      iceTorque *= (1 + this.launchGripBonus * 1.45 * fade);
+    if (!inReverse && this.launchQualityTimer > 0 && this.speed < 56) {
+      const fade = Math.min(1, this.launchQualityTimer / 0.95);
+      iceTorque *= clamp(1 + this.launchGripBonus * 1.35 * fade, 0.28, 1.35);
     }
     // Soft rev limiter at 13,100 RPM forward, ~66 km/h (-18.5 m/s) governor in Reverse!
     if (!inReverse && this.rpm > 13050) iceTorque *= 0.15;
@@ -652,6 +656,10 @@ export class F1Physics {
         baseW = 130000 * boostTaper;
       }
       ersPowerW = baseW * gearTorqueMap * (1 - tcCutNow * 0.75);
+      if (this.launchQualityTimer > 0 && this.launchGripBonus < -0.10 && this.speed < 36) {
+        const bogFade = Math.min(1, this.launchQualityTimer / 0.95);
+        ersPowerW *= clamp(1 + this.launchGripBonus * 1.15 * bogFade, 0.32, 1.0);
+      }
     }
     this.ersDeployKw = ersPowerW * 0.001;
     const ersTorqueWheel = ersPowerW / Math.max(32, Math.abs(rearOmegaAvg));
@@ -776,8 +784,8 @@ export class F1Physics {
       // Planted rear mechanical grip margin with a subtle nudge toward progressive low-speed slides (preserves rock-solid high-speed stability!)
       const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 : 1.076;
       const wearFactor = this._tireWearGripFactor(w.wear);
-      const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchGripBonus > 0 && this.speed < 48
-        ? (1 + this.launchGripBonus * 0.55 * Math.min(1, this.launchQualityTimer / 0.8))
+      const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchMuMod !== 0 && this.speed < 52
+        ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
       const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus;
 

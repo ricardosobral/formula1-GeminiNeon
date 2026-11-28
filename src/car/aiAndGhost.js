@@ -12,12 +12,32 @@ const AI_CRR = 0.014;             // rolling resistance coefficient
 const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
 
 // Per-difficulty physical tuning: keeps braking points & straight-line engine feel matched to player,
-// while separating lap pace naturally via corner commitment, slight braking margin & power deployment!
+// while separating lap pace & standing-start launch execution (reaction delay, clutch bite, slick traction & MGU-K launch surge)!
 export const AI_DIFFICULTY = {
-  rookie: { name: 'Rookie', label: 'Rookie (~1:25)', desc: 'Relaxed corner pace',     mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 515000, vCap: 86.0 },
-  club:   { name: 'Club',   label: 'Club (~1:17)',   desc: 'Balanced GP competition', mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 575000, vCap: 90.0 },
-  pro:    { name: 'Pro',    label: 'Pro (~1:11)',    desc: 'Real Interlagos race pace', mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 615000, vCap: 92.5 },
-  legend: { name: 'Legend', label: 'Legend (~1:07)', desc: 'F1 qualifying pole pace', mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 650000, vCap: 94.5 },
+  rookie: {
+    name: 'Rookie', label: 'Rookie (~1:25)', desc: 'Relaxed corner pace',
+    mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 515000, vCap: 86.0,
+    launchDelayMin: 0.24, launchDelaySpread: 0.24, launchSpoolStart: 0.50, launchSpoolTime: 0.58,
+    launchTractionG: 1.04, launchErsW: 0, launchSpreadMin: 0.92, launchSpreadGain: 1.15,
+  },
+  club: {
+    name: 'Club', label: 'Club (~1:17)', desc: 'Balanced GP competition',
+    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 575000, vCap: 90.0,
+    launchDelayMin: 0.16, launchDelaySpread: 0.18, launchSpoolStart: 0.58, launchSpoolTime: 0.46,
+    launchTractionG: 1.15, launchErsW: 18000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
+  },
+  pro: {
+    name: 'Pro', label: 'Pro (~1:11)', desc: 'Real Interlagos race pace',
+    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 615000, vCap: 92.5,
+    launchDelayMin: 0.10, launchDelaySpread: 0.12, launchSpoolStart: 0.68, launchSpoolTime: 0.36,
+    launchTractionG: 1.24, launchErsW: 48000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
+  },
+  legend: {
+    name: 'Legend', label: 'Legend (~1:07)', desc: 'F1 qualifying pole pace',
+    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 650000, vCap: 94.5,
+    launchDelayMin: 0.05, launchDelaySpread: 0.08, launchSpoolStart: 0.78, launchSpoolTime: 0.26,
+    launchTractionG: 1.32, launchErsW: 78000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
+  },
 };
 
 function smoothstep(edge0, edge1, x) {
@@ -123,8 +143,10 @@ export class AIRivalManager {
       c.s = gs;
       c.speed = 0;
       c.gridHold = true;
-      // Slight natural human reaction-time spread (0.14s .. 0.35s) for lively T1 Senna S starts!
-      c.launchDelay = 0.14 + (((slot * 37 + aiIdx * 13) % 10) / 9) * 0.21;
+      // Difficulty-scaled natural human reaction-time spread off the lights!
+      const diffCfg = AI_DIFFICULTY[this.difficulty] || AI_DIFFICULTY.club;
+      c.launchReactionSeed = ((slot * 37 + aiIdx * 13) % 10) / 9;
+      c.launchDelay = diffCfg.launchDelayMin + c.launchReactionSeed * diffCfg.launchDelaySpread;
       c.launchElapsed = 0;
       c.startRaceDist = -backDist;
       c.raceDist = -backDist;
@@ -197,8 +219,11 @@ export class AIRivalManager {
   /** Release standing-start clutch hold on all 9 AI cars when the 5 red FIA lights go out! */
   releaseGrid() {
     this.raceClock = 0;
+    const diffCfg = AI_DIFFICULTY[this.difficulty] || AI_DIFFICULTY.club;
     for (const c of this.cars) {
       c.gridHold = false;
+      const seed = c.launchReactionSeed ?? 0.5;
+      c.launchDelay = diffCfg.launchDelayMin + seed * diffCfg.launchDelaySpread;
       c.launchElapsed = 0;
     }
   }
@@ -480,12 +505,23 @@ export class AIRivalManager {
       if (c.launchElapsed < c.launchDelay) {
         c.speed = 0;
       } else {
-        // Authentic F1Physics longitudinal acceleration (power / drag / rolling / hill slope + clutch spool off grid!)
+        // Authentic F1Physics longitudinal acceleration scaled by AI difficulty off the grid
+        // (reaction delay, dual-paddle clutch bite spool, slick launch traction & race-start MGU-K surge!)
         const launchT = c.launchElapsed - c.launchDelay;
-        const clutchSpool = launchT < 0.55 ? (0.50 + 0.50 * smoothstep(0, 0.55, launchT)) : 1.0;
-        const startSpread = launchT < 2.8 ? (0.94 + (c.relPace - 0.945) * 1.15) : 1.0;
-        const driverPowerW = diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * startSpread;
-        const baseTractionG = launchT < 2.8 ? 1.12 : 1.26;
+        const spoolT = diffCfg.launchSpoolTime ?? 0.44;
+        const spool0 = diffCfg.launchSpoolStart ?? 0.60;
+        const clutchSpool = launchT < spoolT ? (spool0 + (1 - spool0) * smoothstep(0, spoolT, launchT)) : 1.0;
+        const spreadMin = diffCfg.launchSpreadMin ?? 0.94;
+        const spreadGain = diffCfg.launchSpreadGain ?? 1.00;
+        const startSpread = launchT < 3.0 ? (spreadMin + (c.relPace - 0.945) * spreadGain) : 1.0;
+        const launchErsFade = (launchT > 0.65 && launchT < 7.8 && c.speed > 18)
+          ? smoothstep(0.65, 1.35, launchT) * (1 - smoothstep(6.2, 7.8, launchT))
+          : 0;
+        const driverPowerW = diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) + (diffCfg.launchErsW || 0) * launchErsFade;
+        const launchG = diffCfg.launchTractionG ?? 1.18;
+        const baseTractionG = launchT < 4.0
+          ? launchG + (1.26 - launchG) * smoothstep(2.6, 4.0, launchT)
+          : 1.26;
         const tractionCapG = baseTractionG * clutchSpool * startSpread;
         let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
         if (c.contactThrottleHold > 0 || slipSin > 0.24) {
@@ -518,16 +554,28 @@ export class AIRivalManager {
       }
       c.spin += (c.speed / 0.36) * dt;
 
-      // Hold each car straight inside its staggered white grid lane for the first 48 m after launch,
-      // then gently ease onto the Turn 1 racing line between 48 m and 225 m (ZERO sideways darting off the line!).
+      // Hold each car straight inside its staggered white grid lane off the line, then gently ease onto the
+      // Turn 1 racing line between 48 m and 225 m — except unlock early dodge after 22 m if a car directly
+      // ahead stalled/bogged so cars behind pass cleanly instead of braking behind their gearbox!
       const spNow = this.track.sampleAtS(c.s);
       const distSinceLaunch = c.raceDist - c.startRaceDist;
+      let closingOnSlowPlayer = false;
+      if (playerPhys && c.launchElapsed >= 1.25 && c.speed >= 12) {
+        let dsPl = playerPhys.trackS - c.s;
+        if (dsPl < 0) dsPl += total;
+        if (dsPl > 0.5 && dsPl < 22 && c.speed > playerFwdSpeed + 4.0 &&
+            Math.abs((spNow.racingLine + c.avoidOffset) - playerPhys.trackLat) < 2.95) {
+          closingOnSlowPlayer = true;
+        }
+      }
       const gridBlend = distSinceLaunch < 225 ? (1 - smoothstep(48, 225, distSinceLaunch)) : 0;
-      const avoidAuthority = distSinceLaunch < 145 ? smoothstep(48, 145, distSinceLaunch) : 1.0;
+      const avoidStart = closingOnSlowPlayer ? 20 : 48;
+      const avoidEnd = closingOnSlowPlayer ? 72 : 145;
+      const avoidAuthority = distSinceLaunch < avoidEnd ? smoothstep(avoidStart, avoidEnd, distSinceLaunch) : 1.0;
       let desiredAvoid = (c.gridLat - spNow.racingLine) * gridBlend;
       const safeEdge = Math.max(2.0, spNow.hw - 1.55);
       const isDisturbed = Math.abs(c.latKnockVel || 0) > 0.12 || Math.abs(c.spinAngle || 0) > 0.06 || c.contactThrottleHold > 0;
-      const canShiftLaterally = avoidAuthority > 0.01 && c.launchElapsed >= 2.2 && c.speed >= 18;
+      const canShiftLaterally = avoidAuthority > 0.01 && (closingOnSlowPlayer || (c.launchElapsed >= 2.2 && c.speed >= 18));
 
       // Early slipstream & passing awareness (starts moving smoothly out from 44 m back instead of 10 m!)
       if (playerPhys && canShiftLaterally) {
@@ -581,7 +629,7 @@ export class AIRivalManager {
 
       // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap (<= ~4.9 deg!)
       // Guarantees cars cannot crab-walk sideways at standstill or low speed!
-      if (distSinceLaunch <= 48 && !isDisturbed) {
+      if (distSinceLaunch <= avoidStart && !isDisturbed) {
         // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
         c.avoidOffset = c.gridLat - spNow.racingLine;
         c.avoidVel = 0;
