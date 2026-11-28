@@ -55,14 +55,36 @@ export class TelemetryHUD {
       document.getElementById('sec-2'),
       document.getElementById('sec-3'),
     ];
+    this.elPosWrap = document.getElementById('hud-pos-wrap');
+    this.elPosTotal = document.getElementById('hud-pos-total');
     this.elProxRow = document.getElementById('proximity-row');
+    this.elProxRowAhead = document.getElementById('prox-row-ahead');
+    this.elProxRowBehind = document.getElementById('prox-row-behind');
+    this.elProxAheadPos = document.getElementById('prox-ahead-pos');
     this.elProxAheadDot = document.getElementById('prox-ahead-dot');
     this.elProxAheadCode = document.getElementById('prox-ahead-code');
+    this.elProxAheadComp = document.getElementById('prox-ahead-comp');
     this.elProxAheadGap = document.getElementById('prox-ahead-gap');
+    this.elProxSelfPos = document.getElementById('prox-self-pos');
+    this.elProxSelfCode = document.getElementById('prox-self-code');
+    this.elProxSelfComp = document.getElementById('prox-self-comp');
+    this.elProxSelfLbl = document.getElementById('prox-self-lbl');
+    this.elProxBehindPos = document.getElementById('prox-behind-pos');
     this.elProxBehindDot = document.getElementById('prox-behind-dot');
     this.elProxBehindCode = document.getElementById('prox-behind-code');
+    this.elProxBehindComp = document.getElementById('prox-behind-comp');
     this.elProxBehindGap = document.getElementById('prox-behind-gap');
     this.elProxOtTag = document.getElementById('prox-ot-tag');
+    this._playerCode = 'YOU';
+    this._lastPos = 0;
+    this._posFlashTimer = 0;
+    this._posFlashDir = 0;
+    this._smoothAheadGap = Infinity;
+    this._smoothBehindGap = Infinity;
+    this._lastAheadCode = '';
+    this._lastBehindCode = '';
+    this._aheadGapRate = 0;
+    this._behindGapRate = 0;
 
     this.elLapHistory = document.getElementById('lap-history');
     this._renderedHistoryVersion = -1;
@@ -305,13 +327,20 @@ export class TelemetryHUD {
     return this.minimalMode;
   }
 
+  setPlayerCode(code) {
+    const clean = String(code || 'YOU').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'YOU';
+    this._playerCode = clean;
+    if (this.elProxSelfCode) this.elProxSelfCode.textContent = clean;
+  }
+
   _computeProximity(phys, aiCars, race = null) {
     const active = Boolean(aiCars && aiCars.visible && aiCars.cars && aiCars.cars.length > 0);
     if (!active) {
       return {
-        active: false, pos: 0, totalCars: 1,
+        active: false, isRace: false, pos: 0, totalCars: 1,
         aheadGap: Infinity, behindGap: Infinity,
         aheadColor: '', behindColor: '', aheadCode: '', behindCode: '',
+        aheadComp: 'medium', behindComp: 'medium',
         inOvertakeWindow: false,
       };
     }
@@ -326,6 +355,8 @@ export class TelemetryHUD {
     let behindColor = '#94a3b8';
     let aheadCode = '';
     let behindCode = '';
+    let aheadComp = 'medium';
+    let behindComp = 'medium';
     let aheadSpd = 55;
     let behindSpd = 55;
 
@@ -339,6 +370,7 @@ export class TelemetryHUD {
             minAheadDist = diff;
             aheadColor = c.dotColor || '#38bdf8';
             aheadCode = c.code || '';
+            aheadComp = c.compound || 'medium';
             aheadSpd = c.speed || 55;
           }
         } else {
@@ -347,6 +379,7 @@ export class TelemetryHUD {
             minBehindDist = bwd;
             behindColor = c.dotColor || '#94a3b8';
             behindCode = c.code || '';
+            behindComp = c.compound || 'medium';
             behindSpd = c.speed || 55;
           }
         }
@@ -360,6 +393,7 @@ export class TelemetryHUD {
             minAheadDist = fwd;
             aheadColor = c.dotColor || '#38bdf8';
             aheadCode = c.code || '';
+            aheadComp = c.compound || 'medium';
             aheadSpd = c.speed || 55;
           }
         } else if (fwd >= total * 0.5) {
@@ -368,6 +402,7 @@ export class TelemetryHUD {
             minBehindDist = bwd;
             behindColor = c.dotColor || '#94a3b8';
             behindCode = c.code || '';
+            behindComp = c.compound || 'medium';
             behindSpd = c.speed || 55;
           }
         }
@@ -381,6 +416,7 @@ export class TelemetryHUD {
 
     return {
       active: true,
+      isRace,
       pos: aheadCount + 1,
       totalCars: aiCars.cars.length + 1,
       aheadGap,
@@ -389,8 +425,21 @@ export class TelemetryHUD {
       behindColor,
       aheadCode,
       behindCode,
+      aheadComp,
+      behindComp,
       inOvertakeWindow,
     };
+  }
+
+  _styleMiniComp(el, compId) {
+    if (!el) return;
+    if (!compId) {
+      el.classList.add('hidden');
+      return;
+    }
+    const c = compId === 'hard' ? 'hard' : compId === 'medium' ? 'medium' : 'soft';
+    el.className = `bt-comp mono ${c}`;
+    el.textContent = c === 'hard' ? 'H' : c === 'medium' ? 'M' : 'S';
   }
 
   update(dt, timeSec, phys, timing, aiCars, camName, usingGamepad, fps, perf = null, race = null) {
@@ -399,23 +448,116 @@ export class TelemetryHUD {
       if (this.toastTimer <= 0) this.elToast.classList.remove('show');
     }
 
-    // Live Race Position & 2026 Overtake Proximity (< 1.0s to rival ahead!)
+    // Live Hero Position Block (P1-P10 + /10 + overtake gain/loss flash!) & 3-Row 2-Decimal Battle Tower
     const prox = this._computeProximity(phys, aiCars, race);
+    if (prox.active && this._lastPos > 0 && prox.pos !== this._lastPos) {
+      this._posFlashDir = prox.pos < this._lastPos ? 1 : -1;
+      this._posFlashTimer = 0.65;
+    }
+    this._lastPos = prox.active ? prox.pos : 0;
+    if (this._posFlashTimer > 0) this._posFlashTimer = Math.max(0, this._posFlashTimer - dt);
+
     if (this.elPos) {
       this.elPos.textContent = prox.active ? `P${prox.pos}` : 'TT';
-      this.elPos.classList.toggle('leader', prox.active && prox.pos === 1);
     }
+    if (this.elPosTotal) {
+      this.elPosTotal.textContent = prox.active ? `/${prox.totalCars}` : '';
+    }
+    const posTarget = this.elPosWrap || this.elPos;
+    if (posTarget) {
+      posTarget.classList.toggle('leader', prox.active && prox.pos === 1);
+      posTarget.classList.toggle('podium-2', prox.active && prox.pos === 2);
+      posTarget.classList.toggle('podium-3', prox.active && prox.pos === 3);
+      posTarget.classList.toggle('flash-gain', this._posFlashTimer > 0 && this._posFlashDir > 0);
+      posTarget.classList.toggle('flash-loss', this._posFlashTimer > 0 && this._posFlashDir < 0);
+    }
+
     if (this.elProxRow) {
       this.elProxRow.classList.toggle('hidden', !prox.active);
       if (prox.active) {
-        this.elProxAheadGap.textContent = Number.isFinite(prox.aheadGap) ? `+${prox.aheadGap.toFixed(1)}s` : 'LEAD';
-        if (this.elProxAheadCode) this.elProxAheadCode.textContent = Number.isFinite(prox.aheadGap) ? prox.aheadCode : '';
-        this.elProxAheadDot.style.background = Number.isFinite(prox.aheadGap) ? prox.aheadColor : '#00e676';
-        this.elProxBehindGap.textContent = Number.isFinite(prox.behindGap) ? `-${prox.behindGap.toFixed(1)}s` : '--.-s';
-        if (this.elProxBehindCode) this.elProxBehindCode.textContent = Number.isFinite(prox.behindGap) ? prox.behindCode : '';
-        this.elProxBehindDot.style.background = Number.isFinite(prox.behindGap) ? prox.behindColor : '#475569';
-        this.elProxOtTag.classList.toggle('armed', prox.inOvertakeWindow);
-        this.elProxOtTag.textContent = prox.inOvertakeWindow ? 'OT <1s' : 'OT';
+        const safeDt = Math.max(0.004, Math.min(0.1, dt || 0.016));
+        const gapAlpha = 1 - Math.exp(-8.5 * safeDt);
+        const rateAlpha = 1 - Math.exp(-2.8 * safeDt);
+
+        // Smooth 2-decimal rival-ahead gap (snaps instantly on overtake / rival change!)
+        const hasAhead = Number.isFinite(prox.aheadGap);
+        if (!hasAhead) {
+          this._smoothAheadGap = Infinity;
+          this._lastAheadCode = '';
+          this._aheadGapRate = 0;
+        } else if (!Number.isFinite(this._smoothAheadGap) || prox.aheadCode !== this._lastAheadCode) {
+          this._smoothAheadGap = prox.aheadGap;
+          this._lastAheadCode = prox.aheadCode;
+          this._aheadGapRate = 0;
+        } else {
+          const prev = this._smoothAheadGap;
+          this._smoothAheadGap += (prox.aheadGap - prev) * gapAlpha;
+          const instRate = (this._smoothAheadGap - prev) / safeDt;
+          this._aheadGapRate += (instRate - this._aheadGapRate) * rateAlpha;
+        }
+
+        // Smooth 2-decimal rival-behind gap
+        const hasBehind = Number.isFinite(prox.behindGap);
+        if (!hasBehind) {
+          this._smoothBehindGap = Infinity;
+          this._lastBehindCode = '';
+          this._behindGapRate = 0;
+        } else if (!Number.isFinite(this._smoothBehindGap) || prox.behindCode !== this._lastBehindCode) {
+          this._smoothBehindGap = prox.behindGap;
+          this._lastBehindCode = prox.behindCode;
+          this._behindGapRate = 0;
+        } else {
+          const prev = this._smoothBehindGap;
+          this._smoothBehindGap += (prox.behindGap - prev) * gapAlpha;
+          const instRate = (this._smoothBehindGap - prev) / safeDt;
+          this._behindGapRate += (instRate - this._behindGapRate) * rateAlpha;
+        }
+
+        // Row 1: Driver Ahead (P-1)
+        this.elProxRowAhead?.classList.toggle('is-empty', !hasAhead);
+        if (this.elProxAheadPos) {
+          this.elProxAheadPos.textContent = hasAhead ? (prox.isRace ? `P${prox.pos - 1}` : '▲') : '★';
+        }
+        if (this.elProxAheadCode) this.elProxAheadCode.textContent = hasAhead ? prox.aheadCode : 'LEAD';
+        if (this.elProxAheadDot) this.elProxAheadDot.style.background = hasAhead ? prox.aheadColor : '#ffd000';
+        this._styleMiniComp(this.elProxAheadComp, hasAhead ? prox.aheadComp : null);
+        if (this.elProxAheadGap) {
+          this.elProxAheadGap.textContent = hasAhead ? `-${this._smoothAheadGap.toFixed(2)}s` : 'CLEAR AHEAD';
+          this.elProxAheadGap.className = 'bt-gap mono ' + (
+            !hasAhead ? 'is-lead' :
+            prox.inOvertakeWindow ? 'is-ot-window' :
+            this._aheadGapRate < -0.06 ? 'is-closing-ahead' : ''
+          );
+        }
+        if (this.elProxOtTag) {
+          this.elProxOtTag.classList.toggle('armed', hasAhead && prox.inOvertakeWindow);
+          this.elProxOtTag.textContent = 'OT <1s';
+        }
+
+        // Row 2: Player Highlighted Row
+        if (this.elProxSelfPos) this.elProxSelfPos.textContent = `P${prox.pos}`;
+        if (this.elProxSelfCode) this.elProxSelfCode.textContent = this._playerCode || 'YOU';
+        this._styleMiniComp(this.elProxSelfComp, phys.setup.compound || 'soft');
+        if (this.elProxSelfLbl) {
+          this.elProxSelfLbl.textContent = prox.pos === 1 ? 'RACE LEADER' : 'INTERVAL';
+        }
+
+        // Row 3: Driver Behind (P+1)
+        this.elProxRowBehind?.classList.toggle('is-empty', !hasBehind);
+        if (this.elProxBehindPos) {
+          this.elProxBehindPos.textContent = hasBehind ? (prox.isRace ? `P${prox.pos + 1}` : '▼') : '—';
+        }
+        if (this.elProxBehindCode) this.elProxBehindCode.textContent = hasBehind ? prox.behindCode : '---';
+        if (this.elProxBehindDot) this.elProxBehindDot.style.background = hasBehind ? prox.behindColor : '#475569';
+        this._styleMiniComp(this.elProxBehindComp, hasBehind ? prox.behindComp : null);
+        if (this.elProxBehindGap) {
+          this.elProxBehindGap.textContent = hasBehind ? `+${this._smoothBehindGap.toFixed(2)}s` : 'CLEAR BEHIND';
+          this.elProxBehindGap.className = 'bt-gap mono ' + (
+            !hasBehind ? 'is-muted' :
+            (this._smoothBehindGap < 1.25 && this._behindGapRate < -0.05) ? 'is-threat' :
+            this._behindGapRate > 0.08 ? 'is-safe' : ''
+          );
+        }
       }
     }
 

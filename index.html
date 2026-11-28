@@ -154,7 +154,9 @@
         <div class="timing-box f1-panel">
           <div class="timing-accent-bar"></div>
           <div class="timing-header">
-            <span id="hud-pos" class="pos-chip mono">P10</span>
+            <div id="hud-pos-wrap" class="pos-chip mono" title="Click or press T for full P1–P10 live classification">
+              <span id="hud-pos" class="pos-main">P10</span><span id="hud-pos-total" class="pos-of">/10</span>
+            </div>
             <div class="circuit-meta">
               <span class="circuit-tag">SÃO PAULO GP <em id="hud-penalty" class="pen-badge hidden mono">+5s</em></span>
               <span class="lap-sub">LAP <strong id="hud-lap" class="mono">1</strong><span id="hud-lap-total" class="lap-total mono"> / 5</span></span>
@@ -178,19 +180,30 @@
             <div class="sector-pill" id="sec-3"><span>S3</span><strong class="mono">--.---</strong></div>
           </div>
 
-          <div id="proximity-row" class="proximity-row">
-            <div class="prox-item ahead">
-              <span class="prox-arrow">▲</span>
-              <span id="prox-ahead-dot" class="prox-dot"></span>
-              <span id="prox-ahead-code" class="prox-code"></span>
-              <span id="prox-ahead-gap" class="mono">--.-s</span>
+          <!-- 3-Row Mini F1 Battle Tower: Ahead (P-1) / Player / Behind (P+1) with 2-decimal live gaps -->
+          <div id="proximity-row" class="battle-tower">
+            <div id="prox-row-ahead" class="bt-row ahead">
+              <span id="prox-ahead-pos" class="bt-pos mono">P4</span>
+              <span id="prox-ahead-dot" class="bt-bar"></span>
+              <span id="prox-ahead-code" class="bt-code">VER</span>
+              <span id="prox-ahead-comp" class="bt-comp mono soft">S</span>
+              <span id="prox-ot-tag" class="prox-ot">OT</span>
+              <span id="prox-ahead-gap" class="bt-gap mono">-.--s</span>
             </div>
-            <span id="prox-ot-tag" class="prox-ot">OT</span>
-            <div class="prox-item behind">
-              <span id="prox-behind-gap" class="mono">--.-s</span>
-              <span id="prox-behind-code" class="prox-code"></span>
-              <span id="prox-behind-dot" class="prox-dot"></span>
-              <span class="prox-arrow">▼</span>
+            <div id="prox-row-player" class="bt-row self">
+              <span id="prox-self-pos" class="bt-pos mono">P5</span>
+              <span class="bt-bar" style="background:#00e676"></span>
+              <span id="prox-self-code" class="bt-code">YOU</span>
+              <span id="prox-self-comp" class="bt-comp mono soft">S</span>
+              <span class="bt-self-lbl mono" id="prox-self-lbl">INTERVAL</span>
+            </div>
+            <div id="prox-row-behind" class="bt-row behind">
+              <span id="prox-behind-pos" class="bt-pos mono">P6</span>
+              <span id="prox-behind-dot" class="bt-bar"></span>
+              <span id="prox-behind-code" class="bt-code">NOR</span>
+              <span id="prox-behind-comp" class="bt-comp mono soft">S</span>
+              <span class="bt-spacer"></span>
+              <span id="prox-behind-gap" class="bt-gap mono">+.--s</span>
             </div>
           </div>
 

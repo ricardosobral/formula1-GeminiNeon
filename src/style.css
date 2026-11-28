@@ -469,6 +469,7 @@ kbd {
 .hud.hud-minimal .corner-banner,
 .hud.hud-minimal .sectors-row,
 .hud.hud-minimal .proximity-row,
+.hud.hud-minimal .battle-tower,
 .hud.hud-minimal .lap-history,
 .hud.hud-minimal .best-row {
   display: none !important;
@@ -481,14 +482,14 @@ kbd {
   left: calc(14px * var(--ui-scale));
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 246px;
+  gap: 7px;
+  width: 298px;
   transform: scale(var(--ui-scale));
   transform-origin: top left;
 }
 
 .timing-box {
-  padding: 10px 12px 9px;
+  padding: 12px 14px 11px;
 }
 
 .timing-accent-bar {
@@ -496,83 +497,117 @@ kbd {
   top: 0;
   left: 0;
   right: 0;
-  height: 2.5px;
+  height: 3px;
   background: linear-gradient(90deg, var(--f1-red) 0%, var(--f1-red) 38%, var(--br-green) 72%, var(--br-yellow) 100%);
 }
 
 .timing-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pos-chip {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: center;
-  min-width: 34px;
-  height: 22px;
-  padding: 0 6px;
-  background: #f8fafc;
+  gap: 1px;
+  min-width: 66px;
+  height: 40px;
+  padding: 0 9px;
+  background: linear-gradient(155deg, #ffffff 0%, #e2e8f0 100%);
   color: #090c12;
-  font-size: 12px;
   font-weight: 900;
   font-style: italic;
-  border-radius: 2px 6px 2px 6px;
-  letter-spacing: -0.3px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  border-radius: 3px 9px 3px 9px;
+  letter-spacing: -0.6px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  pointer-events: auto;
+  flex-shrink: 0;
+  transition: transform 0.16s ease, box-shadow 0.25s ease;
+}
+.pos-chip .pos-main {
+  font-size: 24px;
+  line-height: 40px;
+}
+.pos-chip .pos-of {
+  font-size: 10.5px;
+  font-weight: 800;
+  opacity: 0.58;
+  letter-spacing: 0;
+  margin-left: 1px;
 }
 .pos-chip.leader {
-  background: linear-gradient(135deg, #ffd000, #f59e0b);
+  background: linear-gradient(135deg, #ffe033 0%, #f59e0b 100%);
   color: #0a0c10;
+  box-shadow: 0 3px 16px rgba(255, 208, 0, 0.38);
+}
+.pos-chip.podium-2 {
+  background: linear-gradient(135deg, #f8fafc 0%, #cbd5e1 100%);
+  color: #090c12;
+}
+.pos-chip.podium-3 {
+  background: linear-gradient(135deg, #fbbf24 0%, #b45309 100%);
+  color: #0a0c10;
+}
+.pos-chip.flash-gain {
+  box-shadow: 0 0 22px rgba(0, 230, 118, 0.85);
+  transform: scale(1.06);
+}
+.pos-chip.flash-loss {
+  box-shadow: 0 0 20px rgba(255, 45, 62, 0.82);
 }
 
 .circuit-meta {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  line-height: 1.15;
+  min-width: 0;
 }
 
 .circuit-tag {
-  font-size: 9.5px;
+  font-size: 10.8px;
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 1.1px;
-  color: #e2e8f0;
+  letter-spacing: 1px;
+  color: #f1f5f9;
 }
 
 .lap-sub {
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
   color: var(--text-dim);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 .lap-sub strong {
   color: #fff;
+  font-size: 12.5px;
 }
 
 .badge {
   margin-left: auto;
-  padding: 2px 6px;
-  border-radius: 2px 5px 2px 5px;
+  padding: 3px 7px;
+  border-radius: 2px 6px 2px 6px;
   background: rgba(0, 214, 108, 0.16);
-  border: 1px solid rgba(0, 214, 108, 0.38);
+  border: 1px solid rgba(0, 214, 108, 0.40);
   color: #6ee7b7;
-  font-size: 8.2px;
+  font-size: 8.6px;
   font-weight: 800;
   letter-spacing: 0.9px;
+  flex-shrink: 0;
 }
 
 .lap-time-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-top: 7px;
+  margin-top: 9px;
 }
 
 .lap-current {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: -0.7px;
@@ -580,10 +615,10 @@ kbd {
 }
 
 .lap-delta {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 2px 5px 2px 5px;
+  padding: 2.5px 7px;
+  border-radius: 2px 6px 2px 6px;
   letter-spacing: 0.2px;
 }
 .lap-delta.neutral { color: #cbd5e1; background: rgba(255, 255, 255, 0.08); }
@@ -594,20 +629,20 @@ kbd {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.7px;
   color: var(--text-dim);
-  margin-top: 5px;
+  margin-top: 6px;
 }
 .best-row strong {
   color: #e2e8f0;
 }
 
 .gp-tag {
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 800;
-  padding: 1px 5px;
+  padding: 1.5px 6px;
   border-radius: 2px 4px 2px 4px;
   background: rgba(255, 255, 255, 0.09);
   color: #cbd5e1;
@@ -617,8 +652,8 @@ kbd {
 .sectors-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-  margin-top: 7px;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .sector-pill {
@@ -626,19 +661,19 @@ kbd {
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  padding: 3px 4px 3px;
+  padding: 4px 5px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.05);
   border-top: 2.5px solid rgba(255, 255, 255, 0.16);
 }
 .sector-pill span {
-  font-size: 7.5px;
+  font-size: 8px;
   font-weight: 800;
   letter-spacing: 1px;
   color: var(--text-dim);
 }
 .sector-pill strong {
-  font-size: 10.2px;
+  font-size: 11.4px;
   font-weight: 800;
   color: #f1f5f9;
 }
@@ -658,50 +693,116 @@ kbd {
 }
 .sector-pill.yellow strong { color: #fef08a; }
 
-/* Live Rival Proximity & 2026 <1.0s Overtake Window Strip */
-.proximity-row {
+/* 3-Row Mini F1 Battle Tower: Ahead (P-1) / Player / Behind (P+1) with 2-decimal live gaps */
+.battle-tower {
   display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
+}
+.bt-row {
+  display: grid;
+  grid-template-columns: 28px 4px 38px 18px 1fr auto;
   align-items: center;
-  justify-content: space-between;
-  margin-top: 7px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
-  font-size: 10px;
+  gap: 6px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 11.5px;
   font-weight: 800;
 }
-
-.prox-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: #e2e8f0;
+.bt-row.self {
+  grid-template-columns: 28px 4px 38px 18px 1fr;
+  background: linear-gradient(90deg, rgba(0, 214, 108, 0.22) 0%, rgba(0, 214, 108, 0.08) 100%);
+  border-color: rgba(0, 214, 108, 0.48);
+  height: 25px;
 }
-.prox-arrow {
-  font-size: 7.5px;
-  color: var(--text-dim);
+.bt-row.is-empty {
+  opacity: 0.52;
 }
-.prox-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.bt-pos {
+  font-size: 11px;
+  font-weight: 900;
+  color: #cbd5e1;
+  font-style: italic;
+}
+.bt-row.self .bt-pos {
+  color: #ffffff;
+}
+.bt-bar {
+  width: 3.5px;
+  height: 13px;
+  border-radius: 2px;
   background: #64748b;
-  flex-shrink: 0;
 }
+.bt-code {
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  color: #f1f5f9;
+}
+.bt-row.self .bt-code {
+  color: #ffffff;
+}
+.bt-comp {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 8.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ef4444;
+  color: #fecaca;
+  background: rgba(15, 19, 26, 0.85);
+}
+.bt-comp.medium { border-color: #facc15; color: #fef08a; }
+.bt-comp.hard { border-color: #f8fafc; color: #ffffff; }
+.bt-comp.hidden { visibility: hidden; display: inline-flex !important; }
+.bt-self-lbl {
+  text-align: right;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  color: #6ee7b7;
+}
+.bt-gap {
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: -0.2px;
+  text-align: right;
+  color: #f8fafc;
+}
+.bt-gap.is-closing-ahead { color: #5ef2a5; }
+.bt-gap.is-ot-window { color: #ffd000; }
+.bt-gap.is-threat { color: #ff6b72; }
+.bt-gap.is-safe { color: #86efac; }
+.bt-gap.is-lead { color: #ffd000; font-size: 10.5px; letter-spacing: 0.7px; }
+.bt-gap.is-muted { color: #64748b; font-size: 10px; letter-spacing: 0.6px; }
 .prox-ot {
+  justify-self: start;
   font-size: 8px;
   font-weight: 900;
-  letter-spacing: 0.9px;
-  padding: 1.5px 6px;
+  letter-spacing: 0.7px;
+  padding: 1.5px 5px;
   border-radius: 2px 5px 2px 5px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.05);
   color: #64748b;
   border: 1px solid rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  transition: opacity 0.14s ease;
 }
 .prox-ot.armed {
-  background: rgba(255, 208, 0, 0.22);
+  opacity: 1;
+  background: rgba(255, 208, 0, 0.24);
   color: #ffd000;
-  border-color: rgba(255, 208, 0, 0.7);
-  box-shadow: 0 0 10px rgba(255, 208, 0, 0.28);
+  border-color: rgba(255, 208, 0, 0.75);
+  box-shadow: 0 0 10px rgba(255, 208, 0, 0.30);
 }
 
 .lap-history {

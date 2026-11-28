@@ -1223,7 +1223,7 @@ class InterlagosSim {
       const shown = this.hud.toggleStandingsTower();
       this.hud.showToast(shown ? 'STANDINGS TOWER: ON' : 'STANDINGS TOWER: OFF', 1.2);
     });
-    document.getElementById('hud-pos')?.addEventListener('click', () => {
+    document.getElementById('hud-pos-wrap')?.addEventListener('click', () => {
       this.hud.toggleStandingsTower();
     });
     document.getElementById('btn-box')?.addEventListener('click', () => this._togglePitRequest());
@@ -2864,6 +2864,7 @@ class InterlagosSim {
     if (nameEl) nameEl.textContent = displayName;
     const tagEl = document.getElementById('acct-tag');
     if (tagEl) tagEl.textContent = tag;
+    this.hud?.setPlayerCode(d.code || 'YOU');
 
     const syncEl = document.getElementById('acct-sync');
     if (syncEl) {
