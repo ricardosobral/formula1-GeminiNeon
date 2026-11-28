@@ -41,8 +41,8 @@ export const TRACK_CATALOG = [
     turns: 18,
     direction: 'CW',
     elevationDeltaM: 11,
-    comingSoon: true,
-    load: null,
+    comingSoon: false,
+    load: () => import('./silverstoneData.js').then((m) => m.TRACK_DEF || m.default),
   },
 ];
 

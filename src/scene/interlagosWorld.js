@@ -228,7 +228,7 @@ export function disposeWorld(scene, world, sharedTex = null) {
 export function buildInterlagosWorld(scene, track, tex) {
   const world = new THREE.Group();
   scene.add(world);
-  const rng = mulberry32(track.id === 'imola' ? 1953 : 1940);
+  const rng = mulberry32(track.id === 'silverstone' ? 1948 : track.id === 'imola' ? 1953 : 1940);
   const pitCfg = resolvePitConfig(track);
   const pitSide = pitCfg.side ?? -1;
   const isInterlagos = (track.theme?.scenery || 'interlagos') === 'interlagos';
@@ -1519,7 +1519,7 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     g.fillText('BOX #12', 128, 252);
     g.fillStyle = '#00e676';
     g.font = '800 21px -apple-system, sans-serif';
-    g.fillText(track.id === 'imola' ? 'IMOLA GP' : 'BRASIL GP', 128, 292);
+    g.fillText(track.id === 'silverstone' ? 'BRITISH GP' : track.id === 'imola' ? 'IMOLA GP' : 'BRASIL GP', 128, 292);
     const boxTex = new THREE.CanvasTexture(c);
     boxTex.anisotropy = 4;
     const pitBoxGeo = buildTrackRibbon(
@@ -2192,6 +2192,10 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
     _buildImolaScenery(world, track);
     return;
   }
+  if (scenery === 'silverstone') {
+    _buildSilverstoneScenery(world, track);
+    return;
+  }
 
   // 2. Shimmering Guarapiranga & Billings Reservoirs ("Interlagos" = Between the Lakes!)
   const lakeMat = new THREE.MeshPhysicalMaterial({
@@ -2296,6 +2300,90 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   }
   skyInst.instanceColor.needsUpdate = true;
   world.add(skyInst);
+}
+
+/** Authentic Northamptonshire airfield scenery for Silverstone: RAF heritage aprons, Tech Park hangars & hospitality pavilions! */
+function _buildSilverstoneScenery(world, track) {
+  // 1. Subtle weathered WWII RAF Silverstone crossed infield concrete runway aprons (tucked safely inside circuit!)
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.94, metalness: 0.04 });
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xd8dee6 });
+  const strips = [
+    { x: 95,  z: 255, len: 390, w: 30, rotY: 0.42 },
+    { x: 40,  z: 315, len: 320, w: 24, rotY: -0.96 },
+  ];
+  for (const st of strips) {
+    const baseY = track.sampleTerrainElevation(st.x, st.z);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(st.w, 0.35, st.len), apronMat);
+    pad.position.set(st.x, baseY + 0.04, st.z);
+    pad.rotation.y = st.rotY;
+    pad.receiveShadow = true;
+    world.add(pad);
+
+    const cl = new THREE.Mesh(new THREE.PlaneGeometry(1.1, st.len * 0.86), stripeMat);
+    cl.rotation.x = -Math.PI * 0.5;
+    cl.rotation.z = -st.rotY;
+    cl.position.set(st.x, baseY + 0.24, st.z);
+    world.add(cl);
+  }
+
+  // 2. Silverstone Technology Park hangars & crisp white British GP hospitality marquees (2 lightweight InstancedMeshes!)
+  const rng = mulberry32(19482);
+  const items = [];
+  for (let i = 0; i < 1600 && items.length < 130; i++) {
+    const x = (rng() - 0.5) * 3200;
+    const z = (rng() - 0.5) * 2900;
+    let minD2 = Infinity;
+    for (let k = 0; k < track.count; k += 2) {
+      const p = track.points[k];
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < minD2) minD2 = d2;
+    }
+    if (minD2 < 115 * 115 || minD2 > 1350 * 1350) continue;
+    items.push({
+      x,
+      z,
+      y: track.sampleTerrainElevation(x, z),
+      w: 18 + rng() * 28,
+      d: 14 + rng() * 24,
+      h: 7.5 + rng() * 9.5,
+      rot: rng() * Math.PI,
+      isTent: rng() < 0.38,
+    });
+  }
+  if (!items.length) return;
+  const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
+  const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.16 });
+  const roofGeo = new THREE.ConeGeometry(0.76, 0.42, 4);
+  roofGeo.rotateY(Math.PI * 0.25);
+  const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.28 });
+
+  const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, items.length);
+  const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, items.length);
+  const dummy = new THREE.Object3D();
+  const cBody = new THREE.Color();
+  const cRoof = new THREE.Color();
+  const hangarWalls = [0xdce3ec, 0xcbd5e1, 0xe2e8f0, 0xb8c4d2];
+  const hangarRoofs = [0x334155, 0x1e3a5f, 0x475569, 0x64748b];
+
+  items.forEach((it, idx) => {
+    dummy.position.set(it.x, it.y + it.h * 0.5 - 1.2, it.z);
+    dummy.rotation.set(0, it.rot, 0);
+    dummy.scale.set(it.w, it.h, it.d);
+    dummy.updateMatrix();
+    bodyInst.setMatrixAt(idx, dummy.matrix);
+    cBody.setHex(it.isTent ? 0xf8fafc : hangarWalls[idx % hangarWalls.length]);
+    bodyInst.setColorAt(idx, cBody);
+
+    dummy.position.set(it.x, it.y + it.h + it.h * 0.18 - 1.2, it.z);
+    dummy.scale.set(it.w * 1.04, it.h * 0.55, it.d * 1.04);
+    dummy.updateMatrix();
+    roofInst.setMatrixAt(idx, dummy.matrix);
+    cRoof.setHex(it.isTent ? (idx % 2 === 0 ? 0xf1f5f9 : 0x012169) : hangarRoofs[idx % hangarRoofs.length]);
+    roofInst.setColorAt(idx, cRoof);
+  });
+  bodyInst.instanceColor.needsUpdate = true;
+  roofInst.instanceColor.needsUpdate = true;
+  world.add(bodyInst, roofInst);
 }
 
 /** Authentic Emilia-Romagna scenery for Imola: winding Fiume Santerno river + terracotta-roofed hillside villas! */
@@ -2491,12 +2579,15 @@ function _buildTrees(world, track, rng, tex) {
     metalness: 0.0,
   });
 
-  const isImola = (track.theme?.scenery || 'interlagos') === 'imola';
+  const sceneryKind = track.theme?.scenery || 'interlagos';
+  const isImola = sceneryKind === 'imola';
+  const isSilverstone = sceneryKind === 'silverstone';
+  const isInterlagos = sceneryKind === 'interlagos';
   const candidates = [];
   const cypressCandidates = [];
-  for (let i = 0; i < 4800 && candidates.length < 1380; i++) {
-    const x = (rng() - 0.5) * 2600;
-    const z = (rng() - 0.5) * 2400 + 40;
+  for (let i = 0; i < 4800 && candidates.length < (isSilverstone ? 1150 : 1380); i++) {
+    const x = (rng() - 0.5) * (isSilverstone ? 3000 : 2600);
+    const z = (rng() - 0.5) * (isSilverstone ? 2800 : 2400) + 40;
 
     let minD2 = Infinity;
     for (let k = 0; k < track.count; k += 2) {
@@ -2506,13 +2597,16 @@ function _buildTrees(world, track, rng, tex) {
       const d2 = dx * dx + dz * dz;
       if (d2 < minD2) minD2 = d2;
     }
-    const minClear = isImola ? 64 : 56;
+    const minClear = isSilverstone ? 76 : isImola ? 64 : 56;
     if (minD2 < minClear * minClear) continue;
     if (isImola) {
       const santernoZ = -565 + Math.sin(x * 0.0028) * 32;
       if (Math.abs(z - santernoZ) < 60) continue; // keep Fiume Santerno water clear of trees
       // Keep north paddock apron clear behind the right-side pit complex
       if (x > -240 && x < 590 && z < -360 && z > -465) continue;
+    } else if (isSilverstone) {
+      // Keep WWII RAF crossed infield runway aprons & Wing paddock apron open and unobstructed
+      if (Math.hypot(x - 75, z - 285) < 230) continue;
     } else {
       if (Math.hypot(x - 85, z - 310) < 88) continue;
       if (Math.hypot((x - 1120) / 0.9, (z - 80) / 1.35) < 820) continue;
@@ -2524,13 +2618,13 @@ function _buildTrees(world, track, rng, tex) {
     if (isImola && rng() < 0.22 && cypressCandidates.length < 280) {
       cypressCandidates.push({ x, y, z, scale: 0.9 + rng() * 0.85, rot: rng() * Math.PI * 2 });
     } else {
-      candidates.push({ x, y, z, scale, rot: rng() * Math.PI * 2, isIpe: !isImola && rng() > 0.945 });
+      candidates.push({ x, y, z, scale, rot: rng() * Math.PI * 2, isIpe: isInterlagos && rng() > 0.945 });
     }
   }
 
   // Iconic "Pinheirinho" landmark on Interlagos (inside Turn 9)
   const spT9 = track.sampleAtS(2445);
-  const pinheirinho = isImola ? null : {
+  const pinheirinho = !isInterlagos ? null : {
     x: spT9.x + spT9.rx * -34,
     y: track.sampleTerrainElevation(spT9.x + spT9.rx * -34, spT9.z + spT9.rz * -34),
     z: spT9.z + spT9.rz * -34,

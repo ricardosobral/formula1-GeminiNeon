@@ -25,6 +25,7 @@ export function escapeHtml(str) {
 const TRACK_LABELS = {
   interlagos: '🇧🇷 Interlagos',
   imola: '🇮🇹 Imola',
+  silverstone: '🇬🇧 Silverstone',
 };
 
 const PARITY_LABELS = {
@@ -211,7 +212,12 @@ export class MultiplayerOverlay {
         if (key === 'trackId') {
           const nm = this._q('mp-room-name');
           if (nm && (!nm.dataset.edited || nm.dataset.edited === '0')) {
-            const def = val === 'imola' ? 'Imola GP — Open Race' : 'São Paulo GP — Open Race';
+            const def =
+              val === 'silverstone'
+                ? 'British GP — Open Race'
+                : val === 'imola'
+                ? 'Imola GP — Open Race'
+                : 'São Paulo GP — Open Race';
             nm.value = def;
             this.createDraft.name = def;
           }

@@ -690,7 +690,10 @@ export class TrackSpline {
 
     let y = base + hills;
     const scenery = this.theme?.scenery || 'interlagos';
-    if (scenery === 'interlagos') {
+    if (scenery === 'silverstone') {
+      // Open Northamptonshire WWII airfield plain — gentler rolling English pasture outside the perimeter
+      y = base + hills * 0.42;
+    } else if (scenery === 'interlagos') {
       // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
       const eastLake = x > 490 ? -smooth(490, 920, x) * 28.0 : 0;
       const southLake = z > 690 ? -smooth(690, 1150, z) * 22.0 : 0;

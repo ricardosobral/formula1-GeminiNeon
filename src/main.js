@@ -550,6 +550,8 @@ class InterlagosSim {
     if (hudCap) hudCap.textContent = `${tr.direction || 'CCW'} • ${km} KM`;
     const rlEye = document.getElementById('rl-eyebrow');
     if (rlEye) rlEye.textContent = `${tr.gpName} • STANDING START`;
+    const pmLbCircuit = document.querySelector('.pm-lb-circuit');
+    if (pmLbCircuit) pmLbCircuit.textContent = `${tr.shortName} • ${km} KM`;
 
     // Update weather afternoon label (e.g. São Paulo Sun ↔ Emilia Sun)
     const sunLbl = tr.theme?.weatherLabels?.afternoon || 'Afternoon Sun';
@@ -1954,10 +1956,10 @@ class InterlagosSim {
     };
     this._setRaceLapsUI = setRaceLaps;
     this._bindPillGroup('start-track', (val) => {
-      if (val && val !== 'silverstone') this.selectTrack(val);
+      if (val) this.selectTrack(val);
     });
     this._bindPillGroup('setup-track', (val) => {
-      if (val && val !== 'silverstone') this.selectTrack(val);
+      if (val) this.selectTrack(val);
     });
     this._bindPillGroup('start-laps', setRaceLaps);
     this._bindPillGroup('setup-laps', (val) => {
