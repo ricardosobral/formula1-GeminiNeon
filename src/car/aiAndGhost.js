@@ -517,11 +517,33 @@ export class AIRivalManager {
     void prevS;
   }
 
+  /** Restore default single-player AI roster codes, teams, liveries & visibility after leaving multiplayer */
+  restoreDefaultSpecs() {
+    this.cars.forEach((c, i) => {
+      const sp = this.defaultSpecs[i];
+      if (!sp) return;
+      c.hidden = false;
+      c.netControlled = false;
+      c.isRemote = false;
+      c.remoteId = null;
+      c.hazardGhost = false;
+      c.handlingTag = null;
+      c.code = sp.code;
+      c.team = sp.team;
+      c.dotColor = sp.dotColor;
+      c.livery = sp.livery;
+      c.model.root.visible = true;
+      c.model.setLivery(sp.livery);
+      c.model.setCompound(sp.compound);
+    });
+  }
+
   /** Release standing-start clutch hold on all 9 AI cars when the 5 red FIA lights go out! */
   releaseGrid() {
     this.raceClock = 0;
     const diffCfg = AI_DIFFICULTY[this.difficulty] || AI_DIFFICULTY.club;
     for (const c of this.cars) {
+      if (c.hidden) continue;
       c.gridHold = false;
       const seed = c.launchReactionSeed ?? 0.5;
       c.launchDelay = diffCfg.launchDelayMin + seed * diffCfg.launchDelaySpread;
@@ -723,6 +745,7 @@ export class AIRivalManager {
     }
 
     for (const c of this.cars) {
+      if (c.hidden || c.netControlled) continue;
       // Hold AI stationary in its staggered white grid box while the 5 red FIA starting lights are counting down!
       if (c.gridHold) {
         c.model.rainLightMat.emissiveIntensity = Math.sin(timeSec * 12 + c.gridSlot) > 0 ? 2.4 : 0.6;

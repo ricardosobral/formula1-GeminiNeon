@@ -1030,6 +1030,7 @@ export class TelemetryHUD {
     ];
     if (aiCars && aiCars.visible && aiCars.cars) {
       for (const c of aiCars.cars) {
+        if (c.hidden) continue;
         entries.push({
           code: c.code,
           color: c.dotColor || '#94a3b8',
@@ -1039,11 +1040,13 @@ export class TelemetryHUD {
           isPlayer: false,
           inPit: Boolean(c.inPit),
           hasPB: false,
+          handlingTag: c.handlingTag || '',
         });
       }
     }
     entries.sort((a, b) => b.dist - a.dist);
     const leadDist = entries[0]?.dist || 0;
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
     this.elStandingsRows.innerHTML = entries
       .map((e, idx) => {
@@ -1059,12 +1062,13 @@ export class TelemetryHUD {
           gapTxt = `+${gapSec.toFixed(1)}s`;
           gapCls = e.hasPB && e.isPlayer ? 'st-gap mono fl' : 'st-gap mono';
         }
+        const hBadge = e.handlingTag ? `<em class="st-hbadge mono">${esc(e.handlingTag)}</em>` : '';
         return (
           `<div class="st-row${e.isPlayer ? ' player' : ''}${idx === 0 ? ' p1' : ''}">` +
           `<span class="st-pos mono">P${idx + 1}</span>` +
-          `<span class="st-bar" style="background:${e.color}"></span>` +
-          `<span class="st-code">${e.code}</span>` +
-          `<span class="st-tyre ${e.compound}">${l}</span>` +
+          `<span class="st-bar" style="background:${esc(e.color)}"></span>` +
+          `<span class="st-code">${esc(e.code)}${hBadge}</span>` +
+          `<span class="st-tyre ${esc(e.compound)}">${l}</span>` +
           `<span class="${gapCls}">${gapTxt}</span>` +
           `</div>`
         );

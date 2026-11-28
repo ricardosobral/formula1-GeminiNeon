@@ -1,0 +1,16 @@
+{
+  "name": "f1-gemini-neon-mp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% Google Cloud Run authoritative WebSocket multiplayer server for Formula 1 GeminiNeon",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

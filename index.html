@@ -133,6 +133,7 @@
           <button id="btn-resume" class="btn-primary hidden">RESUME (ESC)</button>
           <button id="btn-menu-replay" class="btn-setup-action hidden" title="Watch Full-Race F1 TV Broadcast Replay (V)">📺 REPLAY (V)</button>
           <button id="btn-menu-setup" class="btn-setup-action" title="Open Full Car Setup, Assists & Audio Mixer (O)">⚙ FULL SETUP</button>
+          <button id="btn-multiplayer" class="btn-mp-action" title="Public &amp; Private Real-Time Multiplayer powered by Google Cloud Run &amp; Firebase">🌐 MULTIPLAYER</button>
           <button id="btn-drive" class="btn-primary">DRIVE INTERLAGOS</button>
         </div>
 
@@ -1017,6 +1018,7 @@
         </div>
         <div id="res-events" class="res-events"></div>
         <div class="results-actions">
+          <button id="btn-res-paddock" class="btn-mp-action hidden">🌐 RETURN TO PADDOCK</button>
           <button id="btn-res-again" class="btn-primary">🚦 RACE AGAIN</button>
           <button id="btn-res-replay" class="pill res-sec-btn">📺 Full Replay</button>
           <button id="btn-res-continue" class="pill res-sec-btn">Continue Lapping</button>
@@ -1171,6 +1173,221 @@
               <button type="submit" class="btn-primary pm-save-btn">SAVE DRIVER CARD</button>
             </div>
           </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Google Cloud (GCP) Real-Time Multiplayer Paddock Overlay -->
+    <div id="mp-overlay" class="overlay mp-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mp-title">
+      <div class="mp-shell f1-panel">
+        <header class="mp-header">
+          <div class="mp-brand">
+            <div class="garage-brand-bar"><span class="s-g"></span><span class="s-y"></span><span class="s-b"></span></div>
+            <div>
+              <div class="garage-eyebrow mono">GOOGLE CLOUD RUN • 25 HZ BINARY WEBSOCKETS • FIREBASE AUTH</div>
+              <h2 id="mp-title" class="garage-title">ONLINE <span class="accent">MULTIPLAYER</span></h2>
+            </div>
+          </div>
+          <div class="mp-status-bar">
+            <span class="mp-chip mono"><i id="mp-conn-dot" class="mp-dot disconnected"></i><span id="mp-conn-text">CONNECTING…</span></span>
+            <span id="mp-online-pill" class="mp-chip mono">0 ONLINE</span>
+            <span id="mp-ping-pill" class="mp-chip mono">-- ms</span>
+            <span id="mp-auth-pill" class="mp-chip mono">GUEST DRIVER</span>
+            <button id="btn-mp-toggle-url" class="tp-btn g-mini-btn" title="Configure Google Cloud Run WebSocket URL">☁ Server URL</button>
+            <button id="btn-mp-refresh" class="tp-btn g-mini-btn" title="Refresh Open Lobbies">↻</button>
+            <button id="btn-mp-close" class="icon-btn garage-close" title="Return to Main Menu">✕</button>
+          </div>
+        </header>
+
+        <div id="mp-url-bar" class="mp-url-bar hidden">
+          <label for="mp-server-url" class="mono">GCP CLOUD RUN WS URL:</label>
+          <input id="mp-server-url" type="text" class="mono" placeholder="wss://f1-gemini-neon-mp-xxxx-ew.a.run.app" />
+          <button id="btn-mp-connect" class="btn-mp-mini">CONNECT</button>
+        </div>
+
+        <div id="mp-banner" class="mp-banner hidden"></div>
+
+        <!-- VIEW 1: PUBLIC LOBBY BROWSER + PRIVATE CODE + CREATE RACE -->
+        <div id="mp-browser-view" class="mp-browser-grid">
+          <section class="mp-col-list">
+            <div class="mp-card-head">
+              <span class="g-card-title">🌐 LIVE PUBLIC RACES</span>
+              <span class="mono g-card-sub">AUTO-CONSOLIDATED QUEUE</span>
+            </div>
+            <div id="mp-lobby-list" class="mp-lobby-list"></div>
+
+            <div class="mp-code-join">
+              <span class="mono mp-cj-lbl">🔐 HAVE A PRIVATE INVITE CODE?</span>
+              <div class="mp-cj-row">
+                <input id="mp-join-code-input" type="text" maxlength="8" class="mono" placeholder="E.G. F17K3M" />
+                <button id="btn-mp-join-code" class="btn-mp-mini">JOIN CODE</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="mp-col-create">
+            <div class="mp-card-head">
+              <span class="g-card-title">🏁 SETUP NEW RACE</span>
+              <span class="mono g-card-sub">PUBLIC OR PRIVATE</span>
+            </div>
+
+            <div class="mp-form-grid">
+              <div class="mp-field mp-span2">
+                <label>LOBBY VISIBILITY</label>
+                <div class="pill-row" id="mp-vis-pills">
+                  <button class="pill active" data-val="public">🌐 Public Lobby</button>
+                  <button class="pill" data-val="private">🔐 Private (Invite Code)</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
+                <label for="mp-room-name">RACE NAME</label>
+                <input id="mp-room-name" type="text" maxlength="40" value="São Paulo GP — Open Race" />
+              </div>
+
+              <div class="mp-field">
+                <label>CIRCUIT</label>
+                <div class="pill-row" id="mp-track-pills">
+                  <button class="pill active" data-val="interlagos">🇧🇷 Interlagos</button>
+                  <button class="pill" data-val="imola">🇮🇹 Imola</button>
+                </div>
+              </div>
+
+              <div class="mp-field">
+                <label>WEATHER</label>
+                <div class="pill-row" id="mp-weather-pills">
+                  <button class="pill" data-val="afternoon">Sun</button>
+                  <button class="pill active" data-val="golden">Golden</button>
+                  <button class="pill" data-val="overcast">Overcast</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
+                <label>RACE DISTANCE <small class="mono">(18L/36L = 1 MANDATORY PIT &amp; 2 COMPOUNDS)</small></label>
+                <div class="pill-row" id="mp-laps-pills">
+                  <button class="pill" data-val="3">3L</button>
+                  <button class="pill active" data-val="5">5L</button>
+                  <button class="pill" data-val="10">10L</button>
+                  <button class="pill" data-val="18">18L</button>
+                  <button class="pill" data-val="36">36L</button>
+                </div>
+              </div>
+
+              <div class="mp-field">
+                <label>AI GRID PADDING (UP TO 10)</label>
+                <div class="pill-row" id="mp-aifill-pills">
+                  <button class="pill active" data-val="true">On (Fill Grid)</button>
+                  <button class="pill" data-val="false">Humans Only</button>
+                </div>
+              </div>
+
+              <div class="mp-field" id="mp-aidiff-group">
+                <label>AI RIVAL PACE</label>
+                <div class="pill-row" id="mp-aidiff-pills">
+                  <button class="pill" data-val="rookie">Rookie</button>
+                  <button class="pill active" data-val="club">Club</button>
+                  <button class="pill" data-val="pro">Pro</button>
+                  <button class="pill" data-val="legend">Legend</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
+                <label>COLLISIONS <small class="mono">(CAR DAMAGE COMING SOON)</small></label>
+                <div class="pill-row" id="mp-coll-pills">
+                  <button class="pill active" data-val="soft">Soft Contact + Auto-Ghost</button>
+                  <button class="pill" data-val="ghost">Ghost (No Contact)</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
+                <label>HANDLING PARITY</label>
+                <div class="pill-row" id="mp-parity-pills">
+                  <button class="pill active" data-val="open">Open (SF/PRO Badge)</button>
+                  <button class="pill" data-val="simfun">Lock: Sim-Fun</button>
+                  <button class="pill" data-val="pro">Lock: Pro Sim</button>
+                </div>
+                <p id="mp-parity-tip" class="mp-tip"></p>
+              </div>
+            </div>
+
+            <div id="mp-queue-lock" class="mp-queue-lock hidden">
+              <div id="mp-queue-lock-msg" class="mp-ql-text"></div>
+              <button id="btn-mp-join-suggested" class="btn-mp-mini">JOIN OPEN RACE →</button>
+            </div>
+
+            <button id="btn-mp-create" class="btn-primary mp-create-btn">🏁 CREATE PUBLIC RACE</button>
+          </section>
+        </div>
+
+        <!-- VIEW 2: ACTIVE PADDOCK / WAITING ROOM -->
+        <div id="mp-room-view" class="mp-room-view hidden">
+          <div class="mp-room-top">
+            <div class="mp-rt-left">
+              <span id="mp-room-vis-badge" class="mp-chip mono">🌐 PUBLIC</span>
+              <h3 id="mp-room-title" class="mp-room-title">São Paulo GP</h3>
+              <span class="mp-code-pill mono">CODE: <strong id="mp-room-code">------</strong></span>
+              <button id="btn-mp-copy-invite" class="tp-btn g-mini-btn">📋 Copy Invite Link</button>
+            </div>
+            <button id="btn-mp-leave" class="btn-acct-ghost danger">LEAVE PADDOCK</button>
+          </div>
+
+          <div class="mp-room-grid">
+            <section class="mp-grid-panel">
+              <div class="mp-card-head">
+                <span class="g-card-title">STARTING GRID (P1 – P10)</span>
+                <span class="mono g-card-sub">LIVE ROSTER</span>
+              </div>
+              <div id="mp-grid-slots" class="mp-grid-slots"></div>
+            </section>
+
+            <section class="mp-room-side">
+              <div class="mp-subcard">
+                <div class="mp-card-head">
+                  <span class="g-card-title">RACE SETTINGS</span>
+                  <span class="mono g-card-sub">HOST CONTROLS</span>
+                </div>
+                <div class="mp-sel-grid">
+                  <label><span>Circuit</span><select id="mp-room-track"><option value="interlagos">🇧🇷 Interlagos</option><option value="imola">🇮🇹 Imola</option></select></label>
+                  <label><span>Distance</span><select id="mp-room-laps"><option value="3">3 Laps</option><option value="5">5 Laps</option><option value="10">10 Laps</option><option value="18">18 Laps (2-Comp)</option><option value="36">36 Laps (2-Comp)</option></select></label>
+                  <label><span>Weather</span><select id="mp-room-weather"><option value="afternoon">Afternoon Sun</option><option value="golden">Golden Hour</option><option value="overcast">Overcast GP</option></select></label>
+                  <label><span>AI Padding</span><select id="mp-room-aifill"><option value="true">Auto-Fill to 10</option><option value="false">Humans Only</option></select></label>
+                  <label><span>AI Level</span><select id="mp-room-aidiff"><option value="rookie">Rookie</option><option value="club">Club</option><option value="pro">Pro</option><option value="legend">Legend</option></select></label>
+                  <label><span>Collisions</span><select id="mp-room-coll"><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
+                  <label class="mp-span2"><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
+                </div>
+              </div>
+
+              <div class="mp-subcard">
+                <div class="mp-card-head">
+                  <span class="g-card-title">YOUR STARTING SETUP</span>
+                  <span id="mp-my-handling-lock" class="mono g-card-sub">OPEN</span>
+                </div>
+                <div class="pill-row" id="mp-my-compound" style="margin-bottom:6px;">
+                  <button class="pill active" data-val="soft"><i class="t-dot soft"></i>Soft</button>
+                  <button class="pill" data-val="medium"><i class="t-dot med"></i>Med</button>
+                  <button class="pill" data-val="hard"><i class="t-dot hard"></i>Hard</button>
+                </div>
+                <div class="pill-row" id="mp-my-handling">
+                  <button class="pill active" data-val="simfun">Sim-Fun</button>
+                  <button class="pill" data-val="pro">Pro Sim</button>
+                </div>
+              </div>
+
+              <div class="mp-subcard mp-chat-card">
+                <div class="mp-card-head"><span class="g-card-title">PADDOCK RADIO</span></div>
+                <div id="mp-chat-log" class="mp-chat-log"></div>
+                <div class="mp-chat-row">
+                  <input id="mp-chat-input" type="text" maxlength="140" placeholder="Message paddock…" />
+                  <button id="btn-mp-chat-send" class="btn-mp-mini">SEND</button>
+                </div>
+              </div>
+
+              <div class="mp-room-actions">
+                <button id="btn-mp-ready" class="btn-mp-ready">READY UP</button>
+                <button id="btn-mp-start" class="btn-primary hidden">🚦 START GRAND PRIX</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </div>

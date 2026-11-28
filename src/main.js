@@ -96,7 +96,9 @@ import { F1Physics } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
-import { F1CarModel } from './car/carModel.js';
+import { F1CarModel, LIVERIES } from './car/carModel.js';
+import { MultiplayerClient } from './net/mpClient.js';
+import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
@@ -399,12 +401,14 @@ class InterlagosSim {
 
     this._bindEvents();
     this._bindUI();
+    this._initMultiplayer();
     this._applyTrackChrome();
     this._exposeDebugAPI();
 
     // Sync initial visual pose
     this.carModel.syncFromPhysics(this.physics, 0);
     this._applyUrlShotPreset();
+    this._checkUrlInviteCode();
     this._loop(performance.now());
   }
 
@@ -561,6 +565,379 @@ class InterlagosSim {
       if (b2) b2.textContent = chipTxt.replace(/^~/, '');
     }
     this._setAiDifficultyUI?.(this.ai.difficulty, false);
+  }
+
+  _initMultiplayer() {
+    this._mpActive = false;
+    this._mpSendAccum = 0;
+    this._mpRaceMeta = null;
+    this._mpSlotToCar = new Map();
+    this.mp = new MultiplayerClient();
+
+    this.mp.onEvent((evt) => {
+      if (evt.type === 'pit_toast' && this._mpActive && this.started) {
+        this.hud.showToast(
+          `📻 ${evt.code} BOXED FOR ${String(evt.toComp || 'hard').toUpperCase()} TIRES (${evt.duration}s)`,
+          2.4
+        );
+      } else if (evt.type === 'status' && (evt.status === 'disconnected' || evt.status === 'error') && this._mpActive) {
+        this._mpActive = false;
+        this.hud.showToast('⚠ LOST CONNECTION TO GCP MULTIPLAYER SERVER — CONTINUING OFFLINE', 3.2);
+      }
+    });
+
+    this.mpOverlay = new MultiplayerOverlay(this.mp, {
+      getDriverCard: () => {
+        const d = profileStore.driver || {};
+        return {
+          name: d.name || 'Guest Driver',
+          code: d.code || 'YOU',
+          number: d.number || 12,
+          teamName: d.teamName || 'Brasil GP',
+          livery: this._currentLivery || d.livery || 'brasil',
+          handling: this.physics?.setup?.handling || 'simfun',
+          compound: this.physics?.setup?.compound || 'soft',
+        };
+      },
+      getIdToken: async () => {
+        try {
+          if (profileStore.user?.getIdToken) {
+            return await profileStore.user.getIdToken();
+          }
+        } catch {
+          // guest mode
+        }
+        return null;
+      },
+      onLocalCompoundChange: (comp) => {
+        if (!comp) return;
+        this.physics.setup.compound = comp;
+        this.carModel.setCompound(comp);
+        this._syncPillGroup?.('setup-compound', comp);
+      },
+      onLocalHandlingChange: (h) => {
+        if (!h) return;
+        this.physics.setHandlingMode?.(h);
+        this.physics.setup.handling = h;
+        this._syncPillGroup?.('start-handling', h);
+        this._syncPillGroup?.('setup-handling', h);
+      },
+      onEnterRace: (room) => {
+        this._enterMultiplayerRace(room);
+      },
+      onReturnToMenu: () => {
+        if (!this.started) {
+          document.getElementById('title-overlay')?.classList.remove('hidden');
+        }
+      },
+      showToast: (msg, sec = 2.4) => this.hud.showToast(msg, sec),
+    });
+  }
+
+  _checkUrlInviteCode() {
+    try {
+      const code = new URLSearchParams(window.location.search).get('join');
+      if (code && code.trim().length >= 4) {
+        document.getElementById('title-overlay')?.classList.add('hidden');
+        this.mpOverlay?.open(code.trim());
+      }
+    } catch {
+      // ignore invalid search params
+    }
+  }
+
+  _leaveMultiplayerToSinglePlayer() {
+    if (this._mpActive) {
+      this._mpActive = false;
+      this._mpRaceMeta = null;
+      this._mpSlotToCar.clear();
+      this.ai.restoreDefaultSpecs();
+    }
+    const paddockBtn = document.getElementById('btn-res-paddock');
+    if (paddockBtn) paddockBtn.classList.add('hidden');
+  }
+
+  async _enterMultiplayerRace(room) {
+    if (!room) return;
+    const cfg = room.config || {};
+    if (cfg.trackId && cfg.trackId !== this.trackId) {
+      await this.selectTrack(cfg.trackId);
+    }
+
+    // Apply room weather, AI difficulty & handling parity enforcement!
+    if (cfg.weather) {
+      this._currentWeather = cfg.weather;
+      this.sky.setPreset?.(cfg.weather);
+      this._syncPillGroup?.('start-weather', cfg.weather);
+    }
+    if (cfg.aiDifficulty) {
+      this.ai.setDifficulty?.(cfg.aiDifficulty);
+      this._setAiDifficultyUI?.(cfg.aiDifficulty, false);
+    }
+
+    const me = this.mp.myPlayer;
+    const mySlot = me ? me.slotId : 0;
+    const enforcedHandling =
+      cfg.handlingParity === 'pro'
+        ? 'pro'
+        : cfg.handlingParity === 'simfun'
+        ? 'simfun'
+        : (me?.driver?.handling || this.physics.setup.handling || 'simfun');
+
+    this.physics.setHandlingMode?.(enforcedHandling);
+    this.physics.setup.handling = enforcedHandling;
+    this._syncPillGroup?.('start-handling', enforcedHandling);
+    this._syncPillGroup?.('setup-handling', enforcedHandling);
+
+    const myComp = me?.driver?.compound || this.physics.setup.compound || 'soft';
+    this.physics.setup.compound = myComp;
+    this.carModel.setCompound(myComp);
+    this._syncPillGroup?.('setup-compound', myComp);
+
+    const myLivery = me?.driver?.livery || this._currentLivery || 'brasil';
+    this._currentLivery = myLivery;
+    this.carModel.setLivery(myLivery);
+
+    // Boot standard standing race on our assigned server grid box
+    this.sessionMode = 'race';
+    this.race.gridSlot = mySlot;
+    this._mpActive = true;
+    this._mpSendAccum = 0;
+    this._mpRaceMeta = room.raceMeta || null;
+    this.ai.restoreDefaultSpecs();
+
+    document.getElementById('title-overlay')?.classList.add('hidden');
+    document.getElementById('race-results')?.classList.add('hidden');
+    this.started = true;
+    this.paused = false;
+    this.menuOpen = false;
+    this.audio.unlock?.();
+    this.audio.setPaused(false);
+    this.hud.setVisible(true);
+    this.startStandingRace(cfg.laps || 5);
+
+    // Map the 9 pre-batched car slots to remote humans + optional AI grid-fill bots!
+    this._mpSlotToCar.clear();
+    const remotesBySlot = new Map();
+    for (const p of room.players || []) {
+      if (p.id !== this.mp.clientId) remotesBySlot.set(p.slotId, p);
+    }
+    const isHost = this.mp.isHost;
+    const showParityBadge = cfg.handlingParity === 'open';
+    const total = this.track.totalLength;
+
+    for (const c of this.ai.cars) {
+      const slot = c.gridSlot;
+      const remoteP = remotesBySlot.get(slot);
+      if (remoteP) {
+        const drv = remoteP.driver;
+        const liv = LIVERIES[drv.livery] || LIVERIES.crimson;
+        c.hidden = false;
+        c.netControlled = true;
+        c.isRemote = true;
+        c.remoteId = remoteP.id;
+        c.hazardGhost = cfg.collisions === 'ghost';
+        c.code = drv.code || 'DRV';
+        c.team = `${drv.teamName || 'Racing'} #${drv.number || 1}`;
+        c.dotColor = liv.hexAccent;
+        c.livery = drv.livery || 'crimson';
+        c.handlingTag = showParityBadge ? (drv.handling === 'pro' ? 'PRO' : 'SF') : '';
+        c.compound = drv.compound || 'soft';
+        c.model.root.visible = true;
+        c.model.setLivery(c.livery);
+        c.model.setCompound(c.compound);
+        this._mpSlotToCar.set(slot, c);
+      } else if (cfg.aiFill) {
+        c.hidden = false;
+        c.isRemote = false;
+        c.remoteId = null;
+        // Host simulates AI locally and broadcasts @ 25 Hz; guests interpolate host-authoritative AI!
+        c.netControlled = !isHost;
+        c.hazardGhost = cfg.collisions === 'ghost';
+        c.handlingTag = showParityBadge ? 'AI' : '';
+        c.model.root.visible = true;
+        this._mpSlotToCar.set(slot, c);
+      } else {
+        // Pure human-only grid: park unused AI pool slots completely out of world & audio/wake/HUD bounds
+        c.hidden = true;
+        c.netControlled = true;
+        c.isRemote = false;
+        c.remoteId = null;
+        c.hazardGhost = true;
+        c.s = 0;
+        c.raceDist = -1e9;
+        c.worldX = 99999;
+        c.worldY = -500;
+        c.worldZ = 99999;
+        c.speed = 0;
+        c.model.root.visible = false;
+      }
+    }
+
+    const humanCnt = (room.players || []).length;
+    const gridLbl = cfg.aiFill ? `${humanCnt} HUMAN + ${Math.max(0, 10 - humanCnt)} AI` : `${humanCnt} HUMANS`;
+    const collLbl = cfg.collisions === 'ghost' ? 'GHOST' : 'SOFT CONTACT';
+    this.hud.showToast(`🌐 GCP MULTIPLAYER • ${gridLbl} • ${collLbl} • P${mySlot + 1}`, 3.0);
+    void total;
+  }
+
+  _stepMultiplayerSync(rawDt) {
+    if (!this._mpActive || !this.mp || this.mp.status !== 'connected' || !this.mp.room) return;
+    const room = this.mp.room;
+    const cfg = room.config || {};
+    const total = this.track.totalLength;
+    const isHost = this.mp.isHost;
+
+    // 1. Re-evaluate AI authority automatically after host migration!
+    for (const c of this.ai.cars) {
+      if (!c.hidden && !c.isRemote) {
+        c.netControlled = !isHost;
+      }
+    }
+
+    // 2. Transmit packed 28-byte binary state @ 25 Hz (local car + host's AI-fill bots!)
+    this._mpSendAccum += rawDt;
+    if (this._mpSendAccum >= 0.04) {
+      this._mpSendAccum %= 0.04;
+      const p = this.physics;
+      const me = this.mp.myPlayer;
+      const mySlot = me ? me.slotId : (this.race.gridSlot || 0);
+      const localHazard =
+        Boolean(this.race?.inPitLane) ||
+        Boolean(p.flickSpinActive) ||
+        (this.race?.phase === 'racing' && (p.headingAlign < 0.25 || p.speed < 2.8));
+
+      const batch = [
+        {
+          slotId: mySlot,
+          isAI: false,
+          drsActive: Boolean(p.drsActive),
+          ersActive: Boolean(p.ersActive || p.overtakeActive),
+          braking: (p.brake || 0) > 0.15,
+          flickSpinActive: Boolean(p.flickSpinActive),
+          inPit: Boolean(this.race?.inPitLane),
+          finished: this.race?.phase === 'finished',
+          hazardGhost: localHazard,
+          gear: p.gear ?? 1,
+          pitPhase: this.pit?.phase || 'none',
+          compound: p.setup.compound || 'soft',
+          rpm: p.rpm || 4200,
+          s: p.trackS || 0,
+          lat: p.trackLat || 0,
+          speed: p.speed || 0,
+          yaw: p.yaw || 0,
+          yawRate: p.yawRate || 0,
+          steerAngle: p.steerAngle || 0,
+          tireWear: p.maxTireWear || 0,
+          brakeTemp: Math.max(...(p.wheels || []).map((w) => w.brakeTemp || 180), 180),
+          pitTimer: this.pit?.serviceTimer || 0,
+          raceDist: this.race?.playerRaceDist || 0,
+          worldY: p.y || 0,
+          spinAngle: 0,
+        },
+      ];
+
+      if (isHost && cfg.aiFill) {
+        for (const c of this.ai.cars) {
+          if (c.hidden || c.isRemote) continue;
+          const sp = this.track.sampleAtS(c.s || 0);
+          const aiLat = c.inPit ? (c.pitLat || 0) : (sp.racingLine + (c.avoidOffset || 0));
+          batch.push({
+            slotId: c.gridSlot,
+            isAI: true,
+            drsActive: Boolean(c.drsOpen),
+            ersActive: false,
+            braking: (c.brakeTemp || 180) > 480,
+            flickSpinActive: Boolean(c.flickSpinActive),
+            inPit: Boolean(c.inPit),
+            finished: Boolean(c.finished),
+            hazardGhost: Boolean(c.inPit) || Math.abs(c.spinAngle || 0) > 0.65,
+            gear: Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1)),
+            pitPhase: c.pitPhase || 'none',
+            compound: c.compound || 'medium',
+            rpm: 4800 + Math.min(1, (c.speed || 0) / 92) * 7600,
+            s: c.s || 0,
+            lat: aiLat,
+            speed: c.speed || 0,
+            yaw: c.yaw ?? 0,
+            yawRate: c.spinVel || 0,
+            steerAngle: -(c.steerVisual || 0),
+            tireWear: c.tireWear || 0,
+            brakeTemp: c.brakeTemp || 180,
+            pitTimer: c.pitServiceTimer || 0,
+            raceDist: c.raceDist || 0,
+            worldY: c.worldY ?? sp.y,
+            spinAngle: c.spinAngle || 0,
+          });
+        }
+      }
+      this.mp.sendCarBatch(batch);
+    }
+
+    // 3. Apply smooth buffered (s, lat) spline interpolation to all netControlled cars (remote humans + guest AI)!
+    const nowPerf = performance.now();
+    const ghostRoom = cfg.collisions === 'ghost';
+    for (const c of this.ai.cars) {
+      if (c.hidden || !c.netControlled) continue;
+      const rec = this.mp.sampleSlot(c.gridSlot, total, nowPerf);
+      if (!rec) continue;
+
+      const sp = this.track.sampleSmoothAtS(rec.s);
+      const wx = sp.x + sp.rx * rec.lat;
+      const wy = sp.y + sp.ry * rec.lat;
+      const wz = sp.z + sp.rz * rec.lat;
+
+      c.s = rec.s;
+      c.avoidOffset = rec.lat - sp.racingLine;
+      c.speed = rec.speed;
+      c.raceDist = rec.raceDist;
+      c.yaw = rec.yaw;
+      c.spinVel = rec.yawRate;
+      c.spinAngle = rec.spinAngle;
+      c.flickSpinActive = rec.flickSpinActive;
+      c.inPit = rec.inPit;
+      c.pitPhase = rec.pitPhase;
+      c.finished = rec.finished;
+      if (rec.finished && !c.finishTime) c.finishTime = this.race?.raceClock || 0;
+      c.tireWear = rec.tireWear;
+      c.brakeTemp = rec.brakeTemp;
+      c.worldX = wx;
+      c.worldY = wy;
+      c.worldZ = wz;
+      c.hazardGhost = ghostRoom || rec.hazardGhost || rec.staleMs > 220;
+
+      if (rec.compound && rec.compound !== c.compound) {
+        c.compound = rec.compound;
+        c.model.setCompound(rec.compound);
+      }
+
+      c.model.root.position.set(wx, wy, wz);
+      c.model.root.rotation.order = 'YXZ';
+      c.model.root.rotation.y = rec.yaw;
+      c.model.root.rotation.x = -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
+      c.model.root.rotation.z = -sp.bank;
+
+      // Wheel spin, steer angle, glowing carbon-ceramic brake discs & active-aero DRS flap!
+      c.spin = (c.spin || 0) + (rec.speed / 0.36) * rawDt;
+      c.rearSpin = c.spin;
+      const glow = Math.max(0, Math.min(2.6, (rec.brakeTemp - 420) / 260));
+      for (let w = 0; w < 4; w++) {
+        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -rec.steerAngle;
+        c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
+        if (c.model.brakeDiscMats?.[w]) c.model.brakeDiscMats[w].emissiveIntensity = glow;
+      }
+      if (c.model.sidewallBlurMat) {
+        const blurFrac = Math.max(0, Math.min(1, (rec.speed - 10) / 22));
+        c.model.sidewallBlurMat.opacity = blurFrac;
+        c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
+      }
+      if (c.model.drsFlap) {
+        c.model.drsFlap.rotation.x = rec.drsActive ? -0.46 : 0.0;
+      }
+      if (c.model.rainLightMat) {
+        c.model.rainLightMat.emissiveIntensity = rec.braking || rec.inPit || c.hazardGhost ? 3.2 : 0.25;
+      }
+    }
   }
 
   _applyUrlShotPreset() {
@@ -1383,7 +1760,19 @@ class InterlagosSim {
       this._syncPillGroup('start-session', 'race');
       this.startStandingRace(this.race.totalLaps);
     });
+    document.getElementById('btn-res-paddock')?.addEventListener('click', () => {
+      document.getElementById('race-results')?.classList.add('hidden');
+      document.getElementById('race-lights')?.classList.add('hidden');
+      this.paused = true;
+      this.audio.setPaused(true);
+      this.hud.setVisible(false);
+      if (this.mp?.isHost) {
+        this.mp.returnToLobby();
+      }
+      this.mpOverlay?.open();
+    });
     document.getElementById('btn-res-again')?.addEventListener('click', () => {
+      this._leaveMultiplayerToSinglePlayer();
       this.sessionMode = 'race';
       this.startStandingRace(this.race.totalLaps);
     });
@@ -1427,6 +1816,7 @@ class InterlagosSim {
     document.getElementById('btn-res-menu')?.addEventListener('click', () => {
       document.getElementById('race-results')?.classList.add('hidden');
       document.getElementById('race-lights')?.classList.add('hidden');
+      this._leaveMultiplayerToSinglePlayer();
       this.started = false;
       this.paused = false;
       this.menuOpen = false;
@@ -1644,7 +2034,14 @@ class InterlagosSim {
       if (this.started) this.enterReplay({ fromPause: true });
     });
     document.getElementById('btn-menu-setup')?.addEventListener('click', () => this._toggleSetupDrawer());
-    document.getElementById('btn-drive').addEventListener('click', () => this.startDrive());
+    document.getElementById('btn-multiplayer')?.addEventListener('click', () => {
+      document.getElementById('title-overlay')?.classList.add('hidden');
+      this.mpOverlay?.open();
+    });
+    document.getElementById('btn-drive').addEventListener('click', () => {
+      this._leaveMultiplayerToSinglePlayer();
+      this.startDrive();
+    });
     document.getElementById('btn-cam').addEventListener('click', () => this.cycleCamera());
     document.getElementById('btn-tower')?.addEventListener('click', () => {
       const shown = this.hud.toggleStandingsTower();
@@ -1989,6 +2386,25 @@ class InterlagosSim {
     }
 
     r.lightsTimer += dt;
+    if (this._mpActive && this._mpRaceMeta) {
+      // Server-synchronized 5-red-lights sequence via NTP RTT/2 offset -> all racers launch within ~5ms!
+      const sNow = this.mp.serverNowMs;
+      const startMs = this._mpRaceMeta.lightsStartEpochMs;
+      const outMs = this._mpRaceMeta.lightsOutEpochMs;
+      const targetLit = sNow < startMs ? 0 : Math.min(5, Math.floor((sNow - startMs) / 1000) + 1);
+      if (targetLit > r.lightsLit && sNow < outMs) {
+        r.lightsLit = targetLit;
+        this._setStartLightsVisual(r.lightsLit, false);
+        this.audio.triggerStartLightTone(false);
+        if (r.lightsLit === 5) {
+          const hint = document.getElementById('rl-hint');
+          if (hint) hint.textContent = '5 RED LIGHTS — HOLD GREEN RPM WINDOW!';
+        }
+      }
+      if (sNow < outMs) return;
+      r.lightsLit = 5;
+      r.lightsTimer = r.holdDuration;
+    }
     if (r.lightsLit < 5) {
       if (r.lightsTimer >= 1.0) {
         r.lightsTimer -= 1.0;
@@ -2276,12 +2692,13 @@ class InterlagosSim {
       }
     };
 
-    // 1. Player vs AI rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane!)
+    // 1. Player vs AI / remote human rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane / ghosted cars!)
     const cars = this.ai.cars;
     const playerInPitNow = Boolean(this.race?.inPitLane);
+    const mpGhostRoom = Boolean(this._mpActive && this.mp?.room?.config?.collisions === 'ghost');
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
-      if (c.gridHold || playerInPitNow || c.inPit) continue;
+      if (c.hidden || c.gridHold || playerInPitNow || c.inPit || mpGhostRoom || c.hazardGhost) continue;
       const dx = p.x - c.worldX;
       const dz = p.z - c.worldZ;
       if (dx * dx + dz * dz > 35) continue;
@@ -2290,7 +2707,9 @@ class InterlagosSim {
       const contact = this._computeCompoundCarContact(p.x, p.z, p.yaw, c.worldX, c.worldZ, cYaw);
       if (!contact) continue;
 
-      const cVel = this.ai.getCarWorldVelocity(c);
+      const cVel = c.netControlled
+        ? { vx: Math.sin(cYaw) * (c.speed || 0), vz: Math.cos(cYaw) * (c.speed || 0) }
+        : this.ai.getCarWorldVelocity(c);
       const imp = solveImpulse(
         p.x, p.z, p.vx, p.vz, p.yawRate,
         c.worldX, c.worldZ, cVel.vx, cVel.vz, c.spinVel || 0,
@@ -2319,10 +2738,20 @@ class InterlagosSim {
       }
 
       if (imp) {
-        // Player gets +J (linear + compliance/material-scaled r × J yaw torque)
-        p.vx += imp.jx * invM;
-        p.vz += imp.jz * invM;
-        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale;
+        // Player gets +J (capped on remote human soft-contact rubs so ping spikes never punt cars into orbit!)
+        let dvx = imp.jx * invM;
+        let dvz = imp.jz * invM;
+        if (c.netControlled) {
+          const dvMag = Math.hypot(dvx, dvz);
+          if (dvMag > 5.5) {
+            const sc = 5.5 / dvMag;
+            dvx *= sc;
+            dvz *= sc;
+          }
+        }
+        p.vx += dvx;
+        p.vz += dvz;
+        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale * (c.netControlled ? 0.55 : 1.0);
         p.yawRate = Math.max(-5.8, Math.min(5.8, p.yawRate + tauP * invI));
 
         // Sync body-local velocity telemetry immediately inside this substep
@@ -2332,11 +2761,13 @@ class InterlagosSim {
         p.speed = Math.hypot(p.vx, p.vz);
         p.speedKmh = p.speed * 3.6;
 
-        // AI rival gets equal & opposite -J (with scaled effectiveImpact so 1mm rubs don't stall AI throttle!)
-        this.ai.applyContactImpulse(
-          c, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale,
-          -halfSepX, -halfSepZ, effImp
-        );
+        // Only local AI rivals accept direct local impulse; remote human / host-synced cars resolve locally on their owner!
+        if (!c.netControlled) {
+          this.ai.applyContactImpulse(
+            c, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale,
+            -halfSepX, -halfSepZ, effImp
+          );
+        }
 
         // 3-tier sensory feedback: subtle brush (0.05..0.18), firm rub (0.18..0.44), heavy crash (>=0.44)
         const severity = Math.min(1.0, effImp / 11.5);
@@ -2643,24 +3074,34 @@ class InterlagosSim {
         time: playerTotalTime,
         dist: r.playerRaceDist,
       },
-      ...this.ai.cars.map((c) => {
-        const rem = Math.max(0, targetDist - c.raceDist);
-        const estT = c.finished ? c.finishTime : r.finishTime + rem / (avgEstSpeed * c.relPace);
-        return {
-          code: c.code,
-          team: c.team,
-          dotColor: c.dotColor,
-          compound: c.compound || 'medium',
-          stops: c.pitStops || 0,
-          penaltySec: 0,
-          isPlayer: false,
-          finished: c.finished,
-          time: estT,
-          dist: c.raceDist,
-        };
-      }),
+      ...this.ai.cars
+        .filter((c) => !c.hidden)
+        .map((c) => {
+          const rem = Math.max(0, targetDist - c.raceDist);
+          const estT = c.finished ? c.finishTime : r.finishTime + rem / (avgEstSpeed * (c.relPace || 1));
+          return {
+            code: c.code,
+            team: c.team,
+            dotColor: c.dotColor,
+            compound: c.compound || 'medium',
+            stops: c.pitStops || 0,
+            penaltySec: 0,
+            isPlayer: false,
+            isRemote: Boolean(c.isRemote),
+            handlingTag: c.handlingTag || '',
+            finished: c.finished,
+            time: estT,
+            dist: c.raceDist,
+          };
+        }),
     ];
     entries.sort((a, b) => a.time - b.time);
+
+    if (this._mpActive && this.mp?.status === 'connected') {
+      this.mp.sendRaceFinish(r.finishTime, penSec);
+    }
+    const paddockBtn = document.getElementById('btn-res-paddock');
+    if (paddockBtn) paddockBtn.classList.toggle('hidden', !this._mpActive);
 
     const pIdx = entries.findIndex((e) => e.isPlayer);
     const pPos = pIdx + 1;
@@ -2783,12 +3224,13 @@ class InterlagosSim {
         const letter = e.compound === 'soft' ? 'S' : e.compound === 'medium' ? 'M' : 'H';
         const gapStr = i === 0 ? this._formatLap(e.time) : `+${(e.time - winTime).toFixed(3)}s`;
         const penBadge = e.penaltySec > 0 ? `<span class="res-tag pen">+${e.penaltySec}s</span>` : '';
+        const hBadge = e.handlingTag ? `<span class="st-hbadge mono">${escapeHtml(e.handlingTag)}</span>` : '';
         return `<div class="res-row${e.isPlayer ? ' player' : ''}">` +
           `<span class="mono">P${i + 1}</span>` +
-          `<span class="res-dot" style="background:${e.dotColor}"></span>` +
-          `<span class="res-code">${e.code}</span>` +
-          `<span class="res-team">${e.team}${penBadge}</span>` +
-          `<span class="res-comp ${e.compound}">${letter}</span>` +
+          `<span class="res-dot" style="background:${escapeHtml(e.dotColor)}"></span>` +
+          `<span class="res-code">${escapeHtml(e.code)}${hBadge}</span>` +
+          `<span class="res-team">${escapeHtml(e.team)}${penBadge}</span>` +
+          `<span class="res-comp ${escapeHtml(e.compound)}">${letter}</span>` +
           `<span class="res-pit-cnt mono">${e.stops > 0 ? e.stops : '—'}</span>` +
           `<span class="res-gap mono">${gapStr}</span>` +
           `</div>`;
@@ -3876,6 +4318,9 @@ class InterlagosSim {
           this.race.stints.push(nextC);
           this.race.curLapPit = { fromComp: prevC, toComp: nextC, duration: dur };
           this.race.events.push({ lap: lapNum, kind: 'info', text: `🔧 PIT STOP ${dur.toFixed(1)}s (${pL} → ${nL})` });
+          if (this._mpActive && this.mp?.status === 'connected') {
+            this.mp.sendPitEvent(prevC, nextC, dur);
+          }
         }
         pit.phase = 'exit';
         pit.limiterOffAnnounced = false;
@@ -5292,6 +5737,9 @@ class InterlagosSim {
         this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
       }
       this.ai.update(rawDt, this.simTime, this.started ? this.physics : null);
+      if (this._mpActive && this.started) {
+        this._stepMultiplayerSync(rawDt);
+      }
       if (this.started && !holdingGrid) {
         this._recordReplayFrame(rawDt);
       }

@@ -109,7 +109,7 @@ function sanitizeDriverCard(raw, user = null) {
     number: sanitizeInt(d.number, 1, 99, base.number),
     nationality: natRaw.length === 3 ? natRaw : base.nationality,
     teamName: typeof d.teamName === 'string' && d.teamName.trim() ? d.teamName.trim().slice(0, 36) : base.teamName,
-    livery: ['brasil', 'crimson', 'papaya', 'silver'].includes(d.livery) ? d.livery : base.livery,
+    livery: ['brasil', 'crimson', 'papaya', 'silver', 'cobalt', 'aston', 'alpine', 'williams', 'haas', 'sauber'].includes(d.livery) ? d.livery : base.livery,
     portraitUrl: typeof d.portraitUrl === 'string' && d.portraitUrl.length <= 500 ? d.portraitUrl : base.portraitUrl,
     helmetUrl: typeof d.helmetUrl === 'string' && d.helmetUrl.length <= 500 ? d.helmetUrl : null,
     teamBadgeUrl: typeof d.teamBadgeUrl === 'string' && d.teamBadgeUrl.length <= 500 ? d.teamBadgeUrl : null,

@@ -1,0 +1,937 @@
+/**
+ * Formula 1 GeminiNeon — 100% Google Cloud Run Authoritative Multiplayer Server
+ *
+ * Features:
+ * - Native Cloud Run WebSockets (25 Hz packed 28-byte binary snapshots = ~58 kbps for 10 cars!)
+ * - Firebase Auth Google ID Token verification via Google's official JWKS X.509 certificates (zero key files!)
+ * - Public & Private Lobbies (private rooms get 6-char invite codes + ?join=CODE links)
+ * - Smart Low-Population Queue Consolidation Rule:
+ *     When an open public lobby with free seats already exists AND total public online racers
+ *     is below MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY (default: 10), creating a second public race is
+ *     blocked so players automatically converge into the active race instead of splitting queues!
+ *     (Private friend rooms remain creatable at any time.)
+ * - Lobby options: Track (interlagos | imola), Laps (3/5/10/18/36), Weather, AI Grid Padding (ON/OFF + difficulty),
+ *   Collisions (soft | ghost, damage: 'off' future hook), Handling Parity (open | simfun | pro)
+ * - Synchronized RTT/2 clock, authoritative 5-red-lights timestamp, host-synced AI fill bots & automatic host migration!
+ */
+
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import {
+  MSG_CAR_STATE_BATCH,
+  decodeClientBatch,
+  encodeWorldSnapshot,
+} from './protocol.js';
+
+const PORT = Number(process.env.PORT || 8080);
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'formula1-gemini-neon-rs';
+const MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY = Math.max(
+  2,
+  Number(process.env.MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY || 10)
+);
+const MAX_GRID_SIZE = 10;
+const SNAPSHOT_HZ = 25;
+const MAX_LEGAL_SPEED_MPS = 114; // ~410 km/h anti-cheat sanity ceiling
+const ALLOWED_TRACKS = new Set(['interlagos', 'imola']);
+const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
+const ALLOWED_WEATHER = new Set(['afternoon', 'golden', 'overcast']);
+const ALLOWED_AI_DIFF = new Set(['rookie', 'club', 'pro', 'legend']);
+const ALLOWED_COLLISIONS = new Set(['soft', 'ghost']);
+const ALLOWED_PARITY = new Set(['open', 'simfun', 'pro']);
+const ALLOWED_COMPOUNDS = new Set(['soft', 'medium', 'hard']);
+const ALLOWED_LIVERIES = new Set([
+  'brasil', 'crimson', 'papaya', 'silver', 'cobalt',
+  'aston', 'alpine', 'williams', 'haas', 'sauber',
+]);
+
+// --- Google / Firebase Auth RS256 ID Token Verification (zero service account secret needed!) ---
+let _certCache = { certs: null, expiresAt: 0 };
+
+async function getGoogleCerts() {
+  const now = Date.now();
+  if (_certCache.certs && now < _certCache.expiresAt) return _certCache.certs;
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!res.ok) throw new Error(`Cert fetch failed: ${res.status}`);
+  const cc = res.headers.get('cache-control') || '';
+  const m = /max-age=(\d+)/i.exec(cc);
+  const maxAgeMs = m ? Number(m[1]) * 1000 : 3600_000;
+  const certs = await res.json();
+  _certCache = { certs, expiresAt: now + Math.max(60_000, maxAgeMs) };
+  return certs;
+}
+
+function b64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  return Buffer.from(str.replace(/-/g, '+').replace(/_/g, '/') + pad, 'base64');
+}
+
+async function verifyFirebaseIdToken(token) {
+  if (typeof token !== 'string' || token.split('.').length !== 3) return null;
+  try {
+    const [hdrB64, payB64, sigB64] = token.split('.');
+    const header = JSON.parse(b64UrlDecode(hdrB64).toString('utf8'));
+    if (header.alg !== 'RS256' || !header.kid) return null;
+    const payload = JSON.parse(b64UrlDecode(payB64).toString('utf8'));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
+    if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    const certs = await getGoogleCerts();
+    const certPem = certs[header.kid];
+    if (!certPem) return null;
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${hdrB64}.${payB64}`);
+    verifier.end();
+    const ok = verifier.verify(certPem, b64UrlDecode(sigB64));
+    if (!ok) return null;
+    return {
+      uid: payload.sub,
+      name: typeof payload.name === 'string' ? payload.name.slice(0, 40) : null,
+      picture: typeof payload.picture === 'string' ? payload.picture.slice(0, 300) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// --- Helpers & Sanitization ---
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function genInviteCode() {
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += CODE_CHARS[crypto.randomInt(0, CODE_CHARS.length)];
+  }
+  return out;
+}
+
+function genId(prefix = 'id') {
+  return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function cleanText(raw, maxLen, fallback = '') {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(/[<>&"'`]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+function sanitizeDriver(raw = {}, verifiedUser = null) {
+  const name = cleanText(raw.name || verifiedUser?.name, 28, 'Guest Driver');
+  const codeRaw = String(raw.code || name.replace(/[^a-zA-Z0-9]/g, '') || 'DRV')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 3)
+    .padEnd(3, 'X');
+  const num = Math.max(1, Math.min(99, Math.round(Number(raw.number) || 12)));
+  const teamName = cleanText(raw.teamName, 28, 'Brasil GP');
+  const livery = ALLOWED_LIVERIES.has(raw.livery) ? raw.livery : 'brasil';
+  const handling = raw.handling === 'pro' ? 'pro' : 'simfun';
+  const compound = ALLOWED_COMPOUNDS.has(raw.compound) ? raw.compound : 'soft';
+  return {
+    name,
+    code: codeRaw,
+    number: num,
+    teamName,
+    livery,
+    handling,
+    compound,
+    verified: Boolean(verifiedUser),
+    uid: verifiedUser?.uid || null,
+  };
+}
+
+function sanitizeConfig(raw = {}, prev = null) {
+  const base = prev || {
+    name: 'São Paulo GP — Open Race',
+    visibility: 'public',
+    trackId: 'interlagos',
+    laps: 5,
+    weather: 'golden',
+    aiFill: true,
+    aiDifficulty: 'club',
+    collisions: 'soft',
+    damage: 'off', // future damage hook
+    handlingParity: 'open',
+  };
+  const visibility = raw.visibility === 'private' ? 'private' : raw.visibility === 'public' ? 'public' : base.visibility;
+  const trackId = ALLOWED_TRACKS.has(raw.trackId) ? raw.trackId : base.trackId;
+  const lapsNum = Number(raw.laps);
+  const laps = ALLOWED_LAPS.has(lapsNum) ? lapsNum : base.laps;
+  const weather = ALLOWED_WEATHER.has(raw.weather) ? raw.weather : base.weather;
+  const aiFill = typeof raw.aiFill === 'boolean' ? raw.aiFill : base.aiFill;
+  const aiDifficulty = ALLOWED_AI_DIFF.has(raw.aiDifficulty) ? raw.aiDifficulty : base.aiDifficulty;
+  const collisions = ALLOWED_COLLISIONS.has(raw.collisions) ? raw.collisions : base.collisions;
+  const handlingParity = ALLOWED_PARITY.has(raw.handlingParity) ? raw.handlingParity : base.handlingParity;
+  const defaultName = trackId === 'imola' ? 'Imola GP — Open Race' : 'São Paulo GP — Open Race';
+  const name = cleanText(raw.name, 40, base.name || defaultName);
+  return {
+    name,
+    visibility,
+    trackId,
+    laps,
+    weather,
+    aiFill,
+    aiDifficulty,
+    collisions,
+    damage: 'off',
+    handlingParity,
+  };
+}
+
+// --- In-Memory Room & Connection Registry ---
+const rooms = new Map();       // roomId -> Room
+const roomsByCode = new Map(); // inviteCode -> Room
+const clients = new Map();     // clientId -> Client
+
+function sendJson(ws, obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(obj));
+  }
+}
+
+function getPublicDirectoryStats() {
+  const publicRooms = [];
+  let publicOnlineCount = 0;
+  let totalOnlineCount = clients.size;
+  let openPublicLobbies = [];
+
+  for (const room of rooms.values()) {
+    if (room.config.visibility !== 'public') continue;
+    const humans = room.players.size;
+    publicOnlineCount += humans;
+    const summary = serializeRoomSummary(room);
+    publicRooms.push(summary);
+    if (room.status === 'lobby' && humans < MAX_GRID_SIZE) {
+      openPublicLobbies.push(summary);
+    }
+  }
+
+  publicRooms.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+    return b.humanCount - a.humanCount;
+  });
+
+  const canCreatePublic =
+    openPublicLobbies.length === 0 || publicOnlineCount >= MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY;
+
+  return {
+    serverTimeMs: Date.now(),
+    totalOnlineCount,
+    publicOnlineCount,
+    minOnlineForExtraPublic: MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY,
+    canCreatePublic,
+    suggestedRoomId: openPublicLobbies[0]?.id || null,
+    createPublicReason: canCreatePublic
+      ? null
+      : `Join the open race below — creating extra public lobbies unlocks at ${MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY}+ online racers (${publicOnlineCount}/${MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY}). Private friend rooms are always open.`,
+    rooms: publicRooms,
+  };
+}
+
+function serializeRoomSummary(room) {
+  const host = room.players.get(room.hostId);
+  return {
+    id: room.id,
+    name: room.config.name,
+    visibility: room.config.visibility,
+    status: room.status,
+    trackId: room.config.trackId,
+    laps: room.config.laps,
+    weather: room.config.weather,
+    aiFill: room.config.aiFill,
+    aiDifficulty: room.config.aiDifficulty,
+    collisions: room.config.collisions,
+    handlingParity: room.config.handlingParity,
+    humanCount: room.players.size,
+    maxPlayers: MAX_GRID_SIZE,
+    hostCode: host?.driver.code || 'HST',
+    hostName: host?.driver.name || 'Host',
+    createdAt: room.createdAt,
+  };
+}
+
+function serializeRoomDetail(room) {
+  const players = [];
+  for (const p of room.players.values()) {
+    players.push({
+      id: p.id,
+      slotId: p.slotId,
+      isHost: p.id === room.hostId,
+      ready: p.ready,
+      pingMs: Math.round(p.pingMs || 0),
+      driver: p.driver,
+      finished: p.finished,
+      finishTimeSec: p.finishTimeSec,
+      penaltySec: p.penaltySec,
+      pitStops: p.pitStops,
+      stints: p.stints,
+    });
+  }
+  players.sort((a, b) => a.slotId - b.slotId);
+
+  return {
+    id: room.id,
+    code: room.code,
+    status: room.status,
+    hostId: room.hostId,
+    config: room.config,
+    maxPlayers: MAX_GRID_SIZE,
+    players,
+    chat: room.chat.slice(-24),
+    raceMeta: room.raceMeta,
+    results: room.results,
+  };
+}
+
+function broadcastRoomJson(room, msg, excludeId = null) {
+  const str = JSON.stringify(msg);
+  for (const p of room.players.values()) {
+    if (excludeId && p.id === excludeId) continue;
+    if (p.ws.readyState === WebSocket.OPEN) p.ws.send(str);
+  }
+}
+
+let _dirBroadcastTimer = null;
+function scheduleDirectoryBroadcast() {
+  if (_dirBroadcastTimer) return;
+  _dirBroadcastTimer = setTimeout(() => {
+    _dirBroadcastTimer = null;
+    const payload = JSON.stringify({ type: 'lobby_list', ...getPublicDirectoryStats() });
+    for (const c of clients.values()) {
+      if (!c.roomId && c.ws.readyState === WebSocket.OPEN) {
+        c.ws.send(payload);
+      }
+    }
+  }, 120);
+}
+
+function assignFreeSlot(room) {
+  const taken = new Set();
+  for (const p of room.players.values()) taken.add(p.slotId);
+  for (let s = 0; s < MAX_GRID_SIZE; s++) {
+    if (!taken.has(s)) return s;
+  }
+  return -1;
+}
+
+function createRoom(hostClient, rawConfig) {
+  const config = sanitizeConfig(rawConfig);
+  if (config.visibility === 'public') {
+    const stats = getPublicDirectoryStats();
+    if (!stats.canCreatePublic) {
+      return {
+        error: {
+          code: 'JOIN_EXISTING_PUBLIC',
+          message: stats.createPublicReason,
+          suggestedRoomId: stats.suggestedRoomId,
+        },
+      };
+    }
+  }
+
+  let code = genInviteCode();
+  while (roomsByCode.has(code)) code = genInviteCode();
+
+  const room = {
+    id: genId('room'),
+    code,
+    status: 'lobby', // 'lobby' | 'lights' | 'racing' | 'finished'
+    hostId: hostClient.id,
+    config,
+    createdAt: Date.now(),
+    players: new Map(),
+    carStates: new Map(), // slotId -> latest decoded car record
+    chat: [],
+    serverSeq: 0,
+    raceMeta: null,
+    results: null,
+  };
+
+  rooms.set(room.id, room);
+  roomsByCode.set(room.code, room);
+  addClientToRoom(hostClient, room);
+  room.chat.push({
+    ts: Date.now(),
+    system: true,
+    text: `${hostClient.driver.code} opened the ${config.visibility.toUpperCase()} paddock.`,
+  });
+  scheduleDirectoryBroadcast();
+  return { room };
+}
+
+function addClientToRoom(client, room) {
+  if (client.roomId && client.roomId !== room.id) {
+    removeClientFromCurrentRoom(client);
+  }
+  const slotId = assignFreeSlot(room);
+  if (slotId < 0) return false;
+
+  client.roomId = room.id;
+  client.slotId = slotId;
+  client.ready = false;
+  client.finished = false;
+  client.finishTimeSec = null;
+  client.penaltySec = 0;
+  client.pitStops = 0;
+  client.stints = [client.driver.compound || 'soft'];
+  client.lastStateAt = 0;
+
+  // Enforce handling parity immediately when locked
+  if (room.config.handlingParity === 'simfun') client.driver.handling = 'simfun';
+  if (room.config.handlingParity === 'pro') client.driver.handling = 'pro';
+
+  room.players.set(client.id, client);
+  return true;
+}
+
+function removeClientFromCurrentRoom(client) {
+  if (!client.roomId) return;
+  const room = rooms.get(client.roomId);
+  client.roomId = null;
+  if (!room) return;
+
+  const leavingCode = client.driver?.code || 'DRV';
+  room.players.delete(client.id);
+  room.carStates.delete(client.slotId);
+
+  if (room.players.size === 0) {
+    rooms.delete(room.id);
+    roomsByCode.delete(room.code);
+    scheduleDirectoryBroadcast();
+    return;
+  }
+
+  // Automatic Host Migration if host disconnected!
+  if (room.hostId === client.id) {
+    const nextHost = room.players.values().next().value;
+    room.hostId = nextHost.id;
+    room.chat.push({
+      ts: Date.now(),
+      system: true,
+      text: `${leavingCode} left — ${nextHost.driver.code} is now Race Host (AI sync migrated).`,
+    });
+  } else {
+    room.chat.push({
+      ts: Date.now(),
+      system: true,
+      text: `${leavingCode} left the paddock.`,
+    });
+  }
+
+  broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+  scheduleDirectoryBroadcast();
+}
+
+function startRoomRace(room) {
+  if (room.status !== 'lobby') return;
+  const now = Date.now();
+  const holdDurationSec = Number((0.75 + crypto.randomInt(0, 1400) / 1000).toFixed(3));
+  const lightsStartEpochMs = now + 1300;
+  const lightsOutEpochMs = lightsStartEpochMs + 5000 + Math.round(holdDurationSec * 1000);
+
+  room.status = 'lights';
+  room.carStates.clear();
+  room.results = null;
+
+  // Re-pack slotIds cleanly 0..humanCount-1 so grid boxes are neat from P1 down!
+  const list = Array.from(room.players.values()).sort((a, b) => a.slotId - b.slotId);
+  list.forEach((p, idx) => {
+    p.slotId = idx;
+    p.finished = false;
+    p.finishTimeSec = null;
+    p.penaltySec = 0;
+    p.pitStops = 0;
+    p.stints = [p.driver.compound || 'soft'];
+    if (room.config.handlingParity === 'simfun') p.driver.handling = 'simfun';
+    if (room.config.handlingParity === 'pro') p.driver.handling = 'pro';
+  });
+
+  room.raceMeta = {
+    startedAtMs: now,
+    lightsStartEpochMs,
+    lightsOutEpochMs,
+    holdDurationSec,
+    mandatoryPit: room.config.laps >= 18,
+    gridCount: room.config.aiFill ? MAX_GRID_SIZE : room.players.size,
+  };
+
+  broadcastRoomJson(room, {
+    type: 'race_start',
+    serverNowMs: now,
+    room: serializeRoomDetail(room),
+  });
+  scheduleDirectoryBroadcast();
+}
+
+function returnRoomToLobby(room) {
+  room.status = 'lobby';
+  room.carStates.clear();
+  room.raceMeta = null;
+  room.results = null;
+  for (const p of room.players.values()) {
+    p.ready = false;
+    p.finished = false;
+    p.finishTimeSec = null;
+    p.penaltySec = 0;
+    p.pitStops = 0;
+  }
+  room.chat.push({
+    ts: Date.now(),
+    system: true,
+    text: 'Returned to paddock — change track, setup or ready up for the next Grand Prix!',
+  });
+  broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+  scheduleDirectoryBroadcast();
+}
+
+function buildOfficialResults(room) {
+  const rows = [];
+  for (const p of room.players.values()) {
+    const st = room.carStates.get(p.slotId);
+    const totalSec = p.finished && Number.isFinite(p.finishTimeSec)
+      ? p.finishTimeSec + (p.penaltySec || 0)
+      : null;
+    rows.push({
+      id: p.id,
+      slotId: p.slotId,
+      isAI: false,
+      code: p.driver.code,
+      name: p.driver.name,
+      team: `${p.driver.teamName} #${p.driver.number}`,
+      livery: p.driver.livery,
+      handling: p.driver.handling,
+      verified: p.driver.verified,
+      compound: st?.compound || p.driver.compound || 'soft',
+      pitStops: p.pitStops || 0,
+      penaltySec: p.penaltySec || 0,
+      finished: p.finished,
+      finishTimeSec: p.finishTimeSec,
+      totalSec,
+      raceDist: st?.raceDist || 0,
+    });
+  }
+  rows.sort((a, b) => {
+    if (a.finished && b.finished) return (a.totalSec ?? 1e9) - (b.totalSec ?? 1e9);
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.raceDist - a.raceDist;
+  });
+  return rows;
+}
+
+// --- 25 Hz Binary World Snapshot Broadcast Loop ---
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (room.status === 'lights' && room.raceMeta && now >= room.raceMeta.lightsOutEpochMs) {
+      room.status = 'racing';
+      broadcastRoomJson(room, { type: 'lights_out', serverNowMs: now });
+    }
+    if (room.status !== 'lights' && room.status !== 'racing' && room.status !== 'finished') continue;
+    if (room.carStates.size === 0 || room.players.size === 0) continue;
+
+    // Mark stale / high-ping (>220ms) human cars as auto-ghost hazards so ping spikes never punt rivals!
+    const snapshotCars = [];
+    for (const [slotId, rec] of room.carStates.entries()) {
+      let hazardGhost = rec.hazardGhost;
+      if (!rec.isAI) {
+        for (const p of room.players.values()) {
+          if (p.slotId === slotId) {
+            if ((now - p.lastStateAt) > 220 || (p.pingMs || 0) > 220) {
+              hazardGhost = true;
+            }
+            break;
+          }
+        }
+      }
+      snapshotCars.push(hazardGhost === rec.hazardGhost ? rec : { ...rec, hazardGhost });
+    }
+
+    const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
+    const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
+    const buf = encodeWorldSnapshot(snapshotCars, ++room.serverSeq, raceClockMs, roomFlags);
+    const nodeBuf = Buffer.from(buf);
+    for (const p of room.players.values()) {
+      if (p.ws.readyState === WebSocket.OPEN) {
+        p.ws.send(nodeBuf, { binary: true });
+      }
+    }
+  }
+}, Math.round(1000 / SNAPSHOT_HZ));
+
+// --- HTTP + WebSocket Server (Cloud Run listens on process.env.PORT = 8080) ---
+const httpServer = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  const url = (req.url || '/').split('?')[0];
+  if (url === '/health' || url === '/') {
+    const stats = getPublicDirectoryStats();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        service: 'f1-gemini-neon-multiplayer',
+        platform: 'Google Cloud Run',
+        firebaseProject: FIREBASE_PROJECT_ID,
+        activeRooms: rooms.size,
+        onlinePlayers: stats.totalOnlineCount,
+        publicOnlinePlayers: stats.publicOnlineCount,
+        minOnlineForExtraPublic: MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY,
+        snapshotHz: SNAPSHOT_HZ,
+        uptimeSec: Math.round(process.uptime()),
+      })
+    );
+    return;
+  }
+
+  if (url === '/api/lobbies') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getPublicDirectoryStats()));
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'Not found' }));
+});
+
+const wss = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
+
+wss.on('connection', (ws) => {
+  const client = {
+    id: genId('drv'),
+    ws,
+    roomId: null,
+    slotId: 0,
+    ready: false,
+    pingMs: 0,
+    verifiedUser: null,
+    driver: sanitizeDriver({}),
+    finished: false,
+    finishTimeSec: null,
+    penaltySec: 0,
+    pitStops: 0,
+    stints: ['soft'],
+    lastStateAt: 0,
+    lastPingAt: Date.now(),
+  };
+  clients.set(client.id, client);
+
+  sendJson(ws, {
+    type: 'welcome',
+    clientId: client.id,
+    serverNowMs: Date.now(),
+    directory: getPublicDirectoryStats(),
+  });
+  scheduleDirectoryBroadcast();
+
+  ws.on('message', async (data, isBinary) => {
+    if (isBinary) {
+      if (!client.roomId) return;
+      const room = rooms.get(client.roomId);
+      if (!room || (room.status !== 'lights' && room.status !== 'racing' && room.status !== 'finished')) return;
+
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      if (buf.length < 4 || buf.readUInt8(0) !== MSG_CAR_STATE_BATCH) return;
+      const decoded = decodeClientBatch(buf.buffer, buf.byteOffset, buf.byteLength);
+      if (!decoded) return;
+
+      const now = Date.now();
+      const isHost = room.hostId === client.id;
+      for (const rec of decoded.cars) {
+        // Anti-cheat sanity clamp on speed
+        if (!Number.isFinite(rec.speed) || rec.speed > MAX_LEGAL_SPEED_MPS) {
+          rec.speed = Math.min(MAX_LEGAL_SPEED_MPS, Math.max(0, rec.speed || 0));
+        }
+        if (rec.isAI) {
+          // Only current authoritative Room Host may publish AI-fill bot states!
+          if (!isHost || !room.config.aiFill) continue;
+          if (rec.slotId < room.players.size || rec.slotId >= MAX_GRID_SIZE) continue;
+          room.carStates.set(rec.slotId, rec);
+        } else {
+          // Humans may only publish their own assigned slotId!
+          rec.slotId = client.slotId;
+          client.lastStateAt = now;
+          room.carStates.set(client.slotId, rec);
+        }
+      }
+      return;
+    }
+
+    let msg;
+    try {
+      msg = JSON.parse(data.toString('utf8'));
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg.type !== 'string') return;
+
+    switch (msg.type) {
+      case 'ping': {
+        const clientSentMs = Number(msg.clientSentMs) || 0;
+        if (typeof msg.lastRttMs === 'number' && Number.isFinite(msg.lastRttMs)) {
+          client.pingMs = Math.max(0, Math.min(2000, msg.lastRttMs));
+        }
+        client.lastPingAt = Date.now();
+        sendJson(ws, { type: 'pong', clientSentMs, serverNowMs: Date.now() });
+        break;
+      }
+
+      case 'auth': {
+        let verified = null;
+        if (msg.idToken) {
+          verified = await verifyFirebaseIdToken(msg.idToken);
+        }
+        client.verifiedUser = verified;
+        client.driver = sanitizeDriver(msg.driver, verified);
+        if (client.roomId) {
+          const room = rooms.get(client.roomId);
+          if (room) {
+            if (room.config.handlingParity === 'simfun') client.driver.handling = 'simfun';
+            if (room.config.handlingParity === 'pro') client.driver.handling = 'pro';
+            broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+          }
+        }
+        sendJson(ws, {
+          type: 'auth_ok',
+          clientId: client.id,
+          verified: Boolean(verified),
+          driver: client.driver,
+        });
+        break;
+      }
+
+      case 'list_lobbies': {
+        sendJson(ws, { type: 'lobby_list', ...getPublicDirectoryStats() });
+        break;
+      }
+
+      case 'create_room': {
+        if (msg.driver) client.driver = sanitizeDriver(msg.driver, client.verifiedUser);
+        const res = createRoom(client, msg.config || {});
+        if (res.error) {
+          sendJson(ws, {
+            type: 'error',
+            code: res.error.code,
+            message: res.error.message,
+            suggestedRoomId: res.error.suggestedRoomId || null,
+            directory: getPublicDirectoryStats(),
+          });
+          return;
+        }
+        sendJson(ws, { type: 'room_joined', room: serializeRoomDetail(res.room), clientId: client.id });
+        break;
+      }
+
+      case 'join_room': {
+        if (msg.driver) client.driver = sanitizeDriver(msg.driver, client.verifiedUser);
+        let room = null;
+        if (msg.roomId) {
+          room = rooms.get(String(msg.roomId));
+        } else if (msg.code) {
+          const codeKey = String(msg.code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+          room = roomsByCode.get(codeKey);
+        }
+        if (!room) {
+          sendJson(ws, { type: 'error', code: 'ROOM_NOT_FOUND', message: 'Lobby not found or already closed.' });
+          return;
+        }
+        if (room.status !== 'lobby') {
+          sendJson(ws, { type: 'error', code: 'RACE_IN_PROGRESS', message: 'This race has already started. Join another open lobby or wait for return to paddock.' });
+          return;
+        }
+        if (room.players.size >= MAX_GRID_SIZE) {
+          sendJson(ws, { type: 'error', code: 'ROOM_FULL', message: 'Grid is full (10/10 human racers).' });
+          return;
+        }
+        addClientToRoom(client, room);
+        room.chat.push({
+          ts: Date.now(),
+          system: true,
+          text: `${client.driver.code} (${client.driver.name}) joined the paddock.`,
+        });
+        sendJson(ws, { type: 'room_joined', room: serializeRoomDetail(room), clientId: client.id });
+        broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) }, client.id);
+        scheduleDirectoryBroadcast();
+        break;
+      }
+
+      case 'leave_room': {
+        removeClientFromCurrentRoom(client);
+        sendJson(ws, { type: 'room_left', directory: getPublicDirectoryStats() });
+        break;
+      }
+
+      case 'update_config': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.hostId !== client.id || room.status !== 'lobby') return;
+        const prevVis = room.config.visibility;
+        room.config = sanitizeConfig(msg.config || {}, room.config);
+        // Prevent bypassing the low-population public queue guard by creating private then flipping public!
+        if (prevVis === 'private' && room.config.visibility === 'public') {
+          const stats = getPublicDirectoryStats();
+          if (!stats.canCreatePublic) {
+            room.config.visibility = 'private';
+            sendJson(ws, {
+              type: 'error',
+              code: 'JOIN_EXISTING_PUBLIC',
+              message: stats.createPublicReason,
+            });
+          }
+        }
+        // Apply handling parity lock to all members if changed
+        for (const p of room.players.values()) {
+          if (room.config.handlingParity === 'simfun') p.driver.handling = 'simfun';
+          else if (room.config.handlingParity === 'pro') p.driver.handling = 'pro';
+          p.ready = false; // Require fresh ready-up after settings change
+        }
+        broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+        scheduleDirectoryBroadcast();
+        break;
+      }
+
+      case 'update_driver': {
+        client.driver = sanitizeDriver({ ...client.driver, ...(msg.driver || {}) }, client.verifiedUser);
+        const room = rooms.get(client.roomId);
+        if (room) {
+          if (room.config.handlingParity === 'simfun') client.driver.handling = 'simfun';
+          else if (room.config.handlingParity === 'pro') client.driver.handling = 'pro';
+          broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+        }
+        break;
+      }
+
+      case 'set_ready': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'lobby') return;
+        client.ready = Boolean(msg.ready);
+        if (msg.compound && ALLOWED_COMPOUNDS.has(msg.compound)) {
+          client.driver.compound = msg.compound;
+        }
+        broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+        break;
+      }
+
+      case 'chat': {
+        const room = rooms.get(client.roomId);
+        if (!room) return;
+        const text = cleanText(msg.text, 140, '');
+        if (!text) return;
+        const entry = {
+          ts: Date.now(),
+          system: false,
+          code: client.driver.code,
+          name: client.driver.name,
+          text,
+        };
+        room.chat.push(entry);
+        if (room.chat.length > 40) room.chat.shift();
+        broadcastRoomJson(room, { type: 'chat_msg', entry });
+        break;
+      }
+
+      case 'start_race': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.hostId !== client.id || room.status !== 'lobby') return;
+        startRoomRace(room);
+        break;
+      }
+
+      case 'pit_event': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'racing') return;
+        const fromComp = ALLOWED_COMPOUNDS.has(msg.fromComp) ? msg.fromComp : 'soft';
+        const toComp = ALLOWED_COMPOUNDS.has(msg.toComp) ? msg.toComp : 'hard';
+        const duration = Math.max(1.5, Math.min(30, Number(msg.duration) || 2.4));
+        client.pitStops = (client.pitStops || 0) + 1;
+        client.driver.compound = toComp;
+        if (!client.stints.includes(toComp)) client.stints.push(toComp);
+        broadcastRoomJson(
+          room,
+          {
+            type: 'pit_toast',
+            slotId: client.slotId,
+            code: client.driver.code,
+            fromComp,
+            toComp,
+            duration: Number(duration.toFixed(1)),
+          },
+          client.id
+        );
+        break;
+      }
+
+      case 'race_finish': {
+        const room = rooms.get(client.roomId);
+        if (!room || (room.status !== 'racing' && room.status !== 'finished')) return;
+        if (client.finished) return;
+        const now = Date.now();
+        const serverElapsedSec = room.raceMeta ? Math.max(1, (now - room.raceMeta.lightsOutEpochMs) / 1000) : 60;
+        const clientTime = Number(msg.finishTimeSec);
+        // Trust client timing within ±2.5s of server race clock to keep millisecond photo-finishes fair
+        client.finishTimeSec =
+          Number.isFinite(clientTime) && Math.abs(clientTime - serverElapsedSec) <= 2.5
+            ? clientTime
+            : serverElapsedSec;
+        let pen = Math.max(0, Math.min(300, Math.round(Number(msg.penaltySec) || 0)));
+        if (room.config.laps >= 18) {
+          const uniq = new Set(client.stints).size;
+          if ((client.pitStops || 0) < 1 || uniq < 2) {
+            pen = Math.max(pen, 30);
+          }
+        }
+        client.penaltySec = pen;
+        client.finished = true;
+
+        room.results = buildOfficialResults(room);
+        const allFinished = Array.from(room.players.values()).every((p) => p.finished);
+        if (allFinished) {
+          room.status = 'finished';
+          scheduleDirectoryBroadcast();
+        }
+        broadcastRoomJson(room, {
+          type: 'race_results_update',
+          allFinished,
+          results: room.results,
+        });
+        break;
+      }
+
+      case 'return_to_lobby': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.hostId !== client.id) return;
+        returnRoomToLobby(room);
+        break;
+      }
+
+      default:
+        break;
+    }
+  });
+
+  ws.on('close', () => {
+    removeClientFromCurrentRoom(client);
+    clients.delete(client.id);
+    scheduleDirectoryBroadcast();
+  });
+
+  ws.on('error', () => {
+    removeClientFromCurrentRoom(client);
+    clients.delete(client.id);
+  });
+});
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(
+    `[F1-MP] Google Cloud Run WebSocket server listening on :${PORT} | project=${FIREBASE_PROJECT_ID} | extraPublicThreshold=${MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY} | ${SNAPSHOT_HZ}Hz binary`
+  );
+});
