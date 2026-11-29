@@ -166,10 +166,10 @@ export const THEME = {
     event: ['PORT HERCULE • ACM', 'FORMULA 1 GRAND PRIX DE MONACO', '#111827', '#f8fafc', '#ce1126'],
   },
   aiLabels: {
-    rookie: '~1:33',
-    club:   '~1:26',
-    pro:    '~1:20',
-    legend: '~1:15',
+    rookie: '~1:30',
+    club:   '~1:23',
+    pro:    '~1:18',
+    legend: '~1:13',
   },
   weatherLabels: {
     afternoon: 'Riviera Sun',

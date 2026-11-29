@@ -67,28 +67,28 @@ const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
 // and standing-start execution (reaction delay, clutch bite, slick launch traction & race-start MGU-K surge)!
 export const AI_DIFFICULTY = {
   rookie: {
-    name: 'Rookie', label: 'Rookie (~1:30)', desc: 'Relaxed corner pace',
-    mult: 1.0, muScale: 0.53, brakeScale: 0.87, powerW: 465000, vCap: 86.0,
-    launchDelayMin: 0.24, launchDelaySpread: 0.24, launchSpoolStart: 0.50, launchSpoolTime: 0.58,
-    launchTractionG: 1.04, launchErsW: 45000, launchSpreadMin: 0.92, launchSpreadGain: 1.15,
-  },
-  club: {
-    name: 'Club', label: 'Club (~1:22)', desc: 'Balanced GP competition',
+    name: 'Rookie', label: 'Rookie (~1:22)', desc: 'Accessible GP pace',
     mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0,
     launchDelayMin: 0.16, launchDelaySpread: 0.18, launchSpoolStart: 0.58, launchSpoolTime: 0.46,
     launchTractionG: 1.15, launchErsW: 98000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
   },
-  pro: {
-    name: 'Pro', label: 'Pro (~1:15)', desc: 'Real Interlagos race pace',
+  club: {
+    name: 'Club', label: 'Club (~1:15)', desc: 'Real F1 race pace',
     mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5,
     launchDelayMin: 0.10, launchDelaySpread: 0.12, launchSpoolStart: 0.68, launchSpoolTime: 0.36,
     launchTractionG: 1.24, launchErsW: 145000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
   },
-  legend: {
-    name: 'Legend', label: 'Legend (~1:11)', desc: 'F1 qualifying pole pace',
+  pro: {
+    name: 'Pro', label: 'Pro (~1:11)', desc: 'Front-row qualifying pace',
     mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5,
     launchDelayMin: 0.05, launchDelaySpread: 0.08, launchSpoolStart: 0.78, launchSpoolTime: 0.26,
     launchTractionG: 1.32, launchErsW: 190000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
+  },
+  legend: {
+    name: 'Legend', label: 'Legend (~1:07)', desc: 'Elite Q3 pole & full ERS attack',
+    mult: 1.0, muScale: 1.16, brakeScale: 1.10, powerW: 592000, vCap: 98.5,
+    launchDelayMin: 0.02, launchDelaySpread: 0.05, launchSpoolStart: 0.85, launchSpoolTime: 0.19,
+    launchTractionG: 1.40, launchErsW: 240000, launchSpreadMin: 0.99, launchSpreadGain: 0.36,
   },
 };
 
@@ -932,7 +932,7 @@ export class AIRivalManager {
               : 6.2 * Math.min(1, (clearGap - 0.85) / 2.2);
             if (crawlFloor > vFollow) vFollow = crawlFloor;
           }
-        } else if (steeringAwayFromWreck && latGap > 1.35) {
+        } else if (steeringAwayFromWreck && (latGap > 0.75 || Math.abs(noseSteerRight) > 0.30)) {
           vFollow = 5.4;
         } else {
           // Right behind gearbox — check up firmly instead of bulldozing forward!
@@ -1153,7 +1153,7 @@ export class AIRivalManager {
       // execute a brief realistic reverse maneuver angled toward the widest open track lane so packs never deadlock!
       if (!c.finished && c.launchElapsed >= 2.2 && !recoveryMovedManually && c.speed < 3.0) {
         c.stuckTimer = (c.stuckTimer || 0) + dt;
-        if (c.stuckTimer >= 1.55) {
+        if (c.stuckTimer >= 1.15) {
           c.stuckTimer = 0;
           const curLatNow = spPre.racingLine + c.avoidOffset;
           const openRight = (rightWallPre - 1.2) - curLatNow;
@@ -1174,7 +1174,7 @@ export class AIRivalManager {
             c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
           } else {
             c.recoveryPhase = 'reverse';
-            c.recoveryTimer = 0.72;
+            c.recoveryTimer = 0.92;
             // +spinVel swings nose LEFT (-rx); -spinVel swings nose RIGHT (+rx)
             c.revSteer = wantRight ? -1 : 1;
             c.lastPassDir = wantRight ? 1 : -1;

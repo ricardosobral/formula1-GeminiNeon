@@ -171,10 +171,10 @@ export const THEME = {
     event: ['MADE IN ITALY', 'GRAN PREMIO DELL’EMILIA-ROMAGNA', '#18181b', '#cd212a', '#ffd000'],
   },
   aiLabels: {
-    rookie: '~1:38',
-    club:   '~1:30',
-    pro:    '~1:24',
-    legend: '~1:20',
+    rookie: '~1:33',
+    club:   '~1:25',
+    pro:    '~1:21',
+    legend: '~1:16',
   },
   weatherLabels: {
     afternoon: 'Emilia Sun',

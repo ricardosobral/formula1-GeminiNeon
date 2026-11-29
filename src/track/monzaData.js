@@ -163,10 +163,10 @@ export const THEME = {
     event: ['SOPRAELEVATA 1955', 'FORMULA 1 ITALIAN GRAND PRIX • TIFOSI', '#1b1410', '#cd212a', '#f4f5f0'],
   },
   aiLabels: {
-    rookie: '~1:38',
-    club:   '~1:31',
-    pro:    '~1:26',
-    legend: '~1:22',
+    rookie: '~1:33',
+    club:   '~1:27',
+    pro:    '~1:24',
+    legend: '~1:19',
   },
   weatherLabels: {
     afternoon: 'Lombardy Sun',

@@ -178,10 +178,10 @@ export const THEME = {
     event: ['THE WING • EST. 1950', 'FORMULA 1 BRITISH GRAND PRIX', '#18181b', '#c8102e', '#f4f5f0'],
   },
   aiLabels: {
-    rookie: '~2:05',
-    club:   '~1:53',
-    pro:    '~1:43',
-    legend: '~1:37',
+    rookie: '~1:57',
+    club:   '~1:46',
+    pro:    '~1:40',
+    legend: '~1:32',
   },
   weatherLabels: {
     afternoon: 'British Sun',

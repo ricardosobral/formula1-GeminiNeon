@@ -146,10 +146,10 @@ export const THEME = {
     event: ['BRASIL MOTORSPORT', 'GRANDE PRÊMIO DE SÃO PAULO', '#111827', '#ffd000', '#00b85c'],
   },
   aiLabels: {
-    rookie: '~1:30',
-    club:   '~1:22',
-    pro:    '~1:15',
-    legend: '~1:11',
+    rookie: '~1:22',
+    club:   '~1:15',
+    pro:    '~1:11',
+    legend: '~1:07',
   },
   weatherLabels: {
     afternoon: 'São Paulo Sun',
