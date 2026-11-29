@@ -96,6 +96,31 @@ function sanitizeInt(v, min, max, fallback) {
   return Math.round(sanitizeNumber(Number(v), min, max, fallback));
 }
 
+function sanitizeHttpUrl(raw, fallback = null) {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 500) return fallback;
+  return /^https?:\/\/[^\s]+$/i.test(trimmed) ? trimmed : fallback;
+}
+
+function sanitizeEmail(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 160);
+  return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeLivery(raw) {
+  if (typeof raw !== 'string') return 'brasil';
+  const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+  return clean.length >= 1 ? clean : 'brasil';
+}
+
+function sanitizeTrackId(raw) {
+  if (typeof raw !== 'string') return DEFAULT_TRACK_ID;
+  const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  return clean.length >= 2 ? clean : DEFAULT_TRACK_ID;
+}
+
 function sanitizeDriverCard(raw, user = null) {
   const base = defaultDriverCard(user);
   const d = raw && typeof raw === 'object' ? raw : {};
@@ -103,6 +128,7 @@ function sanitizeDriverCard(raw, user = null) {
   const codeRaw = typeof d.code === 'string' ? d.code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) : '';
   const code = codeRaw.length === 3 ? codeRaw : base.code;
   const natRaw = typeof d.nationality === 'string' ? d.nationality.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) : '';
+  const basePortrait = sanitizeHttpUrl(base.portraitUrl, null);
   return {
     name,
     code,
@@ -110,9 +136,9 @@ function sanitizeDriverCard(raw, user = null) {
     nationality: natRaw.length === 3 ? natRaw : base.nationality,
     teamName: typeof d.teamName === 'string' && d.teamName.trim() ? d.teamName.trim().slice(0, 36) : base.teamName,
     livery: ['brasil', 'crimson', 'papaya', 'silver', 'cobalt', 'aston', 'alpine', 'williams', 'haas', 'sauber'].includes(d.livery) ? d.livery : base.livery,
-    portraitUrl: typeof d.portraitUrl === 'string' && d.portraitUrl.length <= 500 ? d.portraitUrl : base.portraitUrl,
-    helmetUrl: typeof d.helmetUrl === 'string' && d.helmetUrl.length <= 500 ? d.helmetUrl : null,
-    teamBadgeUrl: typeof d.teamBadgeUrl === 'string' && d.teamBadgeUrl.length <= 500 ? d.teamBadgeUrl : null,
+    portraitUrl: sanitizeHttpUrl(d.portraitUrl, basePortrait),
+    helmetUrl: sanitizeHttpUrl(d.helmetUrl, null),
+    teamBadgeUrl: sanitizeHttpUrl(d.teamBadgeUrl, null),
   };
 }
 
@@ -190,11 +216,13 @@ export class ProfileStore {
     this.configured = isFirebaseConfigured;
     this.user = null;
     this.syncState = isFirebaseConfigured ? 'guest' : 'offline'; // 'offline' | 'guest' | 'syncing' | 'synced' | 'error'
+    this.lastSyncError = null;
     this.driver = sanitizeDriverCard(readJson(LOCAL_DRIVER_KEY, null));
     this.career = sanitizeCareer(readJson(LOCAL_CAREER_KEY, null));
     this.history = Array.isArray(readJson(LOCAL_HISTORY_KEY, [])) ? readJson(LOCAL_HISTORY_KEY, []) : [];
     this.trackRecords = {}; // keyed by `${trackId}_${handling}`
     this._hasCreatedDoc = false;
+    this._hydratePromise = null;
     this._settingsTimer = null;
     this._pendingSettings = null;
     this._listeners = new Set();
@@ -228,6 +256,7 @@ export class ProfileStore {
           }
         : null,
       syncState: this.syncState,
+      syncError: this.lastSyncError ? { ...this.lastSyncError } : null,
       driver: { ...this.driver },
       career: { ...this.career },
       history: this.history.slice(0, 40),
@@ -246,8 +275,16 @@ export class ProfileStore {
     }
   }
 
-  _setSyncState(state) {
+  _setSyncState(state, err = null) {
     this.syncState = state;
+    if (state === 'error' && err) {
+      this.lastSyncError = {
+        code: String(err?.code || err?.name || 'sync-error').slice(0, 64),
+        message: String(err?.message || err || 'Cloud sync failed').slice(0, 240),
+      };
+    } else if (state === 'synced' || state === 'guest' || state === 'offline') {
+      this.lastSyncError = null;
+    }
     this._emit();
   }
 
@@ -266,13 +303,15 @@ export class ProfileStore {
       this.user = user || null;
       this._hasCreatedDoc = false;
       if (!user) {
+        this._hydratePromise = null;
         this.driver = sanitizeDriverCard(readJson(LOCAL_DRIVER_KEY, null));
         this.career = sanitizeCareer(readJson(LOCAL_CAREER_KEY, null));
         this.history = Array.isArray(readJson(LOCAL_HISTORY_KEY, [])) ? readJson(LOCAL_HISTORY_KEY, []) : [];
         this._setSyncState('guest');
         return;
       }
-      await this._hydrateFromCloud(user);
+      this._hydratePromise = this._hydrateFromCloud(user);
+      await this._hydratePromise;
     });
   }
 
@@ -291,7 +330,7 @@ export class ProfileStore {
           await signInWithRedirect(auth, googleProvider);
           return { ok: true, redirected: true };
         } catch (redirErr) {
-          this._setSyncState('error');
+          this._setSyncState('error', redirErr);
           return { ok: false, reason: redirErr?.code || 'redirect_failed', message: redirErr?.message };
         }
       }
@@ -299,7 +338,7 @@ export class ProfileStore {
         this._setSyncState(this.user ? 'synced' : 'guest');
         return { ok: false, reason: 'cancelled' };
       }
-      this._setSyncState('error');
+      this._setSyncState('error', err);
       return { ok: false, reason: code || 'unknown', message: err?.message };
     }
   }
@@ -328,7 +367,7 @@ export class ProfileStore {
         const data = snap.data() || {};
         this.driver = sanitizeDriverCard(data.driver || localDriver, user);
         if (!this.driver.portraitUrl && user.photoURL) {
-          this.driver.portraitUrl = user.photoURL;
+          this.driver.portraitUrl = sanitizeHttpUrl(user.photoURL, null);
         }
         this.career = sanitizeCareer(data.career || localCareer);
         writeJson(LOCAL_DRIVER_KEY, this.driver);
@@ -341,8 +380,8 @@ export class ProfileStore {
           userRef,
           {
             displayName: (user.displayName || this.driver.name || 'Driver').slice(0, 80),
-            email: user.email ? user.email.slice(0, 160) : null,
-            photoURL: user.photoURL ? user.photoURL.slice(0, 500) : null,
+            email: sanitizeEmail(user.email),
+            photoURL: sanitizeHttpUrl(user.photoURL, null),
             lastLoginAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
@@ -357,8 +396,8 @@ export class ProfileStore {
         await setDoc(userRef, {
           schemaVersion: 1,
           displayName: (user.displayName || this.driver.name || 'Driver').slice(0, 80),
-          email: user.email ? user.email.slice(0, 160) : null,
-          photoURL: user.photoURL ? user.photoURL.slice(0, 500) : null,
+          email: sanitizeEmail(user.email),
+          photoURL: sanitizeHttpUrl(user.photoURL, null),
           driver: this.driver,
           settings: localSettings,
           career: this.career,
@@ -383,12 +422,56 @@ export class ProfileStore {
         }
       }
 
-      // Fetch recent 30 cloud race history records
+      // Fetch recent 30 cloud race history records and reconcile career totals if prior career updates failed
       await this.refreshHistory();
+      if (this.history.length > this.career.racesCompleted) {
+        let sumPts = 0;
+        let sumWins = 0;
+        let sumPods = 0;
+        let sumPoles = 0;
+        let sumFL = 0;
+        let sumRep = 10;
+        for (const row of this.history) {
+          const finishPos = sanitizeInt(row?.finishPos, 1, 20, 10);
+          const startPos = sanitizeInt(row?.startPos, 1, 20, 5);
+          sumPts += typeof row?.pointsAwarded === 'number' && Number.isFinite(row.pointsAwarded)
+            ? row.pointsAwarded
+            : pointsForPosition(finishPos);
+          if (finishPos === 1) sumWins++;
+          if (finishPos <= 3) sumPods++;
+          if (startPos === 1) sumPoles++;
+          if (typeof row?.fastestLap === 'number' && Number.isFinite(row.fastestLap) && row.fastestLap > 30) sumFL++;
+          sumRep += finishPos === 1 ? 6 : finishPos <= 3 ? 4 : finishPos <= 6 ? 2 : 1;
+        }
+        this.career = sanitizeCareer({
+          ...this.career,
+          racesCompleted: Math.max(this.career.racesCompleted, this.history.length),
+          points: Math.max(this.career.points, sumPts),
+          wins: Math.max(this.career.wins, sumWins),
+          podiums: Math.max(this.career.podiums, sumPods),
+          poles: Math.max(this.career.poles, sumPoles),
+          fastestLaps: Math.max(this.career.fastestLaps, sumFL),
+          reputation: Math.max(this.career.reputation, Math.min(100, sumRep)),
+        });
+        writeJson(LOCAL_CAREER_KEY, this.career);
+        await setDoc(
+          userRef,
+          {
+            career: this.career,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
       this._setSyncState('synced');
+
+      if (this._pendingSettings && !this._settingsTimer) {
+        this.scheduleSettingsSync(this._pendingSettings);
+      }
     } catch (err) {
       console.warn('[ProfileStore] cloud hydrate failed:', err);
-      this._setSyncState('error');
+      this._setSyncState('error', err);
     }
   }
 
@@ -439,12 +522,13 @@ export class ProfileStore {
   scheduleSettingsSync(settingsSnapshot) {
     if (!this.user || !db) return;
     this._pendingSettings = settingsSnapshot;
+    if (!this._hasCreatedDoc) return; // Will flush once _hydrateFromCloud ensures users/{uid} exists
     if (this._settingsTimer) clearTimeout(this._settingsTimer);
     this._settingsTimer = setTimeout(async () => {
       const payload = this._pendingSettings;
       this._pendingSettings = null;
       this._settingsTimer = null;
-      if (!this.user || !db || !payload) return;
+      if (!this.user || !db || !payload || !this._hasCreatedDoc) return;
       try {
         this._setSyncState('syncing');
         await setDoc(
@@ -458,7 +542,7 @@ export class ProfileStore {
         this._setSyncState('synced');
       } catch (err) {
         console.warn('[ProfileStore] settings sync error:', err);
-        this._setSyncState('error');
+        this._setSyncState('error', err);
       }
     }, 650);
   }
@@ -468,6 +552,12 @@ export class ProfileStore {
     writeJson(LOCAL_DRIVER_KEY, this.driver);
     this._emit();
     if (!this.user || !db) return { ok: true, localOnly: true };
+    if (!this._hasCreatedDoc && this._hydratePromise) {
+      await this._hydratePromise;
+    }
+    if (!this._hasCreatedDoc) {
+      return { ok: false, error: 'Profile document not initialized yet' };
+    }
     try {
       this._setSyncState('syncing');
       await setDoc(
@@ -482,26 +572,27 @@ export class ProfileStore {
       return { ok: true };
     } catch (err) {
       console.warn('[ProfileStore] driver update error:', err);
-      this._setSyncState('error');
+      this._setSyncState('error', err);
       return { ok: false, error: err?.message };
     }
   }
 
   async saveTrackRecord(trackId, handling, payload) {
+    const safeTrackId = sanitizeTrackId(trackId);
     const mode = handling === 'pro' ? 'pro' : 'simfun';
-    const recId = `${trackId}_${mode}`;
+    const recId = `${safeTrackId}_${mode}`;
     if (!payload || !Number.isFinite(payload.bestLap) || payload.bestLap <= 38 || payload.bestLap >= 600) return;
 
     const cleanSectors = Array.isArray(payload.bestSectors) && payload.bestSectors.length === 3
-      ? payload.bestSectors.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 5 ? Math.round(v * 1000) / 1000 : null))
+      ? payload.bestSectors.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 5 && v < 600 ? Math.round(v * 1000) / 1000 : null))
       : [null, null, null];
     const cleanSplits = Array.isArray(payload.splits) && payload.splits.length <= 100
-      ? payload.splits.map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : 0))
+      ? payload.splits.map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 600 ? Math.round(v * 100) / 100 : 0))
       : null;
     const cleanGhost = flattenGhostFrames(payload.ghost);
 
     this.trackRecords[recId] = {
-      trackId,
+      trackId: safeTrackId,
       handling: mode,
       bestLap: Math.round(payload.bestLap * 1000) / 1000,
       bestSectors: cleanSectors,
@@ -512,7 +603,7 @@ export class ProfileStore {
     try {
       this._setSyncState('syncing');
       await setDoc(doc(db, 'users', this.user.uid, 'trackRecords', recId), {
-        trackId,
+        trackId: safeTrackId,
         handling: mode,
         bestLap: this.trackRecords[recId].bestLap,
         bestSectors: cleanSectors,
@@ -531,9 +622,9 @@ export class ProfileStore {
           driverName: this.driver.name,
           driverCode: this.driver.code,
           driverNumber: this.driver.number,
-          photoURL: this.driver.portraitUrl || this.user.photoURL || null,
-          livery: this.driver.livery || 'brasil',
-          trackId,
+          photoURL: sanitizeHttpUrl(this.driver.portraitUrl || this.user.photoURL, null),
+          livery: sanitizeLivery(this.driver.livery),
+          trackId: safeTrackId,
           handling: mode,
           bestLap: this.trackRecords[recId].bestLap,
           bestSectors: cleanSectors,
@@ -543,7 +634,7 @@ export class ProfileStore {
       this._setSyncState('synced');
     } catch (err) {
       console.warn('[ProfileStore] trackRecord sync error:', err);
-      this._setSyncState('error');
+      this._setSyncState('error', err);
     }
   }
 
@@ -570,17 +661,17 @@ export class ProfileStore {
     const cleanLapTimes = Array.isArray(summary.lapTimes)
       ? summary.lapTimes
           .slice(0, 100)
-          .map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : 0))
+          .map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 36000 ? Math.round(v * 1000) / 1000 : 0))
       : [];
     const cleanSectors = Array.isArray(summary.bestSectors) && summary.bestSectors.length === 3
-      ? summary.bestSectors.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 5 ? Math.round(v * 1000) / 1000 : null))
+      ? summary.bestSectors.map((v) => (typeof v === 'number' && Number.isFinite(v) && v > 5 && v < 36000 ? Math.round(v * 1000) / 1000 : null))
       : [null, null, null];
     const cleanStints = Array.isArray(summary.stints)
       ? summary.stints.filter((s) => typeof s === 'string').map((s) => s.slice(0, 12)).slice(0, 51)
       : ['soft'];
 
     const entry = {
-      trackId: (summary.trackId || DEFAULT_TRACK_ID).slice(0, 32),
+      trackId: sanitizeTrackId(summary.trackId),
       trackName: (summary.trackName || DEFAULT_TRACK_NAME).slice(0, 80),
       handling: summary.handling === 'pro' ? 'pro' : 'simfun',
       sessionType: ['race', 'trackday', 'timetrial', 'qualifying', 'career'].includes(summary.sessionType)
@@ -607,7 +698,7 @@ export class ProfileStore {
       trackLimits: sanitizeInt(summary.trackLimits, 0, 500, 0),
       contacts: sanitizeInt(summary.contacts, 0, 500, 0),
       weather: String(summary.weather || 'golden').slice(0, 24),
-      livery: String(summary.livery || 'brasil').slice(0, 24),
+      livery: sanitizeLivery(summary.livery),
       pointsAwarded: pts,
       lapTimes: cleanLapTimes,
       createdAtIso: new Date().toISOString(),
@@ -632,21 +723,26 @@ export class ProfileStore {
     this._emit();
 
     if (!this.user || !db) return;
+    if (!this._hasCreatedDoc && this._hydratePromise) {
+      await this._hydratePromise;
+    }
     try {
       this._setSyncState('syncing');
       await this._writeRaceDoc(this.user.uid, entry);
-      await setDoc(
-        doc(db, 'users', this.user.uid),
-        {
-          career: this.career,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      if (this._hasCreatedDoc) {
+        await setDoc(
+          doc(db, 'users', this.user.uid),
+          {
+            career: this.career,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
       this._setSyncState('synced');
     } catch (err) {
       console.warn('[ProfileStore] race history sync error:', err);
-      this._setSyncState('error');
+      this._setSyncState('error', err);
     }
   }
 

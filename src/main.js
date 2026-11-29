@@ -4299,6 +4299,7 @@ class InterlagosSim {
     const syncEl = document.getElementById('acct-sync');
     if (syncEl) {
       syncEl.className = 'acct-sync mono';
+      syncEl.title = '';
       if (snap.syncState === 'synced') {
         syncEl.textContent = `☁ CLOUD SYNCED • ${c.points} PTS`;
         syncEl.classList.add('is-synced');
@@ -4307,6 +4308,9 @@ class InterlagosSim {
         syncEl.classList.add('is-syncing');
       } else if (snap.syncState === 'error') {
         syncEl.textContent = '⚠ SYNC ERROR • SAVED LOCALLY';
+        syncEl.title = snap.syncError
+          ? `Cloud sync error (${snap.syncError.code}): ${snap.syncError.message}`
+          : 'Cloud sync error — changes are saved locally.';
         syncEl.classList.add('is-error');
       } else if (snap.syncState === 'offline') {
         syncEl.textContent = `LOCAL SAVE • ${c.racesCompleted} RACES`;
@@ -4319,6 +4323,7 @@ class InterlagosSim {
     if (gSync && syncEl) {
       gSync.className = syncEl.className;
       gSync.textContent = `${syncEl.textContent} • KEYS 1–5 SWITCH TABS`;
+      gSync.title = syncEl.title;
     }
 
     document.getElementById('btn-google-signin')?.classList.toggle('hidden', isSignedIn);
