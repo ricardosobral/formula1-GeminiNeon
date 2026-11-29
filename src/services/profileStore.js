@@ -65,7 +65,7 @@ function defaultCareerState() {
     poles: 0,
     fastestLaps: 0,
     reputation: 10,
-    unlockedTracks: ['interlagos', 'imola', 'silverstone'],
+    unlockedTracks: ['interlagos', 'imola', 'silverstone', 'monza', 'monaco'],
   };
 }
 
@@ -125,6 +125,8 @@ function sanitizeCareer(raw) {
   if (!tracks.includes('interlagos')) tracks.unshift('interlagos');
   if (!tracks.includes('imola')) tracks.push('imola');
   if (!tracks.includes('silverstone')) tracks.push('silverstone');
+  if (!tracks.includes('monza')) tracks.push('monza');
+  if (!tracks.includes('monaco')) tracks.push('monaco');
   return {
     season: sanitizeInt(c.season, 1, 99, base.season),
     round: sanitizeInt(c.round, 1, 30, base.round),
@@ -375,7 +377,7 @@ export class ProfileStore {
       }
 
       // Merge per-track Personal Bests & Ghosts across playable circuits (both simfun and pro!)
-      for (const tId of ['interlagos', 'imola', 'silverstone']) {
+      for (const tId of ['interlagos', 'imola', 'silverstone', 'monza', 'monaco']) {
         for (const handling of ['simfun', 'pro']) {
           await this._mergeTrackRecord(user.uid, tId, handling);
         }

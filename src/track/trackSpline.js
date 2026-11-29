@@ -693,6 +693,29 @@ export class TrackSpline {
     if (scenery === 'silverstone') {
       // Open Northamptonshire WWII airfield plain — gentler rolling English pasture outside the perimeter
       y = base + hills * 0.42;
+    } else if (scenery === 'monza') {
+      // Flat Lombardy Po Valley Royal Park terrain surrounding Parco di Monza
+      y = base + hills * 0.28;
+    } else if (scenery === 'monaco') {
+      // Dramatic Riviera sea-to-cliff topography: Port Hercule & Mediterranean Sea depressed under water (y = 2.6m),
+      // while the Alpes-Maritimes / Monte-Carlo hillside rises steeply to the North & West!
+      const isHarborEast = x > -255 && z > -15;
+      const isOpenSeaEast = x > 395 && z > -510;
+      const isOpenSeaSouth = z > 515 && x > -340;
+      const trackSafeSea = smooth(18, 42, minD);
+      if (isHarborEast || isOpenSeaEast || isOpenSeaSouth) {
+        const seaMask = Math.max(
+          isHarborEast ? smooth(-255, -210, x) * smooth(-15, 25, z) : 0,
+          isOpenSeaEast ? smooth(395, 445, x) : 0,
+          isOpenSeaSouth ? smooth(515, 565, z) : 0
+        ) * trackSafeSea;
+        y = y * (1 - seaMask) + (-2.4) * seaMask;
+      } else {
+        // Steep limestone Monte-Carlo cliff backdrop north & west of the circuit
+        const northCliff = z < -495 ? smooth(-495, -1180, z) * 92.0 : 0;
+        const westCliff = x < -410 ? smooth(-410, -1120, x) * 78.0 : 0;
+        y = base + hills * 0.55 + (northCliff + westCliff) * blend;
+      }
     } else if (scenery === 'interlagos') {
       // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
       const eastLake = x > 490 ? -smooth(490, 920, x) * 28.0 : 0;

@@ -33,7 +33,7 @@ const MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY = Math.max(
 const MAX_GRID_SIZE = 10;
 const SNAPSHOT_HZ = 25;
 const MAX_LEGAL_SPEED_MPS = 114; // ~410 km/h anti-cheat sanity ceiling
-const ALLOWED_TRACKS = new Set(['interlagos', 'imola', 'silverstone']);
+const ALLOWED_TRACKS = new Set(['interlagos', 'imola', 'silverstone', 'monza', 'monaco']);
 const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
 const ALLOWED_WEATHER = new Set(['afternoon', 'golden', 'overcast']);
 const ALLOWED_AI_DIFF = new Set(['rookie', 'club', 'pro', 'legend']);
@@ -166,7 +166,11 @@ function sanitizeConfig(raw = {}, prev = null) {
   const collisions = ALLOWED_COLLISIONS.has(raw.collisions) ? raw.collisions : base.collisions;
   const handlingParity = ALLOWED_PARITY.has(raw.handlingParity) ? raw.handlingParity : base.handlingParity;
   const defaultName =
-    trackId === 'silverstone'
+    trackId === 'monaco'
+      ? 'Monaco GP — Open Race'
+      : trackId === 'monza'
+      ? 'Italian GP — Open Race'
+      : trackId === 'silverstone'
       ? 'British GP — Open Race'
       : trackId === 'imola'
       ? 'Imola GP — Open Race'

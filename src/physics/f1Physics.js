@@ -1076,9 +1076,10 @@ export class F1Physics {
       const px = this.x + hFwdX * lx + hRgtX * lz;
       const pz = this.z + hFwdZ * lx + hRgtZ * lz;
       // Only run exact per-corner projection when near either barrier or pit wall corridor (fast O(1) on track!)
+      const streetPad = this.track.theme?.streetBarrierPad || 0;
       const approxLat = (px - baseSp.x) * baseSp.rx + (pz - baseSp.z) * baseSp.rz;
-      const leftSkipBound = nearPitSpan && pitSide < 0 ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
-      const rightSkipBound = nearPitSpan && pitSide > 0 ? (baseSp.hw + 0.4) : (baseSp.hw + 11.2);
+      const leftSkipBound = (nearPitSpan && pitSide < 0) || streetPad ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
+      const rightSkipBound = (nearPitSpan && pitSide > 0) || streetPad ? (baseSp.hw + 0.4) : (baseSp.hw + 11.2);
       if (approxLat > leftSkipBound && approxLat < rightSkipBound) continue;
 
       const cp = this.track.projectPoint(px, pz, postProj.s);
@@ -1088,8 +1089,12 @@ export class F1Physics {
       const inPitWallSpan = isInPitWallSpan(cp.s, pitCfg);
       // 0.04m visual paint margin strictly inside inner concrete/tire-stack faces!
       // Extended pit concrete divider wall is solid on BOTH sides for BOTH left (-1) and right (+1) pit circuits!
-      let wallMinLat = -(chw + (hasLeftTire ? (isInterlagos ? 11.18 : 20.28) : 12.30));
-      let wallMaxLat = chw + (hasRightTire ? 20.28 : 13.30);
+      let wallMinLat = streetPad
+        ? -(chw + (nearPitSpan && pitSide < 0 ? 12.30 : streetPad - 0.14))
+        : -(chw + (hasLeftTire ? (isInterlagos ? 11.18 : 20.28) : 12.30));
+      let wallMaxLat = streetPad
+        ? chw + (nearPitSpan && pitSide > 0 ? 13.30 : streetPad - 0.14)
+        : chw + (hasRightTire ? 20.28 : 13.30);
       let leftIsConcretePit = false;
       let rightIsConcretePit = false;
       if (inPitWallSpan) {

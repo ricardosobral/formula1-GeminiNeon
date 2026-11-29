@@ -228,10 +228,31 @@ export function disposeWorld(scene, world, sharedTex = null) {
 export function buildInterlagosWorld(scene, track, tex) {
   const world = new THREE.Group();
   scene.add(world);
-  const rng = mulberry32(track.id === 'silverstone' ? 1948 : track.id === 'imola' ? 1953 : 1940);
+  const rng = mulberry32(
+    track.id === 'monaco' ? 1929
+      : track.id === 'monza' ? 1922
+      : track.id === 'silverstone' ? 1948
+      : track.id === 'imola' ? 1953
+      : 1940
+  );
   const pitCfg = resolvePitConfig(track);
   const pitSide = pitCfg.side ?? -1;
   const isInterlagos = (track.theme?.scenery || 'interlagos') === 'interlagos';
+  const streetPad = track.theme?.streetBarrierPad || 0;
+  const getStreetPitBlend = (s) => {
+    if (!streetPad) return 0;
+    const tot = track.totalLength;
+    const sStart = wrapS(pitCfg.ribbonStartS - 18, tot);
+    const sEnd = wrapS(pitCfg.exitRibbonEndS + 18, tot);
+    if (!isInPitWrapSpan(s, sStart, sEnd)) return 0;
+    const fromStart = wrapS(s - sStart, tot);
+    const toEnd = wrapS(sEnd - s, tot);
+    const ramp = 20;
+    const u0 = Math.min(1, fromStart / ramp);
+    const u1 = Math.min(1, toEnd / ramp);
+    const t = Math.min(u0, u1);
+    return t * t * (3 - 2 * t);
+  };
   const circuitBoards = tex.createCircuitBoards
     ? tex.createCircuitBoards(track.id, track.theme?.boards)
     : {
@@ -378,20 +399,32 @@ export function buildInterlagosWorld(scene, track, tex) {
   world.add(rubberMesh);
 
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
-  const runoffMat = new THREE.MeshStandardMaterial({
-    map: tex.runoffMap,
-    normalMap: tex.asphaltNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.86,
-    metalness: 0.03,
-    polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 2,
-  });
+  const runoffMat = streetPad
+    ? new THREE.MeshStandardMaterial({
+        color: 0x5c6470,
+        normalMap: tex.asphaltNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.90,
+        metalness: 0.04,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: tex.runoffMap,
+        normalMap: tex.asphaltNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.86,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      });
+  const runoffW = streetPad ? streetPad + 0.20 : 4.5;
   for (const side of [-1, 1]) {
     const rGeo = buildTrackRibbon(
       track, 0, track.totalLength, 1600,
-      (sp) => (side === -1 ? [-(sp.hw + 4.5), -sp.hw] : [sp.hw, sp.hw + 4.5]),
+      (sp) => (side === -1 ? [-(sp.hw + runoffW), -sp.hw] : [sp.hw, sp.hw + runoffW]),
       () => (side === -1 ? [-0.034, -0.018] : [-0.018, -0.034]),
       0.16,
       true
@@ -492,6 +525,11 @@ export function buildInterlagosWorld(scene, track, tex) {
 
   for (const side of [-1, 1]) {
     const getWallDist = (sp, s) => {
+      if (streetPad) {
+        const pb = side === pitSide ? getStreetPitBlend(s) : 0;
+        const target = side === -1 ? 13.0 : 14.0;
+        return sp.hw + streetPad + pb * (target - streetPad);
+      }
       const insideCurv = side * sp.curvature;
       const baseWall = side === -1
         ? sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 22.2 : 13.0)
@@ -503,8 +541,8 @@ export function buildInterlagosWorld(scene, track, tex) {
 
     // Strip 1: Level drivable grass shoulder from green runoff edge right under the concrete barrier wall
     buildStripMesh(1080, (sp, s) => {
-      const latIn = side * (sp.hw + 4.45);
-      const latWall = side * getWallDist(sp, s);
+      const latIn = side * (sp.hw + (streetPad ? streetPad : 4.45));
+      const latWall = side * (streetPad ? Math.max(sp.hw + streetPad + 0.08, getWallDist(sp, s)) : getWallDist(sp, s));
       const ix = sp.x + sp.rx * latIn;
       const iz = sp.z + sp.rz * latIn;
       const iy = sp.y + sp.ry * latIn - 0.042;
@@ -518,9 +556,10 @@ export function buildInterlagosWorld(scene, track, tex) {
     buildStripMesh(1080, (sp, s) => {
       const wallD = getWallDist(sp, s);
       const insideCurv = side * sp.curvature;
+      const skirtW = streetPad ? 3.8 : 8.5;
       const outerD = insideCurv > 0.015
-        ? Math.min(wallD + 7.5, Math.max(wallD + 1.4, 0.94 / insideCurv))
-        : wallD + 8.5;
+        ? Math.min(wallD + (streetPad ? 3.2 : 7.5), Math.max(wallD + 1.1, (streetPad ? 0.88 : 0.94) / insideCurv))
+        : wallD + skirtW;
       const latWall = side * wallD;
       const latOut = side * outerD;
       const wx = sp.x + sp.rx * latWall;
@@ -792,11 +831,19 @@ export function buildInterlagosWorld(scene, track, tex) {
     envMapIntensity: 0.22,
   });
   const getLeftOff = (sp, s) => {
+    if (streetPad) {
+      const pb = pitSide === -1 ? getStreetPitBlend(s) : 0;
+      return -(sp.hw + streetPad + pb * (12.6 - streetPad));
+    }
     const base = sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 21.8 : 12.6);
     const inK = -sp.curvature;
     return -(inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base);
   };
   const getRightOff = (sp, s) => {
+    if (streetPad) {
+      const pb = pitSide === 1 ? getStreetPitBlend(s) : 0;
+      return sp.hw + streetPad + pb * (13.6 - streetPad);
+    }
     const base = sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 21.8 : 13.6);
     const inK = sp.curvature;
     return inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base;
@@ -1519,7 +1566,15 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     g.fillText('BOX #12', 128, 252);
     g.fillStyle = '#00e676';
     g.font = '800 21px -apple-system, sans-serif';
-    g.fillText(track.id === 'silverstone' ? 'BRITISH GP' : track.id === 'imola' ? 'IMOLA GP' : 'BRASIL GP', 128, 292);
+    g.fillText(
+      track.id === 'monaco' ? 'MONACO GP'
+        : track.id === 'monza' ? 'ITALIAN GP'
+        : track.id === 'silverstone' ? 'BRITISH GP'
+        : track.id === 'imola' ? 'IMOLA GP'
+        : 'BRASIL GP',
+      128,
+      292
+    );
     const boxTex = new THREE.CanvasTexture(c);
     boxTex.anisotropy = 4;
     const pitBoxGeo = buildTrackRibbon(
@@ -2121,19 +2176,25 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   }
 
   // Trackside Barrier Sponsor Hoardings flush on concrete wall face
+  const streetPad = track.theme?.streetBarrierPad || 0;
+  const isMonaco = (track.theme?.scenery || '') === 'monaco';
   const sponsorTexes = [circuitBoards.main, circuitBoards.alt, circuitBoards.pirelli, circuitBoards.event];
-  const spGeo = new THREE.PlaneGeometry(11.0, 1.25);
+  const spGeo = new THREE.PlaneGeometry(streetPad ? 7.8 : 11.0, streetPad ? 1.02 : 1.25);
   let k = 0;
-  for (let s = 80; s < track.totalLength - 40; s += 46) {
+  for (let s = 80; s < track.totalLength - 40; s += (streetPad ? 52 : 46)) {
+    // Skip inside Monaco's illuminated Louis II Tunnel
+    if (isMonaco && s >= 1565 && s <= 1985) { k++; continue; }
     const sp = track.sampleAtS(s);
     const side = k % 2 === 0 ? 1 : -1;
     // Skip pit-wall open section on the pit side along Start/Finish
     if (side === pitSide && isInPitWrapSpan(s, pitCfg.ribbonStartS - 30, pitCfg.limitEndS + 30)) { k++; continue; }
-    const off = side === -1
-      ? -(sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8) ? 21.3 : 12.22))
-      : sp.hw + (track.hasGravelAt(s, 1, 8) ? 21.3 : 13.22);
+    const off = streetPad
+      ? side * (sp.hw + streetPad - 0.14)
+      : side === -1
+        ? -(sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8) ? 21.3 : 12.22))
+        : sp.hw + (track.hasGravelAt(s, 1, 8) ? 21.3 : 13.22);
     const panel = new THREE.Mesh(spGeo, new THREE.MeshBasicMaterial({ map: sponsorTexes[k % sponsorTexes.length], side: THREE.DoubleSide }));
-    panel.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 0.65, sp.z + sp.rz * off);
+    panel.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 0.62, sp.z + sp.rz * off);
     panel.rotation.y = Math.atan2(sp.fx, sp.fz) + Math.PI * 0.5;
     world.add(panel);
     k++;
@@ -2144,11 +2205,13 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   const hutRoofMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5 });
   const hutList = isInterlagos
     ? [355, 650, 1410, 2060, 2450, 2740, 2970, 3260]
-    : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
+    : isMonaco
+      ? [330, 740, 1080, 1420, 2110, 2410, 2860]
+      : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
   for (const ms of hutList) {
     const sp = track.sampleAtS(ms);
-    const hSide = !isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1;
-    const off = hSide * (sp.hw + 15.8);
+    const hSide = isMonaco ? 1 : (!isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1);
+    const off = hSide * (streetPad ? sp.hw + streetPad + 2.3 : sp.hw + 15.8);
     const hut = new THREE.Group();
     hut.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
     hut.rotation.y = Math.atan2(sp.fx, sp.fz);
@@ -2194,6 +2257,14 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   }
   if (scenery === 'silverstone') {
     _buildSilverstoneScenery(world, track);
+    return;
+  }
+  if (scenery === 'monza') {
+    _buildMonzaScenery(world, track);
+    return;
+  }
+  if (scenery === 'monaco') {
+    _buildMonacoScenery(world, track, tex);
     return;
   }
 
@@ -2384,6 +2455,342 @@ function _buildSilverstoneScenery(world, track) {
   bodyInst.instanceColor.needsUpdate = true;
   roofInst.instanceColor.needsUpdate = true;
   world.add(bodyInst, roofInst);
+}
+
+/** Authentic Lombardy Royal Park scenery for Monza: 1955 Sopraelevata high-speed banking arcs, Serraglio overpass & villas! */
+function _buildMonzaScenery(world, track) {
+  const bankMat = new THREE.MeshStandardMaterial({ color: 0x868c94, roughness: 0.93, metalness: 0.04, side: THREE.DoubleSide });
+  const pierMat = new THREE.MeshStandardMaterial({ color: 0x646b73, roughness: 0.92 });
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xdbe0e6 });
+
+  // 1. Two weathered concrete 1955 Sopraelevata 30-deg high-speed banked oval arc monuments in open infield clearings
+  const buildBankedArc = (cx, cz, radius, angStart, angEnd, segs = 26) => {
+    const baseY = track.sampleTerrainElevation(cx, cz);
+    const width = 16.5;
+    const bankAngle = 0.48; // ~27.5° historic concrete banking slope!
+    const pos = new Float32Array((segs + 1) * 2 * 3);
+    const idx = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = angStart + (i / segs) * (angEnd - angStart);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const rIn = radius - width * 0.5;
+      const rOut = radius + width * 0.5;
+      const vi = i * 6;
+      pos[vi]     = cx + ca * rIn;  pos[vi + 1] = baseY + 1.1;                               pos[vi + 2] = cz + sa * rIn;
+      pos[vi + 3] = cx + ca * rOut; pos[vi + 4] = baseY + 1.1 + Math.sin(bankAngle) * width; pos[vi + 5] = cz + sa * rOut;
+      if (i < segs) {
+        const p0 = i * 2, p1 = p0 + 1, p2 = p0 + 2, p3 = p0 + 3;
+        idx.push(p0, p1, p2, p1, p3, p2);
+      }
+      if (i % 4 === 0) {
+        const hPier = 1.1 + Math.sin(bankAngle) * width;
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(1.8, hPier, 2.2), pierMat);
+        pier.position.set(cx + ca * (rOut - 1.2), baseY + hPier * 0.5 - 0.8, cz + sa * (rOut - 1.2));
+        pier.rotation.y = -a;
+        world.add(pier);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, bankMat);
+    m.receiveShadow = true;
+    world.add(m);
+  };
+  buildBankedArc(-95,  565, 92, -0.35, 1.95, 24); // South Sopraelevata tribute arc (minD > 165m from track!)
+  buildBankedArc(-210, -560, 86, 2.55, 4.85, 24); // North Sopraelevata tribute arc (minD > 205m from track!)
+
+  // 2. Iconic Historic Banking Overpass spanning high above Curva del Serraglio (s = 3290 m)!
+  const spO = track.sampleAtS(3290);
+  const overpass = new THREE.Group();
+  overpass.position.set(spO.x, spO.y, spO.z);
+  overpass.rotation.y = Math.atan2(spO.fx, spO.fz);
+  const spanW = spO.hw * 2 + 34;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.35, 12.5), bankMat);
+  deck.position.set(0, 8.2, 0);
+  deck.rotation.x = 0.24; // characteristic tilted banking overpass silhouette!
+  deck.castShadow = true;
+  overpass.add(deck);
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.75, 0.45), stripeMat);
+  rail.position.set(0, 9.75, -5.8);
+  overpass.add(rail);
+  for (const sx of [-(spO.hw + 14.8), spO.hw + 14.8]) {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(2.6, 9.8, 10.5), pierMat);
+    col.position.set(sx, 4.4, 0);
+    col.castShadow = true;
+    overpass.add(col);
+  }
+  world.add(overpass);
+
+  // 3. Lombardy Royal Park villas & paddock pavilions strictly outside woodland perimeter
+  const rng = mulberry32(19222);
+  const villas = [];
+  for (let i = 0; i < 1200 && villas.length < 95; i++) {
+    const x = (rng() - 0.5) * 3200;
+    const z = (rng() - 0.5) * 3000;
+    let minD2 = Infinity;
+    for (let k = 0; k < track.count; k += 2) {
+      const p = track.points[k];
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < minD2) minD2 = d2;
+    }
+    if (minD2 < 140 * 140 || minD2 > 1380 * 1380) continue;
+    villas.push({
+      x, z,
+      y: track.sampleTerrainElevation(x, z),
+      w: 14 + rng() * 18,
+      d: 12 + rng() * 16,
+      h: 7 + rng() * 9,
+      rot: rng() * Math.PI,
+    });
+  }
+  if (!villas.length) return;
+  const bodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.78 }), villas.length);
+  const roofGeo = new THREE.ConeGeometry(0.76, 0.45, 4);
+  roofGeo.rotateY(Math.PI * 0.25);
+  const roofInst = new THREE.InstancedMesh(roofGeo, new THREE.MeshStandardMaterial({ roughness: 0.76 }), villas.length);
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  const walls = [0xf2e6d0, 0xe8d5b7, 0xeadfd1, 0xdfd3c3];
+  const roofs = [0xa84432, 0x943d2c, 0xb5533e, 0x823728];
+  villas.forEach((v, i) => {
+    dummy.position.set(v.x, v.y + v.h * 0.5 - 1.2, v.z);
+    dummy.rotation.set(0, v.rot, 0);
+    dummy.scale.set(v.w, v.h, v.d);
+    dummy.updateMatrix();
+    bodyInst.setMatrixAt(i, dummy.matrix);
+    cTmp.setHex(walls[i % walls.length]);
+    bodyInst.setColorAt(i, cTmp);
+    dummy.position.set(v.x, v.y + v.h + v.h * 0.20 - 1.2, v.z);
+    dummy.scale.set(v.w * 1.06, v.h * 0.55, v.d * 1.06);
+    dummy.updateMatrix();
+    roofInst.setMatrixAt(i, dummy.matrix);
+    cTmp.setHex(roofs[i % roofs.length]);
+    roofInst.setColorAt(i, cTmp);
+  });
+  bodyInst.instanceColor.needsUpdate = true;
+  roofInst.instanceColor.needsUpdate = true;
+  world.add(bodyInst, roofInst);
+}
+
+/** Authentic Principality of Monaco scenery: Azure Mediterranean Sea & Port Hercule, 22 Superyachts, Olympic Swimming Pool,
+ *  illuminated 390m curved Tunnel Louis II with seaside colonnade arches, and tiered Belle Époque Monte-Carlo hillside towers! */
+function _buildMonacoScenery(world, track, tex) {
+  // 1. Shimmering Azure Mediterranean Sea & Port Hercule Harbor Basin (y = 2.6m — strictly 3.6m below lowest road at y = 6.2m!)
+  const seaMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b7294,
+    roughness: 0.08,
+    metalness: 0.54,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.7,
+  });
+  const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200), seaMat);
+  seaMesh.rotation.x = -Math.PI * 0.5;
+  seaMesh.position.set(820, 2.6, 560);
+  world.add(seaMesh);
+
+  // 2. Stade Nautique Rainier III — Iconic Turquoise Olympic Swimming Pool beside Louis Chiron / Piscine (s = 2655, left/east quay!)
+  const spPool = track.sampleAtS(2655);
+  const poolGrp = new THREE.Group();
+  const poolOff = -(spPool.hw + 19.2); // side = -1 faces East toward Port Hercule!
+  poolGrp.position.set(spPool.x + spPool.rx * poolOff, 4.8, spPool.z + spPool.rz * poolOff);
+  poolGrp.rotation.y = Math.atan2(spPool.fx, spPool.fz);
+  const deckMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(22.5, 4.6, 56.0),
+    new THREE.MeshStandardMaterial({ color: 0xe6e2d8, roughness: 0.84 })
+  );
+  deckMesh.position.y = -2.25;
+  deckMesh.receiveShadow = true;
+  poolGrp.add(deckMesh);
+  const poolWater = new THREE.Mesh(
+    new THREE.PlaneGeometry(17.2, 49.0),
+    new THREE.MeshPhysicalMaterial({ color: 0x06b6d4, emissive: 0x084c61, emissiveIntensity: 0.35, roughness: 0.07, clearcoat: 1.0 })
+  );
+  poolWater.rotation.x = -Math.PI * 0.5;
+  poolWater.position.y = 0.08;
+  poolGrp.add(poolWater);
+  const laneMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  for (let lx = -6.0; lx <= 6.0; lx += 2.4) {
+    const ln = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 47.0), laneMat);
+    ln.rotation.x = -Math.PI * 0.5;
+    ln.position.set(lx, 0.11, 0);
+    poolGrp.add(ln);
+  }
+  world.add(poolGrp);
+
+  // 3. Moored Port Hercule Superyachts (22 sleek white multi-deck yachts floating at sea y = 2.6m!)
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.14 });
+  const teakMat = new THREE.MeshStandardMaterial({ color: 0xb68a5c, roughness: 0.72 });
+  const yachtGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f2942, roughness: 0.08, metalness: 0.78, clearcoat: 1.0 });
+  const yachtSlots = [
+    // Western quay row (facing Piscine / Tabac!)
+    [-190, 58, 1.48, 1.15], [-182, 92, 1.52, 1.32], [-178, 128, 1.50, 1.05], [-175, 166, 1.55, 1.45],
+    [-170, 206, 1.48, 1.22], [-164, 248, 1.52, 1.38], [-156, 290, 1.50, 1.10], [-142, 336, 1.45, 1.26],
+    // Northern quay row (below Quai des États-Unis / Nouvelle Chicane!)
+    [-112, 48, 0.18, 1.35], [-64, 52, 0.15, 1.18], [-14, 54, 0.22, 1.48], [42, 46, 0.28, 1.24],
+    [102, 34, 0.34, 1.55], [164, 18, 0.42, 1.28],
+    // Central marina & outer Riviera anchorage
+    [-70, 155, 1.12, 1.65], [15, 175, 0.88, 1.85], [115, 145, 0.72, 1.42], [215, 125, 0.65, 1.95],
+    [-40, 275, 1.25, 1.50], [72, 290, 0.95, 1.72], [185, 255, 0.80, 1.60], [290, 215, 0.55, 2.10],
+  ];
+  for (const [yx, yz, yRot, sc] of yachtSlots) {
+    const yg = new THREE.Group();
+    yg.position.set(yx, 2.6, yz);
+    yg.rotation.y = yRot;
+    yg.scale.setScalar(sc);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.2, 24.0), hullMat);
+    hull.position.y = 0.85;
+    yg.add(hull);
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(3.8, 7.2, 4), hullMat);
+    bow.rotation.x = Math.PI * 0.5;
+    bow.rotation.z = Math.PI * 0.25;
+    bow.scale.set(1.0, 0.42, 1.0);
+    bow.position.set(0, 1.05, 15.2);
+    yg.add(bow);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.22, 21.5), teakMat);
+    deck.position.y = 2.02;
+    yg.add(deck);
+    const cabin1 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.85, 13.5), hullMat);
+    cabin1.position.set(0, 3.0, -1.2);
+    yg.add(cabin1);
+    const win1 = new THREE.Mesh(new THREE.BoxGeometry(4.32, 0.72, 11.2), yachtGlassMat);
+    win1.position.set(0, 3.15, -0.5);
+    yg.add(win1);
+    const cabin2 = new THREE.Mesh(new THREE.BoxGeometry(3.3, 1.45, 8.2), hullMat);
+    cabin2.position.set(0, 4.55, -2.0);
+    yg.add(cabin2);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, 4.2, 6), hullMat);
+    mast.position.set(0, 7.1, -2.2);
+    yg.add(mast);
+    world.add(yg);
+  }
+
+  // 4. Illuminated 390m Curved Tunnel Louis II (s = 1580..1970m) — cliff wall RIGHT (+1), seaside colonnade arches LEFT (-1)!
+  const tunStart = 1580;
+  const tunEnd = 1970;
+  const tunSteps = 56;
+  const tunH = 6.35;
+  const tunDarkMat = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.88, metalness: 0.06, side: THREE.DoubleSide });
+  const tunExtMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ac, roughness: 0.84, metalness: 0.05 });
+  const tunLedMat = new THREE.MeshBasicMaterial({ color: 0xffd58e });
+
+  // Solid rock-cliff right wall (+1) & continuous overhanging ceiling roof slab
+  const rWallGeo = buildBarrierWall(track, tunStart, tunEnd, tunSteps, (sp) => sp.hw + 2.45, tunH, false);
+  const rWall = new THREE.Mesh(rWallGeo, tunDarkMat);
+  rWall.receiveShadow = true;
+  world.add(rWall);
+
+  const roofInGeo = buildTrackRibbon(
+    track, tunStart, tunEnd, tunSteps,
+    (sp) => [-(sp.hw + 2.65), sp.hw + 2.85],
+    () => [tunH, tunH],
+    0.1,
+    false
+  );
+  const roofOutGeo = buildTrackRibbon(
+    track, tunStart, tunEnd, tunSteps,
+    (sp) => [-(sp.hw + 2.95), sp.hw + 3.45],
+    () => [tunH + 1.25, tunH + 1.25],
+    0.1,
+    false
+  );
+  world.add(new THREE.Mesh(roofInGeo, tunDarkMat), new THREE.Mesh(roofOutGeo, tunExtMat));
+
+  // Seaside upper lintel frieze beam (side = -1 facing open Mediterranean Sea!) + arched sea-view concrete colonnade pillars
+  const lintelGeo = buildTrackRibbon(
+    track, tunStart, tunEnd, tunSteps,
+    (sp) => [-(sp.hw + 2.75), -(sp.hw + 2.25)],
+    () => [tunH - 1.45, tunH],
+    0.1,
+    false
+  );
+  world.add(new THREE.Mesh(lintelGeo, tunExtMat));
+
+  const ledStripGeo = buildTrackRibbon(
+    track, tunStart + 6, tunEnd - 6, tunSteps,
+    () => [-0.42, 0.42],
+    () => [tunH - 0.14, tunH - 0.14],
+    0.1,
+    false
+  );
+  world.add(new THREE.Mesh(ledStripGeo, tunLedMat));
+
+  const pillarGeo = new THREE.BoxGeometry(1.15, tunH, 1.55);
+  const portalArchMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+  const portalStripMat = new THREE.MeshBasicMaterial({ color: 0xce1126 });
+  for (let i = 0; i <= tunSteps; i++) {
+    const s = tunStart + (i / tunSteps) * (tunEnd - tunStart);
+    const sp = track.sampleSmoothAtS(s);
+    if (i % 2 === 0) {
+      const pOff = -(sp.hw + 2.52);
+      const pil = new THREE.Mesh(pillarGeo, tunExtMat);
+      pil.position.set(sp.x + sp.rx * pOff, sp.y + sp.ry * pOff + tunH * 0.5, sp.z + sp.rz * pOff);
+      pil.rotation.y = Math.atan2(sp.fx, sp.fz);
+      world.add(pil);
+    }
+    if (i === 0 || i === tunSteps) {
+      const hdr = new THREE.Group();
+      hdr.position.set(sp.x, sp.y, sp.z);
+      hdr.rotation.y = Math.atan2(sp.fx, sp.fz);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(sp.hw * 2 + 6.6, 1.65, 1.4), portalArchMat);
+      beam.position.y = tunH + 0.55;
+      hdr.add(beam);
+      const redBand = new THREE.Mesh(new THREE.BoxGeometry(sp.hw * 2 + 6.7, 0.28, 1.46), portalStripMat);
+      redBand.position.y = tunH - 0.15;
+      hdr.add(redBand);
+      world.add(hdr);
+    }
+  }
+
+  // 5. Tiered Monte-Carlo Belle Époque & Modern Luxury Cliffside Skyline (strictly on land north & west, ZERO towers in harbor!)
+  const rng = mulberry32(19292);
+  const bldgs = [];
+  for (let i = 0; i < 3200 && bldgs.length < 245; i++) {
+    const x = -1150 + rng() * 1950;
+    const z = -1220 + rng() * 1850;
+    // Exclude Port Hercule & open Mediterranean Sea completely!
+    if ((x > -275 && z > -28) || (x > 372 && z > -510) || (z > 498 && x > -355)) continue;
+    let minD2 = Infinity;
+    for (let k = 0; k < track.count; k += 2) {
+      const p = track.points[k];
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < minD2) minD2 = d2;
+    }
+    if (minD2 < 40 * 40 || minD2 > 1180 * 1180) continue;
+    const baseY = track.sampleTerrainElevation(x, z);
+    if (baseY < 7.0) continue;
+    const isHighRise = rng() < 0.36;
+    bldgs.push({
+      x, z, baseY,
+      w: isHighRise ? (18 + rng() * 18) : (14 + rng() * 20),
+      d: isHighRise ? (16 + rng() * 18) : (12 + rng() * 18),
+      h: isHighRise ? (36 + rng() * 68) : (14 + rng() * 26),
+      rot: rng() * Math.PI,
+    });
+  }
+  if (!bldgs.length) return;
+  const bldgMat = new THREE.MeshStandardMaterial({
+    map: tex.skylineMap,
+    roughness: 0.62,
+    metalness: 0.16,
+  });
+  const skyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bldgMat, bldgs.length);
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  const rivieraPalette = [0xf5ebd6, 0xedd7bc, 0xf2e4ce, 0xe8c7a6, 0xdce4ed, 0xf8f3ea, 0xe5d3be];
+  bldgs.forEach((b, i) => {
+    dummy.position.set(b.x, b.baseY + b.h * 0.5 - 6.0, b.z);
+    dummy.rotation.set(0, b.rot, 0);
+    dummy.scale.set(b.w, b.h, b.d);
+    dummy.updateMatrix();
+    skyInst.setMatrixAt(i, dummy.matrix);
+    cTmp.setHex(rivieraPalette[i % rivieraPalette.length]);
+    skyInst.setColorAt(i, cTmp);
+  });
+  skyInst.instanceColor.needsUpdate = true;
+  world.add(skyInst);
 }
 
 /** Authentic Emilia-Romagna scenery for Imola: winding Fiume Santerno river + terracotta-roofed hillside villas! */
@@ -2582,12 +2989,15 @@ function _buildTrees(world, track, rng, tex) {
   const sceneryKind = track.theme?.scenery || 'interlagos';
   const isImola = sceneryKind === 'imola';
   const isSilverstone = sceneryKind === 'silverstone';
+  const isMonza = sceneryKind === 'monza';
+  const isMonaco = sceneryKind === 'monaco';
   const isInterlagos = sceneryKind === 'interlagos';
+  const targetTrees = isMonza ? 1520 : isMonaco ? 420 : isSilverstone ? 1150 : 1380;
   const candidates = [];
   const cypressCandidates = [];
-  for (let i = 0; i < 4800 && candidates.length < (isSilverstone ? 1150 : 1380); i++) {
-    const x = (rng() - 0.5) * (isSilverstone ? 3000 : 2600);
-    const z = (rng() - 0.5) * (isSilverstone ? 2800 : 2400) + 40;
+  for (let i = 0; i < 5200 && candidates.length < targetTrees; i++) {
+    const x = (rng() - 0.5) * (isSilverstone || isMonza ? 3000 : isMonaco ? 2400 : 2600);
+    const z = (rng() - 0.5) * (isSilverstone || isMonza ? 2900 : isMonaco ? 2400 : 2400) + 40;
 
     let minD2 = Infinity;
     for (let k = 0; k < track.count; k += 2) {
@@ -2597,7 +3007,7 @@ function _buildTrees(world, track, rng, tex) {
       const d2 = dx * dx + dz * dz;
       if (d2 < minD2) minD2 = d2;
     }
-    const minClear = isSilverstone ? 76 : isImola ? 64 : 56;
+    const minClear = isSilverstone ? 76 : isImola ? 64 : isMonza ? 60 : isMonaco ? 44 : 56;
     if (minD2 < minClear * minClear) continue;
     if (isImola) {
       const santernoZ = -565 + Math.sin(x * 0.0028) * 32;
@@ -2607,6 +3017,13 @@ function _buildTrees(world, track, rng, tex) {
     } else if (isSilverstone) {
       // Keep WWII RAF crossed infield runway aprons & Wing paddock apron open and unobstructed
       if (Math.hypot(x - 75, z - 285) < 230) continue;
+    } else if (isMonza) {
+      // Keep historic 1955 Sopraelevata infield banking arcs clear of trees
+      if (Math.hypot(x + 95, z - 565) < 135) continue;
+      if (Math.hypot(x + 210, z + 560) < 125) continue;
+    } else if (isMonaco) {
+      // Keep Port Hercule harbor & Mediterranean Sea completely clear of trees!
+      if ((x > -280 && z > -35) || x > 365 || z > 495) continue;
     } else {
       if (Math.hypot(x - 85, z - 310) < 88) continue;
       if (Math.hypot((x - 1120) / 0.9, (z - 80) / 1.35) < 820) continue;
@@ -2614,8 +3031,9 @@ function _buildTrees(world, track, rng, tex) {
     }
 
     const y = track.sampleTerrainElevation(x, z);
-    const scale = 0.78 + rng() * 0.96;
-    if (isImola && rng() < 0.22 && cypressCandidates.length < 280) {
+    if (isMonaco && y < 7.5) continue;
+    const scale = isMonza ? (0.92 + rng() * 1.05) : (0.78 + rng() * 0.96);
+    if ((isImola || isMonza || isMonaco) && rng() < (isMonaco ? 0.34 : isMonza ? 0.14 : 0.22) && cypressCandidates.length < 280) {
       cypressCandidates.push({ x, y, z, scale: 0.9 + rng() * 0.85, rot: rng() * Math.PI * 2 });
     } else {
       candidates.push({ x, y, z, scale, rot: rng() * Math.PI * 2, isIpe: isInterlagos && rng() > 0.945 });

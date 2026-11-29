@@ -26,6 +26,8 @@ const TRACK_LABELS = {
   interlagos: '🇧🇷 Interlagos',
   imola: '🇮🇹 Imola',
   silverstone: '🇬🇧 Silverstone',
+  monza: '🇮🇹 Monza',
+  monaco: '🇲🇨 Monaco',
 };
 
 const PARITY_LABELS = {
@@ -213,7 +215,11 @@ export class MultiplayerOverlay {
           const nm = this._q('mp-room-name');
           if (nm && (!nm.dataset.edited || nm.dataset.edited === '0')) {
             const def =
-              val === 'silverstone'
+              val === 'monaco'
+                ? 'Monaco GP — Open Race'
+                : val === 'monza'
+                ? 'Italian GP — Open Race'
+                : val === 'silverstone'
                 ? 'British GP — Open Race'
                 : val === 'imola'
                 ? 'Imola GP — Open Race'
