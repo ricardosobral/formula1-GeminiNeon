@@ -12,6 +12,7 @@ import {
 } from '../track/pitLanePath.js';
 import {
   buildMonacoScenery,
+  buildMonacoCatchFences,
   createMonacoTerrainTexture,
   createMonacoSidewalkTexture,
   createMonacoArmcoTexture,
@@ -445,10 +446,10 @@ export function buildInterlagosWorld(scene, track, tex) {
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
   const runoffMat = streetPad
     ? new THREE.MeshStandardMaterial({
-        color: 0x5c6470,
+        color: 0x3b414a,
         normalMap: tex.asphaltNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.90,
+        normalScale: new THREE.Vector2(0.50, 0.50),
+        roughness: 0.88,
         metalness: 0.04,
         polygonOffset: true,
         polygonOffsetFactor: 2,
@@ -903,45 +904,64 @@ export function buildInterlagosWorld(scene, track, tex) {
     return inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base;
   };
 
-  const lw = new THREE.Mesh(buildBarrierWall(track, 0, track.totalLength, 1080, getLeftOff, 1.18, true), wallMat);
-  const rw = new THREE.Mesh(buildBarrierWall(track, 0, track.totalLength, 1080, getRightOff, 1.18, true), wallMat);
+  const wallSteps = isMonacoScene ? 1360 : 1080;
+  const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true);
+  const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true);
+  if (isMonacoScene) {
+    // Scale U repeat for 2048px 8-panel Monaco Armco + sponsor atlas (~48m cycle);
+    // flip U sign on right wall so sponsor lettering reads forward left-to-right on BOTH sides of the cockpit!
+    const lUv = lwGeo.attributes.uv;
+    for (let i = 0; i < lUv.count; i++) lUv.setX(i, lUv.getX(i) * 0.21);
+    lUv.needsUpdate = true;
+    const rUv = rwGeo.attributes.uv;
+    for (let i = 0; i < rUv.count; i++) rUv.setX(i, -rUv.getX(i) * 0.21);
+    rUv.needsUpdate = true;
+  }
+  const lw = new THREE.Mesh(lwGeo, wallMat);
+  const rw = new THREE.Mesh(rwGeo, wallMat);
   // Receive real grandstand/bridge/tree shadows without thin-wall self-shadow step at the shadow-frustum edge!
   lw.castShadow = rw.castShadow = false;
   lw.receiveShadow = rw.receiveShadow = true;
   world.add(lw, rw);
 
-  // Visible Wire Catch-Fence Mesh stretched between posts!
-  const fenceMat = new THREE.MeshBasicMaterial({
-    map: tex.fenceMap,
-    transparent: true,
-    opacity: 0.85,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  world.add(
-    new THREE.Mesh(buildFenceRibbon(track, 640, getLeftOff, 1.08, 3.55), fenceMat),
-    new THREE.Mesh(buildFenceRibbon(track, 640, getRightOff, 1.08, 3.55), fenceMat)
-  );
+  // Visible Wire Catch-Fence Mesh & Steel Posts:
+  // On Monaco, use dedicated FIA Grade 1 dark gunmetal two-tier angled catch-fences (4.2m stanchions, zero fence in Tunnel Louis II!)
+  if (isMonacoScene) {
+    buildMonacoCatchFences(world, track, getLeftOff, getRightOff, 1574, 1976);
+  } else {
+    const fenceMat = new THREE.MeshBasicMaterial({
+      map: tex.fenceMap,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    world.add(
+      new THREE.Mesh(buildFenceRibbon(track, 640, getLeftOff, 1.08, 3.55), fenceMat),
+      new THREE.Mesh(buildFenceRibbon(track, 640, getRightOff, 1.08, 3.55), fenceMat)
+    );
 
-  // Catch-Fence Steel Posts (Instanced)
-  const postGeo = new THREE.CylinderGeometry(0.055, 0.065, 3.65, 6);
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.34 });
-  const postMatrices = [];
-  const dummy = new THREE.Object3D();
-  for (let s = 0; s < track.totalLength; s += 16) {
-    const sp = track.sampleSmoothAtS(s);
-    for (const side of [-1, 1]) {
-      const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
-      dummy.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 1.85, sp.z + sp.rz * off);
-      dummy.rotation.set(0, Math.atan2(sp.fx, sp.fz), 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      postMatrices.push(dummy.matrix.clone());
+    // Catch-Fence Steel Posts (Instanced)
+    const postGeo = new THREE.CylinderGeometry(0.055, 0.065, 3.65, 6);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.34 });
+    const postMatrices = [];
+    const dummy = new THREE.Object3D();
+    for (let s = 0; s < track.totalLength; s += 16) {
+      const sp = track.sampleSmoothAtS(s);
+      for (const side of [-1, 1]) {
+        const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
+        dummy.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 1.85, sp.z + sp.rz * off);
+        dummy.rotation.set(0, Math.atan2(sp.fx, sp.fz), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        postMatrices.push(dummy.matrix.clone());
+      }
     }
+    const postInst = new THREE.InstancedMesh(postGeo, postMat, postMatrices.length);
+    postMatrices.forEach((m, i) => postInst.setMatrixAt(i, m));
+    world.add(postInst);
   }
-  const postInst = new THREE.InstancedMesh(postGeo, postMat, postMatrices.length);
-  postMatrices.forEach((m, i) => postInst.setMatrixAt(i, m));
-  world.add(postInst);
+  const dummy = new THREE.Object3D();
 
   // Stacked Tecpro / Tire Barrier Walls outside braking zones (red/white alternating with dark inner tire seam!)
   const tireStackGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.96, 12);
@@ -2532,10 +2552,11 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   }
 
   // Trackside Barrier Sponsor Hoardings flush on concrete wall face
+  // (Monaco bakes curved high-res sponsor panels straight into createMonacoArmcoTexture so zero flat panels clip/bury!)
   const sponsorTexes = [circuitBoards.main, circuitBoards.alt, circuitBoards.pirelli, circuitBoards.event];
   const spGeo = new THREE.PlaneGeometry(streetPad ? 7.8 : 11.0, streetPad ? 1.02 : 1.25);
   let k = 0;
-  for (let s = 80; s < track.totalLength - 40; s += (streetPad ? 52 : 46)) {
+  for (let s = 80; !isMonaco && s < track.totalLength - 40; s += (streetPad ? 52 : 46)) {
     // Skip inside Monaco's illuminated Louis II Tunnel
     if (isMonaco && s >= 1565 && s <= 1985) { k++; continue; }
     const sp = track.sampleAtS(s);

@@ -87,13 +87,15 @@ export const BRAKING_ZONES = [
   { turnInS: 2915, side: -1 }, // La Rascasse
 ];
 
-// Compact Monte Carlo Grandstands snug right behind the Armco walls & clear of Casino Palace + harbor view!
+// Continuous Monte-Carlo temporary grandstands framing Boulevard Albert 1er, Massenet & the full Port Hercule waterfront!
 export const GRANDSTANDS = [
-  { name: 'Tribune X (Start/Finish)', start: 3175, end: 3320, side: -1, offset: 3.8, depth: 10.5, tiers: 9, roof: true,  color: '#f1f5f9' },
-  { name: 'Tribune A (Sainte Dévote)',start: 35,   end: 170,  side: -1, offset: 3.8, depth: 10.5, tiers: 9, roof: true,  color: '#e5e7eb' },
-  { name: 'Tribune B (Massenet)',     start: 685,  end: 775,  side: -1, offset: 4.2, depth: 8.5,  tiers: 6, roof: false, color: '#f8fafc' },
-  { name: 'Tribune K (Tabac)',        start: 2435, end: 2525, side:  1, offset: 3.5, depth: 7.5,  tiers: 7, roof: false, color: '#e2e8f0' },
-  { name: 'Tribune L (Piscine)',      start: 2630, end: 2705, side:  1, offset: 3.5, depth: 7.5,  tiers: 7, roof: false, color: '#f1f5f9' },
+  { name: 'Tribune X (Start/Finish)', start: 3165, end: 3328, side: -1, offset: 3.6, depth: 10.5, tiers: 9, roof: true,  color: '#f1f5f9' },
+  { name: 'Tribune A (Sainte Dévote)',start: 28,   end: 184,  side: -1, offset: 3.6, depth: 10.5, tiers: 9, roof: true,  color: '#e5e7eb' },
+  { name: 'Tribune B (Massenet)',     start: 685,  end: 785,  side: -1, offset: 4.0, depth: 8.5,  tiers: 7, roof: false, color: '#f8fafc' },
+  { name: 'Tribune K1-K3 (Harbor)',   start: 2215, end: 2368, side:  1, offset: 3.4, depth: 8.0,  tiers: 8, roof: false, color: '#e2e8f0' },
+  { name: 'Tribune K4-K6 (Tabac)',    start: 2432, end: 2536, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: false, color: '#f1f5f9' },
+  { name: 'Tribune L-M (Piscine N)',  start: 2628, end: 2716, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: false, color: '#e5e7eb' },
+  { name: 'Tribune N-O-T (Piscine S)',start: 2778, end: 2902, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: true,  color: '#f1f5f9' },
 ];
 
 export const BRIDGES = [
