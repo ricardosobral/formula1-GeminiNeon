@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { createMonacoCatchFenceTexture } from './monacoScenery.js';
 import { resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
+import {
+  MONZA_ESCAPE_HW,
+  getMonzaChicaneData,
+  sampleMonzaWallPoint,
+} from '../track/monzaChicane.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -501,14 +506,24 @@ export function buildCircuitCatchFences(world, track, getLeftOff, getRightOff, p
     for (let i = 0; i < count; i++) {
       const frac = i / steps;
       const s = frac * totalLen;
-      const sp = track.sampleSmoothAtS(s);
-      const off = getOff(sp, s);
-      const bx = sp.x + sp.rx * off;
-      const by = sp.y + sp.ry * off;
-      const bz = sp.z + sp.rz * off;
-      const cantOff = off - sideSign * 0.28;
-      const cx = sp.x + sp.rx * cantOff;
-      const cz = sp.z + sp.rz * cantOff;
+      const mPt = sampleMonzaWallPoint(track, s, sideSign);
+      let bx, by, bz, cx, cz;
+      if (mPt) {
+        bx = mPt.x;
+        by = mPt.y;
+        bz = mPt.z;
+        cx = bx - mPt.rx * sideSign * 0.28;
+        cz = bz - mPt.rz * sideSign * 0.28;
+      } else {
+        const sp = track.sampleSmoothAtS(s);
+        const off = getOff(sp, s);
+        bx = sp.x + sp.rx * off;
+        by = sp.y + sp.ry * off;
+        bz = sp.z + sp.rz * off;
+        const cantOff = off - sideSign * 0.28;
+        cx = sp.x + sp.rx * cantOff;
+        cz = sp.z + sp.rz * cantOff;
+      }
       const u = (frac * totalLen) * 0.30;
       const vi = i * 9;
       positions[vi]     = bx; positions[vi + 1] = by + 1.02; positions[vi + 2] = bz;
@@ -545,20 +560,32 @@ export function buildCircuitCatchFences(world, track, getLeftOff, getRightOff, p
   const dummy = new THREE.Object3D();
   for (let s = 0; s < totalLen; s += postStepM) {
     const sp = track.sampleSmoothAtS(s);
-    const yaw = Math.atan2(sp.fx, sp.fz);
     for (const side of [-1, 1]) {
-      const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
-      const px = sp.x + sp.rx * off;
-      const py = sp.y + sp.ry * off;
-      const pz = sp.z + sp.rz * off;
+      const mPt = sampleMonzaWallPoint(track, s, side);
+      const yaw = mPt ? Math.atan2(mPt.fx, mPt.fz) : Math.atan2(sp.fx, sp.fz);
+      let px, py, pz, ax, az;
+      if (mPt) {
+        px = mPt.x;
+        py = mPt.y;
+        pz = mPt.z;
+        ax = px - mPt.rx * side * 0.14;
+        az = pz - mPt.rz * side * 0.14;
+      } else {
+        const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
+        px = sp.x + sp.rx * off;
+        py = sp.y + sp.ry * off;
+        pz = sp.z + sp.rz * off;
+        const midOff = off - side * 0.14;
+        ax = sp.x + sp.rx * midOff;
+        az = sp.z + sp.rz * midOff;
+      }
       dummy.position.set(px, py + 2.16, pz);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       postMats.push(dummy.matrix.clone());
 
-      const midOff = off - side * 0.14;
-      dummy.position.set(sp.x + sp.rx * midOff, py + 3.54, sp.z + sp.rz * midOff);
+      dummy.position.set(ax, py + 3.54, az);
       dummy.rotation.set(0, yaw, side * 0.38);
       dummy.updateMatrix();
       armMats.push(dummy.matrix.clone());
@@ -985,6 +1012,302 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
   // =========================================================================
   // 5. CHICANE ESCAPE ROADS, GREEN/WHITE CHEVRON RUNOFFS & ORANGE SLALOM BLOCKS
   // =========================================================================
+  // =========================================================================
+  // 5B. OPEN VARIANTE DEL RETTIFILO (TURN 1–2) STRAIGHT-ON ESCAPE ROAD,
+  //     EMERALD-GREEN APRONS, STAGGERED CHEVRON FOAM BOARDS & CURVED ORANGE CRESCENTS!
+  // =========================================================================
+  const createSlalomChevronTex = (passDir) => {
+    const W = 512;
+    const H = 128;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#d62828'; // Iconic Monza FIA red-orange polystyrene board
+    g.fillRect(0, 0, W, H);
+    // Bold crisp white directional chevrons pointing toward the open slalom gap!
+    g.fillStyle = '#f8fafc';
+    const step = 64;
+    const dir = passDir >= 0 ? 1 : -1;
+    for (let x = -step; x < W + step; x += step) {
+      g.beginPath();
+      g.moveTo(x, 12);
+      g.lineTo(x + 28, 12);
+      g.lineTo(x + 28 + dir * 24, H * 0.5);
+      g.lineTo(x + 28, H - 12);
+      g.lineTo(x, H - 12);
+      g.lineTo(x + dir * 24, H * 0.5);
+      g.closePath();
+      g.fill();
+    }
+    // Clean white top & bottom border strips + subtle polystyrene block vertical seams
+    g.fillStyle = '#f8fafc';
+    g.fillRect(0, 0, W, 8);
+    g.fillRect(0, H - 8, W, 8);
+    g.fillStyle = 'rgba(20,24,30,0.22)';
+    for (let x = 128; x < W; x += 128) g.fillRect(x, 0, 2, H);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  };
+
+  /** Smooth curved low-profile rounded orange apex banana crescent hugging Tricolore kerbs (no boxy blocks!). */
+  const buildCurvedOrangeCrescent = (s0, s1, side, innerPad, crescentW, peakH, steps = 28) => {
+    const cols = 6; // smooth rounded arch across width
+    const positions = [];
+    const indices = [];
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const s = s0 + (s1 - s0) * u;
+      const sp = track.sampleSmoothAtS(s);
+      const endTaper = Math.pow(Math.sin(u * Math.PI), 0.52);
+      const hScale = endTaper * peakH;
+      const wNow = crescentW * (0.35 + 0.65 * Math.pow(Math.sin(u * Math.PI), 0.38));
+      for (let j = 0; j < cols; j++) {
+        const v = j / (cols - 1);
+        const absLat = sp.hw + innerPad + v * wNow;
+        const lat = side * absLat;
+        const arch = Math.sin(v * Math.PI);
+        const yOff = 0.005 + hScale * arch;
+        positions.push(sp.x + sp.rx * lat, sp.y + sp.ry * lat + yOff, sp.z + sp.rz * lat);
+      }
+    }
+    for (let i = 0; i < steps; i++) {
+      for (let j = 0; j < cols - 1; j++) {
+        const a = i * cols + j;
+        const b = a + 1;
+        const c = (i + 1) * cols + j;
+        const d = c + 1;
+        if (side > 0) indices.push(a, b, c, b, d, c);
+        else indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const monzaChicane = getMonzaChicaneData(track);
+  if (monzaChicane) {
+    const { ptsL, ptsR, ptsE, slalomBoards } = monzaChicane;
+
+    // 1) Seamless flat Lombardy park grass/turf base spanning strictly between the wide outer walls [515..765]
+    {
+      const gPos = [];
+      const gUv = [];
+      const gIdx = [];
+      for (let i = 0; i < ptsL.length; i++) {
+        const pL = ptsL[i];
+        const pR = ptsR[i];
+        const lx = pL.x - pL.rx * 1.4;
+        const lz = pL.z - pL.rz * 1.4;
+        const rx = pR.x + pR.rx * 1.4;
+        const rz = pR.z + pR.rz * 1.4;
+        const baseY = Math.min(pL.y, pR.y) - 0.072;
+        gPos.push(lx, baseY, lz, rx, baseY, rz);
+        const v = (i / (ptsL.length - 1)) * 11.0;
+        gUv.push(0, v, 4.5, v);
+      }
+      for (let i = 0; i < ptsL.length - 1; i++) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        gIdx.push(a, b, c, b, d, c);
+      }
+      const gGeo = new THREE.BufferGeometry();
+      gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+      gGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gUv, 2));
+      gGeo.setIndex(gIdx);
+      gGeo.computeVertexNormals();
+      const plazaGrassTex = tex?.grassMap ? tex.grassMap.clone() : null;
+      if (plazaGrassTex) {
+        plazaGrassTex.wrapS = plazaGrassTex.wrapT = THREE.RepeatWrapping;
+        plazaGrassTex.repeat.set(1.0, 1.0);
+        plazaGrassTex.needsUpdate = true;
+      }
+      const plazaGrassMat = new THREE.MeshStandardMaterial({
+        map: plazaGrassTex || undefined,
+        color: plazaGrassTex ? 0x9ec488 : 0x5c8549,
+        roughness: 0.96,
+        metalness: 0.0,
+      });
+      const gMesh = new THREE.Mesh(gGeo, plazaGrassMat);
+      gMesh.receiveShadow = true;
+      world.add(gMesh);
+    }
+
+    // Helper: build flat ribbon along any world polyline (for the straight-on dark-asphalt escape road!)
+    const buildPolyRibbon = (pts, latL, latR, yOff, uScale, vScale) => {
+      const pos = [];
+      const uv = [];
+      const idx = [];
+      let dist = 0;
+      for (let i = 0; i < pts.length; i++) {
+        if (i > 0) dist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        const p = pts[i];
+        pos.push(
+          p.x + p.rx * latL, p.y + yOff, p.z + p.rz * latL,
+          p.x + p.rx * latR, p.y + yOff, p.z + p.rz * latR
+        );
+        uv.push(0, dist * vScale, (latR - latL) * uScale, dist * vScale);
+      }
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        idx.push(a, b, c, b, d, c);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    };
+
+    const escAsphaltMat = new THREE.MeshStandardMaterial({
+      map: tex?.asphaltMap || undefined,
+      normalMap: tex?.asphaltNormal || undefined,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      color: 0x3b4048,
+      roughness: 0.86,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+    const emeraldApronMat = new THREE.MeshStandardMaterial({
+      normalMap: tex?.asphaltNormal || undefined,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      color: 0x1ba366, // Iconic Monza bright emerald-green painted asphalt apron!
+      roughness: 0.72,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const whiteStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.68,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+
+    // 2) Wide open dark-asphalt straight-on Escape Road (11.8 m wide) + emerald-green edges & crisp white lines
+    //    (Edge stripes clipped strictly outside main racing asphalt so ZERO lines cross Turn 1 entry or Turn 2 exit!)
+    const escRoadMesh = new THREE.Mesh(
+      buildPolyRibbon(ptsE, -MONZA_ESCAPE_HW, MONZA_ESCAPE_HW, -0.026, 0.085, 0.085),
+      escAsphaltMat
+    );
+    escRoadMesh.receiveShadow = true;
+    world.add(escRoadMesh);
+    for (const sgn of [-1, 1]) {
+      const edgePts = ptsE.filter((ep) => {
+        const ex = ep.x + ep.rx * (sgn * MONZA_ESCAPE_HW);
+        const ez = ep.z + ep.rz * (sgn * MONZA_ESCAPE_HW);
+        const pr = track.projectPoint(ex, ez, ep.s);
+        return Math.abs(pr.lat) > pr.sample.hw + 0.65;
+      });
+      if (edgePts.length < 2) continue;
+      const a0 = sgn < 0 ? -(MONZA_ESCAPE_HW + 0.90) : MONZA_ESCAPE_HW;
+      const a1 = sgn < 0 ? -MONZA_ESCAPE_HW : (MONZA_ESCAPE_HW + 0.90);
+      const edgeGreen = new THREE.Mesh(buildPolyRibbon(edgePts, a0, a1, -0.024, 0.2, 0.1), emeraldApronMat);
+      edgeGreen.receiveShadow = true;
+      const w0 = sgn < 0 ? -(MONZA_ESCAPE_HW + 0.02) : (MONZA_ESCAPE_HW - 0.20);
+      const w1 = sgn < 0 ? -(MONZA_ESCAPE_HW - 0.20) : (MONZA_ESCAPE_HW + 0.02);
+      const edgeWhite = new THREE.Mesh(buildPolyRibbon(edgePts, w0, w1, -0.020, 1, 0.1), whiteStripeMat);
+      edgeWhite.receiveShadow = true;
+      world.add(edgeGreen, edgeWhite);
+    }
+
+    // 3) Wide open dark-asphalt infield triangle inside Turn 1 right (matches real Monza onboard right side!)
+    if (buildTrackRibbon) {
+      const infieldPad = new THREE.Mesh(
+        buildTrackRibbon(
+          track, 574, 658, 36,
+          (sp, _, frac) => {
+            const bell = Math.pow(Math.sin(frac * Math.PI), 0.55);
+            return [sp.hw + 0.8, sp.hw + 1.2 + bell * 13.8];
+          },
+          () => [-0.036, -0.044],
+          0.12,
+          false
+        ),
+        escAsphaltMat
+      );
+      infieldPad.receiveShadow = true;
+      world.add(infieldPad);
+
+      // 4) Iconic bright emerald-green painted aprons + crisp white border lines around T1 & T2!
+      const apronSpecs = [
+        // Turn 1 inside right wide curved emerald apron + white border
+        { s0: 586, s1: 648, side:  1, baseW: 0.85, peakExtra: 3.85, border: true,  steps: 36 },
+        // Turn 1 outside left bright green border framing the escape road entrance
+        { s0: 572, s1: 644, side: -1, baseW: 0.75, peakExtra: 0.55, border: false, steps: 32 },
+        // Turn 2 inside left curved emerald apron + white border
+        { s0: 642, s1: 688, side: -1, baseW: 0.80, peakExtra: 2.95, border: true,  steps: 28 },
+        // Turn 2 exit outside right emerald border
+        { s0: 648, s1: 736, side:  1, baseW: 0.90, peakExtra: 0.55, border: false, steps: 28 },
+      ];
+      for (const ap of apronSpecs) {
+        const widthAt = (f) => ap.baseW + ap.peakExtra * Math.pow(Math.sin(f * Math.PI), 0.62);
+        const geo = buildTrackRibbon(
+          track, ap.s0, ap.s1, ap.steps,
+          (sp, _, frac) => {
+            const w = widthAt(frac);
+            return ap.side > 0 ? [sp.hw, sp.hw + w] : [-(sp.hw + w), -sp.hw];
+          },
+          () => [-0.012, -0.014],
+          0.22,
+          false
+        );
+        const mesh = new THREE.Mesh(geo, emeraldApronMat);
+        mesh.receiveShadow = true;
+        world.add(mesh);
+        if (ap.border) {
+          const bGeo = buildTrackRibbon(
+            track, ap.s0, ap.s1, ap.steps,
+            (sp, _, frac) => {
+              const w = widthAt(frac);
+              return ap.side > 0 ? [sp.hw + w - 0.18, sp.hw + w + 0.04] : [-(sp.hw + w + 0.04), -(sp.hw + w - 0.18)];
+            },
+            () => [-0.008, -0.008],
+            0.22,
+            false
+          );
+          const bMesh = new THREE.Mesh(bGeo, whiteStripeMat);
+          bMesh.receiveShadow = true;
+          world.add(bMesh);
+        }
+      }
+    }
+
+    // 5) 4 staggered wide red-and-white directional chevron polystyrene slalom barrier boards across the escape road!
+    const chevRightTex = createSlalomChevronTex(+1);
+    const chevLeftTex = createSlalomChevronTex(-1);
+    const foamSideMat = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.72 });
+    const foamBaseMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88 });
+    for (const b of slalomBoards) {
+      const grp = new THREE.Group();
+      grp.position.set(b.x, b.y - 0.025, b.z);
+      grp.rotation.y = b.yaw;
+      const faceTex = b.passDir > 0 ? chevRightTex : chevLeftTex;
+      const faceMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.62, metalness: 0.02 });
+      const mats = [foamSideMat, foamSideMat, whiteMat, foamBaseMat, faceMat, faceMat];
+      const board = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), mats);
+      board.position.y = b.height * 0.5 + 0.04;
+      board.castShadow = true;
+      board.receiveShadow = true;
+      grp.add(board);
+      const baseRail = new THREE.Mesh(new THREE.BoxGeometry(b.width + 0.14, 0.06, b.depth + 0.18), foamBaseMat);
+      baseRail.position.y = 0.03;
+      grp.add(baseRail);
+      world.add(grp);
+    }
+  }
+
+  // Roggia & Ascari secondary chevron escape strips (unchanged)
   if (buildTrackRibbon) {
     const chevMat = new THREE.MeshStandardMaterial({
       map: createMonzaChevronRunoffTexture(),
@@ -994,7 +1317,6 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
       polygonOffsetFactor: -3,
     });
     const escapeZones = [
-      { s0: 572, s1: 642, side: -1, inOff: 1.55, outOff: 7.4 },  // T1 Rettifilo straight-on escape!
       { s0: 1785, s1: 1895, side: 1, inOff: 1.85, outOff: 6.8 }, // T4-T5 Roggia escape!
       { s0: 3605, s1: 3745, side: 1, inOff: 1.85, outOff: 6.6 }, // T8-T9 Ascari escape!
     ];
@@ -1016,61 +1338,47 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     }
   }
 
-  // Iconic Monza orange/white foam slalom chicane return boards (strictly outside hw + 3.2m!)
-  const foamOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65 });
-  const slalomSpecs = [
-    { s: 594, side: -1, off: 4.3 },
-    { s: 614, side: -1, off: 5.5 },
-    { s: 634, side: -1, off: 4.5 },
+  // Roggia foam return boards
+  const foamOrange = new THREE.MeshStandardMaterial({ color: 0xea6a1a, roughness: 0.50, metalness: 0.03 });
+  const roggiaSlalom = [
     { s: 1815, side: 1, off: 4.4 },
     { s: 1844, side: 1, off: 5.2 },
     { s: 1872, side: 1, off: 4.3 },
   ];
-  for (const sl of slalomSpecs) {
+  for (const sl of roggiaSlalom) {
     const sp = track.sampleSmoothAtS(sl.s);
     const lat = sl.side * (sp.hw + sl.off);
     const blk = new THREE.Group();
     blk.position.set(sp.x + sp.rx * lat, sp.y + sp.ry * lat, sp.z + sp.rz * lat);
     blk.rotation.y = Math.atan2(sp.fx, sp.fz);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.44, 0.24), foamOrange);
-    body.position.y = 0.22;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.52, 0.28), foamOrange);
+    body.position.y = 0.26;
     blk.add(body);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.57, 0.12, 0.26), whiteMat);
-    stripe.position.y = 0.25;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.87, 0.14, 0.30), whiteMat);
+    stripe.position.y = 0.28;
     blk.add(stripe);
     world.add(blk);
   }
 
-  // Low 0.14m bright orange anti-cut sausage strips & flexible yellow FIA apex bollards tucked outside chicane kerbs!
-  const sausageGeo = new THREE.BoxGeometry(0.46, 0.14, 2.35);
-  const sausageList = [
-    [618, 1, 1.56], [626, 1, 1.56], [634, 1, 1.56],
-    [652, -1, 1.56], [660, -1, 1.56], [668, -1, 1.56],
-    [1820, -1, 2.15], [1872, 1, 2.15], [3635, -1, 2.15], [3745, 1, 2.15], [3832, -1, 2.15],
+  // Authentic smooth curved low-profile rounded ORANGE banana crescents hugging Tricolore apex kerbs!
+  // (Replaces boxy rectangular orange blocks & tall yellow bollards at T1-T2, Roggia & Ascari!)
+  const crescentSpecs = [
+    { s0: 613,  s1: 637,  side:  1, innerPad: 1.16, w: 0.62, h: 0.044 }, // T1 Rettifilo right apex
+    { s0: 649,  s1: 673,  side: -1, innerPad: 1.16, w: 0.58, h: 0.042 }, // T2 Rettifilo left apex
+    { s0: 1810, s1: 1834, side: -1, innerPad: 1.62, w: 0.56, h: 0.038 }, // T4 Roggia left apex
+    { s0: 1860, s1: 1884, side:  1, innerPad: 1.62, w: 0.56, h: 0.038 }, // T5 Roggia right apex
+    { s0: 3624, s1: 3648, side: -1, innerPad: 1.62, w: 0.52, h: 0.032 }, // T8 Ascari entry
+    { s0: 3732, s1: 3762, side:  1, innerPad: 1.62, w: 0.54, h: 0.034 }, // T9 Ascari mid
+    { s0: 3818, s1: 3844, side: -1, innerPad: 1.62, w: 0.52, h: 0.032 }, // T10 Ascari exit
   ];
-  for (const [ss, sSide, sOff] of sausageList) {
-    const sp = track.sampleSmoothAtS(ss);
-    const lat = sSide * (sp.hw + sOff);
-    const m = new THREE.Mesh(sausageGeo, foamOrange);
-    m.position.set(sp.x + sp.rx * lat, sp.y + sp.ry * lat + 0.07, sp.z + sp.rz * lat);
-    m.rotation.y = Math.atan2(sp.fx, sp.fz);
-    world.add(m);
-  }
-  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.05 });
-  const bollardGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.44, 8);
-  const bollardBaseGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.05, 8);
-  const bollardBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-  for (const [bs, bSide] of [[619, 1], [627, 1], [634, 1], [653, -1], [661, -1], [668, -1]]) {
-    const sp = track.sampleSmoothAtS(bs);
-    const lat = bSide * (sp.hw + 2.02);
-    const bx = sp.x + sp.rx * lat;
-    const by = sp.y + sp.ry * lat;
-    const bz = sp.z + sp.rz * lat;
-    const post = new THREE.Mesh(bollardGeo, bollardMat);
-    post.position.set(bx, by + 0.22, bz);
-    const base = new THREE.Mesh(bollardBaseGeo, bollardBaseMat);
-    base.position.set(bx, by + 0.025, bz);
-    world.add(base, post);
+  for (const cs of crescentSpecs) {
+    const cMesh = new THREE.Mesh(
+      buildCurvedOrangeCrescent(cs.s0, cs.s1, cs.side, cs.innerPad, cs.w, cs.h, 28),
+      foamOrange
+    );
+    cMesh.receiveShadow = true;
+    cMesh.castShadow = true;
+    world.add(cMesh);
   }
 
   // =========================================================================
@@ -1082,8 +1390,25 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     const tecWhtMats = [];
     const tecGrnMats = [];
     const dummy = new THREE.Object3D();
+    // Follow the wide outer left wall along T1 escape road so Tecpro NEVER blocks the open runoff!
+    if (monzaChicane) {
+      let bi = 0;
+      for (let s = 560; s <= 715; s += 1.55) {
+        const mPt = sampleMonzaWallPoint(track, s, -1);
+        if (!mPt) continue;
+        dummy.position.set(mPt.x + mPt.rx * 0.62, mPt.y + 0.51, mPt.z + mPt.rz * 0.62);
+        dummy.rotation.set(0, Math.atan2(mPt.fx, mPt.fz), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        const mod = bi % 3;
+        if (mod === 0) tecRedMats.push(dummy.matrix.clone());
+        else if (mod === 1) tecWhtMats.push(dummy.matrix.clone());
+        else tecGrnMats.push(dummy.matrix.clone());
+        bi++;
+      }
+    }
     const zones = [
-      [560, 636, -1, 20.6], [1775, 1895, 1, 20.6],
+      [1775, 1895, 1, 20.6],
       [2155, 2325, -1, 20.6], [2520, 2635, -1, 20.6],
       [3595, 3685, 1, 20.6], [3700, 3815, -1, 20.6],
       [4800, 5100, -1, 20.6],

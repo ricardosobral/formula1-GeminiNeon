@@ -1,5 +1,6 @@
 import { INTERLAGOS_PIT_CONFIG, isInPitWrapSpan, getPitAsphaltEdges } from './pitLanePath.js';
 import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from './monacoChicane.js';
+import { isInMonzaOpenChicane, evaluateMonzaChicaneWalls, isOnMonzaEscapeOrPavedApron } from './monzaChicane.js';
 
 export const SURFACE = {
   RACING_LINE: 'RACING LINE',
@@ -659,6 +660,23 @@ export class TrackSpline {
           drag: 1.04,
           bumpY: kerbH > 0 ? kerbH : -0.01,
           rumble: kerbH > 0 ? 0.25 : 0.04,
+          leftBarrier,
+          rightBarrier,
+        };
+      }
+    }
+
+    // Monza open Variante del Rettifilo (T1-T2) straight-on paved asphalt escape road & painted aprons!
+    if (isInMonzaOpenChicane(this, s)) {
+      const ev = evaluateMonzaChicaneWalls(this, x, z, 0.05);
+      if (ev && ev.inside && isOnMonzaEscapeOrPavedApron(this, x, z, s, lat, hw)) {
+        return {
+          ...proj,
+          surface: SURFACE.RUNOFF,
+          grip: 0.90,
+          drag: 1.04,
+          bumpY: kerbH > 0 ? kerbH : 0,
+          rumble: kerbH > 0 ? 0.25 : 0.03,
           leftBarrier,
           rightBarrier,
         };

@@ -1,6 +1,7 @@
 import { SURFACE, wrapS } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
 import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from '../track/monacoChicane.js';
+import { isInMonzaOpenChicane, evaluateMonzaChicaneWalls, isTouchingMonzaSlalomBoard } from '../track/monzaChicane.js';
 
 export const COMPOUNDS = {
   // Real 18-inch low-profile F1 slicks: distinct lap-time hierarchy (Soft fastest, Med ~+0.55s/L, Hard ~+1.05s/L)
@@ -1250,6 +1251,31 @@ export class F1Physics {
         }
       }
 
+      // Monza open Variante del Rettifilo (s = 515..765): collide ONLY against the wide straight outer
+      // walls so drivers can overrun Turn 1 onto the paved escape road and slalom around the foam boards!
+      if (isInMonzaOpenChicane(this.track, cp.s)) {
+        const ev = evaluateMonzaChicaneWalls(this.track, px, pz, 0.28);
+        if (ev) {
+          if (ev.penL > worstPen) {
+            worstPen = ev.penL;
+            hitSide = -1;
+            hitLx = lx;
+            hitRx = ev.nxL;
+            hitRz = ev.nzL;
+            hitTireWall = true;
+          }
+          if (ev.penR > worstPen) {
+            worstPen = ev.penR;
+            hitSide = 1;
+            hitLx = lx;
+            hitRx = -ev.nxR;
+            hitRz = -ev.nzR;
+            hitTireWall = false;
+          }
+          continue;
+        }
+      }
+
       if (cp.lat < wallMinLat) {
         const pen = wallMinLat - cp.lat;
         if (pen > worstPen) {
@@ -1274,6 +1300,12 @@ export class F1Physics {
     }
 
     this.barrierHit = 0;
+    // Soft lightweight polystyrene slalom board brush on Monza T1 straight-on escape road (gentle foam scrub, never a hard brick wall!)
+    if (isInMonzaOpenChicane(this.track, postProj.s) && this.speed > 3.5 && isTouchingMonzaSlalomBoard(this.track, this.x, this.z, 0.72)) {
+      this.vx *= 0.986;
+      this.vz *= 0.986;
+      this.barrierHit = Math.max(this.barrierHit, 0.08);
+    }
     if (worstPen > 0 && hitSide !== 0) {
       // Push chassis center strictly back out along the exact wall normal so ZERO geometry clips through!
       const pushDir = -hitSide; // +1 pushes right (away from left wall), -1 pushes left (away from right wall)

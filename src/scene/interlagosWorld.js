@@ -29,6 +29,7 @@ import {
   buildInterlagosScenery,
 } from './interlagosScenery.js';
 import { sampleMonacoWallPoint } from '../track/monacoChicane.js';
+import { sampleMonzaWallPoint, isInMonzaOpenChicane } from '../track/monzaChicane.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -488,12 +489,16 @@ export function buildInterlagosWorld(scene, track, tex) {
         polygonOffsetFactor: 2,
         polygonOffsetUnits: 2,
       });
+  const isMonzaTrackEarly = (track.theme?.scenery || '') === 'monza';
   const runoffW = streetPad ? streetPad + 0.20 : 4.5;
   for (const side of [-1, 1]) {
     const rGeo = buildTrackRibbon(
       track, 0, track.totalLength, 1600,
       (sp) => (side === -1 ? [-(sp.hw + runoffW), -sp.hw] : [sp.hw, sp.hw + runoffW]),
-      () => (side === -1 ? [-0.034, -0.018] : [-0.018, -0.034]),
+      (_, s) => {
+        if (isMonzaTrackEarly && s >= 565 && s <= 748) return [-0.38, -0.38];
+        return side === -1 ? [-0.034, -0.018] : [-0.018, -0.034];
+      },
       0.16,
       true
     );
@@ -612,9 +617,11 @@ export function buildInterlagosWorld(scene, track, tex) {
 
     // Strip 1: Level drivable shoulder from runoff edge right under the concrete barrier wall
     buildStripMesh(1080, (sp, s) => {
-      const mPt = isMonacoScene ? sampleMonacoWallPoint(track, s, side) : null;
+      const mPt = isMonacoScene
+        ? sampleMonacoWallPoint(track, s, side)
+        : (isMonzaTrackEarly ? sampleMonzaWallPoint(track, s, side) : null);
       if (mPt) {
-        // Sink strip cleanly beneath Monaco's seamless dark-asphalt Nouvelle Chicane harbor plaza!
+        // Sink strip cleanly beneath Monaco's Nouvelle Chicane plaza / Monza's open Variante del Rettifilo escape complex!
         return [mPt.x, mPt.y - 0.35, mPt.z, mPt.x, mPt.y - 0.35, mPt.z];
       }
       const latIn = side * (sp.hw + (streetPad ? streetPad : 4.45));
@@ -630,10 +637,12 @@ export function buildInterlagosWorld(scene, track, tex) {
 
     // Strip 2: Outer embankment skirt strictly BEHIND the barrier walls sloping down into bowl terrain
     buildStripMesh(1080, (sp, s) => {
-      const mPt = isMonacoScene ? sampleMonacoWallPoint(track, s, side) : null;
+      const mPt = isMonacoScene
+        ? sampleMonacoWallPoint(track, s, side)
+        : (isMonzaTrackEarly ? sampleMonzaWallPoint(track, s, side) : null);
       if (mPt) {
-        const ox = mPt.x + mPt.rx * side * 3.8;
-        const oz = mPt.z + mPt.rz * side * 3.8;
+        const ox = mPt.x + mPt.rx * side * (isMonacoScene ? 3.8 : 8.5);
+        const oz = mPt.z + mPt.rz * side * (isMonacoScene ? 3.8 : 8.5);
         const wy = mPt.y - 0.065;
         const oy = Math.min(wy - 0.35, track.sampleTerrainElevation(ox, oz) - 0.08);
         return side === -1 ? [ox, oy, oz, mPt.x, wy, mPt.z] : [mPt.x, wy, mPt.z, ox, oy, oz];
@@ -967,8 +976,12 @@ export function buildInterlagosWorld(scene, track, tex) {
   };
 
   const wallSteps = hasFlushBarrierAtlas ? 1360 : 1080;
-  const monacoLeftPt = isMonacoScene ? (_, s) => sampleMonacoWallPoint(track, s, -1) : null;
-  const monacoRightPt = isMonacoScene ? (_, s) => sampleMonacoWallPoint(track, s, 1) : null;
+  const monacoLeftPt = isMonacoScene
+    ? (_, s) => sampleMonacoWallPoint(track, s, -1)
+    : (isMonzaScene ? (_, s) => sampleMonzaWallPoint(track, s, -1) : null);
+  const monacoRightPt = isMonacoScene
+    ? (_, s) => sampleMonacoWallPoint(track, s, 1)
+    : (isMonzaScene ? (_, s) => sampleMonzaWallPoint(track, s, 1) : null);
   const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true, monacoLeftPt);
   const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true, monacoRightPt);
   if (hasFlushBarrierAtlas) {
@@ -2677,7 +2690,9 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   for (const ms of hutList) {
     const sp = track.sampleAtS(ms);
     const hSide = isMonaco ? 1 : (!isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1);
-    const mPt = isMonaco ? sampleMonacoWallPoint(track, ms, hSide) : null;
+    const mPt = isMonaco
+      ? sampleMonacoWallPoint(track, ms, hSide)
+      : (isInMonzaOpenChicane(track, ms) ? sampleMonzaWallPoint(track, ms, hSide) : null);
     const hut = new THREE.Group();
     if (mPt) {
       hut.position.set(mPt.x + mPt.rx * hSide * 2.4, mPt.y, mPt.z + mPt.rz * hSide * 2.4);

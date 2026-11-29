@@ -63,9 +63,8 @@ export const KERB_ZONES = [
   { start: 5045, end: 5185, side: -1, width: 1.60, type: 'painted',  height: 0.008 },
 ];
 
-// Wide classic Monza gravel traps strictly on the outside radius of turns (0 barrier folds!)
+// Wide classic Monza gravel traps strictly on the outside radius of turns (T1 straight-on is paved asphalt escape road!)
 export const GRAVEL_ZONES = [
-  { start: 582,  end: 634,  side: -1, offset: 4.5, width: 16.5 }, // T1 Rettifilo outside left
   { start: 1800, end: 1858, side:  1, offset: 4.5, width: 15.5 }, // T4 Roggia outside right
   { start: 2160, end: 2315, side: -1, offset: 4.5, width: 17.5 }, // Lesmo 1 outside left
   { start: 2525, end: 2625, side: -1, offset: 4.5, width: 17.0 }, // Lesmo 2 outside left
@@ -88,7 +87,7 @@ export const GRANDSTANDS = [
   { name: 'Tribuna Centrale Sud',       start: 5510, end: 5765, side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e5e7eb' },
   { name: 'Tribuna Centrale Nord',      start: 15,   end: 280,  side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e2e8f0' },
   { name: 'Tribuna 26 • Laterale Destra', start: 295, end: 495, side: -1, offset: 16.5, depth: 16, tiers: 12, roof: true,  color: '#dce4ec' },
-  { name: 'Prima Variante Stand',       start: 515,  end: 634,  side: -1, offset: 25.0, depth: 16, tiers: 13, roof: true,  color: '#f1f5f9' },
+  { name: 'Prima Variante Stand',       start: 515,  end: 634,  side: -1, offset: 29.0, depth: 16, tiers: 13, roof: true,  color: '#f1f5f9' },
   { name: 'Gradinate Curva Biassono',   start: 975,  end: 1240, side: -1, offset: 19.0, depth: 14, tiers: 10, roof: false, color: '#dfe5ec' },
   { name: 'Roggia Grandstand',          start: 1785, end: 1920, side: -1, offset: 18.5, depth: 14, tiers: 11, roof: false, color: '#e2e8f0' },
   { name: 'Lesmo Stand',                start: 2170, end: 2305, side: -1, offset: 25.0, depth: 15, tiers: 12, roof: true,  color: '#dce4ec' },
