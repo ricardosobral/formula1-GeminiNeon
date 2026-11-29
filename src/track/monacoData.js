@@ -42,36 +42,36 @@ export const DRS_ZONES = [
   { name: 'Boulevard Albert 1er', start: 3105, end: 185 },
 ];
 
-// Iconic Monaco Red & White Principality street kerbs!
+// Iconic Monaco Red & White Principality street kerbs — flush painted boulevard gutters vs brutal Piscine & Nouvelle Chicane!
 export const KERB_ZONES = [
   // Sainte Devote
-  { start: 205,  end: 248,  side:  1, width: 1.10 },
-  { start: 235,  end: 272,  side: -1, width: 1.05 },
-  // Massenet & Casino Square
-  { start: 725,  end: 855,  side: -1, width: 1.05 },
-  { start: 895,  end: 955,  side:  1, width: 1.10 },
+  { start: 205,  end: 248,  side:  1, width: 1.10, type: 'tall',     height: 0.068 },
+  { start: 235,  end: 272,  side: -1, width: 1.05, type: 'painted',  height: 0.009 },
+  // Massenet (flush painted boulevard line!) & Casino Square
+  { start: 725,  end: 855,  side: -1, width: 1.05, type: 'painted',  height: 0.008 },
+  { start: 895,  end: 955,  side:  1, width: 1.10, type: 'low',      height: 0.030 },
   // Mirabeau Haute
-  { start: 1135, end: 1198, side:  1, width: 1.10 },
-  // Fairmont Hairpin
-  { start: 1272, end: 1352, side: -1, width: 1.10 },
+  { start: 1135, end: 1198, side:  1, width: 1.10, type: 'standard', height: 0.054 },
+  // Fairmont Hairpin (steep inside concrete curb)
+  { start: 1272, end: 1352, side: -1, width: 1.10, type: 'tall',     height: 0.072 },
   // Mirabeau Bas & Portier
-  { start: 1372, end: 1408, side:  1, width: 1.05 },
-  { start: 1445, end: 1495, side:  1, width: 1.10 },
-  // Nouvelle Chicane
-  { start: 2105, end: 2140, side: -1, width: 1.15 },
-  { start: 2132, end: 2168, side:  1, width: 1.15 },
-  { start: 2162, end: 2195, side: -1, width: 1.05 },
-  // Tabac
-  { start: 2385, end: 2432, side: -1, width: 1.10 },
-  // Swimming Pool Complex (Louis Chiron + Piscine)
-  { start: 2538, end: 2582, side: -1, width: 1.15 },
-  { start: 2578, end: 2620, side:  1, width: 1.15 },
-  { start: 2712, end: 2748, side:  1, width: 1.15 },
-  { start: 2742, end: 2778, side: -1, width: 1.15 },
+  { start: 1372, end: 1408, side:  1, width: 1.05, type: 'low',      height: 0.034 },
+  { start: 1445, end: 1495, side:  1, width: 1.10, type: 'standard', height: 0.052 },
+  // Nouvelle Chicane (steep anti-cut raised concrete curbs!)
+  { start: 2105, end: 2140, side: -1, width: 1.15, type: 'tall',     height: 0.082 },
+  { start: 2132, end: 2168, side:  1, width: 1.15, type: 'tall',     height: 0.080 },
+  { start: 2162, end: 2195, side: -1, width: 1.05, type: 'painted',  height: 0.010 },
+  // Tabac (flush painted street edge!)
+  { start: 2385, end: 2432, side: -1, width: 1.10, type: 'painted',  height: 0.008 },
+  // Swimming Pool Complex (Louis Chiron fast S -> infamous launching Piscine apexes!)
+  { start: 2538, end: 2582, side: -1, width: 1.15, type: 'standard', height: 0.056 },
+  { start: 2578, end: 2620, side:  1, width: 1.15, type: 'standard', height: 0.058 },
+  { start: 2712, end: 2748, side:  1, width: 1.15, type: 'extreme',  height: 0.096 },
+  { start: 2742, end: 2778, side: -1, width: 1.15, type: 'extreme',  height: 0.092 },
   // La Rascasse & Antony Noghes
-  { start: 2925, end: 2972, side:  1, width: 1.10 },
-  { start: 3018, end: 3060, side:  1, width: 1.10 },
-  { start: 3052, end: 3082, side: -1, width: 1.05 },
+  { start: 2925, end: 2972, side:  1, width: 1.10, type: 'tall',     height: 0.070 },
+  { start: 3018, end: 3060, side:  1, width: 1.10, type: 'standard', height: 0.054 },
+  { start: 3052, end: 3082, side: -1, width: 1.05, type: 'painted',  height: 0.009 },
 ];
 
 // Authentic Monaco street circuit: ZERO gravel traps (tight Armco / TecPro walls right on the street edge!)

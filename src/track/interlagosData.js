@@ -45,32 +45,32 @@ export const DRS_ZONES = [
   { name: 'Reta dos Boxes 2', start: 0,    end: 245  },
 ];
 
-// Signature Interlagos Green / Yellow / White raised sawtooth kerbs
+// Signature Interlagos Green / Yellow / White kerbs — tall bumpy apexes vs flush painted Subida sweepers!
 // side: -1 = LEFT edge (inside CCW), +1 = RIGHT edge (outside CCW)
 export const KERB_ZONES = [
-  { start: 265,  end: 368,  side: -1, width: 1.55 }, // T1 Senna S inside left
-  { start: 330,  end: 405,  side:  1, width: 1.4  }, // T1->T2 outside right
-  { start: 390,  end: 468,  side:  1, width: 1.55 }, // T2 Senna S inside right
-  { start: 445,  end: 515,  side: -1, width: 1.45 }, // T2 exit outside left
-  { start: 515,  end: 622,  side: -1, width: 1.5  }, // T3 Curva do Sol inside left (opens cleanly for pit exit merge apron!)
-  { start: 675,  end: 760,  side:  1, width: 1.4  }, // T3 exit outside right
-  { start: 1345, end: 1445, side: -1, width: 1.55 }, // T4 Descida do Lago inside left
-  { start: 1435, end: 1515, side:  1, width: 1.45 }, // T4 exit outside right
-  { start: 1510, end: 1625, side: -1, width: 1.5  }, // T5 inside left
-  { start: 1615, end: 1700, side:  1, width: 1.45 }, // T5 exit outside right
-  { start: 1960, end: 2155, side:  1, width: 1.5  }, // T6-7 Ferradura inside right
-  { start: 2145, end: 2225, side: -1, width: 1.45 }, // T7 exit outside left
-  { start: 2265, end: 2348, side:  1, width: 1.5  }, // T8 Laranjinha inside right
-  { start: 2378, end: 2505, side: -1, width: 1.55 }, // T9 Pinheirinho inside left
-  { start: 2495, end: 2570, side:  1, width: 1.45 }, // T9 exit outside right
-  { start: 2690, end: 2775, side:  1, width: 1.6  }, // T10 Bico de Pato inside right
-  { start: 2770, end: 2840, side: -1, width: 1.45 }, // T10 exit outside left
-  { start: 2875, end: 3020, side: -1, width: 1.5  }, // T11 Mergulho inside left
-  { start: 3010, end: 3095, side:  1, width: 1.45 }, // T11 exit outside right
-  { start: 3190, end: 3365, side: -1, width: 1.55 }, // T12 Juncao inside left
-  { start: 3355, end: 3465, side:  1, width: 1.55 }, // T12 Juncao exit outside right (famous traction kerb!)
-  { start: 3560, end: 3685, side: -1, width: 1.4  }, // T13 inside left
-  { start: 3935, end: 3982, side: -1, width: 1.45 }, // T14-15 inside left (opens cleanly for Arquibancadas pit entry!)
+  { start: 265,  end: 368,  side: -1, width: 1.55, type: 'tall',     height: 0.076 }, // T1 Senna S inside left
+  { start: 330,  end: 405,  side:  1, width: 1.4,  type: 'low',      height: 0.028 }, // T1->T2 outside right
+  { start: 390,  end: 468,  side:  1, width: 1.55, type: 'tall',     height: 0.074 }, // T2 Senna S inside right
+  { start: 445,  end: 515,  side: -1, width: 1.45, type: 'low',      height: 0.028 }, // T2 exit outside left
+  { start: 515,  end: 622,  side: -1, width: 1.5,  type: 'standard', height: 0.052 }, // T3 Curva do Sol inside left
+  { start: 675,  end: 760,  side:  1, width: 1.4,  type: 'painted',  height: 0.010 }, // T3 exit flush painted apron
+  { start: 1345, end: 1445, side: -1, width: 1.55, type: 'tall',     height: 0.068 }, // T4 Descida do Lago inside left
+  { start: 1435, end: 1515, side:  1, width: 1.45, type: 'low',      height: 0.030 }, // T4 exit outside right
+  { start: 1510, end: 1625, side: -1, width: 1.5,  type: 'standard', height: 0.046 }, // T5 inside left
+  { start: 1615, end: 1700, side:  1, width: 1.45, type: 'painted',  height: 0.010 }, // T5 exit flush painted apron
+  { start: 1960, end: 2155, side:  1, width: 1.5,  type: 'tall',     height: 0.072 }, // T6-7 Ferradura inside right
+  { start: 2145, end: 2225, side: -1, width: 1.45, type: 'low',      height: 0.030 }, // T7 exit outside left
+  { start: 2265, end: 2348, side:  1, width: 1.5,  type: 'tall',     height: 0.068 }, // T8 Laranjinha inside right
+  { start: 2378, end: 2505, side: -1, width: 1.55, type: 'tall',     height: 0.076 }, // T9 Pinheirinho inside left
+  { start: 2495, end: 2570, side:  1, width: 1.45, type: 'low',      height: 0.032 }, // T9 exit outside right
+  { start: 2690, end: 2775, side:  1, width: 1.6,  type: 'extreme',  height: 0.088 }, // T10 Bico de Pato tall hairpin inside
+  { start: 2770, end: 2840, side: -1, width: 1.45, type: 'low',      height: 0.028 }, // T10 exit outside left
+  { start: 2875, end: 3020, side: -1, width: 1.5,  type: 'standard', height: 0.046 }, // T11 Mergulho inside left
+  { start: 3010, end: 3095, side:  1, width: 1.45, type: 'painted',  height: 0.009 }, // T11 exit flush painted apron
+  { start: 3190, end: 3365, side: -1, width: 1.55, type: 'tall',     height: 0.078 }, // T12 Juncao inside left
+  { start: 3355, end: 3465, side:  1, width: 1.55, type: 'standard', height: 0.048 }, // T12 Juncao exit traction kerb
+  { start: 3560, end: 3685, side: -1, width: 1.4,  type: 'painted',  height: 0.008 }, // T13 Curva do Café flush painted
+  { start: 3935, end: 3982, side: -1, width: 1.45, type: 'painted',  height: 0.008 }, // T14-15 Subida dos Boxes flush painted
 ];
 
 // Gravel trap runoff zones outside key braking corners

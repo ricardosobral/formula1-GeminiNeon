@@ -5009,6 +5009,13 @@ class InterlagosSim {
   /** Zero any carried-over kerb, grass, scrub, lockup, or camera-shake channels while on smooth pit asphalt. */
   _clearPitVibrationState(p, longAccel = 0, latAccel = 0) {
     p.kerbRumbleAudio = 0;
+    p.kerbRumbleLeft = 0;
+    p.kerbRumbleRight = 0;
+    p.kerbRumbleFront = 0;
+    p.kerbRumbleRear = 0;
+    p.kerbHeightMax = 0;
+    p.kerbStraddle = 0;
+    p.kerbPlankStrike = 0;
     p.kerbPan = 0;
     p.kerbWheelFrac = 0;
     p.frontScrubAudio = 0;
@@ -5648,8 +5655,9 @@ class InterlagosSim {
       // Dual-motor haptic feedback for understeer scrub, oversteer breakaway, and kerbs!
       const act = gp.vibrationActuator;
       if (act && act.playEffect && this.started && !this.paused) {
-        const weak = Math.min(1, this.physics.frontScrubAudio * 0.85 + this.physics.kerbRumbleAudio * 0.4);
-        const strong = Math.min(1, this.physics.rearHowlAudio * 0.65 + this.physics.kerbRumbleAudio * 0.75 + this.physics.barrierHit);
+        const kHScale = Math.max(0.25, Math.min(1.5, (this.physics.kerbHeightMax || 0.052) / 0.056));
+        const weak = Math.min(1, this.physics.frontScrubAudio * 0.85 + (this.physics.kerbRumbleFront || this.physics.kerbRumbleAudio) * 0.45);
+        const strong = Math.min(1, this.physics.rearHowlAudio * 0.65 + this.physics.kerbRumbleAudio * 0.68 * kHScale + (this.physics.kerbPlankStrike || 0) * 0.55 + this.physics.barrierHit);
         if (weak > 0.05 || strong > 0.05) {
           act.playEffect('dual-rumble', { duration: 45, weakMagnitude: weak, strongMagnitude: strong }).catch(() => {});
         }
@@ -5851,18 +5859,30 @@ class InterlagosSim {
     const fwd = this._tmpCamFwd.set(sinY, Math.sin(p.roadPitch), cosY).normalize();
     const rgt = this._tmpCamRgt.set(-cosY, Math.sin(p.roadBank), sinY).normalize();
     const up = this._tmpCamUp.crossVectors(rgt, fwd).normalize();
+    this.camera.up.set(0, 1, 0);
 
-    // Controlled chassis tremor on kerbs, scrub & rear axle-tramp wheelspin (completely frozen when paused or parked!)
+    // Controlled side-biased chassis tremor on kerbs, scrub & rear axle-tramp wheelspin (frozen when paused/parked/pit!)
     const spinAmt = p.wheelspinAmount || 0;
     const isActiveMotion = !this.paused && (p.speed > 0.25 || spinAmt > 0.08);
     if (isActiveMotion) {
       this.shakePhase += dt * (38 + p.speed * 0.45 + spinAmt * 22);
     }
-    const shakeMag = isActiveMotion
-      ? p.kerbRumbleAudio * 0.0072 + p.frontScrubAudio * 0.005 + spinAmt * 0.0042 + p.barrierHit * 0.075
+    const kRumbleL = isActiveMotion ? (p.kerbRumbleLeft || 0) : 0;
+    const kRumbleR = isActiveMotion ? (p.kerbRumbleRight || 0) : 0;
+    const kPlank = isActiveMotion ? (p.kerbPlankStrike || 0) : 0;
+    const kTooth = p.kerbToothPitch || 0.85;
+    const kHScale = Math.max(0.22, Math.min(1.5, (p.kerbHeightMax || 0.052) / 0.056));
+    const kSaw = isActiveMotion ? Math.sin(((p.trackS || 0) / kTooth) * Math.PI * 2) : 0;
+    // Asymmetric roll tremor: when LEFT wheels hit a tall kerb, the LEFT side of the horizon bounces/trembles harder!
+    const kSideDiff = kRumbleL - kRumbleR;
+    const camKerbRoll = isActiveMotion
+      ? (kSideDiff * (0.35 + 0.65 * kSaw) * 0.0088 * kHScale + kPlank * Math.sin(this.shakePhase * 2.9) * 0.0045)
       : 0;
-    const shX = Math.sin(this.shakePhase * 1.7) * shakeMag;
-    const shY = Math.cos(this.shakePhase * 2.3) * shakeMag;
+    const shakeMag = isActiveMotion
+      ? p.kerbRumbleAudio * 0.0068 * kHScale + kPlank * 0.0055 + p.frontScrubAudio * 0.005 + spinAmt * 0.0042 + p.barrierHit * 0.075
+      : 0;
+    const shX = Math.sin(this.shakePhase * 1.7) * shakeMag - kSideDiff * kSaw * 0.0038 * kHScale;
+    const shY = Math.cos(this.shakePhase * 2.3) * shakeMag + kPlank * Math.abs(kSaw) * 0.0055;
 
     // Show T-Cam roll-hoop pod & airbox rim in external/nose/customCamera views; hide inside T-CAM, T-CAM HI, or COCKPIT rear glance!
     const isTCamMode = (mode === 'T-CAM' || mode === 'T-CAM HI') && !this.customCamera;
@@ -5933,6 +5953,7 @@ class InterlagosSim {
         pos.z + Math.cos(lookYaw) * 28
       );
       this.camera.position.copy(pos);
+      this.camera.up.set(rgt.x * camKerbRoll, 1, rgt.z * camKerbRoll).normalize();
       this.camera.lookAt(look);
       return;
     }
@@ -5981,6 +6002,7 @@ class InterlagosSim {
         pos.z + Math.cos(lookYaw) * 26
       );
       this.camera.position.copy(pos);
+      this.camera.up.set(rgt.x * camKerbRoll, 1, rgt.z * camKerbRoll).normalize();
       this.camera.lookAt(look);
       return;
     }
@@ -6006,6 +6028,7 @@ class InterlagosSim {
         .addScaledVector(up, 0.56 + p.heave);
       const look = this._tmpCamLook.copy(pos).addScaledVector(fwd, 32).addScaledVector(up, -0.7);
       this.camera.position.copy(pos);
+      this.camera.up.set(rgt.x * camKerbRoll, 1, rgt.z * camKerbRoll).normalize();
       this.camera.lookAt(look);
       return;
     }
@@ -6074,6 +6097,7 @@ class InterlagosSim {
         pos.z - cosY * 28
       );
       this.camera.position.copy(pos);
+      this.camera.up.set(rgt.x * camKerbRoll, 1, rgt.z * camKerbRoll).normalize();
       this.camera.lookAt(look);
       return;
     }

@@ -36,31 +36,31 @@ export const DRS_ZONES = [
   { name: 'Rettilineo Opposto',  start: 3925, end: 4745 },
 ];
 
-// Classic Italian Tricolore Green / White / Crimson sawtooth kerbs!
+// Classic Italian Tricolore Green / White / Crimson kerbs — calibrated to Monza's 2024-2026 resurfaced flatter modern profile!
 export const KERB_ZONES = [
-  // Variante del Rettifilo (T1-T2) — tighter Tricolore kerbs prevent straight-lining
-  { start: 604,  end: 642,  side:  1, width: 1.20 },
-  { start: 642,  end: 682,  side: -1, width: 1.20 },
-  { start: 682,  end: 730,  side:  1, width: 1.25 },
-  // Curva Biassono / Curva Grande exit
-  { start: 1020, end: 1320, side:  1, width: 1.45 },
-  // Variante della Roggia (T4-T5)
-  { start: 1795, end: 1848, side: -1, width: 1.65 },
-  { start: 1845, end: 1900, side:  1, width: 1.65 },
-  { start: 1898, end: 1955, side: -1, width: 1.50 },
-  // Lesmo 1 & Lesmo 2
-  { start: 2165, end: 2305, side:  1, width: 1.60 },
-  { start: 2275, end: 2365, side: -1, width: 1.55 },
-  { start: 2535, end: 2610, side:  1, width: 1.60 },
-  { start: 2595, end: 2680, side: -1, width: 1.55 },
-  // Variante Ascari (T8-T9-T10)
-  { start: 3600, end: 3670, side: -1, width: 1.65 },
-  { start: 3695, end: 3795, side:  1, width: 1.65 },
-  { start: 3798, end: 3868, side: -1, width: 1.65 },
-  { start: 3858, end: 3930, side:  1, width: 1.55 },
-  // Curva Alboreto / Parabolica (T11)
-  { start: 4800, end: 5095, side:  1, width: 1.60 },
-  { start: 5045, end: 5185, side: -1, width: 1.60 },
+  // Variante del Rettifilo (T1-T2) — firmer chicane apexes backed by orange anti-cut sausages
+  { start: 604,  end: 642,  side:  1, width: 1.20, type: 'standard', height: 0.058 },
+  { start: 642,  end: 682,  side: -1, width: 1.20, type: 'standard', height: 0.056 },
+  { start: 682,  end: 730,  side:  1, width: 1.25, type: 'low',      height: 0.024 },
+  // Curva Biassono / Curva Grande — flush painted inside track-limit line!
+  { start: 1020, end: 1320, side:  1, width: 1.45, type: 'painted',  height: 0.008 },
+  // Variante della Roggia (T4-T5) — flattened in 2024 resurfacing
+  { start: 1795, end: 1848, side: -1, width: 1.65, type: 'standard', height: 0.048 },
+  { start: 1845, end: 1900, side:  1, width: 1.65, type: 'standard', height: 0.048 },
+  { start: 1898, end: 1955, side: -1, width: 1.50, type: 'low',      height: 0.024 },
+  // Lesmo 1 & Lesmo 2 (modern low bevelled apexes)
+  { start: 2165, end: 2305, side:  1, width: 1.60, type: 'low',      height: 0.036 },
+  { start: 2275, end: 2365, side: -1, width: 1.55, type: 'low',      height: 0.024 },
+  { start: 2535, end: 2610, side:  1, width: 1.60, type: 'low',      height: 0.038 },
+  { start: 2595, end: 2680, side: -1, width: 1.55, type: 'low',      height: 0.024 },
+  // Variante Ascari (T8-T9-T10) — flattened in 2024 so cars attack aggressively!
+  { start: 3600, end: 3670, side: -1, width: 1.65, type: 'low',      height: 0.030 },
+  { start: 3695, end: 3795, side:  1, width: 1.65, type: 'low',      height: 0.034 },
+  { start: 3798, end: 3868, side: -1, width: 1.65, type: 'low',      height: 0.030 },
+  { start: 3858, end: 3930, side:  1, width: 1.55, type: 'painted',  height: 0.009 },
+  // Curva Alboreto / Parabolica (T11) — low inner bevel, flush painted outer exit apron
+  { start: 4800, end: 5095, side:  1, width: 1.60, type: 'low',      height: 0.026 },
+  { start: 5045, end: 5185, side: -1, width: 1.60, type: 'painted',  height: 0.008 },
 ];
 
 // Wide classic Monza gravel traps strictly on the outside radius of turns (0 barrier folds!)

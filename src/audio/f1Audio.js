@@ -1075,28 +1075,56 @@ export class F1Audio {
     this.fbOsc2.start();
   }
 
-  /** Trigger a punchy stereo-panned damped suspension thud when crossing a 0.85m Interlagos sawtooth kerb block */
-  _triggerKerbThud(intensity, speed, pan = 0) {
+  /** Trigger a height-aware, hard-stereo-panned suspension thud when crossing a kerb tooth (+ plank scrape on tall straddles!) */
+  _triggerKerbThud(intensity, speed, pan = 0, kerbHeight = 0.052, kerbType = 'standard', plankStrike = 0) {
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    const hNorm = Math.max(0.15, Math.min(1.6, kerbHeight / 0.056));
+    const isPainted = kerbType === 'painted';
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'triangle';
-    const baseHz = 56 + Math.min(34, speed * 0.42);
-    osc.frequency.setValueAtTime(baseHz * 1.45, t);
-    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.65, t + 0.055);
+    osc.type = isPainted ? 'sine' : 'triangle';
+    // Painted lines produce a crisp lighter high-pitched paint zip; tall/extreme kerbs boom deeper through the carbon tub!
+    const baseHz = isPainted
+      ? 112 + Math.min(58, speed * 0.65)
+      : Math.max(38, (64 - (hNorm - 0.8) * 14) + Math.min(34, speed * 0.40));
+    const dur = isPainted ? 0.036 : (0.052 + hNorm * 0.018);
+    osc.frequency.setValueAtTime(baseHz * (isPainted ? 1.25 : 1.52), t);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.60, t + dur * 0.82);
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(Math.min(0.32, intensity * 0.28), t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.068);
+    const peakGain = isPainted
+      ? Math.min(0.11, intensity * 0.16)
+      : Math.min(0.38, intensity * (0.20 + hNorm * 0.11));
+    g.gain.linearRampToValueAtTime(peakGain, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    let dest = this.busKerbs || this.master;
     if (typeof ctx.createStereoPanner === 'function') {
       const pNode = ctx.createStereoPanner();
-      pNode.pan.setValueAtTime(pan * 0.65, t);
-      osc.connect(g).connect(pNode).connect(this.busKerbs || this.master);
-    } else {
-      osc.connect(g).connect(this.busKerbs || this.master);
+      // Hard left/right stereo separation (up to ±0.88) so left-wheel vs right-wheel kerb strikes are immediately palpable!
+      pNode.pan.setValueAtTime(Math.max(-0.92, Math.min(0.92, pan * 0.92)), t);
+      pNode.connect(dest);
+      dest = pNode;
     }
+    osc.connect(g).connect(dest);
     osc.start(t);
-    osc.stop(t + 0.072);
+    osc.stop(t + dur + 0.006);
+
+    // Metallic titanium skid-plank scrape / bottoming clack when the middle of the car straddles a tall kerb!
+    if (plankStrike > 0.18 && this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1350 + Math.random() * 900;
+      bp.Q.value = 2.4;
+      const pg = ctx.createGain();
+      const pAmp = Math.min(0.18, plankStrike * 0.14);
+      pg.gain.setValueAtTime(pAmp, t);
+      pg.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
+      src.connect(bp).connect(pg).connect(this.busKerbs || this.master);
+      src.start(t, Math.random() * 1.6, 0.05);
+    }
   }
 
   /** Trigger a crisp short carbon-floor pebble impact tick inside gravel traps */
@@ -1432,12 +1460,20 @@ export class F1Audio {
     this.gWind.gain.setTargetAtTime(windBase * (isTrackside ? 1 : (1 - 0.24 * slip) * wakeFlutter), t, 0.04);
     this.windBp.frequency.setTargetAtTime(isTrackside ? 280 : Math.max(210, 340 + vNorm * 820 - slip * 155), t, 0.045);
 
-    // --- Distance-Spaced Sawtooth Interlagos Kerb Thuds (attenuated on external trackside TV cameras!) ---
-    if (!isTrackside && phys.kerbRumbleAudio > 0.12 && phys.speed > 4) {
+    // --- Distance-Spaced Kerb Thuds scaled by each kerb's real tooth pitch, height & stereo L/R side! ---
+    if (!isTrackside && phys.kerbRumbleAudio > 0.07 && phys.speed > 4) {
+      const toothM = phys.kerbToothPitch || 0.85;
       this.kerbDistAccum += phys.speed * dt;
-      if (this.kerbDistAccum >= 0.85) {
-        this.kerbDistAccum %= 0.85;
-        this._triggerKerbThud(phys.kerbRumbleAudio, phys.speed, phys.kerbPan || 0);
+      if (this.kerbDistAccum >= toothM) {
+        this.kerbDistAccum %= toothM;
+        this._triggerKerbThud(
+          phys.kerbRumbleAudio,
+          phys.speed,
+          phys.kerbPan || 0,
+          phys.kerbHeightMax || 0.052,
+          phys.kerbType || 'standard',
+          phys.kerbPlankStrike || 0
+        );
       }
     } else {
       this.kerbDistAccum = 0.6; // instant thud on first kerb touch!

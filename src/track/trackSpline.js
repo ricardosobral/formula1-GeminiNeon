@@ -10,6 +10,19 @@ export const SURFACE = {
   GRASS: 'GRASS',
 };
 
+/**
+ * FIA Grade 1 kerb profile classes (single source of truth for 3D ribbon heights,
+ * wheel sawtooth vibration, grip/drag, stereo audio pitch, and floor-plank straddling!).
+ * Per-zone `height` (meters) overrides `peakH` when specified in a circuit's `KERB_ZONES`.
+ */
+export const KERB_PROFILES = {
+  painted:  { peakH: 0.008, innerRatio: 0.50, toothM: 0.45, rippleAmp: 0.0006, grip: 0.94, drag: 1.02, rumbleBase: 0.12, rumbleVar: 0.08 },
+  low:      { peakH: 0.028, innerRatio: 0.30, toothM: 0.72, rippleAmp: 0.0028, grip: 0.91, drag: 1.06, rumbleBase: 0.34, rumbleVar: 0.18 },
+  standard: { peakH: 0.052, innerRatio: 0.29, toothM: 0.85, rippleAmp: 0.0052, grip: 0.87, drag: 1.12, rumbleBase: 0.56, rumbleVar: 0.26 },
+  tall:     { peakH: 0.076, innerRatio: 0.28, toothM: 0.92, rippleAmp: 0.0086, grip: 0.82, drag: 1.18, rumbleBase: 0.74, rumbleVar: 0.30 },
+  extreme:  { peakH: 0.096, innerRatio: 0.27, toothM: 0.96, rippleAmp: 0.0115, grip: 0.78, drag: 1.24, rumbleBase: 0.88, rumbleVar: 0.32 },
+};
+
 export function wrapS(s, total = 4306.03) {
   let r = s % total;
   if (r < 0) r += total;
@@ -465,20 +478,47 @@ export class TrackSpline {
     return false;
   }
 
+  /** Resolve effective FIA kerb profile (type + optional per-zone height override in meters). */
+  getKerbProfile(kerb = null) {
+    const type = kerb?.type && KERB_PROFILES[kerb.type] ? kerb.type : 'standard';
+    const base = KERB_PROFILES[type];
+    const peakH = typeof kerb?.height === 'number' && Number.isFinite(kerb.height)
+      ? Math.max(0.004, Math.min(0.125, kerb.height))
+      : base.peakH;
+    return {
+      type,
+      peakH,
+      innerRatio: base.innerRatio,
+      toothM: kerb?.toothM ?? base.toothM,
+      rippleAmp: base.rippleAmp * (peakH / base.peakH),
+      grip: kerb?.grip ?? base.grip,
+      drag: kerb?.drag ?? base.drag,
+      rumbleBase: base.rumbleBase,
+      rumbleVar: base.rumbleVar,
+    };
+  }
+
   /** Single-source-of-truth kerb cross-section heights [hInner, hOuter] for longitudinal frac in [0,1]. */
-  getKerbHeights(frac) {
+  getKerbHeights(frac, kerb = null) {
     const f = Math.max(0, Math.min(1, frac));
+    const prof = this.getKerbProfile(kerb);
+    if (prof.type === 'painted') {
+      // Flush anti-slip painted apron: virtually flat 4-8mm paint coat (zero step-up!)
+      return [0.004, prof.peakH];
+    }
     const taper =
       Math.sin(Math.min(1, f * 6) * Math.PI * 0.5) *
       Math.sin(Math.min(1, (1 - f) * 6) * Math.PI * 0.5);
-    const hInner = 0.008 + 0.012 * taper; // 0.8cm -> 2.0cm smooth inner asphalt lip
-    const hOuter = 0.012 + 0.046 * taper; // 1.2cm -> 5.8cm authentic Interlagos FIA beveled kerb
+    const minLip = Math.min(0.007, prof.peakH * 0.22);
+    const innerPeak = Math.max(minLip, prof.peakH * prof.innerRatio);
+    const hInner = minLip + (innerPeak - minLip) * taper;
+    const hOuter = minLip * 1.35 + (prof.peakH - minLip * 1.35) * taper;
     return [hInner, hOuter];
   }
 
   /**
    * Exact vertical height above the banked asphalt plane at (s, lat) matching the 3D kerb ribbon mesh (<1mm).
-   * Optional footprintHalfW (>0) returns the peak height under a tire contact patch (0.17m) or chassis half-width.
+   * Optional footprintHalfW (>0) returns the peak height under a tire contact patch (0.17m) or floor plank (0.44m).
    */
   getKerbHeightAt(s, lat, hw, footprintHalfW = 0) {
     const side = lat < 0 ? -1 : 1;
@@ -497,9 +537,9 @@ export class TrackSpline {
     if (len <= 0) return 0;
     const dist = s >= k.start ? s - k.start : s + total - k.start;
     const frac = Math.max(0, Math.min(1, dist / len));
-    const [hInner, hOuter] = this.getKerbHeights(frac);
+    const [hInner, hOuter] = this.getKerbHeights(frac, k);
 
-    // Sample the highest point of the ascending ramp covered by the tire/wheel footprint
+    // Sample the highest point of the ascending ramp covered by the tire/wheel/plank footprint
     const sampleAbs = Math.min(outerEdge, Math.max(innerEdge, absLat + footprintHalfW));
     const u = Math.max(0, Math.min(1, (sampleAbs - innerEdge) / (k.width + 0.12)));
     // Slight smooth falloff right off the back outer edge so leaving the kerb doesn't step sharply
@@ -510,7 +550,7 @@ export class TrackSpline {
     return (hInner + (hOuter - hInner) * u) * backFade;
   }
 
-  /** Returns surface type, grip multiplier, rolling drag multiplier, and vertical bump height */
+  /** Returns surface type, grip multiplier, rolling drag multiplier, kerb metadata, and vertical bump height */
   queryWheelSurface(x, z, hintS) {
     const proj = this.projectPoint(x, z, hintS);
     const { sample, s, lat } = proj;
@@ -521,7 +561,10 @@ export class TrackSpline {
     // Barrier lateral limit (keeps car inside circuit corridor — supports gravel on both sides!)
     const leftBarrier = -(hw + (this.hasGravelAt(s, -1, 8.0) && this.id !== 'interlagos' ? 21.5 : 12.5));
     const rightBarrier = hw + (this.hasGravelAt(s, 1, 8.0) ? 21.5 : 13.5);
-    const kerbH = this.getKerbHeightAt(s, lat, hw, 0.17);
+    const nearKerb = absLat + 0.17 >= hw - 0.12 ? this.hasKerbAt(s, side) : null;
+    const nearProf = nearKerb ? this.getKerbProfile(nearKerb) : null;
+    const kerbH = nearKerb ? this.getKerbHeightAt(s, lat, hw, 0.17) : 0;
+    const lipRumble = kerbH > 0.005 && nearProf ? Math.min(0.42, (kerbH / 0.052) * nearProf.rumbleBase * 0.55) : 0;
 
     if (absLat <= hw) {
       const distFromLine = Math.abs(lat - sample.racingLine);
@@ -532,7 +575,10 @@ export class TrackSpline {
           grip: 1.03,
           drag: 1.0,
           bumpY: kerbH,
-          rumble: kerbH > 0.004 ? 0.25 : 0,
+          rumble: lipRumble,
+          kerbType: nearProf && kerbH > 0.005 ? nearProf.type : null,
+          kerbHeight: kerbH,
+          kerbToothM: nearProf ? nearProf.toothM : 0.85,
           leftBarrier,
           rightBarrier,
         };
@@ -545,7 +591,10 @@ export class TrackSpline {
         grip: nearEdge,
         drag: 1.0,
         bumpY: kerbH,
-        rumble: kerbH > 0.004 ? 0.25 : 0,
+        rumble: lipRumble,
+        kerbType: nearProf && kerbH > 0.005 ? nearProf.type : null,
+        kerbHeight: kerbH,
+        kerbToothM: nearProf ? nearProf.toothM : 0.85,
         leftBarrier,
         rightBarrier,
       };
@@ -564,6 +613,9 @@ export class TrackSpline {
           drag: 1.0,
           bumpY: 0,
           rumble: 0,
+          kerbType: null,
+          kerbHeight: 0,
+          kerbToothM: 0.85,
           leftBarrier,
           rightBarrier,
         };
@@ -571,18 +623,26 @@ export class TrackSpline {
     }
 
     const over = absLat - hw;
-    const kerb = this.hasKerbAt(s, side);
+    const kerb = nearKerb || this.hasKerbAt(s, side);
     if (kerb && over <= kerb.width) {
-      // Exact visual ramp height + upward-only sawtooth ripple every 0.85m (tire NEVER dips below solid kerb mesh!)
-      const saw = Math.sin((s / 0.85) * Math.PI * 2);
-      const lift = kerbH + Math.max(0, saw) * 0.0045;
+      const prof = nearProf || this.getKerbProfile(kerb);
+      // Exact visual ramp height + upward-only sawtooth ripple spaced by kerb's real tooth pitch!
+      const saw = Math.sin((s / prof.toothM) * Math.PI * 2);
+      const depthFrac = Math.max(0.25, Math.min(1, (over + 0.12) / (kerb.width + 0.12)));
+      const lift = kerbH + Math.max(0, saw) * prof.rippleAmp * (0.55 + 0.45 * depthFrac);
+      // Rumble scales smoothly with how deep up the ramp the tire rides AND the kerb's real height!
+      const rampScale = prof.type === 'painted' ? 1.0 : (0.62 + 0.38 * depthFrac);
+      const rumble = (prof.rumbleBase + prof.rumbleVar * Math.abs(saw)) * rampScale;
       return {
         ...proj,
         surface: SURFACE.KERB,
-        grip: 0.88,
-        drag: 1.12,
+        grip: prof.grip,
+        drag: prof.drag,
         bumpY: lift,
-        rumble: 0.65 + 0.35 * Math.abs(saw),
+        rumble,
+        kerbType: prof.type,
+        kerbHeight: prof.peakH,
+        kerbToothM: prof.toothM,
         leftBarrier,
         rightBarrier,
       };

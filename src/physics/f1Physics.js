@@ -202,6 +202,15 @@ export class F1Physics {
     this.gravelAudio = 0;
     this.frontLoadPan = 0;
     this.kerbRumbleAudio = 0;
+    this.kerbRumbleLeft = 0;
+    this.kerbRumbleRight = 0;
+    this.kerbRumbleFront = 0;
+    this.kerbRumbleRear = 0;
+    this.kerbHeightMax = 0;
+    this.kerbToothPitch = 0.85;
+    this.kerbType = null;
+    this.kerbStraddle = 0;
+    this.kerbPlankStrike = 0;
     this.kerbPan = 0;
     this.kerbWheelFrac = 0;
     this.sparkIntensity = 0;
@@ -488,8 +497,23 @@ export class F1Physics {
     // Dirty air strips more front-wing downforce (-11%) than rear (-5%) -> authentic cornering understeer in wake!
     const smFrontFactor = this.drsActive ? 0.72 : 1.0;
     const smRearFactor = this.drsActive ? 0.70 : 1.0;
-    const dfFront = Math.max(0, q * clTotal * frontAeroShare * smFrontFactor * (1 - 0.11 * this.slipstream));
-    const dfRear = Math.max(0, q * clTotal * (1 - frontAeroShare) * smRearFactor * (1 - 0.05 * this.slipstream));
+    const rawDfFront = Math.max(0, q * clTotal * frontAeroShare * smFrontFactor * (1 - 0.11 * this.slipstream));
+    const rawDfRear = Math.max(0, q * clTotal * (1 - frontAeroShare) * smRearFactor * (1 - 0.05 * this.slipstream));
+    const rawTotalDf = rawDfFront + rawDfRear;
+
+    // Ground-effect center-floor / skid-plank straddling over raised kerbs:
+    // Painted (8mm) & low (24-32mm) kerbs clear below dynamic ride height -> zero instability!
+    // Tall/extreme kerbs (55-98mm) passing under the middle of the car break Venturi floor seal & unload the rear axle!
+    const centerKerbH = typeof this.track.getKerbHeightAt === 'function'
+      ? this.track.getKerbHeightAt(proj.s, proj.lat, s.hw, 0.44)
+      : 0;
+    const plankClearance = clamp(0.042 - rawTotalDf / 1150000, 0.024, 0.042);
+    const plankStrikeNow = clamp((centerKerbH - plankClearance) / 0.054, 0, 1);
+    const plankRate = plankStrikeNow > (this.kerbPlankStrike || 0) ? 44 : 18;
+    this.kerbPlankStrike = (this.kerbPlankStrike || 0) + (plankStrikeNow - (this.kerbPlankStrike || 0)) * Math.min(1, dt * plankRate);
+    const isProMode = this.handlingMode === 'pro';
+    const dfFront = rawDfFront * (1 - this.kerbPlankStrike * (isProMode ? 0.14 : 0.09));
+    const dfRear = rawDfRear * (1 - this.kerbPlankStrike * (isProMode ? 0.34 : 0.22));
     const totalDf = dfFront + dfRear;
     this.downforceKg = totalDf / this.g;
 
@@ -498,15 +522,16 @@ export class F1Physics {
     const cd = baseCd * (1 - 0.17 * this.slipstream);
     const dragForce = q * cd;
 
-    // 6. Dynamic 4-Wheel Vertical Load Transfer
+    // 6. Dynamic 4-Wheel Vertical Load Transfer (plus rear unloading onto the skid plank when straddling tall kerbs!)
     const effectiveG = Math.max(3.5, this.g + verticalCurveAccel);
     const staticFront = this.mass * effectiveG * (this.b / this.wheelbase);
     const staticRear = this.mass * effectiveG * (this.a / this.wheelbase);
 
     // Longitudinal weight transfer: braking (axFilt < 0) shifts load FORWARD!
     const dFzLong = (this.mass * this.axFilt * this.cgHeight) / this.wheelbase;
+    const rearPlankUnload = 1 - this.kerbPlankStrike * (isProMode ? 0.22 : 0.13);
     const fzFrontAxle = Math.max(400, staticFront + dfFront - dFzLong);
-    const fzRearAxle = Math.max(400, staticRear + dfRear + dFzLong);
+    const fzRearAxle = Math.max(340, (staticRear + dfRear + dFzLong) * rearPlankUnload);
 
     // Lateral weight transfer split by Anti-Roll Bar balance!
     // Positive ayFilt (accelerating RIGHT, i.e., turning RIGHT) loads LEFT outside wheels (-lz)!
@@ -749,6 +774,13 @@ export class F1Physics {
     let rearKerbBump = 0;
     let leftKerbWheels = 0;
     let rightKerbWheels = 0;
+    let leftKerbRumbleRaw = 0;
+    let rightKerbRumbleRaw = 0;
+    let frontKerbRumbleRaw = 0;
+    let rearKerbRumbleRaw = 0;
+    let kerbHeightPeak = 0;
+    let activeKerbToothM = 0.85;
+    let activeKerbType = null;
 
     // Ackermann steering geometry (inside wheel turns slightly tighter)
     const ackermann = 0.08 * this.steerAngle * Math.abs(this.steerAngle);
@@ -761,6 +793,8 @@ export class F1Physics {
       w.surface = surf.surface;
       w.rumble = surf.rumble;
       w.bumpY = surf.bumpY;
+      w.kerbHeight = surf.kerbHeight || 0;
+      w.kerbType = surf.kerbType || null;
       w.worldX = wx;
       w.worldZ = wz;
       w.worldY = surf.groundY + surf.bumpY;
@@ -768,17 +802,34 @@ export class F1Physics {
       if (surf.rumble > maxRumble) maxRumble = surf.rumble;
       if (surf.surface === SURFACE.GRASS || surf.surface === SURFACE.GRAVEL) offCount++;
       if (surf.surface === SURFACE.KERB || (surf.bumpY > 0.002 && (surf.surface === SURFACE.ASPHALT || surf.surface === SURFACE.RACING_LINE || surf.surface === SURFACE.RUNOFF))) {
-        // Track left/right & front/rear kerb contact separately so ONLY the side on the kerb lifts — including inner 12cm bevel lip!
+        // Track left/right & front/rear kerb contact separately so ONLY the side on the kerb vibrates & lifts!
         const b = Math.max(0, surf.bumpY);
+        const r = Math.max(0, surf.rumble || 0);
         if (surf.surface === SURFACE.KERB) {
           kerbBumpImpulse += b * (w.lz < 0 ? -1 : 1);
           if (w.lz < 0) leftKerbWheels++;
           else rightKerbWheels++;
         }
-        if (w.lz < 0) leftKerbBump = Math.max(leftKerbBump, b);
-        else rightKerbBump = Math.max(rightKerbBump, b);
-        if (w.isFront) frontKerbBump = Math.max(frontKerbBump, b);
-        else rearKerbBump = Math.max(rearKerbBump, b);
+        if (w.lz < 0) {
+          leftKerbBump = Math.max(leftKerbBump, b);
+          leftKerbRumbleRaw = Math.max(leftKerbRumbleRaw, r);
+        } else {
+          rightKerbBump = Math.max(rightKerbBump, b);
+          rightKerbRumbleRaw = Math.max(rightKerbRumbleRaw, r);
+        }
+        if (w.isFront) {
+          frontKerbBump = Math.max(frontKerbBump, b);
+          frontKerbRumbleRaw = Math.max(frontKerbRumbleRaw, r);
+        } else {
+          rearKerbBump = Math.max(rearKerbBump, b);
+          rearKerbRumbleRaw = Math.max(rearKerbRumbleRaw, r);
+        }
+        const kh = surf.kerbHeight || b;
+        if (kh >= kerbHeightPeak) {
+          kerbHeightPeak = kh;
+          if (surf.kerbToothM) activeKerbToothM = surf.kerbToothM;
+          if (surf.kerbType) activeKerbType = surf.kerbType;
+        }
       }
 
       // Steer angle on front tires
@@ -993,8 +1044,34 @@ export class F1Physics {
       // Smoothly stabilize nose when catching straight out of a 180° flick-spin
       sumMz -= this.yawRate * 1750 * (this._flickCatchTimer / 0.45);
     }
-    // Subtle realistic kerb yaw tug (tactile without snapping the whole car!)
-    sumMz += kerbBumpImpulse * this.speed * 11;
+    // Realistic height-scaled kerb yaw tug when clipping with one side
+    sumMz += kerbBumpImpulse * this.speed * (isPro ? 16 : 11);
+
+    // Center-floor / skid-plank straddling instability & catchable over-rotation on raised kerbs!
+    // Zero on painted (8mm) & low (24-32mm) kerbs; lively rear step-out on tall/extreme crests (68-98mm)
+    // when the middle of the car drives across the kerb height!
+    const straddleInstability = this.kerbPlankStrike * clamp((this.speed - 7.5) / 22, 0, 1);
+    if (straddleInstability > 0.01 && !this.flickSpinActive) {
+      const kerbSide = proj.lat < 0 ? -1 : 1; // -1 = left kerb, +1 = right kerb
+      // +yawRate rotates nose LEFT (-rgt); -yawRate rotates nose RIGHT (+rgt)
+      const turnSign = Math.abs(this.yawRate) > 0.08
+        ? Math.sign(this.yawRate)
+        : Math.abs(this.steerAngle) > 0.022
+          ? -Math.sign(this.steerAngle)
+          : -kerbSide;
+      const cornerCommit = clamp(
+        Math.abs(this.yawRate) * 1.45 + Math.abs(this.steerAngle) * 4.2 + Math.max(0, this.throttle - 0.45) * 0.85,
+        0.28,
+        1.35
+      );
+      const sawKick = 0.72 + 0.28 * Math.sin((proj.s / activeKerbToothM) * Math.PI * 2);
+      const modeScale = isPro ? 2850 : 1750;
+      // Progressive guard above ~15° slip angle so over-rotation stays catchable & exhilarating
+      const betaGuard = clamp(1 - Math.max(0, Math.abs(this.beta) - 0.26) / 0.24, 0.15, 1.0);
+      sumMz += turnSign * straddleInstability * cornerCommit * sawKick * modeScale * betaGuard;
+      // Underside titanium plank friction drag when bottoming hard across a tall kerb
+      sumFx -= straddleInstability * this.speed * (isPro ? 42 : 28);
+    }
 
     // 9. Integrate rigid body motion (static hill-hold lock when parked; releases cleanly for forward OR reverse!)
     const wantReverseDrive = inReverse && rawBrake > 0.04 && rawThrottle < 0.05;
@@ -1309,15 +1386,29 @@ export class F1Physics {
     const fTotal = Math.max(1, this.wheels[0].fz + this.wheels[1].fz);
     this.frontLoadPan = clamp((this.wheels[1].fz - this.wheels[0].fz) / fTotal, -0.65, 0.65);
     const totalKerbW = leftKerbWheels + rightKerbWheels;
+    const kerbSpdGain = clamp(this.speed / 14, 0, 1);
     this.kerbWheelFrac = totalKerbW / 4;
-    this.kerbPan = totalKerbW > 0 ? clamp((rightKerbWheels - leftKerbWheels) / totalKerbW, -0.75, 0.75) : 0;
-    this.kerbRumbleAudio = maxRumble * clamp(this.speed / 14, 0, 1);
+    this.kerbRumbleLeft = leftKerbRumbleRaw * kerbSpdGain;
+    this.kerbRumbleRight = rightKerbRumbleRaw * kerbSpdGain;
+    this.kerbRumbleFront = frontKerbRumbleRaw * kerbSpdGain;
+    this.kerbRumbleRear = rearKerbRumbleRaw * kerbSpdGain;
+    this.kerbHeightMax = kerbHeightPeak;
+    this.kerbToothPitch = activeKerbToothM;
+    this.kerbType = activeKerbType;
+    const lrSum = leftKerbRumbleRaw + rightKerbRumbleRaw;
+    this.kerbPan = lrSum > 0.01
+      ? clamp((rightKerbRumbleRaw - leftKerbRumbleRaw) / lrSum, -0.95, 0.95)
+      : (totalKerbW > 0 ? clamp((rightKerbWheels - leftKerbWheels) / totalKerbW, -0.95, 0.95) : 0);
+    this.kerbRumbleAudio = maxRumble * kerbSpdGain;
+    this.kerbStraddle = clamp(Math.max(this.kerbPlankStrike, centerKerbH > 0.025 ? (centerKerbH - 0.025) / 0.065 : 0), 0, 1);
     this.offTrack = offCount >= 3;
     this.currentSurface = this.wheels[0].surface;
 
-    // Titanium floor sparks at very high downforce compression (>265 km/h over bumps/dips)
+    // Titanium floor sparks at high downforce compression (>255 km/h) OR straddling/bottoming a tall raised kerb!
     const highSpeedCompression = this.speedKmh > 255 && (verticalCurveAccel > 0.35 || maxRumble > 0.25 || Math.sin(this.trackS * 0.9) > 0.82);
-    this.sparkIntensity = highSpeedCompression ? clamp((this.speedKmh - 250) / 70, 0.2, 1) : 0;
+    const aeroSparks = highSpeedCompression ? clamp((this.speedKmh - 250) / 70, 0.2, 1) : 0;
+    const kerbSparks = this.kerbPlankStrike > 0.12 && this.speed > 12 ? clamp(this.kerbPlankStrike * (this.speed / 28), 0.15, 1) : 0;
+    this.sparkIntensity = Math.max(aeroSparks, kerbSparks);
 
     this._updateWheelWorldPositions();
   }

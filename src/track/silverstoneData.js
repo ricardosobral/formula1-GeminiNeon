@@ -43,37 +43,37 @@ export const DRS_ZONES = [
 
 // Iconic British GP Royal Blue / White / Racing Red sawtooth kerbs!
 export const KERB_ZONES = [
-  // Abbey & Farm
-  { start: 245,  end: 325,  side:  1, width: 1.55 },
-  { start: 300,  end: 370,  side: -1, width: 1.50 },
-  { start: 455,  end: 545,  side: -1, width: 1.50 },
-  // Village & The Loop
-  { start: 725,  end: 798,  side:  1, width: 1.60 },
-  { start: 865,  end: 945,  side: -1, width: 1.60 },
+  // Abbey & Farm — flat-out high-speed sweepers (low ripple inside, flush painted exits)
+  { start: 245,  end: 325,  side:  1, width: 1.55, type: 'low',      height: 0.026 },
+  { start: 300,  end: 370,  side: -1, width: 1.50, type: 'painted',  height: 0.009 },
+  { start: 455,  end: 545,  side: -1, width: 1.50, type: 'painted',  height: 0.008 },
+  // Village & The Loop — slow technical complex (firmer standard FIA apexes)
+  { start: 725,  end: 798,  side:  1, width: 1.60, type: 'standard', height: 0.056 },
+  { start: 865,  end: 945,  side: -1, width: 1.60, type: 'standard', height: 0.058 },
   // Aintree exit
-  { start: 1065, end: 1140, side: -1, width: 1.55 },
-  { start: 1115, end: 1190, side:  1, width: 1.50 },
+  { start: 1065, end: 1140, side: -1, width: 1.55, type: 'low',      height: 0.026 },
+  { start: 1115, end: 1190, side:  1, width: 1.50, type: 'painted',  height: 0.009 },
   // Brooklands & Luffield
-  { start: 1775, end: 1895, side: -1, width: 1.60 },
-  { start: 1965, end: 2145, side:  1, width: 1.60 },
-  // Woodcote & Copse
-  { start: 2370, end: 2485, side:  1, width: 1.55 },
-  { start: 2900, end: 3020, side:  1, width: 1.65 },
-  { start: 2985, end: 3095, side: -1, width: 1.65 },
-  // Maggotts - Becketts - Chapel
-  { start: 3455, end: 3530, side: -1, width: 1.60 },
-  { start: 3550, end: 3630, side:  1, width: 1.60 },
-  { start: 3705, end: 3790, side: -1, width: 1.60 },
-  { start: 3855, end: 3955, side:  1, width: 1.60 },
-  { start: 4010, end: 4095, side: -1, width: 1.60 },
+  { start: 1775, end: 1895, side: -1, width: 1.60, type: 'standard', height: 0.050 },
+  { start: 1965, end: 2145, side:  1, width: 1.60, type: 'standard', height: 0.048 },
+  // Woodcote & Copse (high-speed 290 km/h)
+  { start: 2370, end: 2485, side:  1, width: 1.55, type: 'painted',  height: 0.009 },
+  { start: 2900, end: 3020, side:  1, width: 1.65, type: 'low',      height: 0.032 },
+  { start: 2985, end: 3095, side: -1, width: 1.65, type: 'low',      height: 0.024 },
+  // Maggotts - Becketts - Chapel (5G sloped concrete ripple kerbs 28-44mm — built to be clipped flat-out!)
+  { start: 3455, end: 3530, side: -1, width: 1.60, type: 'low',      height: 0.032 },
+  { start: 3550, end: 3630, side:  1, width: 1.60, type: 'low',      height: 0.038 },
+  { start: 3705, end: 3790, side: -1, width: 1.60, type: 'low',      height: 0.042 },
+  { start: 3855, end: 3955, side:  1, width: 1.60, type: 'low',      height: 0.044 },
+  { start: 4010, end: 4095, side: -1, width: 1.60, type: 'low',      height: 0.028 },
   // Stowe
-  { start: 4845, end: 5015, side:  1, width: 1.60 },
-  { start: 4970, end: 5080, side: -1, width: 1.55 },
-  // Vale & Club
-  { start: 5355, end: 5430, side: -1, width: 1.60 },
-  { start: 5430, end: 5495, side:  1, width: 1.60 },
-  { start: 5605, end: 5685, side:  1, width: 1.60 },
-  { start: 5665, end: 5745, side: -1, width: 1.55 },
+  { start: 4845, end: 5015, side:  1, width: 1.60, type: 'standard', height: 0.046 },
+  { start: 4970, end: 5080, side: -1, width: 1.55, type: 'low',      height: 0.026 },
+  // Vale & Club — slow final chicane (tallest kerbs at Silverstone)
+  { start: 5355, end: 5430, side: -1, width: 1.60, type: 'standard', height: 0.060 },
+  { start: 5430, end: 5495, side:  1, width: 1.60, type: 'standard', height: 0.062 },
+  { start: 5605, end: 5685, side:  1, width: 1.60, type: 'standard', height: 0.054 },
+  { start: 5665, end: 5745, side: -1, width: 1.55, type: 'painted',  height: 0.010 },
 ];
 
 // Classic wide Silverstone outside gravel traps (positioned cleanly on outer turn radius -> 0 barrier folds!)

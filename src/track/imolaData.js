@@ -40,33 +40,34 @@ export const DRS_ZONES = [
   { name: 'Rettilineo Principale 2', start: 0,    end: 745  },
 ];
 
-// Authentic narrower Italian Green / White / Red Tricolore sawtooth kerbs (1.15..1.30m)
+// Authentic narrower Italian Green / White / Red Tricolore kerbs with real Imola heights (old-school tall sawtooth apexes!)
+// Types: 'painted' (8-10mm flush), 'low' (24-34mm), 'standard' (44-56mm), 'tall' (68-80mm), 'extreme' (96-98mm Variante Alta!)
 export const KERB_ZONES = [
-  // Tamburello L-R-L chicane (tight kerbs prevent straight-lining!)
-  { start: 805,  end: 868,  side: -1, width: 1.20 },
-  { start: 870,  end: 932,  side:  1, width: 1.20 },
-  { start: 988,  end: 1065, side: -1, width: 1.25 },
-  { start: 1045, end: 1120, side:  1, width: 1.20 },
+  // Tamburello L-R-L chicane (tall inside sawtooth apexes, gentler exit apron)
+  { start: 805,  end: 868,  side: -1, width: 1.20, type: 'tall',     height: 0.076 },
+  { start: 870,  end: 932,  side:  1, width: 1.20, type: 'tall',     height: 0.076 },
+  { start: 988,  end: 1065, side: -1, width: 1.25, type: 'standard', height: 0.052 },
+  { start: 1045, end: 1120, side:  1, width: 1.20, type: 'low',      height: 0.030 },
   // Villeneuve L-R chicane
-  { start: 1425, end: 1495, side: -1, width: 1.20 },
-  { start: 1518, end: 1585, side:  1, width: 1.20 },
-  { start: 1575, end: 1640, side: -1, width: 1.15 },
+  { start: 1425, end: 1495, side: -1, width: 1.20, type: 'tall',     height: 0.072 },
+  { start: 1518, end: 1585, side:  1, width: 1.20, type: 'tall',     height: 0.072 },
+  { start: 1575, end: 1640, side: -1, width: 1.15, type: 'low',      height: 0.028 },
   // Tosa hairpin
-  { start: 1795, end: 1908, side: -1, width: 1.30 },
-  { start: 1898, end: 1982, side:  1, width: 1.25 },
-  // Piratella
-  { start: 2412, end: 2530, side: -1, width: 1.25 },
-  { start: 2515, end: 2608, side:  1, width: 1.20 },
-  // Acque Minerali
-  { start: 2845, end: 3028, side:  1, width: 1.30 },
-  { start: 3000, end: 3092, side: -1, width: 1.25 },
-  // Variante Alta (famous tight crest tricolore kerbs!)
-  { start: 3468, end: 3516, side:  1, width: 1.25 },
-  { start: 3498, end: 3558, side: -1, width: 1.25 },
-  // Rivazza 1 & 2
-  { start: 4238, end: 4320, side: -1, width: 1.25 },
-  { start: 4305, end: 4362, side:  1, width: 1.20 },
-  { start: 4355, end: 4432, side: -1, width: 1.25 },
+  { start: 1795, end: 1908, side: -1, width: 1.30, type: 'tall',     height: 0.070 },
+  { start: 1898, end: 1982, side:  1, width: 1.25, type: 'standard', height: 0.044 },
+  // Piratella (fast blind left)
+  { start: 2412, end: 2530, side: -1, width: 1.25, type: 'standard', height: 0.050 },
+  { start: 2515, end: 2608, side:  1, width: 1.20, type: 'low',      height: 0.028 },
+  // Acque Minerali (steep downhill bowl)
+  { start: 2845, end: 3028, side:  1, width: 1.30, type: 'tall',     height: 0.078 },
+  { start: 3000, end: 3092, side: -1, width: 1.25, type: 'standard', height: 0.048 },
+  // Variante Alta (infamous highest punishing Tricolore crest kerbs in F1!)
+  { start: 3468, end: 3516, side:  1, width: 1.25, type: 'extreme',  height: 0.098 },
+  { start: 3498, end: 3558, side: -1, width: 1.25, type: 'extreme',  height: 0.098 },
+  // Rivazza 1 & 2 (tall inside lefts, flush painted transition right)
+  { start: 4238, end: 4320, side: -1, width: 1.25, type: 'tall',     height: 0.072 },
+  { start: 4305, end: 4362, side:  1, width: 1.20, type: 'painted',  height: 0.010 },
+  { start: 4355, end: 4432, side: -1, width: 1.25, type: 'tall',     height: 0.068 },
 ];
 
 // Classic punishing old-school Imola gravel traps!

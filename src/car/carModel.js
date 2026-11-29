@@ -3810,22 +3810,32 @@ export class F1CarModel {
     this.root.rotation.x = -phys.roadPitch;
     this.root.rotation.z = -phys.roadBank;
 
-    const visHeaveY = VISUAL_RIDE_LIFT + this.getVisualHeave(phys.heave || 0);
+    const spd = Math.abs(phys.speed || 0);
+    const sTrack = phys.trackS || 0;
+    const toothM = phys.kerbToothPitch || 0.85;
+    const kSaw = spd > 1.5 ? Math.sin((sTrack / toothM) * Math.PI * 2) : 0;
+    const kL = phys.kerbRumbleLeft || 0;
+    const kR = phys.kerbRumbleRight || 0;
+    const kSideDiff = kL - kR; // + = left side hammering harder, - = right side hammering harder!
+    const kPlank = phys.kerbPlankStrike || 0;
+    const kHScale = Math.max(0.15, Math.min(1.5, (phys.kerbHeightMax || 0.052) / 0.056));
+    const kerbRollBuzz = spd > 2.0 ? kSideDiff * kSaw * 0.0068 * kHScale : 0;
+    const kerbHeaveBuzz = spd > 2.0 ? ((kL + kR) * 0.0014 * kHScale + kPlank * 0.0048) * Math.abs(kSaw) : 0;
+
+    const visHeaveY = VISUAL_RIDE_LIFT + this.getVisualHeave(phys.heave || 0) + kerbHeaveBuzz;
     const visRotX = VISUAL_RAKE_RAD - (phys.pitch || 0);
-    const visRotZ = phys.roll || 0;
+    const visRotZ = (phys.roll || 0) + kerbRollBuzz;
     this.chassis.position.y = visHeaveY;
     this.chassis.rotation.x = visRotX;
     this.chassis.rotation.z = visRotZ;
 
     // Crossfade sharp Pirelli sidewall lettering -> smooth shutter-blurred compound ring above ~36 km/h!
-    const spd = Math.abs(phys.speed || 0);
     if (!this.isGhost && this.sidewallBlurMat) {
       const blurFrac = Math.max(0, Math.min(1, (spd - 10) / 22));
       this.sidewallBlurMat.opacity = blurFrac;
       this.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
     }
 
-    const sTrack = phys.trackS || 0;
     const speedBumpGain = Math.min(1, spd / 24);
     for (let i = 0; i < 4; i++) {
       const w = phys.wheels[i];
@@ -3847,8 +3857,13 @@ export class F1CarModel {
         speedBumpGain;
       const loadSquash = Math.max(-0.005, Math.min(0.005, ((w.fz || 2800) - 2800) * -0.0000007));
       const wheelBump = w.bumpY || 0;
+      const wheelRumble = w.rumble || 0;
+      // Independent per-wheel sawtooth hammer strictly on the wheel(s) riding a raised kerb (other side stays smooth!)
+      const wheelSaw = (spd > 2.0 && wheelBump > 0.008 && wheelRumble > 0.08)
+        ? Math.max(0, Math.sin(((sTrack + (w.isFront ? 1.8 : -1.8)) / toothM) * Math.PI * 2)) * Math.min(0.011, wheelBump * 0.14)
+        : 0;
       const rawDisp = wheelBump > 0.004
-        ? Math.max(wheelBump + 0.006, wheelBump + 0.006 + roadMicro * 0.4 + loadSquash * 0.2)
+        ? Math.max(wheelBump + 0.005, wheelBump + 0.005 + wheelSaw + roadMicro * 0.35 + loadSquash * 0.2)
         : wheelBump + roadMicro + loadSquash;
       const targetDisp = Math.max(-0.014, Math.min(0.12, rawDisp));
       const dispBlend = targetDisp > this._wheelDispY[i] ? 0.78 : 0.38;
@@ -3904,15 +3919,16 @@ export class F1CarModel {
       this._hX += (tX - this._hX) * posAlpha;
       this._hZ += (tZ - this._hZ) * posAlpha;
 
-      // Subtle vertical-only road bump settle ONLY when actively crossing kerbs at speed (0.000m when parked or smooth asphalt!)
-      const kerbBumpY = spd > 4.0 ? (phys.kerbRumbleAudio || 0) * Math.sin(timeSec * 22.0) * 0.0008 : 0;
+      // Side-biased helmet bump & subtle roll tremor strictly when crossing kerbs at speed (0.000m when parked/smooth!)
+      const kerbBumpY = spd > 4.0 ? ((phys.kerbRumbleAudio || 0) * kHScale * 0.0011 + kPlank * 0.0018) * kSaw : 0;
+      const kerbHelmetRoll = spd > 4.0 ? kSideDiff * kSaw * 0.0085 * kHScale : 0;
 
       this.helmetGrp.position.set(
         this._hBasePos.x + this._hX,
         this._hBasePos.y + kerbBumpY - Math.max(0, this._hPitch) * 0.048,
         this._hBasePos.z + this._hZ
       );
-      this.helmetGrp.rotation.set(this._hPitch, this._hYaw, this._hRoll);
+      this.helmetGrp.rotation.set(this._hPitch, this._hYaw, this._hRoll + kerbHelmetRoll);
     }
 
     // 2026 Active Aero: smoothly flatten BOTH rear AND upper front wing flaps in Straight Mode!
@@ -3944,7 +3960,12 @@ export class F1CarModel {
       const swAcc = omegaSw * omegaSw * (targetSw - swCur) - 2 * zetaSw * omegaSw * swVel;
       this._swVisVel = swVel + swAcc * swDt;
       this._swVisAngle = swCur + this._swVisVel * swDt;
-      this.steeringWheelSpin.rotation.z = this._swVisAngle;
+      // Tactile FFB steering wheel chatter biased to the front tire riding a raised kerb (zero on flat painted lines!)
+      const frontKerbH = Math.max(phys.wheels[0]?.kerbHeight || 0, phys.wheels[1]?.kerbHeight || 0);
+      const swKerbJitter = (spd > 4.0 && frontKerbH > 0.015 && (phys.kerbRumbleFront || 0) > 0.08)
+        ? (kSideDiff !== 0 ? Math.sign(kSideDiff) * (0.45 + 0.55 * kSaw) : kSaw) * (phys.kerbRumbleFront || 0) * Math.min(1.4, frontKerbH / 0.056) * 0.026
+        : 0;
+      this.steeringWheelSpin.rotation.z = this._swVisAngle + swKerbJitter;
       this._updateDriverArms();
       if (!this.isGhost && this.swLedMats.length) {
         const frac = Math.max(0, Math.min(1, (phys.rpm - 8000) / 4500));

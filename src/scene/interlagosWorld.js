@@ -668,22 +668,33 @@ export function buildInterlagosWorld(scene, track, tex) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  const paintedKerbMat = new THREE.MeshStandardMaterial({
+    map: tex.kerbMap,
+    normalMap: tex.asphaltNormal,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    roughness: 0.78,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   for (const k of track.kerbs || []) {
     const len = k.end >= k.start ? k.end - k.start : k.end + track.totalLength - k.start;
     const steps = Math.max(24, Math.round(len / 1.05));
+    const isPainted = k.type === 'painted';
     const kGeo = buildTrackRibbon(
       track, k.start, k.end, steps,
       (sp) => (k.side === -1 ? [-(sp.hw + k.width), -sp.hw + 0.12] : [sp.hw - 0.12, sp.hw + k.width]),
       (_, __, frac) => {
-        const [hInner, hOuter] = track.getKerbHeights(frac);
+        const [hInner, hOuter] = track.getKerbHeights(frac, k);
         return k.side === -1 ? [hOuter, hInner] : [hInner, hOuter];
       },
-      0.26,
+      isPainted ? 0.22 : 0.26,
       false
     );
-    const km = new THREE.Mesh(kGeo, kerbMat);
+    const km = new THREE.Mesh(kGeo, isPainted ? paintedKerbMat : kerbMat);
     km.receiveShadow = true;
-    km.castShadow = true;
+    km.castShadow = !isPainted;
     world.add(km);
   }
 
