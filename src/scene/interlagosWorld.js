@@ -2849,6 +2849,45 @@ function _buildImolaScenery(world, track) {
   });
   world.add(new THREE.Mesh(riverGeo, riverMat));
 
+  // 1b. Iconic Imola orange/yellow anti-cut FIA chicane apex sausage strips & flexible bollards
+  //     framing Tamburello (T2-T3), Villeneuve (T5-T6) & Variante Alta (T14-T15) strictly outside kerbs!
+  {
+    const sausageGeo = new THREE.BoxGeometry(0.46, 0.14, 2.55);
+    const bollardGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.42, 8);
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.48 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 });
+    const chicaneApexes = [
+      // Variante Tamburello (T2 Left, T3 Right)
+      [828, -1], [840, -1], [852, -1],
+      [886,  1], [899,  1], [912,  1],
+      // Variante Villeneuve (T5 Left, T6 Right)
+      [1464, -1], [1478, -1],
+      [1542,  1], [1556,  1],
+      // Variante Alta (T14 Right, T15 Left)
+      [3492,  1], [3502,  1],
+      [3518, -1], [3528, -1],
+    ];
+    const sInst = new THREE.InstancedMesh(sausageGeo, orangeMat, chicaneApexes.length);
+    const bInst = new THREE.InstancedMesh(bollardGeo, yellowMat, chicaneApexes.length);
+    const tmp = new THREE.Object3D();
+    chicaneApexes.forEach(([as, side], idx) => {
+      const sp = track.sampleSmoothAtS(as);
+      const yaw = Math.atan2(sp.fx, sp.fz);
+      const offS = side * (sp.hw + 1.52);
+      tmp.position.set(sp.x + sp.rx * offS, sp.y + sp.ry * offS + 0.07, sp.z + sp.rz * offS);
+      tmp.rotation.set(0, yaw, 0);
+      tmp.scale.set(1, 1, 1);
+      tmp.updateMatrix();
+      sInst.setMatrixAt(idx, tmp.matrix);
+
+      const offB = side * (sp.hw + 1.98);
+      tmp.position.set(sp.x + sp.rx * offB, sp.y + sp.ry * offB + 0.21, sp.z + sp.rz * offB);
+      tmp.updateMatrix();
+      bInst.setMatrixAt(idx, tmp.matrix);
+    });
+    world.add(sInst, bInst);
+  }
+
   // 2. Emilia-Romagna Stucco & Terracotta-Roofed Hillside Villas (2 ultra-light InstancedMeshes, 0 skyscrapers!)
   const rng = mulberry32(19532);
   const villas = [];
