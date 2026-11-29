@@ -994,7 +994,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
       polygonOffsetFactor: -3,
     });
     const escapeZones = [
-      { s0: 572, s1: 688, side: -1, inOff: 1.85, outOff: 7.4 },  // T1-T2 Rettifilo straight-on escape!
+      { s0: 572, s1: 642, side: -1, inOff: 1.55, outOff: 7.4 },  // T1 Rettifilo straight-on escape!
       { s0: 1785, s1: 1895, side: 1, inOff: 1.85, outOff: 6.8 }, // T4-T5 Roggia escape!
       { s0: 3605, s1: 3745, side: 1, inOff: 1.85, outOff: 6.6 }, // T8-T9 Ascari escape!
     ];
@@ -1019,10 +1019,9 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
   // Iconic Monza orange/white foam slalom chicane return boards (strictly outside hw + 3.2m!)
   const foamOrange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65 });
   const slalomSpecs = [
-    { s: 598, side: -1, off: 4.4 },
-    { s: 622, side: -1, off: 5.6 },
-    { s: 648, side: -1, off: 4.6 },
-    { s: 672, side: -1, off: 5.5 },
+    { s: 594, side: -1, off: 4.3 },
+    { s: 614, side: -1, off: 5.5 },
+    { s: 634, side: -1, off: 4.5 },
     { s: 1815, side: 1, off: 4.4 },
     { s: 1844, side: 1, off: 5.2 },
     { s: 1872, side: 1, off: 4.3 },
@@ -1042,18 +1041,36 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     world.add(blk);
   }
 
-  // Low 0.15m bright orange anti-cut sausage strips tucked outside chicane apex kerbs (zero intrusion!)
+  // Low 0.14m bright orange anti-cut sausage strips & flexible yellow FIA apex bollards tucked outside chicane kerbs!
   const sausageGeo = new THREE.BoxGeometry(0.46, 0.14, 2.35);
   const sausageList = [
-    [614, 1], [662, -1], [1820, -1], [1872, 1], [3635, -1], [3745, 1], [3832, -1],
+    [618, 1, 1.56], [626, 1, 1.56], [634, 1, 1.56],
+    [652, -1, 1.56], [660, -1, 1.56], [668, -1, 1.56],
+    [1820, -1, 2.15], [1872, 1, 2.15], [3635, -1, 2.15], [3745, 1, 2.15], [3832, -1, 2.15],
   ];
-  for (const [ss, sSide] of sausageList) {
+  for (const [ss, sSide, sOff] of sausageList) {
     const sp = track.sampleSmoothAtS(ss);
-    const lat = sSide * (sp.hw + 2.15);
+    const lat = sSide * (sp.hw + sOff);
     const m = new THREE.Mesh(sausageGeo, foamOrange);
     m.position.set(sp.x + sp.rx * lat, sp.y + sp.ry * lat + 0.07, sp.z + sp.rz * lat);
     m.rotation.y = Math.atan2(sp.fx, sp.fz);
     world.add(m);
+  }
+  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.05 });
+  const bollardGeo = new THREE.CylinderGeometry(0.065, 0.085, 0.44, 8);
+  const bollardBaseGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.05, 8);
+  const bollardBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+  for (const [bs, bSide] of [[619, 1], [627, 1], [634, 1], [653, -1], [661, -1], [668, -1]]) {
+    const sp = track.sampleSmoothAtS(bs);
+    const lat = bSide * (sp.hw + 2.02);
+    const bx = sp.x + sp.rx * lat;
+    const by = sp.y + sp.ry * lat;
+    const bz = sp.z + sp.rz * lat;
+    const post = new THREE.Mesh(bollardGeo, bollardMat);
+    post.position.set(bx, by + 0.22, bz);
+    const base = new THREE.Mesh(bollardBaseGeo, bollardBaseMat);
+    base.position.set(bx, by + 0.025, bz);
+    world.add(base, post);
   }
 
   // =========================================================================
@@ -1066,7 +1083,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     const tecGrnMats = [];
     const dummy = new THREE.Object3D();
     const zones = [
-      [560, 685, -1, 20.6], [1775, 1895, 1, 20.6],
+      [560, 636, -1, 20.6], [1775, 1895, 1, 20.6],
       [2155, 2325, -1, 20.6], [2520, 2635, -1, 20.6],
       [3595, 3685, 1, 20.6], [3700, 3815, -1, 20.6],
       [4800, 5100, -1, 20.6],
@@ -1128,7 +1145,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     const jumboScreenMat = new THREE.MeshBasicMaterial({ map: jumboTex });
     const screenSpecs = [
       { s: 110,  side:  1, off: 23.0 }, // Opposite Tribuna Centrale Nord
-      { s: 630,  side:  1, off: 17.5 }, // Opposite Prima Variante Stand
+      { s: 718,  side:  1, off: 17.5 }, // Exiting Prima Variante onto Curva Biassono
       { s: 1850, side:  1, off: 25.5 }, // Roggia Chicane
       { s: 2240, side:  1, off: 17.5 }, // Lesmo 1
       { s: 3755, side:  1, off: 18.0 }, // Opposite Ascari Tribuna

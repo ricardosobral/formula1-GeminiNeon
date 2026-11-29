@@ -1053,6 +1053,7 @@ export class F1Physics {
       [ 2.96,  0.00], // Duckbill nose tip
       [ 2.78, -1.03], [ 2.78,  1.03], // Full 2.02m front wing endplates
       [ 1.72, -1.02], [ 1.72,  1.02], // Front tires outer shoulder
+      [ 0.00, -1.03], [ 0.00,  1.03], // Mid-chassis sidepod shoulders (catches tight apex walls!)
       [-1.94, -1.05], [-1.94,  1.05], // Rear tires outer shoulder
       [-2.44, -0.54], [-2.44,  0.54], // Rear wing endplates
     ];
@@ -1094,8 +1095,9 @@ export class F1Physics {
       const pz = this.z + hFwdZ * lx + hRgtZ * lz;
       // Only run exact per-corner projection when near either barrier or pit wall corridor (fast O(1) on track!)
       const approxLat = (px - baseSp.x) * baseSp.rx + (pz - baseSp.z) * baseSp.rz;
-      const leftSkipBound = (nearPitSpan && pitSide < 0) || streetPad ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
-      const rightSkipBound = (nearPitSpan && pitSide > 0) || streetPad ? (baseSp.hw + 0.4) : (baseSp.hw + 11.2);
+      const tightInnerPinch = !isInterlagos && !streetPad && Math.abs(baseSp.curvature) > 0.030;
+      const leftSkipBound = (nearPitSpan && pitSide < 0) || streetPad ? -(baseSp.hw + 0.4) : -(baseSp.hw + (tightInnerPinch ? 3.2 : 9.2));
+      const rightSkipBound = (nearPitSpan && pitSide > 0) || streetPad ? (baseSp.hw + 0.4) : (baseSp.hw + (tightInnerPinch ? 3.2 : 11.2));
       if (approxLat > leftSkipBound && approxLat < rightSkipBound) continue;
 
       const cp = this.track.projectPoint(px, pz, postProj.s);
@@ -1113,6 +1115,16 @@ export class F1Physics {
       let wallMaxLat = streetPad
         ? chw + baseStreetWall + (pitSide > 0 ? spBlend * (13.30 - baseStreetWall) : 0)
         : chw + (hasRightTire ? 20.28 : 13.30);
+      if (!streetPad && !isInterlagos) {
+        const leftInK = -cp.sample.curvature;
+        const rightInK = cp.sample.curvature;
+        if (leftInK > 0.032) {
+          wallMinLat = -Math.min(-wallMinLat, Math.max(chw + 4.10, 0.74 / leftInK - 0.30));
+        }
+        if (rightInK > 0.032) {
+          wallMaxLat = Math.min(wallMaxLat, Math.max(chw + 4.10, 0.74 / rightInK - 0.30));
+        }
+      }
       let leftIsConcretePit = false;
       let rightIsConcretePit = false;
       if (inPitWallSpan) {

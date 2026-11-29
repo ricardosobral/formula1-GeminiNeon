@@ -606,7 +606,7 @@ export function buildInterlagosWorld(scene, track, tex) {
         ? sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 22.2 : 13.0)
         : sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 22.2 : 14.0);
       return insideCurv > 0.015
-        ? Math.min(baseWall, Math.max(sp.hw + 8.5, 0.86 / insideCurv))
+        ? Math.min(baseWall, Math.max(sp.hw + 4.80, 0.74 / insideCurv + 0.40))
         : baseWall;
     };
 
@@ -943,7 +943,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     }
     const base = sp.hw + (!isInterlagos && track.hasGravelAt(s, -1, 8.0) ? 21.8 : 12.6);
     const inK = -sp.curvature;
-    return -(inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base);
+    return -(inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 4.4, 0.74 / inK)) : base);
   };
   const getRightOff = (sp, s) => {
     if (streetPad) {
@@ -952,7 +952,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     }
     const base = sp.hw + (track.hasGravelAt(s, 1, 8.0) ? 21.8 : 13.6);
     const inK = sp.curvature;
-    return inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 8.0, 0.74 / inK)) : base;
+    return inK > 0.032 && !isInterlagos ? Math.min(base, Math.max(sp.hw + 4.4, 0.74 / inK)) : base;
   };
 
   const wallSteps = hasFlushBarrierAtlas ? 1360 : 1080;
@@ -2660,7 +2660,9 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
     ? [355, 650, 1410, 2060, 2450, 2740, 2970, 3260]
     : isMonaco
       ? [330, 740, 1080, 1420, 2110, 2410, 2860]
-      : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
+      : track.id === 'monza'
+        ? [545, 1140, 1680, 2190, 2660, 3300, 3760, 4120]
+        : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
   for (const ms of hutList) {
     const sp = track.sampleAtS(ms);
     const hSide = isMonaco ? 1 : (!isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1);
