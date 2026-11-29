@@ -94,12 +94,15 @@ export const BRAKING_ZONES = [
 
 // Iconic Interlagos Grandstands
 export const GRANDSTANDS = [
-  { name: 'Setor B • Main Grandstand', start: 4160, end: 4309, side:  1, offset: 15.0, depth: 18, tiers: 14, roof: true,  color: '#dce4ec' },
-  { name: 'Setor M • Start Grandstand', start: 0,   end: 235,  side:  1, offset: 15.0, depth: 19, tiers: 15, roof: true,  color: '#e6ecf2' },
-  { name: 'Setor A • Subida dos Boxes', start: 3820, end: 4135, side: 1, offset: 16.0, depth: 15, tiers: 11, roof: false, color: '#d0d7df' },
+  { name: 'Setor B • Main Grandstand',  start: 4160, end: 4309, side:  1, offset: 15.0, depth: 18, tiers: 14, roof: true,  color: '#dce4ec' },
+  { name: 'Setor M • Start Grandstand', start: 0,    end: 235,  side:  1, offset: 15.0, depth: 19, tiers: 15, roof: true,  color: '#e6ecf2' },
+  { name: 'Setor T • Subida Café',      start: 3590, end: 3795, side:  1, offset: 17.0, depth: 14, tiers: 10, roof: false, color: '#d5dce4' },
+  { name: 'Setor A • Subida dos Boxes', start: 3820, end: 4135, side:  1, offset: 16.0, depth: 15, tiers: 11, roof: false, color: '#d0d7df' },
   { name: 'Setor D • S do Senna',       start: 285,  end: 455,  side:  1, offset: 22.0, depth: 14, tiers: 11, roof: true,  color: '#d8e2dc' },
+  { name: 'Setor Q • Reta Oposta North',start: 685,  end: 815,  side:  1, offset: 17.5, depth: 14, tiers: 10, roof: false, color: '#dde3ea' },
   { name: 'Setor G • Reta Oposta',      start: 830,  end: 1265, side:  1, offset: 17.0, depth: 14, tiers: 10, roof: false, color: '#d9dfe6' },
   { name: 'Setor H • Descida do Lago',  start: 1375, end: 1545, side:  1, offset: 24.0, depth: 12, tiers: 9,  roof: true,  color: '#dfe5ec' },
+  { name: 'Setor N • Mergulho Bowl',    start: 2890, end: 3050, side:  1, offset: 18.0, depth: 13, tiers: 9,  roof: false, color: '#dbe1e8' },
   { name: 'Setor R • Junção Terrace',   start: 3220, end: 3430, side:  1, offset: 24.0, depth: 12, tiers: 9,  roof: false, color: '#d7dde4' },
 ];
 

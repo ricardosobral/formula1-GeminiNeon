@@ -85,13 +85,17 @@ export const BRAKING_ZONES = [
 
 // Iconic Tifosi-packed Monza Grandstands!
 export const GRANDSTANDS = [
-  { name: 'Tribuna Centrale Sud', start: 5510, end: 5765, side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e5e7eb' },
-  { name: 'Tribuna Centrale Nord',start: 15,   end: 280,  side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e2e8f0' },
-  { name: 'Prima Variante Stand', start: 540,  end: 705,  side: -1, offset: 24.5, depth: 16, tiers: 13, roof: true,  color: '#f1f5f9' },
-  { name: 'Roggia Grandstand',    start: 1785, end: 1920, side: -1, offset: 18.5, depth: 14, tiers: 11, roof: false, color: '#e2e8f0' },
-  { name: 'Lesmo Stand',          start: 2170, end: 2305, side: -1, offset: 25.0, depth: 15, tiers: 12, roof: true,  color: '#dce4ec' },
-  { name: 'Ascari Tribuna',       start: 3690, end: 3860, side: -1, offset: 24.5, depth: 16, tiers: 13, roof: true,  color: '#e5e7eb' },
-  { name: 'Parabolica Alboreto',  start: 4820, end: 5080, side: -1, offset: 25.5, depth: 17, tiers: 14, roof: true,  color: '#f1f5f9' },
+  { name: 'Tribuna Centrale Sud',       start: 5510, end: 5765, side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e5e7eb' },
+  { name: 'Tribuna Centrale Nord',      start: 15,   end: 280,  side: -1, offset: 15.5, depth: 18, tiers: 14, roof: true,  color: '#e2e8f0' },
+  { name: 'Tribuna 26 • Laterale Destra', start: 295, end: 495, side: -1, offset: 16.5, depth: 16, tiers: 12, roof: true,  color: '#dce4ec' },
+  { name: 'Prima Variante Stand',       start: 540,  end: 705,  side: -1, offset: 24.5, depth: 16, tiers: 13, roof: true,  color: '#f1f5f9' },
+  { name: 'Gradinate Curva Biassono',   start: 975,  end: 1240, side: -1, offset: 19.0, depth: 14, tiers: 10, roof: false, color: '#dfe5ec' },
+  { name: 'Roggia Grandstand',          start: 1785, end: 1920, side: -1, offset: 18.5, depth: 14, tiers: 11, roof: false, color: '#e2e8f0' },
+  { name: 'Lesmo Stand',                start: 2170, end: 2305, side: -1, offset: 25.0, depth: 15, tiers: 12, roof: true,  color: '#dce4ec' },
+  { name: 'Ascari Tribuna',             start: 3690, end: 3860, side: -1, offset: 24.5, depth: 16, tiers: 13, roof: true,  color: '#e5e7eb' },
+  { name: 'Parabolica Alboreto',        start: 4820, end: 5080, side: -1, offset: 25.5, depth: 17, tiers: 14, roof: true,  color: '#f1f5f9' },
+  { name: 'Tribuna 21 • Parabolica Uscita', start: 5110, end: 5265, side: -1, offset: 18.0, depth: 14, tiers: 11, roof: false, color: '#e2e8f0' },
+  { name: 'Tribuna 6 • Alta Velocità',  start: 5320, end: 5485, side: -1, offset: 16.0, depth: 16, tiers: 12, roof: true,  color: '#dce4ec' },
 ];
 
 export const BRIDGES = [
