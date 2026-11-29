@@ -87,13 +87,13 @@ export const BRAKING_ZONES = [
   { turnInS: 2915, side: -1 }, // La Rascasse
 ];
 
-// Compact Monte Carlo Grandstands placed strictly clear of parallel street branches & harbor water!
+// Compact Monte Carlo Grandstands snug right behind the Armco walls & clear of Casino Palace + harbor view!
 export const GRANDSTANDS = [
-  { name: 'Tribune X (Start/Finish)', start: 3175, end: 3320, side: -1, offset: 8.8, depth: 11, tiers: 9,  roof: true,  color: '#f1f5f9' },
-  { name: 'Tribune A (Sainte Dévote)',start: 35,   end: 170,  side: -1, offset: 8.8, depth: 11, tiers: 9,  roof: true,  color: '#e5e7eb' },
-  { name: 'Tribune B (Casino)',       start: 880,  end: 970,  side: -1, offset: 9.2, depth: 10, tiers: 8,  roof: true,  color: '#f8fafc' },
-  { name: 'Tribune K (Tabac Harbor)', start: 2435, end: 2530, side:  1, offset: 8.4, depth: 9,  tiers: 7,  roof: false, color: '#e2e8f0' },
-  { name: 'Tribune L (Piscine)',      start: 2630, end: 2705, side:  1, offset: 8.4, depth: 9,  tiers: 7,  roof: false, color: '#f1f5f9' },
+  { name: 'Tribune X (Start/Finish)', start: 3175, end: 3320, side: -1, offset: 3.8, depth: 10.5, tiers: 9, roof: true,  color: '#f1f5f9' },
+  { name: 'Tribune A (Sainte Dévote)',start: 35,   end: 170,  side: -1, offset: 3.8, depth: 10.5, tiers: 9, roof: true,  color: '#e5e7eb' },
+  { name: 'Tribune B (Massenet)',     start: 685,  end: 775,  side: -1, offset: 4.2, depth: 8.5,  tiers: 6, roof: false, color: '#f8fafc' },
+  { name: 'Tribune K (Tabac)',        start: 2435, end: 2525, side:  1, offset: 3.5, depth: 7.5,  tiers: 7, roof: false, color: '#e2e8f0' },
+  { name: 'Tribune L (Piscine)',      start: 2630, end: 2705, side:  1, offset: 3.5, depth: 7.5,  tiers: 7, roof: false, color: '#f1f5f9' },
 ];
 
 export const BRIDGES = [

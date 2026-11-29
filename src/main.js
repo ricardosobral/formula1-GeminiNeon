@@ -1314,6 +1314,45 @@ class InterlagosSim {
         [this.physics.x + spB.fx * 0.25, this.physics.y + 0.72, this.physics.z + spB.fz * 0.25],
         44
       );
+    } else if (shot === 'monaco_casino') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('golden');
+      this.ai.setVisible(true);
+      api.teleport(855, 138, 0.2);
+      const spT = this.track.sampleSmoothAtS(840);
+      const spLook = this.track.sampleSmoothAtS(928);
+      api.setCustomCamera(
+        [spT.x - spT.fx * 10 + spT.rx * 3.0, spT.y + 4.4, spT.z - spT.fz * 10 + spT.rz * 3.0],
+        [spLook.x - spLook.rx * 9.0, spLook.y + 8.5, spLook.z - spLook.rz * 9.0],
+        54
+      );
+    } else if (shot === 'monaco_harbor') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      this.ai.setVisible(true);
+      api.teleport(2565, 182, 0.0);
+      const spT = this.track.sampleSmoothAtS(2545);
+      const spLook = this.track.sampleSmoothAtS(2660);
+      api.setCustomCamera(
+        [spT.x - spT.fx * 14 + spT.rx * 2.5, spT.y + 4.6, spT.z - spT.fz * 14 + spT.rz * 2.5],
+        [spLook.x - spLook.rx * 12.0, spLook.y + 1.8, spLook.z - spLook.rz * 12.0],
+        54
+      );
+    } else if (shot === 'monaco_tunnel') {
+      api.start();
+      api.setPaused(true);
+      api.setWeather('golden');
+      this.ai.setVisible(true);
+      api.teleport(1715, 268, 0.0);
+      const spT = this.track.sampleSmoothAtS(1698);
+      const spLook = this.track.sampleSmoothAtS(1785);
+      api.setCustomCamera(
+        [spT.x, spT.y + 2.35, spT.z],
+        [spLook.x, spLook.y + 1.65, spLook.z],
+        58
+      );
     } else if (shot === 'imola_tamburello') {
       api.start();
       api.setPaused(true);

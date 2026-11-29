@@ -9,6 +9,12 @@ import {
   getPitWallOffset,
   pitSmoothstep,
 } from '../track/pitLanePath.js';
+import {
+  buildMonacoScenery,
+  createMonacoTerrainTexture,
+  createMonacoSidewalkTexture,
+  createMonacoArmcoTexture,
+} from './monacoScenery.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -438,18 +444,21 @@ export function buildInterlagosWorld(scene, track, tex) {
   // - Caps inside corner width strictly below 0.58*R (prevents hairpin self-folds at T1/T2/T8/T10/T12!)
   // - Anchors outer edge to carved terrain elevation instead of extrapolating road banking (sp.ry * 35m!) skyward
   // - Explicitly clamps every vertex below any nearby non-adjacent track segment or Pit Lane corridor!
-  const vergeTex = tex.grassMap.clone();
-  vergeTex.repeat.set(1.2, 1.0);
-  vergeTex.needsUpdate = true;
+  const isMonacoScene = (track.theme?.scenery || '') === 'monaco';
+  const vergeTex = isMonacoScene ? createMonacoSidewalkTexture() : tex.grassMap.clone();
+  if (!isMonacoScene) {
+    vergeTex.repeat.set(1.2, 1.0);
+    vergeTex.needsUpdate = true;
+  }
   const vergeMat = new THREE.MeshStandardMaterial({
     map: vergeTex,
-    roughness: 0.96,
+    roughness: isMonacoScene ? 0.86 : 0.96,
     metalness: 0.0,
     polygonOffset: true,
     polygonOffsetFactor: 3,
     polygonOffsetUnits: 3,
   });
-  _injectOrganicGrassShader(vergeMat);
+  if (!isMonacoScene) _injectOrganicGrassShader(vergeMat);
 
   const clampBelowOtherTrack = (vx, vz, vy, ownerS) => {
     let y = vy;
@@ -821,15 +830,22 @@ export function buildInterlagosWorld(scene, track, tex) {
     world.add(sMesh);
   }
 
-  // 7. True Matte Weathered Concrete Safety Barriers (zero moving specular highlight blob & zero self-shadow cutoff!)
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: tex.concreteWallMap,
-    normalMap: tex.asphaltNormal,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-    roughness: 0.96,
-    metalness: 0.0,
-    envMapIntensity: 0.22,
-  });
+  // 7. True Matte Weathered Concrete Safety Barriers (or authentic Monaco triple-rail ACM steel Armco!)
+  const wallMat = isMonacoScene
+    ? new THREE.MeshStandardMaterial({
+        map: createMonacoArmcoTexture(),
+        roughness: 0.46,
+        metalness: 0.34,
+        envMapIntensity: 0.85,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: tex.concreteWallMap,
+        normalMap: tex.asphaltNormal,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.22,
+      });
   const getLeftOff = (sp, s) => {
     if (streetPad) {
       const pb = pitSide === -1 ? getStreetPitBlend(s) : 0;
@@ -1812,22 +1828,26 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
 
   world.add(tower);
 
-  // Paved Grey Asphalt Paddock Apron beneath the F1 Team Transporter Trailers!
-  const paddockStartS = wrapS(garageStartS - 10, track.totalLength);
-  const paddockEndS = wrapS(garageStartS + garageCount * garageStepS - 12, track.totalLength);
-  const paddockApronGeo = buildTrackRibbon(
-    track, paddockStartS, paddockEndS, 24,
-    (sp) => orderLatPair(pitSide * (sp.hw + 62), pitSide * (sp.hw + 29)),
-    () => [-0.35, -0.35],
-    0.05,
-    false
-  );
-  const paddockApron = new THREE.Mesh(
-    paddockApronGeo,
-    new THREE.MeshStandardMaterial({ color: 0x454b54, roughness: 0.92, metalness: 0.02 })
-  );
-  paddockApron.receiveShadow = true;
-  world.add(paddockApron);
+  // Paved Grey Asphalt Paddock Apron beneath the F1 Team Transporter Trailers
+  // (Skipped on tight Monaco peninsula where hw + 29..62m crosses directly onto the parallel Tabac / Swimming Pool track!)
+  const isMonacoPit = (track.theme?.scenery || '') === 'monaco';
+  if (!isMonacoPit) {
+    const paddockStartS = wrapS(garageStartS - 10, track.totalLength);
+    const paddockEndS = wrapS(garageStartS + garageCount * garageStepS - 12, track.totalLength);
+    const paddockApronGeo = buildTrackRibbon(
+      track, paddockStartS, paddockEndS, 24,
+      (sp) => orderLatPair(pitSide * (sp.hw + 62), pitSide * (sp.hw + 29)),
+      () => [-0.35, -0.35],
+      0.05,
+      false
+    );
+    const paddockApron = new THREE.Mesh(
+      paddockApronGeo,
+      new THREE.MeshStandardMaterial({ color: 0x454b54, roughness: 0.92, metalness: 0.02 })
+    );
+    paddockApron.receiveShadow = true;
+    world.add(paddockApron);
+  }
 
   // Decorative fascia banner on the Pit Complex exit end wall
   const spEnd = track.sampleAtS(wrapS(garageStartS + (garageCount - 1) * garageStepS, track.totalLength));
@@ -1844,31 +1864,33 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
   endSign.rotation.y = Math.atan2(spEnd.fx, spEnd.fz);
   world.add(endSign);
 
-  // Paddock Team Transporter Trailers parked neatly on the paved Paddock Apron
-  const trailerGeo = new THREE.BoxGeometry(2.6, 3.8, 13.5);
-  const hvacGeo = new THREE.BoxGeometry(1.75, 0.42, 2.8);
-  const hvacMat = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.78, metalness: 0.25 });
-  const trailerCols = [0xd6dce3, 0x283340, 0x454f5c, 0x7b8593, 0x1d242e, 0xa2abb6];
-  const trailerMats = trailerCols.map(
-    (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.66, metalness: 0.18 })
-  );
-  for (let i = 0; i < 12; i++) {
-    const s = wrapS(garageStartS + 10 + i * 24, track.totalLength);
-    const sp = track.sampleAtS(s);
-    const off = pitSide * (sp.hw + 44 + (i % 2) * 8);
-    const tr = new THREE.Mesh(trailerGeo, trailerMats[i % trailerMats.length]);
-    const tx = sp.x + sp.rx * off;
-    const ty = sp.y + sp.ry * off + 1.55;
-    const tz = sp.z + sp.rz * off;
-    const ry = Math.atan2(sp.fx, sp.fz) + (i % 3 === 0 ? 0.04 : 0);
-    tr.position.set(tx, ty, tz);
-    tr.rotation.y = ry;
-    tr.castShadow = true;
-    world.add(tr);
+  // Paddock Team Transporter Trailers parked neatly on the paved Paddock Apron (omitted on Monaco street peninsula!)
+  if (!isMonacoPit) {
+    const trailerGeo = new THREE.BoxGeometry(2.6, 3.8, 13.5);
+    const hvacGeo = new THREE.BoxGeometry(1.75, 0.42, 2.8);
+    const hvacMat = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.78, metalness: 0.25 });
+    const trailerCols = [0xd6dce3, 0x283340, 0x454f5c, 0x7b8593, 0x1d242e, 0xa2abb6];
+    const trailerMats = trailerCols.map(
+      (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.66, metalness: 0.18 })
+    );
+    for (let i = 0; i < 12; i++) {
+      const s = wrapS(garageStartS + 10 + i * 24, track.totalLength);
+      const sp = track.sampleAtS(s);
+      const off = pitSide * (sp.hw + 44 + (i % 2) * 8);
+      const tr = new THREE.Mesh(trailerGeo, trailerMats[i % trailerMats.length]);
+      const tx = sp.x + sp.rx * off;
+      const ty = sp.y + sp.ry * off + 1.55;
+      const tz = sp.z + sp.rz * off;
+      const ry = Math.atan2(sp.fx, sp.fz) + (i % 3 === 0 ? 0.04 : 0);
+      tr.position.set(tx, ty, tz);
+      tr.rotation.y = ry;
+      tr.castShadow = true;
+      world.add(tr);
 
-    const hvac = new THREE.Mesh(hvacGeo, hvacMat);
-    hvac.position.set(0, 2.08, 3.2);
-    tr.add(hvac);
+      const hvac = new THREE.Mesh(hvacGeo, hvacMat);
+      hvac.position.set(0, 2.08, 3.2);
+      tr.add(hvac);
+    }
   }
 }
 
@@ -1967,7 +1989,8 @@ function _buildOverheadBridge(world, track, s, boardTex) {
   g.position.set(sp.x, sp.y, sp.z);
   g.rotation.y = Math.atan2(sp.fx, sp.fz);
 
-  const span = sp.hw * 2 + 11.6;
+  const streetPad = track.theme?.streetBarrierPad || 0;
+  const span = streetPad ? (sp.hw * 2 + streetPad * 2 + 2.4) : (sp.hw * 2 + 11.6);
   const steel = new THREE.MeshStandardMaterial({ color: 0x1e2632, metalness: 0.65, roughness: 0.35 });
   for (const side of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(1.0, 8.6, 1.3), steel);
@@ -2125,6 +2148,9 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   const pitSide = pitCfg.side ?? -1;
   const isInterlagos = (track.theme?.scenery || 'interlagos') === 'interlagos';
 
+  const streetPad = track.theme?.streetBarrierPad || 0;
+  const isMonaco = (track.theme?.scenery || '') === 'monaco';
+
   // Prominent Polystyrene Braking Distance Marker Boards (150m, 100m, 50m) before EVERY major corner!
   const distDefs = [
     { d: 150, map: circuitBoards.d150 },
@@ -2134,23 +2160,27 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   for (const bz of track.brakingZones || []) {
     for (const dd of distDefs) {
       const s = wrapS(bz.turnInS - dd.d, track.totalLength);
+      // Keep boards out of Tunnel Louis II interior wall
+      if (isMonaco && s >= 1565 && s <= 1985) continue;
       const sp = track.sampleAtS(s);
-      const off = bz.side * (sp.hw + 2.8);
+      // On tight street circuits, mount strictly outside the Armco wall (hw + streetPad + halfBoardW + margin)
+      const boardW = streetPad ? 1.65 : 2.15;
+      const off = bz.side * (streetPad ? (sp.hw + streetPad + boardW * 0.5 + 0.35) : (sp.hw + 2.8));
       const grp = new THREE.Group();
       grp.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
       grp.rotation.y = Math.atan2(sp.fx, sp.fz);
 
       const sign = new THREE.Mesh(
-        new THREE.BoxGeometry(2.15, 1.32, 0.16),
+        new THREE.BoxGeometry(boardW, streetPad ? 1.05 : 1.32, 0.16),
         new THREE.MeshBasicMaterial({ map: dd.map })
       );
-      sign.position.y = 1.52;
+      sign.position.y = streetPad ? 2.15 : 1.52;
       sign.castShadow = true;
       grp.add(sign);
 
-      for (const px of [-0.75, 0.75]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.1, 6), postMat);
-        post.position.set(px, 0.55, 0);
+      for (const px of streetPad ? [-0.55, 0.55] : [-0.75, 0.75]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, streetPad ? 1.75 : 1.1, 6), postMat);
+        post.position.set(px, streetPad ? 0.88 : 0.55, 0);
         grp.add(post);
       }
       world.add(grp);
@@ -2162,22 +2192,21 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
     const sp = track.sampleAtS(dz.start);
     const nearPit = isInPitWrapSpan(dz.start, pitCfg.ribbonStartS - 25, pitCfg.exitHandoffS + 25);
     const bSide = nearPit ? -pitSide : 1;
-    const off = bSide * (sp.hw + 3.2);
+    const drsW = streetPad ? 2.1 : 2.8;
+    const off = bSide * (streetPad ? (sp.hw + streetPad + drsW * 0.5 + 0.38) : (sp.hw + 3.2));
     const grp = new THREE.Group();
     grp.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
     grp.rotation.y = Math.atan2(sp.fx, sp.fz);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.95, 0.16), new THREE.MeshBasicMaterial({ map: circuitBoards.drs }));
-    sign.position.y = 1.85;
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(drsW, 0.90, 0.16), new THREE.MeshBasicMaterial({ map: circuitBoards.drs }));
+    sign.position.y = streetPad ? 2.35 : 1.85;
     grp.add(sign);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.6, 6), postMat);
-    post.position.y = 0.8;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, streetPad ? 2.1 : 1.6, 6), postMat);
+    post.position.y = streetPad ? 1.05 : 0.8;
     grp.add(post);
     world.add(grp);
   }
 
   // Trackside Barrier Sponsor Hoardings flush on concrete wall face
-  const streetPad = track.theme?.streetBarrierPad || 0;
-  const isMonaco = (track.theme?.scenery || '') === 'monaco';
   const sponsorTexes = [circuitBoards.main, circuitBoards.alt, circuitBoards.pirelli, circuitBoards.event];
   const spGeo = new THREE.PlaneGeometry(streetPad ? 7.8 : 11.0, streetPad ? 1.02 : 1.25);
   let k = 0;
@@ -2185,6 +2214,8 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
     // Skip inside Monaco's illuminated Louis II Tunnel
     if (isMonaco && s >= 1565 && s <= 1985) { k++; continue; }
     const sp = track.sampleAtS(s);
+    // Avoid flat billboard chords cutting across tight curved street Armco apexes (Sainte Dévote, Fairmont, Nouvelle Chicane)
+    if (streetPad && Math.abs(sp.curvature) > 0.018) { k++; continue; }
     const side = k % 2 === 0 ? 1 : -1;
     // Skip pit-wall open section on the pit side along Start/Finish
     if (side === pitSide && isInPitWrapSpan(s, pitCfg.ribbonStartS - 30, pitCfg.limitEndS + 30)) { k++; continue; }
@@ -2240,17 +2271,18 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   }
   geo.computeVertexNormals();
 
+  const scenery = track.theme?.scenery || 'interlagos';
+  const isMonacoTerrain = scenery === 'monaco';
   const terrainMat = new THREE.MeshStandardMaterial({
-    map: tex.grassMap,
-    roughness: 0.96,
+    map: isMonacoTerrain ? createMonacoTerrainTexture() : tex.grassMap,
+    roughness: isMonacoTerrain ? 0.92 : 0.96,
     metalness: 0.0,
   });
-  _injectOrganicGrassShader(terrainMat);
+  if (!isMonacoTerrain) _injectOrganicGrassShader(terrainMat);
   const terrain = new THREE.Mesh(geo, terrainMat);
   terrain.receiveShadow = true;
   world.add(terrain);
 
-  const scenery = track.theme?.scenery || 'interlagos';
   if (scenery === 'imola') {
     _buildImolaScenery(world, track);
     return;
@@ -2264,7 +2296,7 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
     return;
   }
   if (scenery === 'monaco') {
-    _buildMonacoScenery(world, track, tex);
+    buildMonacoScenery(world, track, { buildTrackRibbon, buildBarrierWall });
     return;
   }
 
@@ -2574,225 +2606,6 @@ function _buildMonzaScenery(world, track) {
   world.add(bodyInst, roofInst);
 }
 
-/** Authentic Principality of Monaco scenery: Azure Mediterranean Sea & Port Hercule, 22 Superyachts, Olympic Swimming Pool,
- *  illuminated 390m curved Tunnel Louis II with seaside colonnade arches, and tiered Belle Époque Monte-Carlo hillside towers! */
-function _buildMonacoScenery(world, track, tex) {
-  // 1. Shimmering Azure Mediterranean Sea & Port Hercule Harbor Basin (y = 2.6m — strictly 3.6m below lowest road at y = 6.2m!)
-  const seaMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b7294,
-    roughness: 0.08,
-    metalness: 0.54,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    envMapIntensity: 1.7,
-  });
-  const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200), seaMat);
-  seaMesh.rotation.x = -Math.PI * 0.5;
-  seaMesh.position.set(820, 2.6, 560);
-  world.add(seaMesh);
-
-  // 2. Stade Nautique Rainier III — Iconic Turquoise Olympic Swimming Pool beside Louis Chiron / Piscine (s = 2655, left/east quay!)
-  const spPool = track.sampleAtS(2655);
-  const poolGrp = new THREE.Group();
-  const poolOff = -(spPool.hw + 19.2); // side = -1 faces East toward Port Hercule!
-  poolGrp.position.set(spPool.x + spPool.rx * poolOff, 4.8, spPool.z + spPool.rz * poolOff);
-  poolGrp.rotation.y = Math.atan2(spPool.fx, spPool.fz);
-  const deckMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(22.5, 4.6, 56.0),
-    new THREE.MeshStandardMaterial({ color: 0xe6e2d8, roughness: 0.84 })
-  );
-  deckMesh.position.y = -2.25;
-  deckMesh.receiveShadow = true;
-  poolGrp.add(deckMesh);
-  const poolWater = new THREE.Mesh(
-    new THREE.PlaneGeometry(17.2, 49.0),
-    new THREE.MeshPhysicalMaterial({ color: 0x06b6d4, emissive: 0x084c61, emissiveIntensity: 0.35, roughness: 0.07, clearcoat: 1.0 })
-  );
-  poolWater.rotation.x = -Math.PI * 0.5;
-  poolWater.position.y = 0.08;
-  poolGrp.add(poolWater);
-  const laneMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  for (let lx = -6.0; lx <= 6.0; lx += 2.4) {
-    const ln = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 47.0), laneMat);
-    ln.rotation.x = -Math.PI * 0.5;
-    ln.position.set(lx, 0.11, 0);
-    poolGrp.add(ln);
-  }
-  world.add(poolGrp);
-
-  // 3. Moored Port Hercule Superyachts (22 sleek white multi-deck yachts floating at sea y = 2.6m!)
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.14 });
-  const teakMat = new THREE.MeshStandardMaterial({ color: 0xb68a5c, roughness: 0.72 });
-  const yachtGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x0f2942, roughness: 0.08, metalness: 0.78, clearcoat: 1.0 });
-  const yachtSlots = [
-    // Western quay row (facing Piscine / Tabac!)
-    [-190, 58, 1.48, 1.15], [-182, 92, 1.52, 1.32], [-178, 128, 1.50, 1.05], [-175, 166, 1.55, 1.45],
-    [-170, 206, 1.48, 1.22], [-164, 248, 1.52, 1.38], [-156, 290, 1.50, 1.10], [-142, 336, 1.45, 1.26],
-    // Northern quay row (below Quai des États-Unis / Nouvelle Chicane!)
-    [-112, 48, 0.18, 1.35], [-64, 52, 0.15, 1.18], [-14, 54, 0.22, 1.48], [42, 46, 0.28, 1.24],
-    [102, 34, 0.34, 1.55], [164, 18, 0.42, 1.28],
-    // Central marina & outer Riviera anchorage
-    [-70, 155, 1.12, 1.65], [15, 175, 0.88, 1.85], [115, 145, 0.72, 1.42], [215, 125, 0.65, 1.95],
-    [-40, 275, 1.25, 1.50], [72, 290, 0.95, 1.72], [185, 255, 0.80, 1.60], [290, 215, 0.55, 2.10],
-  ];
-  for (const [yx, yz, yRot, sc] of yachtSlots) {
-    const yg = new THREE.Group();
-    yg.position.set(yx, 2.6, yz);
-    yg.rotation.y = yRot;
-    yg.scale.setScalar(sc);
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.2, 24.0), hullMat);
-    hull.position.y = 0.85;
-    yg.add(hull);
-    const bow = new THREE.Mesh(new THREE.ConeGeometry(3.8, 7.2, 4), hullMat);
-    bow.rotation.x = Math.PI * 0.5;
-    bow.rotation.z = Math.PI * 0.25;
-    bow.scale.set(1.0, 0.42, 1.0);
-    bow.position.set(0, 1.05, 15.2);
-    yg.add(bow);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.22, 21.5), teakMat);
-    deck.position.y = 2.02;
-    yg.add(deck);
-    const cabin1 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.85, 13.5), hullMat);
-    cabin1.position.set(0, 3.0, -1.2);
-    yg.add(cabin1);
-    const win1 = new THREE.Mesh(new THREE.BoxGeometry(4.32, 0.72, 11.2), yachtGlassMat);
-    win1.position.set(0, 3.15, -0.5);
-    yg.add(win1);
-    const cabin2 = new THREE.Mesh(new THREE.BoxGeometry(3.3, 1.45, 8.2), hullMat);
-    cabin2.position.set(0, 4.55, -2.0);
-    yg.add(cabin2);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.18, 4.2, 6), hullMat);
-    mast.position.set(0, 7.1, -2.2);
-    yg.add(mast);
-    world.add(yg);
-  }
-
-  // 4. Illuminated 390m Curved Tunnel Louis II (s = 1580..1970m) — cliff wall RIGHT (+1), seaside colonnade arches LEFT (-1)!
-  const tunStart = 1580;
-  const tunEnd = 1970;
-  const tunSteps = 56;
-  const tunH = 6.35;
-  const tunDarkMat = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.88, metalness: 0.06, side: THREE.DoubleSide });
-  const tunExtMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ac, roughness: 0.84, metalness: 0.05 });
-  const tunLedMat = new THREE.MeshBasicMaterial({ color: 0xffd58e });
-
-  // Solid rock-cliff right wall (+1) & continuous overhanging ceiling roof slab
-  const rWallGeo = buildBarrierWall(track, tunStart, tunEnd, tunSteps, (sp) => sp.hw + 2.45, tunH, false);
-  const rWall = new THREE.Mesh(rWallGeo, tunDarkMat);
-  rWall.receiveShadow = true;
-  world.add(rWall);
-
-  const roofInGeo = buildTrackRibbon(
-    track, tunStart, tunEnd, tunSteps,
-    (sp) => [-(sp.hw + 2.65), sp.hw + 2.85],
-    () => [tunH, tunH],
-    0.1,
-    false
-  );
-  const roofOutGeo = buildTrackRibbon(
-    track, tunStart, tunEnd, tunSteps,
-    (sp) => [-(sp.hw + 2.95), sp.hw + 3.45],
-    () => [tunH + 1.25, tunH + 1.25],
-    0.1,
-    false
-  );
-  world.add(new THREE.Mesh(roofInGeo, tunDarkMat), new THREE.Mesh(roofOutGeo, tunExtMat));
-
-  // Seaside upper lintel frieze beam (side = -1 facing open Mediterranean Sea!) + arched sea-view concrete colonnade pillars
-  const lintelGeo = buildTrackRibbon(
-    track, tunStart, tunEnd, tunSteps,
-    (sp) => [-(sp.hw + 2.75), -(sp.hw + 2.25)],
-    () => [tunH - 1.45, tunH],
-    0.1,
-    false
-  );
-  world.add(new THREE.Mesh(lintelGeo, tunExtMat));
-
-  const ledStripGeo = buildTrackRibbon(
-    track, tunStart + 6, tunEnd - 6, tunSteps,
-    () => [-0.42, 0.42],
-    () => [tunH - 0.14, tunH - 0.14],
-    0.1,
-    false
-  );
-  world.add(new THREE.Mesh(ledStripGeo, tunLedMat));
-
-  const pillarGeo = new THREE.BoxGeometry(1.15, tunH, 1.55);
-  const portalArchMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
-  const portalStripMat = new THREE.MeshBasicMaterial({ color: 0xce1126 });
-  for (let i = 0; i <= tunSteps; i++) {
-    const s = tunStart + (i / tunSteps) * (tunEnd - tunStart);
-    const sp = track.sampleSmoothAtS(s);
-    if (i % 2 === 0) {
-      const pOff = -(sp.hw + 2.52);
-      const pil = new THREE.Mesh(pillarGeo, tunExtMat);
-      pil.position.set(sp.x + sp.rx * pOff, sp.y + sp.ry * pOff + tunH * 0.5, sp.z + sp.rz * pOff);
-      pil.rotation.y = Math.atan2(sp.fx, sp.fz);
-      world.add(pil);
-    }
-    if (i === 0 || i === tunSteps) {
-      const hdr = new THREE.Group();
-      hdr.position.set(sp.x, sp.y, sp.z);
-      hdr.rotation.y = Math.atan2(sp.fx, sp.fz);
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(sp.hw * 2 + 6.6, 1.65, 1.4), portalArchMat);
-      beam.position.y = tunH + 0.55;
-      hdr.add(beam);
-      const redBand = new THREE.Mesh(new THREE.BoxGeometry(sp.hw * 2 + 6.7, 0.28, 1.46), portalStripMat);
-      redBand.position.y = tunH - 0.15;
-      hdr.add(redBand);
-      world.add(hdr);
-    }
-  }
-
-  // 5. Tiered Monte-Carlo Belle Époque & Modern Luxury Cliffside Skyline (strictly on land north & west, ZERO towers in harbor!)
-  const rng = mulberry32(19292);
-  const bldgs = [];
-  for (let i = 0; i < 3200 && bldgs.length < 245; i++) {
-    const x = -1150 + rng() * 1950;
-    const z = -1220 + rng() * 1850;
-    // Exclude Port Hercule & open Mediterranean Sea completely!
-    if ((x > -275 && z > -28) || (x > 372 && z > -510) || (z > 498 && x > -355)) continue;
-    let minD2 = Infinity;
-    for (let k = 0; k < track.count; k += 2) {
-      const p = track.points[k];
-      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-      if (d2 < minD2) minD2 = d2;
-    }
-    if (minD2 < 40 * 40 || minD2 > 1180 * 1180) continue;
-    const baseY = track.sampleTerrainElevation(x, z);
-    if (baseY < 7.0) continue;
-    const isHighRise = rng() < 0.36;
-    bldgs.push({
-      x, z, baseY,
-      w: isHighRise ? (18 + rng() * 18) : (14 + rng() * 20),
-      d: isHighRise ? (16 + rng() * 18) : (12 + rng() * 18),
-      h: isHighRise ? (36 + rng() * 68) : (14 + rng() * 26),
-      rot: rng() * Math.PI,
-    });
-  }
-  if (!bldgs.length) return;
-  const bldgMat = new THREE.MeshStandardMaterial({
-    map: tex.skylineMap,
-    roughness: 0.62,
-    metalness: 0.16,
-  });
-  const skyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bldgMat, bldgs.length);
-  const dummy = new THREE.Object3D();
-  const cTmp = new THREE.Color();
-  const rivieraPalette = [0xf5ebd6, 0xedd7bc, 0xf2e4ce, 0xe8c7a6, 0xdce4ed, 0xf8f3ea, 0xe5d3be];
-  bldgs.forEach((b, i) => {
-    dummy.position.set(b.x, b.baseY + b.h * 0.5 - 6.0, b.z);
-    dummy.rotation.set(0, b.rot, 0);
-    dummy.scale.set(b.w, b.h, b.d);
-    dummy.updateMatrix();
-    skyInst.setMatrixAt(i, dummy.matrix);
-    cTmp.setHex(rivieraPalette[i % rivieraPalette.length]);
-    skyInst.setColorAt(i, cTmp);
-  });
-  skyInst.instanceColor.needsUpdate = true;
-  world.add(skyInst);
-}
-
 /** Authentic Emilia-Romagna scenery for Imola: winding Fiume Santerno river + terracotta-roofed hillside villas! */
 function _buildImolaScenery(world, track) {
   // 1. Shimmering Fiume Santerno River Ribbon flowing East -> West north of the Start/Finish straight & Tamburello
@@ -2987,10 +2800,12 @@ function _buildTrees(world, track, rng, tex) {
   });
 
   const sceneryKind = track.theme?.scenery || 'interlagos';
+  // Monaco builds sculpted Mediterranean Date Palms in monacoScenery.js instead of northern-European forest blobs!
+  if (sceneryKind === 'monaco') return;
   const isImola = sceneryKind === 'imola';
   const isSilverstone = sceneryKind === 'silverstone';
   const isMonza = sceneryKind === 'monza';
-  const isMonaco = sceneryKind === 'monaco';
+  const isMonaco = false;
   const isInterlagos = sceneryKind === 'interlagos';
   const targetTrees = isMonza ? 1520 : isMonaco ? 420 : isSilverstone ? 1150 : 1380;
   const candidates = [];

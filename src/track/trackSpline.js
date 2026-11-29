@@ -700,14 +700,16 @@ export class TrackSpline {
       // Dramatic Riviera sea-to-cliff topography: Port Hercule & Mediterranean Sea depressed under water (y = 2.6m),
       // while the Alpes-Maritimes / Monte-Carlo hillside rises steeply to the North & West!
       const isHarborEast = x > -255 && z > -15;
-      const isOpenSeaEast = x > 395 && z > -510;
+      const isOpenSeaEast = x > 380 && z > -510;
       const isOpenSeaSouth = z > 515 && x > -340;
-      const trackSafeSea = smooth(18, 42, minD);
-      if (isHarborEast || isOpenSeaEast || isOpenSeaSouth) {
+      const isTunnelSeaDiag = z > -465 && (x + z) > 42;
+      const trackSafeSea = smooth(15, 34, minD);
+      if (isHarborEast || isOpenSeaEast || isOpenSeaSouth || isTunnelSeaDiag) {
         const seaMask = Math.max(
           isHarborEast ? smooth(-255, -210, x) * smooth(-15, 25, z) : 0,
-          isOpenSeaEast ? smooth(395, 445, x) : 0,
-          isOpenSeaSouth ? smooth(515, 565, z) : 0
+          isOpenSeaEast ? smooth(380, 425, x) : 0,
+          isOpenSeaSouth ? smooth(515, 565, z) : 0,
+          isTunnelSeaDiag ? smooth(42, 82, x + z) * smooth(-465, -420, z) : 0
         ) * trackSafeSea;
         y = y * (1 - seaMask) + (-2.4) * seaMask;
       } else {
