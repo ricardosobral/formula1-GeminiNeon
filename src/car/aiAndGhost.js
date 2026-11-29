@@ -171,6 +171,7 @@ export class AIRivalManager {
         revSteer: 0,
         hadContactSinceLaunch: false,
         lastPassDir: 0,
+        stuckTimer: 0,
         drsOpen: false,
         pathYaw: null,
         yaw: null,
@@ -277,6 +278,7 @@ export class AIRivalManager {
       c.revSteer = 0;
       c.hadContactSinceLaunch = false;
       c.lastPassDir = 0;
+      c.stuckTimer = 0;
       c.drsOpen = false;
       c.rearSpin = c.spin;
       c._prevSkid = null;
@@ -412,6 +414,7 @@ export class AIRivalManager {
       c.revSteer = 0;
       c.hadContactSinceLaunch = false;
       c.lastPassDir = 0;
+      c.stuckTimer = 0;
       c.drsOpen = false;
       c.rearSpin = c.spin;
       c._prevSkid = null;
@@ -878,11 +881,18 @@ export class AIRivalManager {
       // Eliminates constant rear-ending AND lets AI cars draft you/each other down Reta Oposta & Subida dos Boxes!
       let followBraking = false;
       let aiSlipstream = 0;
+      let blockedBySlowObstacle = false;
+      let nearestSlowClearGap = Infinity;
+      let nearestSlowLat = 0;
+      const slowObstacles = [];
       const applyFollowLimit = (aheadS, aheadLat, aheadSpeed) => {
         let dsAhead = aheadS - c.s;
         if (dsAhead < 0) dsAhead += total;
         if (dsAhead <= 0.4 || dsAhead >= 56) return;
         const latGap = Math.abs(myLatPre - aheadLat);
+        if (aheadSpeed < 9.5 && dsAhead < 32) {
+          slowObstacles.push({ ds: dsAhead, lat: aheadLat, speed: aheadSpeed });
+        }
         // Compute slipstream tow inside 6..46 m wake cone (even while starting to pull out!)
         if (dsAhead >= 6.0 && dsAhead <= 46.0 && aheadSpeed > 22 && latGap < 2.65) {
           const longW = 1 - smoothstep(15, 46, dsAhead);
@@ -890,15 +900,40 @@ export class AIRivalManager {
           const w = longW * latW * Math.min(1, (aheadSpeed - 18) / 36);
           if (w > aiSlipstream) aiSlipstream = w;
         }
-        if (latGap >= 2.95) return; // clearly alongside in adjacent lane — free to overtake!
-        const overlap = 1 - smoothstep(1.90, 2.95, latGap);
+        const crawlingPastWreck = aheadSpeed < 4.5 && c.speed < 12;
+        const passMargin = crawlingPastWreck ? 2.55 : 2.95;
+        const innerMargin = crawlingPastWreck ? 1.78 : 1.90;
+        if (latGap >= passMargin) return; // clearly alongside in adjacent lane — free to overtake!
+        const overlap = 1 - smoothstep(innerMargin, passMargin, latGap);
         const clearGap = dsAhead - 5.35; // 4.96 m car length + 0.39 m nose-to-diffuser margin
+        if (aheadSpeed < 9.5 && dsAhead < 32) {
+          blockedBySlowObstacle = true;
+          if (clearGap < nearestSlowClearGap) {
+            nearestSlowClearGap = clearGap;
+            nearestSlowLat = aheadLat;
+          }
+        }
+        const noseSteerRight = -Math.sin(c.spinAngle || 0);
+        const steeringAwayFromWreck = aheadSpeed < 4.5 && (
+          (c.recoveryPhase === 'rollout' && Math.abs(noseSteerRight) > 0.14 &&
+            (latGap < 0.35 || noseSteerRight * (myLatPre - aheadLat) >= 0)) ||
+          (Math.abs(c.avoidVel || 0) > 0.35 && (c.avoidVel || 0) * (myLatPre - aheadLat) > 0)
+        );
         const safeGap = 2.0 + Math.min(11.5, c.speed * 0.14);
         let vFollow;
         if (clearGap > safeGap) {
           vFollow = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * baseBrakeDecel * (clearGap - safeGap)));
         } else if (clearGap > 0.35) {
           vFollow = Math.max(0, aheadSpeed * (0.74 + 0.26 * (clearGap / safeGap)));
+          // Keep a gentle 1st-gear bypass crawl speed while steering around a stopped obstacle instead of freezing at 0!
+          if (aheadSpeed < 9.5 && (clearGap > 0.85 || steeringAwayFromWreck)) {
+            const crawlFloor = steeringAwayFromWreck
+              ? 6.8
+              : 6.2 * Math.min(1, (clearGap - 0.85) / 2.2);
+            if (crawlFloor > vFollow) vFollow = crawlFloor;
+          }
+        } else if (steeringAwayFromWreck && latGap > 1.35) {
+          vFollow = 5.4;
         } else {
           // Right behind gearbox — check up firmly instead of bulldozing forward!
           vFollow = Math.max(0, aheadSpeed - 4.8);
@@ -1005,8 +1040,8 @@ export class AIRivalManager {
             if (pinnedToWall) {
               c.recoveryPhase = 'reverse';
               c.recoveryTimer = 1.05;
-              // Turn steering so backing up swings the nose away from the barrier toward track center
-              c.revSteer = curLatNow >= 0 ? -1 : 1;
+              // +spinVel rotates nose LEFT (-rx), -spinVel rotates nose RIGHT (+rx) — swing nose AWAY from wall!
+              c.revSteer = curLatNow >= 0 ? 1 : -1;
             } else {
               c.recoveryPhase = 'flick';
               c.recoveryTimer = 2.40;
@@ -1078,14 +1113,30 @@ export class AIRivalManager {
         }
       } else if (phase === 'rollout') {
         // 5) Drive forward out of recovery position: yaw straightening is strictly proportional to rolling speed!
-        const rollAuth = Math.min(1.0, Math.max(0.0, c.speed / 8.5));
-        const targetW = Math.max(-2.6, Math.min(2.6, -c.spinAngle * 4.2 * rollAuth));
-        c.spinVel = (c.spinVel || 0) + (targetW - (c.spinVel || 0)) * Math.min(1, dt * (3.0 + 7.5 * rollAuth));
-        c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
-        if (Math.abs(c.spinAngle) < 0.025 && Math.abs(c.spinVel) < 0.06) {
-          c.spinAngle = 0;
-          c.spinVel = 0;
-          c.recoveryPhase = 'none';
+        if (Math.abs(c.spinAngle) >= 0.72) {
+          // If knocked sideways again or flick timed out at >41°, re-enter reverse/flick instead of stalling!
+          const curLatNow = spPre.racingLine + c.avoidOffset;
+          const noseTipLat = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
+          const pinned = noseTipLat > rightWallPre - 1.15 || noseTipLat < leftWallPre + 1.15;
+          if (pinned) {
+            c.recoveryPhase = 'reverse';
+            c.recoveryTimer = 0.90;
+            c.revSteer = curLatNow >= 0 ? 1 : -1;
+          } else {
+            c.recoveryPhase = 'flick';
+            c.recoveryTimer = 2.20;
+            c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
+          }
+        } else {
+          const rollAuth = Math.min(1.0, Math.max(0.0, c.speed / 8.5));
+          const targetW = Math.max(-2.6, Math.min(2.6, -c.spinAngle * 4.2 * rollAuth));
+          c.spinVel = (c.spinVel || 0) + (targetW - (c.spinVel || 0)) * Math.min(1, dt * (3.0 + 7.5 * rollAuth));
+          c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
+          if (Math.abs(c.spinAngle) < 0.025 && Math.abs(c.spinVel) < 0.06) {
+            c.spinAngle = 0;
+            c.spinVel = 0;
+            c.recoveryPhase = 'none';
+          }
         }
       } else if (Math.abs(c.spinAngle) > 1e-4 || Math.abs(c.spinVel || 0) > 1e-4) {
         // Tiny residual wiggle damps only while rolling forward
@@ -1096,6 +1147,41 @@ export class AIRivalManager {
           c.spinAngle = 0;
           c.spinVel = 0;
         }
+      }
+
+      // Physical pileup unstick watchdog: if wedged < 3.0 m/s for >= 1.55 s (e.g. nose-to-tail Turn 1 jam),
+      // execute a brief realistic reverse maneuver angled toward the widest open track lane so packs never deadlock!
+      if (!c.finished && c.launchElapsed >= 2.2 && !recoveryMovedManually && c.speed < 3.0) {
+        c.stuckTimer = (c.stuckTimer || 0) + dt;
+        if (c.stuckTimer >= 1.55) {
+          c.stuckTimer = 0;
+          const curLatNow = spPre.racingLine + c.avoidOffset;
+          const openRight = (rightWallPre - 1.2) - curLatNow;
+          const openLeft = curLatNow - (leftWallPre + 1.2);
+          // Count nearby slow obstacles on each side so we back out toward the genuinely open lane
+          let penR = 0, penL = 0;
+          for (const ob of slowObstacles) {
+            if (ob.lat >= curLatNow - 0.3) penR += 3.2;
+            else penL += 3.2;
+          }
+          const wantRight = (openRight - penR) >= (openLeft - penL);
+          const noseBlocked = blockedBySlowObstacle && nearestSlowClearGap < 2.2;
+          const noseTipLat = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
+          const wallPinned = noseTipLat > rightWallPre - 1.25 || noseTipLat < leftWallPre + 1.25;
+          if (Math.abs(c.spinAngle) >= 0.45 && !noseBlocked && !wallPinned) {
+            c.recoveryPhase = 'flick';
+            c.recoveryTimer = 2.20;
+            c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
+          } else {
+            c.recoveryPhase = 'reverse';
+            c.recoveryTimer = 0.72;
+            // +spinVel swings nose LEFT (-rx); -spinVel swings nose RIGHT (+rx)
+            c.revSteer = wantRight ? -1 : 1;
+            c.lastPassDir = wantRight ? 1 : -1;
+          }
+        }
+      } else {
+        c.stuckTimer = 0;
       }
 
       if (recoveryMovedManually) {
@@ -1127,9 +1213,12 @@ export class AIRivalManager {
           : 1.26;
         const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail;
         let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
-        if (c.contactThrottleHold > 0 || slipSin > 0.24) {
-          // Lift throttle while recovering from contact or sliding sideways!
+        const inRollout = c.recoveryPhase === 'rollout' && Math.abs(c.spinAngle) < 0.72;
+        if (c.contactThrottleHold > 0 || (!inRollout && slipSin > 0.24)) {
+          // Lift throttle while recovering from contact or skidding sideways — NEVER block 1st-gear 'rollout' drive-out!
           maxAccel = 0;
+        } else if (inRollout) {
+          maxAccel *= 0.65 + 0.35 * Math.max(0, Math.cos(c.spinAngle));
         }
         // Full emergency braking headroom when avoiding a slower car right ahead
         const brakeMult = followBraking ? 1.14 : 1.04;
@@ -1137,8 +1226,8 @@ export class AIRivalManager {
         const rate = targetV > c.speed ? maxAccel : maxBrake;
         c.speed += Math.sign(targetV - c.speed) * Math.min(Math.abs(targetV - c.speed), rate * dt);
 
-        // Sideways tire scrub dramatically decelerates a spinning / sliding car
-        if (slipSin > 0.08) {
+        // Sideways tire scrub dramatically decelerates a skidding car (skipped during controlled 'rollout' where wheels roll along nose!)
+        if (!inRollout && slipSin > 0.08) {
           const scrubDecel = slipSin * (12.0 + c.speed * 0.22);
           c.speed = Math.max(0, c.speed - scrubDecel * dt);
         }
@@ -1192,13 +1281,40 @@ export class AIRivalManager {
         }
       }
       const gridBlend = distSinceLaunch < 225 ? (1 - smoothstep(48, 225, distSinceLaunch)) : 0;
-      const avoidStart = closingOnSlowPlayer ? 20 : 48;
-      const avoidEnd = closingOnSlowPlayer ? 72 : 145;
-      const avoidAuthority = distSinceLaunch < avoidEnd ? smoothstep(avoidStart, avoidEnd, distSinceLaunch) : 1.0;
+      const earlyBypass = closingOnSlowPlayer || (blockedBySlowObstacle && c.launchElapsed >= 1.25);
+      const avoidStart = earlyBypass ? 16 : 48;
+      const avoidEnd = earlyBypass ? 56 : 145;
+      const avoidAuthority = earlyBypass
+        ? Math.max(0.85, distSinceLaunch < avoidEnd ? smoothstep(avoidStart, avoidEnd, distSinceLaunch) : 1.0)
+        : (distSinceLaunch < avoidEnd ? smoothstep(avoidStart, avoidEnd, distSinceLaunch) : 1.0);
       let desiredAvoid = (c.gridLat - spNow.racingLine) * gridBlend;
-      const safeEdge = Math.max(2.0, spNow.hw - 1.55);
+      const safeEdge = Math.max(2.0, spNow.hw - 1.45);
       const isDisturbed = Math.abs(c.latKnockVel || 0) > 0.12 || Math.abs(c.spinAngle || 0) > 0.06 || c.contactThrottleHold > 0;
-      const canShiftLaterally = avoidAuthority > 0.01 && (closingOnSlowPlayer || (c.launchElapsed >= 2.2 && c.speed >= 18));
+      // Allow low-speed lateral bypass steering whenever blocked by a slow/stopped wreck (instead of locking out below 18 m/s!)
+      const canShiftLaterally = avoidAuthority > 0.01 && (earlyBypass || (c.launchElapsed >= 2.2 && c.speed >= 18));
+
+      // Score right vs left open corridor factoring in ALL nearby slow/stopped obstacles ahead
+      const pickClearPassDir = (refLat, myLatNow, stickThresh) => {
+        const roomRight = safeEdge - refLat;
+        const roomLeft = refLat - (-safeEdge);
+        let crowdR = 0, crowdL = 0;
+        for (const ob of slowObstacles) {
+          if (Math.abs(ob.lat - refLat) < 0.35) continue;
+          if (ob.lat > refLat) crowdR += 2.6;
+          else crowdL += 2.6;
+        }
+        const scoreR = roomRight - crowdR;
+        const scoreL = roomLeft - crowdL;
+        const sep = myLatNow - refLat;
+        if (Math.abs(sep) > stickThresh) {
+          const curDir = Math.sign(sep);
+          if ((curDir > 0 ? roomRight : roomLeft) > 2.35) return curDir;
+        }
+        if (c.lastPassDir && (c.lastPassDir > 0 ? roomRight > 2.45 && scoreR >= scoreL - 1.5 : roomLeft > 2.45 && scoreL >= scoreR - 1.5)) {
+          return c.lastPassDir;
+        }
+        return scoreR >= scoreL ? 1 : -1;
+      };
 
       // Early slipstream & passing awareness (starts moving smoothly out from 44 m back instead of 10 m!)
       let passingActive = false;
@@ -1207,19 +1323,14 @@ export class AIRivalManager {
         if (dsAhead > total * 0.5) dsAhead -= total;
         if (dsAhead < -total * 0.5) dsAhead += total;
         if (dsAhead > -11 && dsAhead < 44) {
-          const closing = dsAhead > 0 ? (c.speed > playerFwdSpeed - 2.0 || dsAhead < 18) : true;
-          const sepLat = (spNow.racingLine + c.avoidOffset) - playerPhys.trackLat;
+          const closing = dsAhead > 0 ? (playerFwdSpeed < 9.5 || c.speed > playerFwdSpeed - 2.0 || dsAhead < 18) : true;
+          const myLatP = spNow.racingLine + c.avoidOffset;
+          const sepLat = myLatP - playerPhys.trackLat;
           if (closing && Math.abs(sepLat) < 3.15) {
             const prox = dsAhead >= 0
               ? (1 - smoothstep(10, 44, dsAhead))
               : Math.max(0, 1 + dsAhead / 11);
-            const roomRight = safeEdge - playerPhys.trackLat;
-            const roomLeft = playerPhys.trackLat - (-safeEdge);
-            let passDir = Math.abs(sepLat) > 0.72
-              ? Math.sign(sepLat)
-              : (c.lastPassDir && (c.lastPassDir > 0 ? roomRight > 2.4 : roomLeft > 2.4))
-                ? c.lastPassDir
-                : (roomRight >= roomLeft ? 1 : -1);
+            const passDir = pickClearPassDir(playerPhys.trackLat, myLatP, 0.72);
             c.lastPassDir = passDir;
             passingActive = true;
             const targetLat = Math.max(-safeEdge, Math.min(safeEdge, playerPhys.trackLat + passDir * 3.15));
@@ -1229,7 +1340,7 @@ export class AIRivalManager {
         }
       }
 
-      // Clean AI-to-AI passing (begins pulling out smoothly from 40 m back, including around spun cars!)
+      // Clean AI-to-AI passing (begins pulling out smoothly from 40 m back, including ANY stopped/crashed rival!)
       if (canShiftLaterally) {
         const myLat = spNow.racingLine + c.avoidOffset;
         for (const other of this.cars) {
@@ -1237,7 +1348,7 @@ export class AIRivalManager {
           let dsAhead = other.s - c.s; // positive = other car is AHEAD of c
           if (dsAhead > total * 0.5) dsAhead -= total;
           if (dsAhead < -total * 0.5) dsAhead += total;
-          const faster = c.speed > other.speed + 0.5 || (c.speed > other.speed - 0.8 && c.relPace > other.relPace);
+          const faster = other.speed < 9.5 || c.speed > other.speed + 0.5 || (c.speed > other.speed - 0.8 && c.relPace > other.relPace);
           if (dsAhead > -8 && dsAhead < 40 && faster) {
             const oSp = this.track.sampleSmoothAtS(other.s);
             const otherLat = oSp.racingLine + other.avoidOffset;
@@ -1245,14 +1356,8 @@ export class AIRivalManager {
             const blend = dsAhead > 0
               ? (1 - smoothstep(10, 40, dsAhead))
               : Math.max(0, 1 + dsAhead / 8);
-            const roomRight = safeEdge - otherLat;
-            const roomLeft = otherLat - (-safeEdge);
-            const passDir = Math.abs(myLat - otherLat) > 0.75
-              ? Math.sign(myLat - otherLat)
-              : (c.lastPassDir && (c.lastPassDir > 0 ? roomRight > 2.4 : roomLeft > 2.4))
-                ? c.lastPassDir
-                : (roomRight >= roomLeft ? 1 : -1);
-            const targetLat = Math.max(-safeEdge, Math.min(safeEdge, otherLat + passDir * 2.95));
+            const passDir = pickClearPassDir(otherLat, myLat, 0.75);
+            const targetLat = Math.max(-safeEdge, Math.min(safeEdge, otherLat + passDir * 3.05));
             const passOffset = (targetLat - spNow.racingLine) * Math.min(1, blend * 1.15) * avoidAuthority;
             if (Math.abs(passOffset) > Math.abs(desiredAvoid)) {
               desiredAvoid = passOffset;
@@ -1263,17 +1368,18 @@ export class AIRivalManager {
         }
       }
       if (!passingActive) c.lastPassDir = 0;
+      void nearestSlowLat;
 
       // Keep target line inside asphalt safeEdge (never teleporting off-track cars back inside!)
       const desiredWorldLat = Math.max(-safeEdge, Math.min(safeEdge, spNow.racingLine + desiredAvoid));
       desiredAvoid = desiredWorldLat - spNow.racingLine;
 
-      // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap (<= ~4.9 deg!)
-      // Guarantees cars cannot crab-walk sideways at standstill or low speed, AND never snaps back to gridLat after a launch crash!
+      // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap
+      // (strictly 0 when stopped so cars never crab-walk, yet allows full 1st-gear lock around Turn 1 wrecks!)
       if (recoveryMovedManually) {
         // Position & lateral path already driven directly by reverse/burnout-flick physics above
         c.avoidVel = 0;
-      } else if (distSinceLaunch <= avoidStart && !isDisturbed && !c.hadContactSinceLaunch) {
+      } else if (distSinceLaunch <= avoidStart && !isDisturbed && !c.hadContactSinceLaunch && !blockedBySlowObstacle) {
         // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
         c.avoidOffset = c.gridLat - spNow.racingLine;
         c.avoidVel = 0;
@@ -1285,13 +1391,21 @@ export class AIRivalManager {
         if (offTrackNow && c.speed > 1.2 && c.recoveryPhase !== 'skid') {
           speedLatFactor = Math.max(speedLatFactor, 0.30 * Math.min(1, c.speed / 6.0));
         }
+        // Full 1st-gear Ackermann steering lock while rolling slowly around a stopped crash obstacle!
+        if (blockedBySlowObstacle && c.speed > 0.7 && c.recoveryPhase !== 'skid') {
+          speedLatFactor = Math.max(speedLatFactor, 0.58 * Math.min(1, c.speed / 4.5));
+        }
         // Weaken line-return spring while sliding sideways so post-crash slides play out naturally
         const recoverFactor = Math.max(0.22, 1 - slipSin * 0.85);
         const kSpring = 3.6 * speedLatFactor * speedLatFactor * recoverFactor;
         const cDamp = 2.0 * Math.sqrt(Math.max(0.25, kSpring));
         const aLat = (desiredAvoid - c.avoidOffset) * kSpring - c.avoidVel * cDamp;
         c.avoidVel += aLat * dt;
-        const maxLatVel = Math.max(offTrackNow ? c.speed * 0.14 : 0, c.speed * 0.085);
+        const maxLatVel = Math.max(
+          c.speed * 0.085,
+          offTrackNow ? c.speed * 0.14 : 0,
+          blockedBySlowObstacle ? Math.min(4.4, c.speed * 0.38) : 0
+        );
         if (c.avoidVel > maxLatVel) c.avoidVel = maxLatVel;
         else if (c.avoidVel < -maxLatVel) c.avoidVel = -maxLatVel;
         c.avoidOffset += c.avoidVel * dt;
