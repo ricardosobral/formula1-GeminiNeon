@@ -454,7 +454,7 @@ class InterlagosSim {
       const built = buildInterlagosWorld(this.scene, this.track, this.textures);
       this.world = built.world;
       this.startLightMats = built.startLightMats;
-      this.setRacingLineWorldMode = built.setRacingLineWorldMode;
+      this.setRacingLineWorldMode = built.setRacingLineMode;
       if (this.setRacingLineWorldMode) this.setRacingLineWorldMode(this.racingLineMode);
 
       this.physics.setTrack(this.track);
