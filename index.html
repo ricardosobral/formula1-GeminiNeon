@@ -1048,6 +1048,35 @@
       </div>
     </div>
 
+    <!-- Multiplayer-Only End-of-Race Podium Celebration (6s auto-return to Paddock Room) -->
+    <div id="mp-podium-overlay" class="overlay mp-podium-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mp-pod-title">
+      <div class="mp-pod-card f1-panel">
+        <div class="timing-accent-bar"></div>
+        <div class="mp-pod-head">
+          <div id="mp-pod-eyebrow" class="mp-pod-eyebrow mono">🏆 MULTIPLAYER GRAND PRIX PODIUM</div>
+          <h2 id="mp-pod-title" class="mp-pod-title">OFFICIAL PODIUM CEREMONY</h2>
+          <p id="mp-pod-sub" class="mp-pod-sub mono">5 LAPS • CHEQUERED FLAG</p>
+        </div>
+
+        <div id="mp-podium-stage" class="mp-podium-stage"></div>
+        <div id="mp-podium-rest" class="mp-podium-rest"></div>
+
+        <div class="mp-pod-countdown">
+          <div class="mp-pod-cd-row mono">
+            <span id="mp-pod-cd-text">RETURNING TO MULTIPLAYER ROOM IN 6s…</span>
+            <span id="mp-pod-cd-status" class="mp-pod-cd-status"></span>
+          </div>
+          <div class="mp-pod-cd-track"><div id="mp-pod-cd-fill" class="mp-pod-cd-fill"></div></div>
+        </div>
+
+        <div class="mp-pod-actions">
+          <button id="btn-pod-lobby" class="btn-mp-action">🌐 RETURN TO ROOM NOW</button>
+          <button id="btn-pod-replay" class="pill res-sec-btn">📺 Watch Replay</button>
+          <button id="btn-pod-timing" class="pill res-sec-btn">📊 Full Timing</button>
+        </div>
+      </div>
+    </div>
+
     <!-- F1 TV 2026 Broadcast Replay Director Overlay (V) -->
     <div id="replay-overlay" class="replay-overlay hidden">
       <div class="rp-letterbox rp-lb-top"></div>
@@ -1062,6 +1091,13 @@
           <span id="rp-lap-badge" class="rp-gp mono">LAP 1 • SÃO PAULO GP</span>
         </div>
         <div id="rp-cam-slug" class="rp-cam-slug mono">CAM 01 • SENNA S DOWNHILL TELEPHOTO</div>
+        <div class="rp-driver-bar" title="Switch watched car ([ / ] or ↑ / ↓) or jump to Fastest Lap (F)">
+          <button id="rp-drv-prev" class="rp-drv-arrow" type="button" title="Previous Driver ([ / ↑)">◀</button>
+          <span id="rp-drv-dot" class="rp-drv-dot"></span>
+          <select id="rp-drv-select" class="rp-drv-select mono" aria-label="Watched Driver"></select>
+          <button id="rp-drv-next" class="rp-drv-arrow" type="button" title="Next Driver (] / ↓)">▶</button>
+          <button id="rp-drv-fl" class="rp-fl-btn mono" type="button" title="Jump to Watched Driver's Fastest Lap (F)">★ FASTEST LAP</button>
+        </div>
         <div class="rp-telem-row mono">
           <span class="rp-spd"><strong id="rp-kmh">0</strong> <small>KM/H</small></span>
           <span class="rp-gear">G<strong id="rp-gear">1</strong></span>
@@ -1205,7 +1241,7 @@
           <div class="mp-brand">
             <div class="garage-brand-bar"><span class="s-g"></span><span class="s-y"></span><span class="s-b"></span></div>
             <div>
-              <div class="garage-eyebrow mono">GOOGLE CLOUD RUN • 25 HZ BINARY WEBSOCKETS • FIREBASE AUTH</div>
+              <div class="garage-eyebrow mono">GOOGLE CLOUD RUN • 30 HZ BINARY WEBSOCKETS • ADAPTIVE AI RELAY • FIREBASE AUTH</div>
               <h2 id="mp-title" class="garage-title">ONLINE <span class="accent">MULTIPLAYER</span></h2>
             </div>
           </div>
@@ -1318,6 +1354,7 @@
               <div class="mp-field mp-span2">
                 <label>COLLISIONS <small class="mono">(CAR DAMAGE COMING SOON)</small></label>
                 <div class="pill-row" id="mp-coll-pills">
+                  <button class="pill" data-val="realistic">💥 Realistic (Push / Shunt)</button>
                   <button class="pill active" data-val="soft">Soft Contact + Auto-Ghost</button>
                   <button class="pill" data-val="ghost">Ghost (No Contact)</button>
                 </div>
@@ -1351,6 +1388,7 @@
               <h3 id="mp-room-title" class="mp-room-title">São Paulo GP</h3>
               <span class="mp-code-pill mono">CODE: <strong id="mp-room-code">------</strong></span>
               <button id="btn-mp-copy-invite" class="tp-btn g-mini-btn">📋 Copy Invite Link</button>
+              <button id="btn-mp-last-replay" class="tp-btn g-mini-btn hidden" title="Watch full multi-car replay of the finished race">📺 Last Race Replay</button>
             </div>
             <button id="btn-mp-leave" class="btn-acct-ghost danger">LEAVE PADDOCK</button>
           </div>
@@ -1376,7 +1414,7 @@
                   <label><span>Weather</span><select id="mp-room-weather"><option value="afternoon">Afternoon Sun</option><option value="golden">Golden Hour</option><option value="overcast">Overcast GP</option></select></label>
                   <label><span>AI Padding</span><select id="mp-room-aifill"><option value="true">Auto-Fill to 10</option><option value="false">Humans Only</option></select></label>
                   <label><span>AI Level</span><select id="mp-room-aidiff"><option value="rookie">Rookie</option><option value="club">Club</option><option value="pro">Pro</option><option value="legend">Legend</option></select></label>
-                  <label><span>Collisions</span><select id="mp-room-coll"><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
+                  <label><span>Collisions</span><select id="mp-room-coll"><option value="realistic">Realistic (Full Push &amp; Spin)</option><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
                   <label class="mp-span2"><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
                 </div>
               </div>

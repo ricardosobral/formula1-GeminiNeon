@@ -279,6 +279,10 @@ export class MultiplayerOverlay {
       this.mp.leaveRoom();
     });
 
+    this._q('btn-mp-last-replay')?.addEventListener('click', () => {
+      this.cb.onWatchLastReplay?.();
+    });
+
     this._q('btn-mp-copy-invite')?.addEventListener('click', async () => {
       const code = this.mp.room?.code;
       if (!code) return;
@@ -462,7 +466,7 @@ export class MultiplayerOverlay {
         const statusLbl = r.status === 'lobby' ? 'IN PADDOCK' : r.status === 'lights' ? 'LIGHTS' : 'RACING';
         const trackLbl = TRACK_LABELS[r.trackId] || r.trackId;
         const aiLbl = r.aiFill ? `AI FILL (${String(r.aiDifficulty || 'club').toUpperCase()})` : 'HUMANS ONLY';
-        const collLbl = r.collisions === 'ghost' ? 'GHOST' : 'SOFT CONTACT';
+        const collLbl = r.collisions === 'ghost' ? 'GHOST' : r.collisions === 'realistic' ? '💥 REALISTIC' : 'SOFT CONTACT';
         const parLbl = PARITY_LABELS[r.handlingParity] || 'OPEN';
         const pitTag = r.laps >= 18 ? ' • 2-COMP' : '';
         return (
@@ -509,6 +513,10 @@ export class MultiplayerOverlay {
     }
     const codeEl = this._q('mp-room-code');
     if (codeEl) codeEl.textContent = room.code;
+    const replayBtn = this._q('btn-mp-last-replay');
+    if (replayBtn) {
+      replayBtn.classList.toggle('hidden', !(this.cb.hasReplay && this.cb.hasReplay()));
+    }
 
     // Sync host-editable selects (disabled for non-hosts)
     const setSel = (id, val) => {
@@ -555,10 +563,17 @@ export class MultiplayerOverlay {
           const compLetter = p.driver.compound === 'hard' ? 'H' : p.driver.compound === 'medium' ? 'M' : 'S';
           const hTag = p.driver.handling === 'pro' ? 'PRO' : 'SF';
           const isMe = p.id === this.mp.clientId;
+          const safePhoto =
+            typeof p.driver.photoURL === 'string' && /^https:\/\/[^\s<>"'`]+$/i.test(p.driver.photoURL)
+              ? p.driver.photoURL
+              : null;
+          const avatarHtml = safePhoto
+            ? `<span class="mp-slot-avatar" style="border-color:${liv.hexAccent}"><img src="${escapeHtml(safePhoto)}" alt="" referrerpolicy="no-referrer" onerror="this.remove();" /><span class="mp-slot-init mono">${escapeHtml((p.driver.code || 'DR').slice(0, 2))}</span></span>`
+            : `<span class="mp-slot-avatar" style="border-color:${liv.hexAccent};background:radial-gradient(circle at 30% 25%, ${liv.hexAccent}55, rgba(15,23,42,0.95))"><span class="mp-slot-init mono">${escapeHtml((p.driver.code || 'DR').slice(0, 2))}</span></span>`;
           html +=
             `<div class="mp-slot human ${p.ready ? 'ready' : ''} ${isMe ? 'me' : ''}">` +
               `<span class="mp-slot-pos mono">P${slot + 1}</span>` +
-              `<i class="mp-slot-dot" style="background:${liv.hexAccent}"></i>` +
+              avatarHtml +
               `<span class="mp-slot-code mono">${escapeHtml(p.driver.code)}</span>` +
               `<span class="mp-slot-name">${escapeHtml(p.driver.name)}${p.isHost ? ' <em>👑</em>' : ''}${p.driver.verified ? ' <em class="v-ok" title="Verified Google Account">✓</em>' : ''}</span>` +
               `<span class="mp-slot-pill h-${p.driver.handling} mono">${hTag}</span>` +

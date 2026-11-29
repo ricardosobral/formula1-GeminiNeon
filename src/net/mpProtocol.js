@@ -21,6 +21,13 @@ export const FLAG_IS_AI = 1 << 7;
 export const COMPOUNDS = ['soft', 'medium', 'hard'];
 export const PIT_PHASES = ['none', 'entry', 'service', 'exit'];
 
+const COMPOUND_TO_IDX = { soft: 0, medium: 1, hard: 2 };
+const PIT_PHASE_TO_IDX = { none: 0, entry: 1, service: 2, exit: 3 };
+
+const MAX_BATCH_CARS = 20;
+const _txScratch = new Uint8Array(CLIENT_HEADER_BYTES + MAX_BATCH_CARS * CAR_RECORD_BYTES);
+const _txScratchDv = new DataView(_txScratch.buffer);
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -47,8 +54,8 @@ export function writeCarRecord(dv, off, c) {
   dv.setUint8(off + 1, flags);
 
   const gearNib = clamp(Math.round((c.gear ?? 1) + 1), 0, 15);
-  const compIdx = Math.max(0, COMPOUNDS.indexOf(c.compound || 'soft')) & 0x03;
-  const pitIdx = Math.max(0, PIT_PHASES.indexOf(c.pitPhase || 'none')) & 0x03;
+  const compIdx = COMPOUND_TO_IDX[c.compound] ?? 0;
+  const pitIdx = PIT_PHASE_TO_IDX[c.pitPhase] ?? 0;
   dv.setUint8(off + 2, (gearNib << 4) | (pitIdx << 2) | compIdx);
 
   const rpmNorm = clamp(((c.rpm ?? 4200) - 3500) / 11500, 0, 1);
@@ -138,9 +145,19 @@ export function readCarRecord(dv, off) {
   };
 }
 
-export function encodeClientBatch(cars, seq = 0) {
-  const count = Math.min(20, cars.length);
-  const buf = new ArrayBuffer(CLIENT_HEADER_BYTES + count * CAR_RECORD_BYTES);
+export function encodeClientBatch(cars, seq = 0, reuseScratch = false) {
+  const count = Math.min(MAX_BATCH_CARS, cars.length);
+  const byteLen = CLIENT_HEADER_BYTES + count * CAR_RECORD_BYTES;
+  if (reuseScratch) {
+    _txScratchDv.setUint8(0, MSG_CAR_STATE_BATCH);
+    _txScratchDv.setUint8(1, count);
+    _txScratchDv.setUint16(2, seq & 0xffff, true);
+    for (let i = 0; i < count; i++) {
+      writeCarRecord(_txScratchDv, CLIENT_HEADER_BYTES + i * CAR_RECORD_BYTES, cars[i]);
+    }
+    return _txScratch.subarray(0, byteLen);
+  }
+  const buf = new ArrayBuffer(byteLen);
   const dv = new DataView(buf);
   dv.setUint8(0, MSG_CAR_STATE_BATCH);
   dv.setUint8(1, count);

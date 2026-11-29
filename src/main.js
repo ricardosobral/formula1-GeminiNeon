@@ -128,9 +128,10 @@ const SETUP_PRESETS = {
 
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
 const REPLAY_CAMS = ['tv', 'heli', 'low', 'tcam', 'chase'];
-const REPLAY_HZ = 20; // 20 Hz smoothly interpolated at display FPS -> ~3.5 MB for a full 5L GP, ~26 MB for a full 36L GP!
+const REPLAY_HZ = 20; // 20 Hz smoothly interpolated at display FPS -> ~4.4 MB for a full 5L GP, ~33 MB for a full 36L GP!
 const REPLAY_CHUNK_FRAMES = 1200; // 60s per flat Float32Array chunk (zero GC during recording!)
 const REPLAY_MAX_FRAMES = 60 * 60 * REPLAY_HZ; // up to 60 full minutes (covers a full 36-lap GP!)
+const REPLAY_AI_STRIDE = 14; // x,y,z,yaw,pitch,roll,spin,steer,drs,speed,s,gear,rpm,flags
 
 class InterlagosSim {
   constructor(initialTrackDef) {
@@ -360,17 +361,37 @@ class InterlagosSim {
     this.lastTriangles = 0;
 
     // Full-race (up to 60 min / 36 laps!) 20 Hz chunked Float32Array multi-car F1 TV broadcast recorder!
-    // Layout per frame (stride = 28 + numAI * 10 floats):
+    // Layout per frame (stride = 28 + numAI * 14 floats):
     //   [0]=t, [1..3]=x,y,z, [4..6]=yaw,pitch,roll, [7..9]=rp,rb,heave, [10]=s, [11]=kmh, [12]=gear, [13]=rpm,
     //   [14..15]=thr,brk, [16..17]=stIn,stAng, [18]=flags(1:drs|2:ers|4:ot), [19]=lap,
-    //   [20..23]=wSpin[0..3], [24..27]=wBTemp[0..3], [28..]=ai[i*10 + 0..9]
+    //   [20..23]=wSpin[0..3], [24..27]=wBTemp[0..3],
+    //   [28..]=ai[i*14 + 0..13]: x,y,z,yaw,pitch,roll,spin,steer,drs,speed,s,gear,rpm,flags(1:brk|2:ers|4:pit|8:hidden)
     const numAI = this.ai.cars.length;
-    const replayStride = 28 + numAI * 10;
+    const replayStride = 28 + numAI * REPLAY_AI_STRIDE;
+    const makeProxyPhys = () => ({
+      x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, roadPitch: 0, roadBank: 0, heave: 0,
+      trackS: 0, speed: 0, speedKmh: 0, vLong: 0, vLat: 0, beta: 0,
+      gear: 1, rpm: 4200, throttle: 0, brake: 0, steerInput: 0, steerAngle: 0,
+      drsActive: false, drsAvailable: false, ersActive: false, overtakeActive: false, ersEnergy: 1,
+      axFilt: 0, ayFilt: 0, kerbRumbleAudio: 0, kerbPan: 0, gravelAudio: 0,
+      frontScrubAudio: 0, frontLoadPan: 0, rearHowlAudio: 0, lockupAudio: 0,
+      wheelspinAudio: 0, wheelspinAmount: 0, rearSpinSlipVel: 0, rearSpinPan: 0,
+      tcCut: 0, limiterCut: false, barrierHit: 0,
+      upshiftTimer: 0, downshiftTimer: 0, backfireTimer: 0, boostLiftTimer: 0, turboBoost: 0.3,
+      slipstream: 0, dirtyAir: 0,
+      setup: this.physics.setup,
+      wheels: [0, 1, 2, 3].map((i) => ({
+        isFront: i < 2, spinAngle: 0, steerAngle: 0, brakeTemp: 180, bumpY: 0, fz: 2800,
+        lockup: 0, wheelspin: 0, skidIntensity: 0, surface: 0,
+      })),
+    });
     this.replay = {
       active: false,
       playing: true,
       speed: 1,
       camMode: 'tv', // 'tv' | 'heli' | 'low' | 'tcam' | 'chase'
+      targetIdx: -1, // -1 = local player, 0..numAI-1 = watched rival (remote human or AI!)
+      drivers: [],
       cursorSec: 0,
       accum: 0,
       count: 0,
@@ -379,6 +400,8 @@ class InterlagosSim {
       numAI,
       chunks: [new Float32Array(REPLAY_CHUNK_FRAMES * replayStride)],
       fromResults: false,
+      fromMpPodium: false,
+      fromMpLobby: false,
       prevPaused: false,
       savedLive: null,
       activeTowerIdx: 0,
@@ -387,23 +410,9 @@ class InterlagosSim {
       lowCamSide: 1,
       smoothLook: new THREE.Vector3(),
       smoothLookInit: false,
-      proxyPhys: {
-        x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, pitch: 0, roll: 0, roadPitch: 0, roadBank: 0, heave: 0,
-        trackS: 0, speed: 0, speedKmh: 0, vLong: 0, vLat: 0, beta: 0,
-        gear: 1, rpm: 4200, throttle: 0, brake: 0, steerInput: 0, steerAngle: 0,
-        drsActive: false, drsAvailable: false, ersActive: false, overtakeActive: false, ersEnergy: 1,
-        axFilt: 0, ayFilt: 0, kerbRumbleAudio: 0, kerbPan: 0, gravelAudio: 0,
-        frontScrubAudio: 0, frontLoadPan: 0, rearHowlAudio: 0, lockupAudio: 0,
-        wheelspinAudio: 0, wheelspinAmount: 0, rearSpinSlipVel: 0, rearSpinPan: 0,
-        tcCut: 0, limiterCut: false, barrierHit: 0,
-        upshiftTimer: 0, downshiftTimer: 0, backfireTimer: 0, boostLiftTimer: 0, turboBoost: 0.3,
-        slipstream: 0, dirtyAir: 0,
-        setup: this.physics.setup,
-        wheels: [0, 1, 2, 3].map((i) => ({
-          isFront: i < 2, spinAngle: 0, steerAngle: 0, brakeTemp: 180, bumpY: 0, fz: 2800,
-          lockup: 0, wheelspin: 0, skidIntensity: 0, surface: 0,
-        })),
-      },
+      proxyPhys: makeProxyPhys(),
+      focusPhys: makeProxyPhys(),
+      activeFocusPhys: null,
     };
     this.docHidden = false;
 
@@ -750,8 +759,18 @@ class InterlagosSim {
     this._mpActive = false;
     this._mpSendAccum = 0;
     this._mpLastSendMs = 0;
+    this._mpTxTick = 0;
+    this._mpTxBatch = [];
+    this._mpTxPool = Array.from({ length: 12 }, () => ({}));
+    this._mpHitSentAt = new Map();
+    this._mpLocalContactAt = new Map();
     this._mpRaceMeta = null;
     this._mpSlotToCar = new Map();
+    this._mpPodiumTimer = null;
+    this._mpPodiumEndPerf = 0;
+    this._mpPodiumPaused = false;
+    this._mpPodiumEntries = [];
+    this._mpPendingLobbyOnReplayExit = false;
     this.mp = new MultiplayerClient();
 
     this.mp.onEvent((evt) => {
@@ -760,7 +779,19 @@ class InterlagosSim {
           `📻 ${evt.code} BOXED FOR ${String(evt.toComp || 'hard').toUpperCase()} TIRES (${evt.duration}s)`,
           2.4
         );
+      } else if (evt.type === 'car_hit' && this._mpActive && this.started) {
+        this._applyIncomingCarHit(evt);
+      } else if (evt.type === 'race_results_update' && this._mpActive) {
+        this._onMultiplayerResultsUpdate(evt);
+      } else if (evt.type === 'room_state' && this._mpActive && evt.room?.status === 'lobby') {
+        if (this.replay?.active) {
+          this._mpPendingLobbyOnReplayExit = true;
+          this.hud.showToast('🌐 PADDOCK READY FOR NEXT RACE — EXIT REPLAY WHEN DONE', 3.0);
+        } else {
+          this._returnToMultiplayerLobby(false);
+        }
       } else if (evt.type === 'status' && (evt.status === 'disconnected' || evt.status === 'error') && this._mpActive) {
+        this._clearMpPodiumCountdown();
         this._mpActive = false;
         this.hud.showToast('⚠ LOST CONNECTION TO GCP MULTIPLAYER SERVER — CONTINUING OFFLINE', 3.2);
       }
@@ -777,6 +808,7 @@ class InterlagosSim {
           livery: this._currentLivery || d.livery || 'brasil',
           handling: this.physics?.setup?.handling || 'simfun',
           compound: this.physics?.setup?.compound || 'soft',
+          photoURL: profileStore.user?.photoURL || d.portraitUrl || null,
         };
       },
       getIdToken: async () => {
@@ -806,10 +838,22 @@ class InterlagosSim {
         this._enterMultiplayerRace(room);
       },
       onReturnToMenu: () => {
-        if (!this.started) {
+        if (!this.started || (this.paused && this.race?.phase === 'finished')) {
+          this.started = false;
+          this.paused = false;
+          this.hud.setVisible(false);
           document.getElementById('title-overlay')?.classList.remove('hidden');
         }
       },
+      onWatchLastReplay: () => {
+        if ((this.replay?.count || 0) >= 12) {
+          this.mpOverlay?.close();
+          this.enterReplay({ fromMpLobby: true });
+        } else {
+          this.hud.showToast('📺 FINISH OR DRIVE A RACE FIRST TO WATCH REPLAY', 2.0);
+        }
+      },
+      hasReplay: () => (this.replay?.count || 0) >= 12,
       showToast: (msg, sec = 2.4) => this.hud.showToast(msg, sec),
     });
   }
@@ -827,6 +871,9 @@ class InterlagosSim {
   }
 
   _leaveMultiplayerToSinglePlayer() {
+    this._clearMpPodiumCountdown();
+    this._mpPendingLobbyOnReplayExit = false;
+    document.getElementById('mp-podium-overlay')?.classList.add('hidden');
     if (this._mpActive) {
       this._mpActive = false;
       this._mpRaceMeta = null;
@@ -835,6 +882,226 @@ class InterlagosSim {
     }
     const paddockBtn = document.getElementById('btn-res-paddock');
     if (paddockBtn) paddockBtn.classList.add('hidden');
+  }
+
+  _clearMpPodiumCountdown() {
+    if (this._mpPodiumTimer) {
+      clearInterval(this._mpPodiumTimer);
+      this._mpPodiumTimer = null;
+    }
+  }
+
+  _returnToMultiplayerLobby(notifyServer = true) {
+    this._clearMpPodiumCountdown();
+    this._mpPendingLobbyOnReplayExit = false;
+    document.getElementById('mp-podium-overlay')?.classList.add('hidden');
+    document.getElementById('race-results')?.classList.add('hidden');
+    document.getElementById('race-lights')?.classList.add('hidden');
+    this.paused = true;
+    this.audio.setPaused(true);
+    this.hud.setVisible(false);
+    if (notifyServer && this.mp?.status === 'connected' && this.mp.room && this.mp.room.status !== 'lobby') {
+      if (this.mp.isHost || this.mp.room.status === 'finished') {
+        this.mp.returnToLobby();
+      }
+    }
+    this.mpOverlay?.open();
+    this.mpOverlay?.render();
+  }
+
+  _renderMultiplayerPodiumStage() {
+    const stageEl = document.getElementById('mp-podium-stage');
+    const restEl = document.getElementById('mp-podium-rest');
+    if (!stageEl) return;
+    const entries = this._mpPodiumEntries || [];
+    if (!entries.length) {
+      stageEl.innerHTML = '';
+      if (restEl) restEl.innerHTML = '';
+      return;
+    }
+
+    // Identify overall fastest lap holder for purple FL pill
+    let fastestVal = Infinity;
+    let fastestIdx = -1;
+    for (let i = 0; i < entries.length; i++) {
+      const bl = entries[i].bestLapSec;
+      if (Number.isFinite(bl) && bl > 0 && bl < fastestVal) {
+        fastestVal = bl;
+        fastestIdx = i;
+      }
+    }
+
+    const winTime = entries[0]?.time || 0;
+    const top = entries.slice(0, 3);
+    // Iconic stepped podium order: [P2, P1, P3] when 3 drivers, [P1, P2] when 2, [P1] when 1
+    const order = top.length >= 3 ? [1, 0, 2] : top.length === 2 ? [0, 1] : [0];
+    stageEl.className = `mp-podium-stage count-${top.length}`;
+
+    stageEl.innerHTML = order
+      .map((rankIdx) => {
+        const e = top[rankIdx];
+        if (!e) return '';
+        const pos = rankIdx + 1;
+        const accent = e.dotColor || '#00e676';
+        const safePhoto =
+          typeof e.photoURL === 'string' && /^https:\/\/[^\s<>"'`]+$/i.test(e.photoURL)
+            ? e.photoURL
+            : null;
+        const initCode = escapeHtml((e.code || e.name || 'DRV').slice(0, 3).toUpperCase());
+        const photoHtml = safePhoto
+          ? `<img src="${escapeHtml(safePhoto)}" alt="${escapeHtml(e.name || e.code)}" referrerpolicy="no-referrer" onerror="this.remove();" /><span class="mp-pod-fallback mono">${initCode}</span>`
+          : `<span class="mp-pod-fallback mono">${initCode}</span>`;
+        const compLetter = e.compound === 'hard' ? 'H' : e.compound === 'medium' ? 'M' : 'S';
+        const timeStr = pos === 1 ? this._formatLap(e.time) : `+${Math.max(0, e.time - winTime).toFixed(3)}s`;
+        const roleTag = e.isPlayer
+          ? '<span class="mp-pod-tag you mono">YOU</span>'
+          : e.isRemote
+          ? '<span class="mp-pod-tag mono">HUMAN</span>'
+          : '<span class="mp-pod-tag ai mono">AI</span>';
+        const flTag = rankIdx === fastestIdx
+          ? `<span class="mp-pod-tag fl mono">★ FL ${this._formatLap(e.bestLapSec)}</span>`
+          : '';
+        const penTag = (e.penaltySec || 0) > 0
+          ? `<span class="res-tag pen">+${e.penaltySec}s</span>`
+          : '';
+        const medal = pos === 1 ? '🥇 P1' : pos === 2 ? '🥈 P2' : '🥉 P3';
+        return (
+          `<div class="mp-pod-col p${pos}${e.isPlayer ? ' is-me' : ''}">` +
+            (pos === 1 ? '<div class="mp-pod-crown" aria-hidden="true">👑</div>' : '') +
+            `<div class="mp-pod-photo-ring">` +
+              `<div class="mp-pod-photo-inner" style="background:radial-gradient(circle at 30% 25%, ${escapeHtml(accent)}55, #0f172a 78%)">${photoHtml}</div>` +
+            `</div>` +
+            `<div class="mp-pod-plinth" style="--pod-accent:${escapeHtml(accent)}">` +
+              `<span class="mp-pod-rank mono">${medal}</span>` +
+              `<div class="mp-pod-name">${escapeHtml(e.name || e.code)}</div>` +
+              `<div class="mp-pod-meta mono"><span>${escapeHtml(e.code)}</span>${roleTag}<span class="res-comp sm ${escapeHtml(e.compound || 'soft')}">${compLetter}</span>${penTag}</div>` +
+              `<div class="mp-pod-meta">${escapeHtml(e.team || '')}</div>` +
+              (flTag ? `<div class="mp-pod-meta">${flTag}</div>` : '') +
+              `<div class="mp-pod-time mono">${timeStr}</div>` +
+            `</div>` +
+          `</div>`
+        );
+      })
+      .join('');
+
+    if (restEl) {
+      const rest = entries.slice(3);
+      restEl.innerHTML = rest
+        .map((e, idx) => {
+          const pos = idx + 4;
+          const gap = `+${Math.max(0, e.time - winTime).toFixed(2)}s`;
+          return (
+            `<span class="mp-pod-chip mono${e.isPlayer ? ' is-me' : ''}">` +
+              `<strong>P${pos}</strong>` +
+              `<i class="mp-slot-dot" style="background:${escapeHtml(e.dotColor || '#64748b')}"></i>` +
+              `<span>${escapeHtml(e.code)}</span>` +
+              `<span style="opacity:.78">${gap}</span>` +
+            `</span>`
+          );
+        })
+        .join('');
+    }
+  }
+
+  _startMultiplayerPodiumCountdown(durationMs = 6000) {
+    this._clearMpPodiumCountdown();
+    this._mpPodiumPaused = false;
+    const totalMs = Math.max(1000, durationMs);
+    this._mpPodiumEndPerf = performance.now() + totalMs;
+
+    const tick = () => {
+      if (this._mpPodiumPaused) {
+        this._clearMpPodiumCountdown();
+        return;
+      }
+      const remMs = Math.max(0, this._mpPodiumEndPerf - performance.now());
+      const secs = Math.ceil(remMs / 1000);
+      const txtEl = document.getElementById('mp-pod-cd-text');
+      const fillEl = document.getElementById('mp-pod-cd-fill');
+      if (txtEl) {
+        txtEl.textContent = remMs <= 0
+          ? 'RETURNING TO MULTIPLAYER ROOM…'
+          : `RETURNING TO MULTIPLAYER ROOM IN ${secs}s…`;
+      }
+      if (fillEl) {
+        fillEl.style.width = `${Math.max(0, Math.min(100, (remMs / totalMs) * 100)).toFixed(1)}%`;
+      }
+      if (remMs <= 0) {
+        this._clearMpPodiumCountdown();
+        this._returnToMultiplayerLobby(true);
+      }
+    };
+    tick();
+    this._mpPodiumTimer = setInterval(tick, 80);
+  }
+
+  _showMultiplayerPodium(entries, opts = {}) {
+    this._mpPodiumEntries = entries.slice();
+    const eyEl = document.getElementById('mp-pod-eyebrow');
+    const tiEl = document.getElementById('mp-pod-title');
+    const subEl = document.getElementById('mp-pod-sub');
+    const statusEl = document.getElementById('mp-pod-cd-status');
+    const winner = entries[0];
+    if (eyEl) eyEl.textContent = `🏆 MULTIPLAYER PODIUM • ${this.track.shortName}`;
+    if (tiEl) tiEl.textContent = winner ? `${(winner.name || winner.code).toUpperCase()} WINS!` : 'GRAND PRIX PODIUM';
+    if (subEl) {
+      const laps = opts.totalLaps || this.race?.totalLaps || 5;
+      const roomName = this.mp?.room?.config?.name || this.track.gpName;
+      subEl.textContent = `${laps} LAPS • ${String(roomName).toUpperCase()}`;
+    }
+    if (statusEl && this.mp?.room?.players) {
+      const totalH = this.mp.room.players.length;
+      const doneH = this.mp.room.players.filter((p) => p.finished || p.id === this.mp.clientId).length;
+      statusEl.textContent = doneH >= totalH ? `${totalH}/${totalH} DRIVERS FINISHED` : `${doneH}/${totalH} FINISHED`;
+    }
+    this._renderMultiplayerPodiumStage();
+    document.getElementById('race-results')?.classList.add('hidden');
+    document.getElementById('mp-podium-overlay')?.classList.remove('hidden');
+    this._startMultiplayerPodiumCountdown(6000);
+  }
+
+  _onMultiplayerResultsUpdate(evt) {
+    if (!evt || !Array.isArray(evt.results)) return;
+    const statusEl = document.getElementById('mp-pod-cd-status');
+    const totalH = evt.results.length;
+    const doneH = evt.results.filter((r) => r.finished).length;
+    if (statusEl && totalH > 0) {
+      statusEl.textContent = evt.allFinished ? `${totalH}/${totalH} DRIVERS FINISHED` : `${doneH}/${totalH} FINISHED`;
+    }
+
+    // Merge authoritative finish times, best laps & profile photos into current podium entries
+    if (this._mpPodiumEntries && this._mpPodiumEntries.length) {
+      const bySlot = new Map(evt.results.map((r) => [r.slotId, r]));
+      for (const e of this._mpPodiumEntries) {
+        const auth = bySlot.get(e.slotId);
+        if (!auth) continue;
+        if (auth.photoURL) e.photoURL = auth.photoURL;
+        if (auth.name) e.name = auth.name;
+        if (Number.isFinite(auth.bestLapSec)) e.bestLapSec = auth.bestLapSec;
+        if (auth.finished && Number.isFinite(auth.totalSec)) {
+          e.time = auth.totalSec;
+          e.penaltySec = auth.penaltySec || 0;
+          e.finished = true;
+        }
+      }
+      this._mpPodiumEntries.sort((a, b) => a.time - b.time);
+      const podVisible = !document.getElementById('mp-podium-overlay')?.classList.contains('hidden');
+      if (podVisible) {
+        this._renderMultiplayerPodiumStage();
+        const winner = this._mpPodiumEntries[0];
+        const tiEl = document.getElementById('mp-pod-title');
+        if (tiEl && winner) tiEl.textContent = `${(winner.name || winner.code).toUpperCase()} WINS!`;
+      }
+    }
+
+    if (evt.allFinished && evt.podiumEndsAtMs && !this._mpPodiumPaused) {
+      const podVisible = !document.getElementById('mp-podium-overlay')?.classList.contains('hidden');
+      if (podVisible) {
+        const serverNow = this.mp ? this.mp.serverNowMs : Date.now();
+        const rem = Math.max(1200, Math.min(6000, evt.podiumEndsAtMs - serverNow));
+        this._mpPodiumEndPerf = Math.min(this._mpPodiumEndPerf || (performance.now() + 6000), performance.now() + rem);
+      }
+    }
   }
 
   async _enterMultiplayerRace(room) {
@@ -879,16 +1146,22 @@ class InterlagosSim {
     this.carModel.setLivery(myLivery);
 
     // Boot standard standing race on our assigned server grid box
+    this._clearMpPodiumCountdown();
+    this._mpPendingLobbyOnReplayExit = false;
+    this._mpHitSentAt.clear();
+    this._mpLocalContactAt.clear();
     this.sessionMode = 'race';
     this.race.gridSlot = mySlot;
     this._mpActive = true;
     this._mpSendAccum = 0;
     this._mpLastSendMs = 0;
+    this._mpTxTick = 0;
     this._mpRaceMeta = room.raceMeta || null;
     this.ai.restoreDefaultSpecs();
 
     document.getElementById('title-overlay')?.classList.add('hidden');
     document.getElementById('race-results')?.classList.add('hidden');
+    document.getElementById('mp-podium-overlay')?.classList.add('hidden');
     this.started = true;
     this.paused = false;
     this.menuOpen = false;
@@ -919,6 +1192,8 @@ class InterlagosSim {
         c.remoteId = remoteP.id;
         c.hazardGhost = cfg.collisions === 'ghost';
         c.code = drv.code || 'DRV';
+        c.driverName = drv.name || drv.code || 'Driver';
+        c.photoURL = drv.photoURL || null;
         c.team = `${drv.teamName || 'Racing'} #${drv.number || 1}`;
         c.dotColor = liv.hexAccent;
         c.livery = drv.livery || 'crimson';
@@ -932,7 +1207,9 @@ class InterlagosSim {
         c.hidden = false;
         c.isRemote = false;
         c.remoteId = null;
-        // Host simulates AI locally and broadcasts @ 25 Hz; guests interpolate host-authoritative AI!
+        c.driverName = c.name || c.code || 'AI Driver';
+        c.photoURL = null;
+        // Host simulates AI locally and broadcasts adaptively @ 30/15/7.5 Hz; guests interpolate host-authoritative AI!
         c.netControlled = !isHost;
         c.hazardGhost = cfg.collisions === 'ghost';
         c.handlingTag = showParityBadge ? 'AI' : '';
@@ -957,7 +1234,7 @@ class InterlagosSim {
 
     const humanCnt = (room.players || []).length;
     const gridLbl = cfg.aiFill ? `${humanCnt} HUMAN + ${Math.max(0, 10 - humanCnt)} AI` : `${humanCnt} HUMANS`;
-    const collLbl = cfg.collisions === 'ghost' ? 'GHOST' : 'SOFT CONTACT';
+    const collLbl = cfg.collisions === 'ghost' ? 'GHOST' : cfg.collisions === 'realistic' ? 'REALISTIC CONTACT' : 'SOFT CONTACT';
     this.hud.showToast(`🌐 GCP MULTIPLAYER • ${gridLbl} • ${collLbl} • P${mySlot + 1}`, 3.0);
     void total;
   }
@@ -974,16 +1251,19 @@ class InterlagosSim {
     const isHost = this.mp.isHost;
 
     // 1. Re-evaluate AI authority automatically after host migration!
-    for (const c of this.ai.cars) {
+    for (let i = 0; i < this.ai.cars.length; i++) {
+      const c = this.ai.cars[i];
       if (!c.hidden && !c.isRemote) {
         c.netControlled = !isHost;
       }
     }
 
-    // 2. Sample sender-timestamped Cubic Hermite pose for every remote car
+    // 2. Sample sender-timestamped Cubic Hermite pose for every remote car (reused output record, zero GC!)
     const nowPerf = performance.now();
     const ghostRoom = cfg.collisions === 'ghost';
-    for (const c of this.ai.cars) {
+    const realisticRoom = cfg.collisions === 'realistic';
+    for (let i = 0; i < this.ai.cars.length; i++) {
+      const c = this.ai.cars[i];
       if (c.hidden || !c.netControlled) continue;
       const rec = this.mp.sampleSlot(c.gridSlot, total, nowPerf, rawDt);
       if (!rec) continue;
@@ -995,12 +1275,20 @@ class InterlagosSim {
       const wy = Number.isFinite(rec.worldY) ? rec.worldY : (sp.y + sp.ry * rec.lat);
       const pitch = Number.isFinite(rec.pitch) ? rec.pitch : -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
       const roll = Number.isFinite(rec.roll) ? rec.roll : -sp.bank;
+      const sinY = Math.sin(rec.yaw);
+      const cosY = Math.cos(rec.yaw);
 
       c.s = rec.s;
+      c.lat = rec.lat;
       c.avoidOffset = rec.lat - sp.racingLine;
       c.speed = rec.speed;
-      c.netVx = Number.isFinite(rec.vx) ? rec.vx : Math.sin(rec.yaw) * rec.speed;
-      c.netVz = Number.isFinite(rec.vz) ? rec.vz : Math.cos(rec.yaw) * rec.speed;
+      c.netVx = Number.isFinite(rec.vx) ? rec.vx : sinY * rec.speed;
+      c.netVz = Number.isFinite(rec.vz) ? rec.vz : cosY * rec.speed;
+      c.netGear = rec.gear;
+      c.netRpm = rec.rpm;
+      c.netErs = Boolean(rec.ersActive);
+      c.netBraking = Boolean(rec.braking);
+      c.steerVisual = rec.steerAngle;
       c.raceDist = rec.raceDist;
       c.yaw = rec.yaw;
       c.pitch = pitch;
@@ -1017,7 +1305,8 @@ class InterlagosSim {
       c.worldX = wx;
       c.worldY = wy;
       c.worldZ = wz;
-      c.hazardGhost = ghostRoom || rec.hazardGhost || rec.staleMs > 320;
+      // In 'realistic' mode, keep on-track spun/stopped cars SOLID & pushable (only pit lane or stalled >450ms link ghosts!)
+      c.hazardGhost = ghostRoom || rec.inPit || (realisticRoom ? rec.staleMs > 450 : (rec.hazardGhost || rec.staleMs > 320));
 
       if (rec.compound && rec.compound !== c.compound) {
         c.compound = rec.compound;
@@ -1026,135 +1315,265 @@ class InterlagosSim {
 
       c.model.root.position.set(wx, wy, wz);
       c.model.root.rotation.order = 'YXZ';
-      c.model.root.rotation.y = rec.yaw;
-      c.model.root.rotation.x = pitch;
-      c.model.root.rotation.z = roll;
+      c.model.root.rotation.set(pitch, rec.yaw, roll);
 
-      // Signed wheel spin (rotates backward when reversing!), steer angle, brake discs & active-aero DRS flap!
-      const signedSpd = c.netVx * Math.sin(rec.yaw) + c.netVz * Math.cos(rec.yaw);
+      // Signed wheel spin (rotates backward when reversing!), steer angle, dirty-checked brake glow & DRS flap!
+      const signedSpd = c.netVx * sinY + c.netVz * cosY;
       c.spin = (c.spin || 0) + (signedSpd / 0.36) * rawDt;
       c.rearSpin = c.flickSpinActive ? ((c.rearSpin ?? c.spin) + 52 * rawDt) : c.spin;
       const glow = Math.max(0, Math.min(2.6, (rec.brakeTemp - 420) / 260));
+      const glowDirty = Math.abs(glow - (c._lastNetGlow ?? -1)) > 0.015;
+      if (glowDirty) c._lastNetGlow = glow;
       for (let w = 0; w < 4; w++) {
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -rec.steerAngle;
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : c.rearSpin;
-        if (c.model.brakeDiscMats?.[w]) c.model.brakeDiscMats[w].emissiveIntensity = glow;
+        if (glowDirty && c.model.brakeDiscMats?.[w]) c.model.brakeDiscMats[w].emissiveIntensity = glow;
       }
       if (c.model.sidewallBlurMat) {
         const blurFrac = Math.max(0, Math.min(1, (Math.abs(signedSpd) - 10) / 22));
-        c.model.sidewallBlurMat.opacity = blurFrac;
-        c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
+        if (Math.abs(blurFrac - (c._lastBlurFrac ?? -1)) > 0.01) {
+          c._lastBlurFrac = blurFrac;
+          c.model.sidewallBlurMat.opacity = blurFrac;
+          c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
+        }
       }
       if (c.model.drsFlap) {
-        c.model.drsFlap.rotation.x = rec.drsActive ? -0.46 : 0.0;
+        const tgtFlap = rec.drsActive ? -0.46 : 0.0;
+        if (c.model.drsFlap.rotation.x !== tgtFlap) c.model.drsFlap.rotation.x = tgtFlap;
       }
       if (c.model.rainLightMat) {
-        c.model.rainLightMat.emissiveIntensity = rec.braking || rec.inPit || c.hazardGhost ? 3.2 : 0.25;
+        const tgtRain = rec.braking || rec.inPit || c.hazardGhost ? 3.2 : 0.25;
+        if (c.model.rainLightMat.emissiveIntensity !== tgtRain) c.model.rainLightMat.emissiveIntensity = tgtRain;
       }
     }
   }
 
   /**
-   * Transmit 48-byte v2 binary state @ rock-steady 30 Hz (every 2 frames on 60 Hz laptops via 31ms gate!)
-   * stamped with exact post-physics `simTimeMs = nowPerf - accumulator * 1000` (sub-ms accuracy!).
+   * Apply validated server-relayed collision impulse (`car_hit`) from a human rival (or guest→host AI bot!).
+   * Deduplicates against simultaneous local contact resolution (within 90ms) so crashes never double-impulse!
+   */
+  _applyIncomingCarHit(evt) {
+    if (!evt || this.paused || this.replay?.active) return;
+    if (this.mp?.room?.config?.collisions === 'ghost') return;
+
+    // Guest hit an AI-fill bot -> authoritative Host applies impulse onto the local AI car!
+    if (evt.targetIsAI) {
+      if (!this.mp?.isHost) return;
+      const aiCar = this._mpSlotToCar.get(evt.targetSlotId);
+      if (!aiCar || aiCar.hidden || aiCar.isRemote || aiCar.netControlled || aiCar.inPit) return;
+      const AI_MASS = 798;
+      const jx = (evt.dvx || 0) * AI_MASS;
+      const jz = (evt.dvz || 0) * AI_MASS;
+      this.ai.applyContactImpulse(aiCar, jx, jz, 0, 0, evt.sepX || 0, evt.sepZ || 0, evt.impactSpeed || 0);
+      aiCar.spinVel = Math.max(-6.4, Math.min(6.4, (aiCar.spinVel || 0) + (evt.dYawRate || 0)));
+      if (Math.abs(evt.dYawRate || 0) > 0.35 || (evt.impactSpeed || 0) > 1.2) {
+        aiCar.recoveryPhase = 'skid';
+        aiCar.flickSpinActive = false;
+        aiCar.recoveryTimer = 0;
+      }
+      return;
+    }
+
+    // Incoming shunt onto OUR local human car!
+    if (this.race?.inPitLane || this.pit?.phase !== 'none' || this.race?.phase !== 'racing') return;
+    const p = this.physics;
+    const nowPerf = performance.now();
+    const lastLocal = this._mpLocalContactAt.get(evt.fromSlotId) || 0;
+    // If both laptops already detected the exact same crash locally within 90ms, apply only a complementary residual
+    const scale = (nowPerf - lastLocal) < 90 ? 0.35 : 1.0;
+
+    const dvx = (evt.dvx || 0) * scale;
+    const dvz = (evt.dvz || 0) * scale;
+    const dYaw = (evt.dYawRate || 0) * scale;
+    const sepX = (evt.sepX || 0) * scale;
+    const sepZ = (evt.sepZ || 0) * scale;
+
+    p.x += sepX;
+    p.z += sepZ;
+    p.vx += dvx;
+    p.vz += dvz;
+    p.yawRate = Math.max(-6.2, Math.min(6.2, (p.yawRate || 0) + dYaw));
+
+    const sinY = Math.sin(p.yaw);
+    const cosY = Math.cos(p.yaw);
+    p.vLong = p.vx * sinY + p.vz * cosY;
+    p.vLat = p.vx * (-cosY) + p.vz * sinY;
+    p.speed = Math.hypot(p.vx, p.vz);
+    p.speedKmh = p.speed * 3.6;
+
+    const effImp = (evt.impactSpeed || Math.hypot(dvx, dvz)) * scale;
+    const severity = Math.min(1.0, effImp / 10.5);
+    if (severity > 0.05) {
+      p.barrierHit = Math.max(p.barrierHit || 0, severity);
+      if (this.vfx?.emitContactSparks) {
+        this.vfx.emitContactSparks(
+          Number.isFinite(evt.cpX) ? evt.cpX : p.x,
+          p.y,
+          Number.isFinite(evt.cpZ) ? evt.cpZ : p.z,
+          p.vx * 0.6,
+          p.vz * 0.6,
+          Math.min(1.0, severity * 1.15)
+        );
+      }
+      if (severity >= 0.24 && this.vfx?.emitCarbonDebris && (this._debrisCd || 0) <= 0) {
+        const pTint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
+        this.vfx.emitCarbonDebris(p.x, p.y, p.z, p.vx * 0.5, p.vz * 0.5, severity, pTint, 0xffd000);
+        this._debrisCd = 0.22;
+      }
+    }
+    if (this.race && effImp > 0.45) {
+      if ((this.race.contactDebouncer || 0) <= 0) {
+        this.race.contactCount = (this.race.contactCount || 0) + 1;
+        this.race.contactDebouncer = 1.8;
+      }
+      this.race.recentContactGrace = 4.2;
+      this.race.contactGraceAnnounced = false;
+    }
+  }
+
+  /**
+   * Transmit 48-byte v2 binary state @ rock-steady 30 Hz using a zero-alloc pre-allocated record pool!
+   * Humans ALWAYS transmit at full 30 Hz; host AI-fill bots use adaptive distance-aware cadence
+   * (30 Hz within 220m of any human, 15 Hz mid-range 220-650m, 7.5 Hz far/grid-hold/finished -> ~50% less bandwidth!).
    */
   _sendMultiplayerTelemetry() {
     if (!this._mpActive || !this.mp || this.mp.status !== 'connected' || !this.mp.room) return;
+    if (this.mp.room.status === 'lobby') return;
     const nowPerf = performance.now();
     if (this._mpLastSendMs > 0 && (nowPerf - this._mpLastSendMs) < 31) return;
     this._mpLastSendMs = nowPerf;
+    this._mpTxTick = (this._mpTxTick + 1) & 0xffff;
 
     const room = this.mp.room;
     const cfg = room.config || {};
     const isHost = this.mp.isHost;
+    const realisticRoom = cfg.collisions === 'realistic';
     const simTimeMs = Math.max(0, Math.round(nowPerf - (this.accumulator || 0) * 1000)) >>> 0;
 
     const p = this.physics;
     const me = this.mp.myPlayer;
     const mySlot = me ? me.slotId : (this.race.gridSlot || 0);
-    const localHazard =
-      Boolean(this.race?.inPitLane) ||
-      Boolean(p.flickSpinActive) ||
-      (this.race?.phase === 'racing' && (p.headingAlign < 0.25 || p.speed < 2.8));
-    const proj = this.track.projectPoint(p.x, p.z, p.trackS);
+    const localHazard = realisticRoom
+      ? Boolean(this.race?.inPitLane)
+      : (
+          Boolean(this.race?.inPitLane) ||
+          Boolean(p.flickSpinActive) ||
+          (this.race?.phase === 'racing' && (p.headingAlign < 0.25 || p.speed < 2.8))
+        );
 
-    const batch = [
-      {
-        slotId: mySlot,
-        isAI: false,
-        drsActive: Boolean(p.drsActive),
-        ersActive: Boolean(p.ersActive || p.overtakeActive),
-        braking: (p.brake || 0) > 0.15,
-        flickSpinActive: Boolean(p.flickSpinActive),
-        inPit: Boolean(this.race?.inPitLane),
-        finished: this.race?.phase === 'finished',
-        hazardGhost: localHazard,
-        gear: p.gear ?? 1,
-        pitPhase: this.pit?.phase || 'none',
-        compound: p.setup.compound || 'soft',
-        rpm: p.rpm || 4200,
-        s: proj.s,
-        lat: proj.lat,
-        speed: p.speed || 0,
-        yaw: p.yaw || 0,
-        yawRate: p.yawRate || 0,
-        steerAngle: p.steerAngle || 0,
-        tireWear: p.maxTireWear || 0,
-        brakeTemp: Math.max(...(p.wheels || []).map((w) => w.brakeTemp || 180), 180),
-        pitTimer: this.pit?.serviceTimer || 0,
-        raceDist: this.race?.playerRaceDist || 0,
-        worldX: p.x || 0,
-        worldY: p.y || 0,
-        worldZ: p.z || 0,
-        vx: p.vx || 0,
-        vz: p.vz || 0,
-        simTimeMs,
-        spinAngle: 0,
-        pitch: -(p.roadPitch || 0),
-        roll: -(p.roadBank || 0),
-      },
-    ];
+    let maxBrakeTemp = 180;
+    const pw = p.wheels;
+    if (pw) {
+      for (let wi = 0; wi < pw.length; wi++) {
+        const bt = pw[wi].brakeTemp || 180;
+        if (bt > maxBrakeTemp) maxBrakeTemp = bt;
+      }
+    }
+
+    const batch = this._mpTxBatch;
+    batch.length = 0;
+    const rec0 = this._mpTxPool[0];
+    rec0.slotId = mySlot;
+    rec0.isAI = false;
+    rec0.drsActive = Boolean(p.drsActive);
+    rec0.ersActive = Boolean(p.ersActive || p.overtakeActive);
+    rec0.braking = (p.brake || 0) > 0.15;
+    rec0.flickSpinActive = Boolean(p.flickSpinActive);
+    rec0.inPit = Boolean(this.race?.inPitLane);
+    rec0.finished = this.race?.phase === 'finished';
+    rec0.hazardGhost = localHazard;
+    rec0.gear = p.gear ?? 1;
+    rec0.pitPhase = this.pit?.phase || 'none';
+    rec0.compound = p.setup.compound || 'soft';
+    rec0.rpm = p.rpm || 4200;
+    rec0.s = p.trackS || 0;
+    rec0.lat = p.trackLat || 0;
+    rec0.speed = p.speed || 0;
+    rec0.yaw = p.yaw || 0;
+    rec0.yawRate = p.yawRate || 0;
+    rec0.steerAngle = p.steerAngle || 0;
+    rec0.tireWear = p.maxTireWear || 0;
+    rec0.brakeTemp = maxBrakeTemp;
+    rec0.pitTimer = this.pit?.serviceTimer || 0;
+    rec0.raceDist = this.race?.playerRaceDist || 0;
+    rec0.worldX = p.x || 0;
+    rec0.worldY = p.y || 0;
+    rec0.worldZ = p.z || 0;
+    rec0.vx = p.vx || 0;
+    rec0.vz = p.vz || 0;
+    rec0.simTimeMs = simTimeMs;
+    rec0.spinAngle = 0;
+    rec0.pitch = -(p.roadPitch || 0);
+    rec0.roll = -(p.roadBank || 0);
+    batch.push(rec0);
 
     if (isHost && cfg.aiFill) {
-      for (const c of this.ai.cars) {
+      const total = this.track.totalLength;
+      const halfTotal = total * 0.5;
+      const tick = this._mpTxTick;
+      // Collect active human s positions for proximity-aware adaptive AI update rate
+      const humanSs = [p.trackS || 0];
+      for (let i = 0; i < this.ai.cars.length; i++) {
+        const hc = this.ai.cars[i];
+        if (!hc.hidden && hc.isRemote) humanSs.push(hc.s || 0);
+      }
+
+      let poolIdx = 1;
+      for (let i = 0; i < this.ai.cars.length; i++) {
+        const c = this.ai.cars[i];
         if (c.hidden || c.isRemote) continue;
-        const sp = this.track.sampleSmoothAtS(c.s || 0);
+
+        let minDist = Infinity;
+        const cs = c.s || 0;
+        for (let hi = 0; hi < humanSs.length; hi++) {
+          let d = Math.abs(cs - humanSs[hi]);
+          if (d > halfTotal) d = total - d;
+          if (d < minDist) minDist = d;
+        }
+        const isHot = c.inPit || Math.abs(c.spinAngle || 0) > 0.08 || (c.contactThrottleHold || 0) > 0.01;
+        if (!isHot && (c.gridHold || c.finished || minDist > 650)) {
+          if ((tick & 3) !== (c.gridSlot & 3)) continue; // 7.5 Hz staggered
+        } else if (!isHot && minDist > 220) {
+          if ((tick & 1) !== (c.gridSlot & 1)) continue; // 15 Hz staggered
+        }
+
+        const sp = this.track.sampleSmoothAtS(cs);
         const aiLat = c.inPit ? (c.pitLat || 0) : (sp.racingLine + (c.avoidOffset || 0));
         const vel = this.ai.getCarWorldVelocity(c);
-        batch.push({
-          slotId: c.gridSlot,
-          isAI: true,
-          drsActive: Boolean(c.drsOpen),
-          ersActive: false,
-          braking: (c.brakeTemp || 180) > 480,
-          flickSpinActive: Boolean(c.flickSpinActive),
-          inPit: Boolean(c.inPit),
-          finished: Boolean(c.finished),
-          hazardGhost: Boolean(c.inPit) || Math.abs(c.spinAngle || 0) > 0.65,
-          gear: Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1)),
-          pitPhase: c.pitPhase || 'none',
-          compound: c.compound || 'medium',
-          rpm: 4800 + Math.min(1, (c.speed || 0) / 92) * 7600,
-          s: c.s || 0,
-          lat: aiLat,
-          speed: c.speed || 0,
-          yaw: c.yaw ?? 0,
-          yawRate: c.spinVel || 0,
-          steerAngle: -(c.steerVisual || 0),
-          tireWear: c.tireWear || 0,
-          brakeTemp: c.brakeTemp || 180,
-          pitTimer: c.pitServiceTimer || 0,
-          raceDist: c.raceDist || 0,
-          worldX: Number.isFinite(c.worldX) ? c.worldX : (sp.x + sp.rx * aiLat),
-          worldY: Number.isFinite(c.worldY) ? c.worldY : (sp.y + sp.ry * aiLat),
-          worldZ: Number.isFinite(c.worldZ) ? c.worldZ : (sp.z + sp.rz * aiLat),
-          vx: vel.vx,
-          vz: vel.vz,
-          simTimeMs,
-          spinAngle: c.spinAngle || 0,
-          pitch: c.pitch ?? -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy))),
-          roll: c.roll ?? -sp.bank,
-        });
+        const ar = this._mpTxPool[poolIdx++] || {};
+        ar.slotId = c.gridSlot;
+        ar.isAI = true;
+        ar.drsActive = Boolean(c.drsOpen);
+        ar.ersActive = false;
+        ar.braking = (c.brakeTemp || 180) > 480;
+        ar.flickSpinActive = Boolean(c.flickSpinActive);
+        ar.inPit = Boolean(c.inPit);
+        ar.finished = Boolean(c.finished);
+        ar.hazardGhost = Boolean(c.inPit) || (!realisticRoom && Math.abs(c.spinAngle || 0) > 0.65);
+        ar.gear = Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1));
+        ar.pitPhase = c.pitPhase || 'none';
+        ar.compound = c.compound || 'medium';
+        ar.rpm = 4800 + Math.min(1, (c.speed || 0) / 92) * 7600;
+        ar.s = cs;
+        ar.lat = aiLat;
+        ar.speed = c.speed || 0;
+        ar.yaw = c.yaw ?? 0;
+        ar.yawRate = c.spinVel || 0;
+        ar.steerAngle = -(c.steerVisual || 0);
+        ar.tireWear = c.tireWear || 0;
+        ar.brakeTemp = c.brakeTemp || 180;
+        ar.pitTimer = c.pitServiceTimer || 0;
+        ar.raceDist = c.raceDist || 0;
+        ar.worldX = Number.isFinite(c.worldX) ? c.worldX : (sp.x + sp.rx * aiLat);
+        ar.worldY = Number.isFinite(c.worldY) ? c.worldY : (sp.y + sp.ry * aiLat);
+        ar.worldZ = Number.isFinite(c.worldZ) ? c.worldZ : (sp.z + sp.rz * aiLat);
+        ar.vx = vel.vx;
+        ar.vz = vel.vz;
+        ar.simTimeMs = simTimeMs;
+        ar.spinAngle = c.spinAngle || 0;
+        ar.pitch = c.pitch ?? -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
+        ar.roll = c.roll ?? -sp.bank;
+        batch.push(ar);
       }
     }
     this.mp.sendCarBatch(batch);
@@ -1906,6 +2325,15 @@ class InterlagosSim {
             this._seekReplayBy(-10.0);
           } else if (e.code === 'ArrowRight') {
             this._seekReplayBy(10.0);
+          } else if (e.code === 'BracketLeft' || e.code === 'ArrowUp') {
+            e.preventDefault();
+            this._cycleReplayTarget(-1);
+          } else if (e.code === 'BracketRight' || e.code === 'ArrowDown') {
+            e.preventDefault();
+            this._cycleReplayTarget(1);
+          } else if (e.code === 'KeyF') {
+            e.preventDefault();
+            this._jumpToReplayFastestLap();
           } else if (e.code === 'Home' || e.code === 'Digit0') {
             this._seekReplayTo(0);
           } else if (kb.matches('mute', e.code)) {
@@ -2099,15 +2527,22 @@ class InterlagosSim {
       this.startStandingRace(this.race.totalLaps);
     });
     document.getElementById('btn-res-paddock')?.addEventListener('click', () => {
-      document.getElementById('race-results')?.classList.add('hidden');
-      document.getElementById('race-lights')?.classList.add('hidden');
-      this.paused = true;
-      this.audio.setPaused(true);
-      this.hud.setVisible(false);
-      if (this.mp?.isHost) {
-        this.mp.returnToLobby();
-      }
-      this.mpOverlay?.open();
+      this._returnToMultiplayerLobby(true);
+    });
+    document.getElementById('btn-pod-lobby')?.addEventListener('click', () => {
+      this._returnToMultiplayerLobby(true);
+    });
+    document.getElementById('btn-pod-replay')?.addEventListener('click', () => {
+      this._mpPodiumPaused = true;
+      this._clearMpPodiumCountdown();
+      document.getElementById('mp-podium-overlay')?.classList.add('hidden');
+      this.enterReplay({ fromMpPodium: true });
+    });
+    document.getElementById('btn-pod-timing')?.addEventListener('click', () => {
+      this._mpPodiumPaused = true;
+      this._clearMpPodiumCountdown();
+      document.getElementById('mp-podium-overlay')?.classList.add('hidden');
+      document.getElementById('race-results')?.classList.remove('hidden');
     });
     document.getElementById('btn-res-again')?.addEventListener('click', () => {
       this._leaveMultiplayerToSinglePlayer();
@@ -2125,6 +2560,22 @@ class InterlagosSim {
     document.getElementById('rp-back')?.addEventListener('click', () => this._seekReplayBy(-10));
     document.getElementById('rp-fwd')?.addEventListener('click', () => this._seekReplayBy(10));
     document.getElementById('rp-exit')?.addEventListener('click', () => this.exitReplay());
+    document.getElementById('rp-drv-prev')?.addEventListener('click', (e) => {
+      this._cycleReplayTarget(-1);
+      e.currentTarget?.blur?.();
+    });
+    document.getElementById('rp-drv-next')?.addEventListener('click', (e) => {
+      this._cycleReplayTarget(1);
+      e.currentTarget?.blur?.();
+    });
+    document.getElementById('rp-drv-select')?.addEventListener('change', (e) => {
+      this._setReplayTarget(Number(e.target.value));
+      e.target?.blur?.();
+    });
+    document.getElementById('rp-drv-fl')?.addEventListener('click', (e) => {
+      this._jumpToReplayFastestLap();
+      e.currentTarget?.blur?.();
+    });
     document.getElementById('rp-scrub')?.addEventListener('input', (ev) => {
       const dur = this._getReplayDuration();
       if (dur <= 0) return;
@@ -3040,7 +3491,11 @@ class InterlagosSim {
     // 1. Player vs AI / remote human rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane / ghosted cars!)
     const cars = this.ai.cars;
     const playerInPitNow = Boolean(this.race?.inPitLane);
-    const mpGhostRoom = Boolean(this._mpActive && this.mp?.room?.config?.collisions === 'ghost');
+    const mpCollMode = this._mpActive ? (this.mp?.room?.config?.collisions || 'soft') : 'soft';
+    const mpGhostRoom = this._mpActive && mpCollMode === 'ghost';
+    const mpRealisticRoom = this._mpActive && mpCollMode === 'realistic';
+    const realPushScale = mpRealisticRoom ? 1.18 : 1.0;
+    const realYawBoost = mpRealisticRoom ? 1.28 : 1.0;
     const pCfgWall = resolvePitConfig(this.track);
     const pInWallSpan = isInPitWallSpan(p.trackS, pCfgWall);
     const pWallLat = pInWallSpan ? getPitWallOffset(this.track.sampleSmoothAtS(p.trackS), p.trackS, pCfgWall) : 0;
@@ -3096,21 +3551,23 @@ class InterlagosSim {
 
       let aiMoved = null;
       if (imp) {
-        // Player gets +J (capped on remote human soft-contact rubs so ping spikes never punt cars into orbit!)
-        let dvx = imp.jx * invM;
-        let dvz = imp.jz * invM;
+        // Player gets +J; in 'realistic' MP collisions apply full shunt momentum & spin transfer (no 5.5 m/s soft cap!)
+        let dvx = imp.jx * invM * realPushScale;
+        let dvz = imp.jz * invM * realPushScale;
         if (c.netControlled) {
+          const maxNetDv = mpRealisticRoom ? 22.0 : 5.5;
           const dvMag = Math.hypot(dvx, dvz);
-          if (dvMag > 5.5) {
-            const sc = 5.5 / dvMag;
+          if (dvMag > maxNetDv) {
+            const sc = maxNetDv / dvMag;
             dvx *= sc;
             dvz *= sc;
           }
         }
         p.vx += dvx;
         p.vz += dvz;
-        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale * (c.netControlled ? 0.55 : 1.0);
-        p.yawRate = Math.max(-5.8, Math.min(5.8, p.yawRate + tauP * invI));
+        const netYawMult = c.netControlled ? (mpRealisticRoom ? 1.05 * realYawBoost : 0.55) : realYawBoost;
+        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale * netYawMult;
+        p.yawRate = Math.max(-6.2, Math.min(6.2, p.yawRate + tauP * invI));
 
         // Sync body-local velocity telemetry immediately inside this substep
         const sinY = Math.sin(p.yaw), cosY = Math.cos(p.yaw);
@@ -3119,12 +3576,43 @@ class InterlagosSim {
         p.speed = Math.hypot(p.vx, p.vz);
         p.speedKmh = p.speed * 3.6;
 
-        // Only local AI rivals accept direct local impulse; remote human / host-synced cars resolve locally on their owner!
+        // Apply equal-and-opposite push to local AI rivals, OR relay validated `car_hit` impulse over WebSocket
+        // to the remote human rival (or Host for AI bots) so crashes genuinely push each other off on both screens!
         if (!c.netControlled) {
           aiMoved = this.ai.applyContactImpulse(
-            c, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale,
-            -halfSepX, -halfSepZ, effImp
+            c,
+            -imp.jx * realPushScale,
+            -imp.jz * realPushScale,
+            imp.rBx * imp.yawScale * realYawBoost,
+            imp.rBz * imp.yawScale * realYawBoost,
+            -halfSepX,
+            -halfSepZ,
+            effImp * realPushScale
           );
+        } else if (this._mpActive && this.mp?.status === 'connected') {
+          const nowHitMs = performance.now();
+          this._mpLocalContactAt.set(c.gridSlot, nowHitMs);
+          const prevSent = this._mpHitSentAt.get(c.gridSlot) || 0;
+          if (nowHitMs - prevSent >= 60) {
+            const otherDvx = -imp.jx * invM * realPushScale;
+            const otherDvz = -imp.jz * invM * realPushScale;
+            const tauOther = (imp.rBz * (-imp.jx) - imp.rBx * (-imp.jz)) * imp.yawScale * realYawBoost;
+            const otherDYaw = tauOther * invI * (mpRealisticRoom ? 1.0 : 0.55);
+            if (Math.hypot(otherDvx, otherDvz) >= 0.32 || Math.abs(otherDYaw) >= 0.10) {
+              this._mpHitSentAt.set(c.gridSlot, nowHitMs);
+              this.mp.sendCarHit({
+                targetSlotId: c.gridSlot,
+                dvx: otherDvx,
+                dvz: otherDvz,
+                dYawRate: otherDYaw,
+                sepX: -halfSepX,
+                sepZ: -halfSepZ,
+                impactSpeed: effImp * realPushScale,
+                cpX: contact.cpX,
+                cpZ: contact.cpZ,
+              });
+            }
+          }
         }
 
         // 3-tier sensory feedback: subtle brush (0.05..0.18), firm rub (0.18..0.44), heavy crash (>=0.44)
@@ -3438,15 +3926,24 @@ class InterlagosSim {
       : Infinity;
 
     const drvCard = profileStore.driver;
+    const mySlotId = this._mpActive ? (this.mp?.myPlayer?.slotId ?? r.gridSlot ?? 0) : (r.gridSlot ?? 0);
+    const myPhoto = profileStore.user?.photoURL || drvCard?.portraitUrl || null;
+    const myBestLap = Number.isFinite(bestRaceLap) ? bestRaceLap : (Number.isFinite(t.bestLap) ? t.bestLap : null);
+    const myLiv = LIVERIES[this._currentLivery || drvCard?.livery || 'brasil'] || LIVERIES.brasil;
     const entries = [
       {
+        slotId: mySlotId,
         code: drvCard?.code || 'YOU',
+        name: drvCard?.name || drvCard?.code || 'You',
+        photoURL: myPhoto,
         team: `${drvCard?.teamName || 'Brasil GP'} #${drvCard?.number || 12}`,
-        dotColor: '#00e676',
+        dotColor: myLiv.hexAccent || '#00e676',
         compound: this.physics.setup.compound || 'soft',
         stops: this.pit.stops || 0,
         penaltySec: penSec,
+        bestLapSec: myBestLap,
         isPlayer: true,
+        isRemote: false,
         finished: true,
         time: playerTotalTime,
         dist: r.playerRaceDist,
@@ -3456,13 +3953,20 @@ class InterlagosSim {
         .map((c) => {
           const rem = Math.max(0, targetDist - c.raceDist);
           const estT = c.finished ? c.finishTime : r.finishTime + rem / (avgEstSpeed * (c.relPace || 1));
+          const roomP = this._mpActive && c.isRemote
+            ? this.mp?.room?.players?.find((pl) => pl.slotId === c.gridSlot)
+            : null;
           return {
+            slotId: c.gridSlot,
             code: c.code,
+            name: roomP?.driver?.name || c.driverName || c.name || c.code,
+            photoURL: roomP?.driver?.photoURL || c.photoURL || null,
             team: c.team,
             dotColor: c.dotColor,
             compound: c.compound || 'medium',
             stops: c.pitStops || 0,
-            penaltySec: 0,
+            penaltySec: roomP?.penaltySec || 0,
+            bestLapSec: Number.isFinite(roomP?.bestLapSec) ? roomP.bestLapSec : null,
             isPlayer: false,
             isRemote: Boolean(c.isRemote),
             handlingTag: c.handlingTag || '',
@@ -3475,7 +3979,7 @@ class InterlagosSim {
     entries.sort((a, b) => a.time - b.time);
 
     if (this._mpActive && this.mp?.status === 'connected') {
-      this.mp.sendRaceFinish(r.finishTime, penSec);
+      this.mp.sendRaceFinish(r.finishTime, penSec, myBestLap);
     }
     const paddockBtn = document.getElementById('btn-res-paddock');
     if (paddockBtn) paddockBtn.classList.toggle('hidden', !this._mpActive);
@@ -3704,7 +4208,12 @@ class InterlagosSim {
       }
     }
 
-    document.getElementById('race-results')?.classList.remove('hidden');
+    if (this._mpActive) {
+      // Multiplayer-only podium ceremony with driver pictures & 6-second auto-return to the Multiplayer Room!
+      this._showMultiplayerPodium(entries, { totalLaps: r.totalLaps });
+    } else {
+      document.getElementById('race-results')?.classList.remove('hidden');
+    }
   }
 
   cycleCamera() {
@@ -5665,19 +6174,217 @@ class InterlagosSim {
     const cars = this.ai.cars;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
-      const o = b + 28 + i * 10;
-      buf[o]     = c.worldX ?? c.model.root.position.x;
-      buf[o + 1] = c.worldY ?? c.model.root.position.y;
-      buf[o + 2] = c.worldZ ?? c.model.root.position.z;
-      buf[o + 3] = c.yaw ?? c.model.root.rotation.y;
-      buf[o + 4] = c.pitch ?? c.model.root.rotation.x;
-      buf[o + 5] = c.roll ?? c.model.root.rotation.z;
-      buf[o + 6] = c.spin || 0;
-      buf[o + 7] = c.steerVisual || 0;
-      buf[o + 8] = c.model.drsFlap && c.model.drsFlap.rotation.x < -0.15 ? 1 : 0;
-      buf[o + 9] = c.speed || 0;
+      const o = b + 28 + i * REPLAY_AI_STRIDE;
+      buf[o]      = c.worldX ?? c.model.root.position.x;
+      buf[o + 1]  = c.worldY ?? c.model.root.position.y;
+      buf[o + 2]  = c.worldZ ?? c.model.root.position.z;
+      buf[o + 3]  = c.yaw ?? c.model.root.rotation.y;
+      buf[o + 4]  = c.pitch ?? c.model.root.rotation.x;
+      buf[o + 5]  = c.roll ?? c.model.root.rotation.z;
+      buf[o + 6]  = c.spin || 0;
+      buf[o + 7]  = c.steerVisual || 0;
+      buf[o + 8]  = c.model.drsFlap && c.model.drsFlap.rotation.x < -0.15 ? 1 : 0;
+      buf[o + 9]  = c.speed || 0;
+      buf[o + 10] = c.s || 0;
+      buf[o + 11] = c.isRemote && Number.isFinite(c.netGear)
+        ? c.netGear
+        : Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1));
+      buf[o + 12] = c.isRemote && Number.isFinite(c.netRpm)
+        ? c.netRpm
+        : (4800 + Math.min(1, (c.speed || 0) / 92) * 7600);
+      const isBrk = c.isRemote ? Boolean(c.netBraking) : (c.brakeTemp || 180) > 480;
+      const isErs = c.isRemote ? Boolean(c.netErs) : false;
+      buf[o + 13] = (isBrk ? 1 : 0) | (isErs ? 2 : 0) | (c.inPit ? 4 : 0) | (c.hidden ? 8 : 0);
     }
     rp.count++;
+  }
+
+  /**
+   * Scan the flat Float32Array replay buffer in a single O(N) pass (<2ms for 5L) to find
+   * every active driver's recorded fastest lap & exact timeline timestamp so you can jump straight to it!
+   */
+  _buildReplayDriverList() {
+    const rp = this.replay;
+    const total = this.track.totalLength;
+    const drvCard = profileStore.driver;
+    const myLiv = LIVERIES[this._currentLivery || drvCard?.livery || 'brasil'] || LIVERIES.brasil;
+    const list = [
+      {
+        idx: -1,
+        code: drvCard?.code || 'YOU',
+        name: drvCard?.name || 'You',
+        team: `${drvCard?.teamName || 'Brasil GP'} #${drvCard?.number || 12}`,
+        dotColor: myLiv.hexAccent || '#00e676',
+        role: 'YOU',
+        isRemote: false,
+        bestLapSec: Infinity,
+        bestLapNum: 0,
+        bestLapStartSec: null,
+        overallFastest: false,
+      },
+    ];
+
+    for (let i = 0; i < this.ai.cars.length; i++) {
+      const c = this.ai.cars[i];
+      if (c.hidden) continue;
+      list.push({
+        idx: i,
+        code: c.code || `C${i + 1}`,
+        name: c.driverName || c.name || c.code || `Car ${i + 1}`,
+        team: c.team || '',
+        dotColor: c.dotColor || '#94a3b8',
+        role: c.isRemote ? 'HUMAN' : 'AI',
+        isRemote: Boolean(c.isRemote),
+        bestLapSec: Infinity,
+        bestLapNum: 0,
+        bestLapStartSec: null,
+        overallFastest: false,
+      });
+    }
+
+    if (rp.count >= 2 && total > 100) {
+      const t0 = this._getReplayTimeAt(0);
+      const wrapHi = total * 0.72;
+      const wrapLo = total * 0.28;
+      const trackers = list.map(() => ({
+        prevS: null,
+        lapStartRel: null,
+        lapNum: 0,
+      }));
+
+      for (let fi = 0; fi < rp.count; fi++) {
+        const ci = Math.floor(fi / REPLAY_CHUNK_FRAMES);
+        const buf = rp.chunks[ci];
+        const b = (fi - ci * REPLAY_CHUNK_FRAMES) * rp.stride;
+        const relSec = buf[b] - t0;
+
+        for (let di = 0; di < list.length; di++) {
+          const drv = list[di];
+          const tr = trackers[di];
+          let curS;
+          if (drv.idx < 0) {
+            curS = buf[b + 10];
+          } else {
+            const o = b + 28 + drv.idx * REPLAY_AI_STRIDE;
+            if (Math.round(buf[o + 13]) & 8) continue; // hidden slot
+            curS = buf[o + 10];
+          }
+
+          if (tr.prevS !== null && tr.prevS > wrapHi && curS < wrapLo) {
+            // Interpolate sub-frame Start/Finish line crossing timestamp for millisecond accuracy
+            const dS = (total - tr.prevS) + curS;
+            const crossFrac = dS > 0.01 ? Math.max(0, Math.min(1, (total - tr.prevS) / dS)) : 0;
+            const prevRel = fi > 0 ? (this._getReplayTimeAt(fi - 1) - t0) : relSec;
+            const crossRel = prevRel + (relSec - prevRel) * crossFrac;
+
+            if (tr.lapStartRel !== null) {
+              const lapDur = crossRel - tr.lapStartRel;
+              if (lapDur >= 25 && lapDur <= 360) {
+                tr.lapNum++;
+                if (lapDur < drv.bestLapSec) {
+                  drv.bestLapSec = lapDur;
+                  drv.bestLapNum = tr.lapNum;
+                  drv.bestLapStartSec = Math.max(0, tr.lapStartRel - 0.35);
+                }
+              }
+            }
+            tr.lapStartRel = crossRel;
+          }
+          tr.prevS = curS;
+        }
+      }
+
+      // Mark overall purple session fastest lap holder
+      let bestAll = Infinity;
+      let bestDrv = null;
+      for (const drv of list) {
+        if (Number.isFinite(drv.bestLapSec) && drv.bestLapSec < bestAll) {
+          bestAll = drv.bestLapSec;
+          bestDrv = drv;
+        }
+      }
+      if (bestDrv) bestDrv.overallFastest = true;
+    }
+
+    rp.drivers = list;
+    if (!list.some((d) => d.idx === rp.targetIdx)) {
+      rp.targetIdx = -1;
+    }
+    this._syncReplayDriverUI();
+  }
+
+  _syncReplayDriverUI() {
+    const rp = this.replay;
+    const sel = document.getElementById('rp-drv-select');
+    const dot = document.getElementById('rp-drv-dot');
+    const flBtn = document.getElementById('rp-drv-fl');
+    const bug = document.querySelector('#replay-overlay .rp-bug');
+    const list = rp.drivers || [];
+    const cur = list.find((d) => d.idx === rp.targetIdx) || list[0];
+
+    if (sel) {
+      sel.innerHTML = list
+        .map((d) => {
+          const flPart = Number.isFinite(d.bestLapSec)
+            ? ` • ${d.overallFastest ? '★ ' : ''}${this._formatLap(d.bestLapSec)}`
+            : '';
+          const tag = d.role === 'YOU' ? 'YOU' : d.role === 'HUMAN' ? 'HUMAN' : 'AI';
+          return `<option value="${d.idx}"${d.idx === cur?.idx ? ' selected' : ''}>${escapeHtml(d.code)} [${tag}]${flPart}</option>`;
+        })
+        .join('');
+    }
+    if (dot && cur) dot.style.background = cur.dotColor || '#00e676';
+    if (bug && cur) bug.style.borderLeftColor = cur.dotColor || 'var(--f1-red)';
+    if (flBtn) {
+      const hasFl = Boolean(cur && cur.bestLapStartSec !== null && Number.isFinite(cur.bestLapSec));
+      flBtn.disabled = !hasFl;
+      if (hasFl) {
+        flBtn.textContent = `★ FL ${this._formatLap(cur.bestLapSec)}`;
+        flBtn.title = `Jump to ${cur.code}'s Fastest Lap (Lap ${cur.bestLapNum}: ${this._formatLap(cur.bestLapSec)}) [Key: F]`;
+      } else {
+        flBtn.textContent = '★ NO FULL LAP';
+        flBtn.title = 'Complete a full lap to jump directly to this driver\'s fastest lap';
+      }
+    }
+  }
+
+  _setReplayTarget(idx) {
+    const rp = this.replay;
+    if (!rp) return;
+    const valid = (rp.drivers || []).some((d) => d.idx === idx);
+    rp.targetIdx = valid ? idx : -1;
+    rp.towerHoldSec = 99;
+    rp.lowCamS = -1;
+    rp.smoothLookInit = false;
+    this._syncReplayDriverUI();
+    if (rp.active) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
+    }
+  }
+
+  _cycleReplayTarget(delta = 1) {
+    const list = this.replay?.drivers || [];
+    if (list.length <= 1) return;
+    const curPos = Math.max(0, list.findIndex((d) => d.idx === this.replay.targetIdx));
+    const nextPos = (curPos + delta + list.length) % list.length;
+    this._setReplayTarget(list[nextPos].idx);
+  }
+
+  _jumpToReplayFastestLap() {
+    const rp = this.replay;
+    if (!rp || !rp.active) return;
+    const cur = (rp.drivers || []).find((d) => d.idx === rp.targetIdx);
+    if (!cur || cur.bestLapStartSec === null || !Number.isFinite(cur.bestLapSec)) {
+      this.hud.showToast('📺 NO COMPLETE RECORDED LAP FOR THIS DRIVER YET', 1.8);
+      return;
+    }
+    this._seekReplayTo(cur.bestLapStartSec);
+    if (!rp.playing) this._toggleReplayPlay();
+    this.hud.showToast(
+      `🟣 ${cur.code} FASTEST LAP (L${cur.bestLapNum} • ${this._formatLap(cur.bestLapSec)})`,
+      2.2
+    );
   }
 
   enterReplay(opts = {}) {
@@ -5705,16 +6412,20 @@ class InterlagosSim {
       })),
     };
     rp.fromResults = Boolean(opts.fromResults);
+    rp.fromMpPodium = Boolean(opts.fromMpPodium);
+    rp.fromMpLobby = Boolean(opts.fromMpLobby);
     rp.fromPause = Boolean(opts.fromPause);
     rp.prevPaused = this.paused;
     rp.active = true;
     rp.playing = opts.playing !== undefined ? Boolean(opts.playing) : true;
     rp.camMode = opts.camMode || rp.camMode || 'tv';
+    if (opts.targetIdx !== undefined) rp.targetIdx = opts.targetIdx;
+    else rp.targetIdx = -1;
     const dur = this._getReplayDuration();
-    // From Checkered Flag -> start at 0:00.0 (full race from Lights Out!); mid-race V / Pause -> instant -12s replay (with full race scrubbable back to 0:00.0!)
+    // From Checkered Flag / Podium / MP Lobby -> start at 0:00.0 (full race from Lights Out!); mid-race V / Pause -> instant -12s replay
     rp.cursorSec = opts.startSec !== undefined
       ? Math.max(0, Math.min(dur, opts.startSec))
-      : rp.fromResults ? 0 : Math.max(0, dur - 12);
+      : (rp.fromResults || rp.fromMpPodium || rp.fromMpLobby) ? 0 : Math.max(0, dur - 12);
     rp.activeTowerIdx = -1;
     rp.towerHoldSec = 99;
     rp.lowCamS = -1;
@@ -5753,6 +6464,7 @@ class InterlagosSim {
     }
 
     if (rp.fromResults) document.getElementById('race-results')?.classList.add('hidden');
+    if (rp.fromMpPodium) document.getElementById('mp-podium-overlay')?.classList.add('hidden');
     this._setSetupDrawerOpen(false);
     this.hud.setVisible(false);
     this.ghost.hide();
@@ -5760,6 +6472,7 @@ class InterlagosSim {
     document.getElementById('boost-glow')?.style.setProperty('opacity', '0');
     document.getElementById('speed-rush')?.style.setProperty('opacity', '0');
     document.getElementById('replay-overlay')?.classList.remove('hidden');
+    this._buildReplayDriverList();
     this._syncReplayDockUI();
     this.audio.setPaused(!rp.playing);
     this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
@@ -5778,6 +6491,10 @@ class InterlagosSim {
       const hidePod = curCam === 'T-CAM' || curCam === 'T-CAM HI';
       this.carModel.tCamPod.visible = !hidePod;
       if (this.carModel.airboxRimGroup) this.carModel.airboxRimGroup.visible = !hidePod;
+    }
+    for (const c of this.ai.cars) {
+      if (c.model?.tCamPod) c.model.tCamPod.visible = true;
+      if (c.model?.airboxRimGroup) c.model.airboxRimGroup.visible = true;
     }
     if (rp.savedLive) {
       this.camera.fov = rp.savedLive.camFov || 72;
@@ -5798,10 +6515,19 @@ class InterlagosSim {
       this.carModel.root.position.y += this.pit.jackLiftY;
     }
     this._updateCamera(0.016);
+    if (this._mpPendingLobbyOnReplayExit || rp.fromMpLobby) {
+      this._mpPendingLobbyOnReplayExit = false;
+      this._returnToMultiplayerLobby(false);
+      return;
+    }
     this.hud.setVisible(true);
     this.paused = rp.prevPaused;
-    this.audio.setPaused(this.paused || rp.fromResults || rp.fromPause);
-    if (rp.fromResults) {
+    this.audio.setPaused(this.paused || rp.fromResults || rp.fromMpPodium || rp.fromPause);
+    if (rp.fromMpPodium) {
+      document.getElementById('mp-podium-overlay')?.classList.remove('hidden');
+      const txtEl = document.getElementById('mp-pod-cd-text');
+      if (txtEl) txtEl.textContent = 'COUNTDOWN PAUSED — CLICK RETURN TO ROOM WHEN READY';
+    } else if (rp.fromResults) {
       document.getElementById('race-results')?.classList.remove('hidden');
     } else if (rp.fromPause) {
       this.openPauseMenu();
@@ -5895,18 +6621,19 @@ class InterlagosSim {
           const rgtX = -this._tmpCamFwd.z / fLen;
           const rgtZ = this._tmpCamFwd.x / fLen;
           const isHeli = rp.camMode === 'heli';
+          const audFocus = rp.activeFocusPhys || rp.proxyPhys;
           camListener = {
             x: this.camera.position.x,
             y: this.camera.position.y,
             z: this.camera.position.z,
-            vx: isHeli ? (rp.proxyPhys.vx || 0) * 0.85 : 0,
-            vz: isHeli ? (rp.proxyPhys.vz || 0) * 0.85 : 0,
+            vx: isHeli ? (audFocus.vx || 0) * 0.85 : 0,
+            vz: isHeli ? (audFocus.vz || 0) * 0.85 : 0,
             rgtX,
             rgtZ,
             isReplay: true,
           };
         }
-        this.audio.update(rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai, camListener);
+        this.audio.update(rp.activeFocusPhys || rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai, camListener);
       } catch (_e) {
         // Never allow WebAudio parameter edge cases to stall replay rendering!
       }
@@ -5995,8 +6722,7 @@ class InterlagosSim {
         pp.wheels[i].bumpY = 0;
       }
     }
-    this._updateRacingLineVisuals(dt, forceUi, pp);
-    if (rp.camMode === 'tcam') {
+    if (rp.camMode === 'tcam' && rp.targetIdx < 0) {
       this.carModel.syncFromPhysics(pp, this.simTime);
     } else {
       // Lightweight exterior sync (skips invisible cockpit LCD canvas texture upload & IK arm vertex upload!)
@@ -6040,12 +6766,17 @@ class InterlagosSim {
       cm.updateSuspensionLinks(rVisY, rRotX, rRotZ);
     }
 
-    // Sync all 9 AI rivals cleanly to the exact interpolated replay frame!
+    // Sync all 9 rivals (remote humans & AI) cleanly to the exact interpolated replay frame!
     const cars = this.ai.cars;
+    const total = this.track.totalLength;
+    let focus = pp;
+    const targetIdx = rp.targetIdx ?? -1;
+    const targetMeta = (rp.drivers || []).find((d) => d.idx === targetIdx) || null;
+
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
-      const oA = oa + 28 + i * 10;
-      const oB = ob + 28 + i * 10;
+      const oA = oa + 28 + i * REPLAY_AI_STRIDE;
+      const oB = ob + 28 + i * REPLAY_AI_STRIDE;
       const ax = lerp(ba[oA], bb[oB], frac);
       const ay = lerp(ba[oA + 1], bb[oB + 1], frac);
       const az = lerp(ba[oA + 2], bb[oB + 2], frac);
@@ -6056,6 +6787,14 @@ class InterlagosSim {
       const asteer = lerp(ba[oA + 7], bb[oB + 7], frac);
       const adrs = (frac < 0.5 ? ba[oA + 8] : bb[oB + 8]) > 0.5;
       const aspd = lerp(ba[oA + 9], bb[oB + 9], frac);
+      const as = bb[oA === oB ? oA + 10 : oB + 10];
+      const agear = Math.max(-1, Math.min(8, Math.round(frac < 0.5 ? ba[oA + 11] : bb[oB + 11])));
+      const arpm = lerp(ba[oA + 12], bb[oB + 12], frac);
+      const aflags = Math.round(frac < 0.5 ? ba[oA + 13] : bb[oB + 13]);
+      const abrkFlag = Boolean(aflags & 1);
+      const aersFlag = Boolean(aflags & 2);
+      const apitFlag = Boolean(aflags & 4);
+
       c._replaySpeed = aspd;
       c.model.root.position.set(ax, ay, az);
       c.model.root.rotation.order = 'YXZ';
@@ -6063,6 +6802,9 @@ class InterlagosSim {
       if (c.model.drsFlap) c.model.drsFlap.rotation.x = adrs ? -0.46 : 0;
       if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = adrs ? 0.09 : 0.26;
       if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = adrs ? 0.11 : 0.36;
+      if (c.model.rainLightMat) {
+        c.model.rainLightMat.emissiveIntensity = abrkFlag || apitFlag || aersFlag ? 3.2 : 0.25;
+      }
       if (c.model.sidewallBlurMat) {
         const bf = Math.max(0, Math.min(1, (aspd - 10) / 22));
         c.model.sidewallBlurMat.opacity = bf;
@@ -6073,30 +6815,77 @@ class InterlagosSim {
         if (!wn) continue;
         wn.spinPivot.rotation.x = aspin;
         if (wn.isFront) wn.steerPivot.rotation.y = -asteer;
-        if (c.model.brakeDiscMats[wi]) c.model.brakeDiscMats[wi].emissiveIntensity = 0;
+        if (c.model.brakeDiscMats[wi]) c.model.brakeDiscMats[wi].emissiveIntensity = abrkFlag ? 1.85 : 0;
+      }
+
+      // Hide roll-hoop pod ONLY on the watched rival when viewing their T-CAM onboard!
+      const hideThisPod = rp.camMode === 'tcam' && targetIdx === i;
+      if (c.model.tCamPod) c.model.tCamPod.visible = !hideThisPod;
+      if (c.model.airboxRimGroup) c.model.airboxRimGroup.visible = !hideThisPod;
+
+      if (targetIdx === i) {
+        const fp = rp.focusPhys;
+        const accel = (bb[oB + 9] - ba[oA + 9]) / span;
+        const brkVal = abrkFlag
+          ? Math.max(0.45, Math.min(1.0, Math.max(0.55, -accel / 22)))
+          : (accel < -3.2 ? Math.max(0, Math.min(1, -accel / 24)) : 0);
+        const thrVal = brkVal > 0.15
+          ? 0
+          : Math.max(0, Math.min(1, 0.28 + accel / 13.5 + (aspd / 95) * 0.48));
+        fp.x = ax;
+        fp.y = ay;
+        fp.z = az;
+        fp.yaw = ayaw;
+        fp.pitch = 0;
+        fp.roll = 0;
+        fp.roadPitch = -apit;
+        fp.roadBank = -arol;
+        fp.heave = 0;
+        fp.trackS = as;
+        fp.speed = aspd;
+        fp.speedKmh = aspd * 3.6;
+        fp.vLong = aspd;
+        fp.vx = Math.sin(ayaw) * aspd;
+        fp.vz = Math.cos(ayaw) * aspd;
+        fp.gear = agear;
+        fp.rpm = arpm > 1000 ? arpm : (4800 + Math.min(1, aspd / 92) * 7600);
+        fp.throttle = thrVal;
+        fp.brake = brkVal;
+        fp.steerAngle = asteer;
+        fp.steerInput = Math.max(-1, Math.min(1, asteer / 0.36));
+        fp.drsActive = adrs;
+        fp.ersActive = aersFlag;
+        fp.overtakeActive = false;
+        fp.turboBoost = Math.max(0.25, thrVal);
+        focus = fp;
       }
     }
+    rp.activeFocusPhys = focus;
 
-    this.sky.update({ x: pp.x, y: pp.y, z: pp.z }, this.simTime);
-    if (this.carModel.tCamPod) this.carModel.tCamPod.visible = rp.camMode !== 'tcam';
+    // Update speed-reactive dynamic racing line relative to the WATCHED car (great for studying rivals' braking points!)
+    this._updateRacingLineVisuals(dt, forceUi, focus);
+    this.sky.update({ x: focus.x, y: focus.y, z: focus.z }, this.simTime);
+    const hidePlayerPod = rp.camMode === 'tcam' && targetIdx < 0;
+    if (this.carModel.tCamPod) this.carModel.tCamPod.visible = !hidePlayerPod;
+    if (this.carModel.airboxRimGroup) this.carModel.airboxRimGroup.visible = !hidePlayerPod;
 
-    // Drive authentic F1 TV Broadcast Director Cameras!
-    const total = this.track.totalLength;
-    const sinY = Math.sin(pp.yaw), cosY = Math.cos(pp.yaw);
-    let slug = 'CAM 01 • TV DIRECTOR';
+    // Drive authentic F1 TV Broadcast Director Cameras following `focus` (any driver — player, human rival, or AI!)
+    const sinY = Math.sin(focus.yaw), cosY = Math.cos(focus.yaw);
+    const drvTag = targetMeta ? `${targetMeta.code} [${targetMeta.role}]` : 'YOU';
+    let slug = `CAM 01 • TV DIRECTOR • ${drvTag}`;
 
     if (rp.camMode === 'tv') {
       const cams = this.tvCameras.length ? this.tvCameras : [{ id: '01', s: 20, lat: -15, h: 5.4, name: 'Start/Finish' }];
       rp.towerHoldSec += dt;
       let bestIdx = 0, bestDist = Infinity;
       for (let ti = 0; ti < cams.length; ti++) {
-        let ds = Math.abs(pp.trackS - cams[ti].s);
+        let ds = Math.abs(focus.trackS - cams[ti].s);
         ds = Math.min(ds, total - ds);
         if (ds < bestDist) { bestDist = ds; bestIdx = ti; }
       }
       // Hysteresis: hold current shot for at least 2.0s (unless car is > 240m away!) so cuts feel like a real F1 TV director
       const curTower = rp.activeTowerIdx >= 0 && rp.activeTowerIdx < cams.length ? cams[rp.activeTowerIdx] : null;
-      let curDist = curTower ? Math.min(Math.abs(pp.trackS - curTower.s), total - Math.abs(pp.trackS - curTower.s)) : 999;
+      let curDist = curTower ? Math.min(Math.abs(focus.trackS - curTower.s), total - Math.abs(focus.trackS - curTower.s)) : 999;
       if (rp.activeTowerIdx < 0 || rp.activeTowerIdx >= cams.length || curDist > 250 || (bestIdx !== rp.activeTowerIdx && rp.towerHoldSec >= 2.0 && bestDist + 24 < curDist)) {
         rp.activeTowerIdx = bestIdx;
         rp.towerHoldSec = 0;
@@ -6107,17 +6896,17 @@ class InterlagosSim {
       const cx = sp.x + sp.rx * tc.lat;
       const cy = sp.y + sp.ry * tc.lat + tc.h;
       const cz = sp.z + sp.rz * tc.lat;
-      const dist3d = Math.hypot(pp.x - cx, pp.y - cy, pp.z - cz);
+      const dist3d = Math.hypot(focus.x - cx, focus.y - cy, focus.z - cz);
       // Authentic F1 TV telephoto zoom: compresses tight (21°) at 140m, widens gracefully (46°) as the car rockets past!
       const teleFov = Math.max(21, Math.min(48, 49 - (dist3d / 135) * 26));
       this.camera.fov += (teleFov - this.camera.fov) * (rp.smoothLookInit ? Math.min(1, dt * 7) : 1);
       this.camera.updateProjectionMatrix();
       this.camera.position.set(cx, cy, cz);
 
-      const lead = Math.min(3.5, pp.speed * 0.045);
-      const lx = pp.x + sinY * lead;
-      const ly = pp.y + 0.62;
-      const lz = pp.z + cosY * lead;
+      const lead = Math.min(3.5, focus.speed * 0.045);
+      const lx = focus.x + sinY * lead;
+      const ly = focus.y + 0.62;
+      const lz = focus.z + cosY * lead;
       if (!rp.smoothLookInit) {
         rp.smoothLook.set(lx, ly, lz);
         rp.smoothLookInit = true;
@@ -6131,20 +6920,20 @@ class InterlagosSim {
       slug = `CAM ${tc.id} • ${tc.name.toUpperCase()} (${Math.round(teleFov)}° TELE)`;
     } else if (rp.camMode === 'heli') {
       const orbitAng = clamped * 0.14;
-      const ox = Math.sin(pp.yaw + 0.68 + orbitAng) * 34;
-      const oz = Math.cos(pp.yaw + 0.68 + orbitAng) * 34;
-      this.camera.position.set(pp.x + ox, pp.y + 25.5, pp.z + oz);
+      const ox = Math.sin(focus.yaw + 0.68 + orbitAng) * 34;
+      const oz = Math.cos(focus.yaw + 0.68 + orbitAng) * 34;
+      this.camera.position.set(focus.x + ox, focus.y + 25.5, focus.z + oz);
       this.camera.fov += (42 - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
-      this.camera.lookAt(pp.x + sinY * 4.5, pp.y + 0.6, pp.z + cosY * 4.5);
-      slug = `HELI CAM • ${this.track.shortName} AERIAL BOOM`;
+      this.camera.lookAt(focus.x + sinY * 4.5, focus.y + 0.6, focus.z + cosY * 4.5);
+      slug = `HELI CAM • ${drvTag} • ${this.track.shortName}`;
     } else if (rp.camMode === 'low') {
       // Ground-level kerbside action cam 0.55m off asphalt, leaping 110m ahead once car passes!
-      let dsSigned = pp.trackS - rp.lowCamS;
+      let dsSigned = focus.trackS - rp.lowCamS;
       if (dsSigned < -total * 0.5) dsSigned += total;
       if (dsSigned > total * 0.5) dsSigned -= total;
       if (rp.lowCamS < 0 || dsSigned > 55 || dsSigned < -175) {
-        rp.lowCamS = (pp.trackS + 88) % total;
+        rp.lowCamS = (focus.trackS + 88) % total;
         rp.lowCamSide = rp.lowCamSide > 0 ? -1 : 1;
         rp.smoothLookInit = false;
       }
@@ -6153,32 +6942,32 @@ class InterlagosSim {
       const cx = sp.x + sp.rx * lat;
       const cy = sp.y + sp.ry * lat + 0.58;
       const cz = sp.z + sp.rz * lat;
-      const d3 = Math.hypot(pp.x - cx, pp.y - cy, pp.z - cz);
+      const d3 = Math.hypot(focus.x - cx, focus.y - cy, focus.z - cz);
       const fov = Math.max(24, Math.min(54, 54 - (d3 / 115) * 28));
       this.camera.fov += (fov - this.camera.fov) * (rp.smoothLookInit ? Math.min(1, dt * 8) : 1);
       this.camera.updateProjectionMatrix();
       this.camera.position.set(cx, cy, cz);
       rp.smoothLookInit = true;
-      this.camera.lookAt(pp.x + sinY * 1.4, pp.y + 0.45, pp.z + cosY * 1.4);
-      const corner = this.track.getCornerAtS(pp.trackS);
+      this.camera.lookAt(focus.x + sinY * 1.4, focus.y + 0.45, focus.z + cosY * 1.4);
+      const corner = this.track.getCornerAtS(focus.trackS);
       slug = `LOW KERB • ${(corner?.name || 'TRACKSIDE').toUpperCase()}`;
     } else if (rp.camMode === 'tcam') {
-      const fwd = this._tmpCamFwd.set(sinY, Math.sin(pp.roadPitch), cosY).normalize();
-      const rgt = this._tmpCamRgt.set(-cosY, Math.sin(pp.roadBank), sinY).normalize();
+      const fwd = this._tmpCamFwd.set(sinY, Math.sin(focus.roadPitch), cosY).normalize();
+      const rgt = this._tmpCamRgt.set(-cosY, Math.sin(focus.roadBank), sinY).normalize();
       const up = this._tmpCamUp.crossVectors(rgt, fwd).normalize();
-      const pos = this._tmpCamPos.set(pp.x, pp.y, pp.z).addScaledVector(fwd, -0.22).addScaledVector(up, 1.18 + pp.heave * 0.45);
-      this.camera.fov += ((72 + pp.speed * 0.11) - this.camera.fov) * Math.min(1, dt * 8);
+      const pos = this._tmpCamPos.set(focus.x, focus.y, focus.z).addScaledVector(fwd, -0.22).addScaledVector(up, 1.18 + focus.heave * 0.45);
+      this.camera.fov += ((72 + focus.speed * 0.11) - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
       this.camera.position.copy(pos);
-      this.camera.lookAt(pos.x + sinY * 28, pos.y + Math.sin(pp.roadPitch - 0.178) * 28, pos.z + cosY * 28);
-      slug = 'ONBOARD • TV-POD T-CAM (#12)';
+      this.camera.lookAt(pos.x + sinY * 28, pos.y + Math.sin(focus.roadPitch - 0.178) * 28, pos.z + cosY * 28);
+      slug = `ONBOARD • TV-POD T-CAM • ${drvTag}`;
     } else {
-      const back = 5.9 + pp.speed * 0.008;
-      this.camera.position.set(pp.x - sinY * back, pp.y + 2.02, pp.z - cosY * back);
-      this.camera.fov += ((58 + pp.speed * 0.16) - this.camera.fov) * Math.min(1, dt * 8);
+      const back = 5.9 + focus.speed * 0.008;
+      this.camera.position.set(focus.x - sinY * back, focus.y + 2.02, focus.z - cosY * back);
+      this.camera.fov += ((58 + focus.speed * 0.16) - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
-      this.camera.lookAt(pp.x + sinY * 6.5, pp.y + 0.88, pp.z + cosY * 6.5);
-      slug = 'CHASE CAM • EXTERNAL BROADCAST';
+      this.camera.lookAt(focus.x + sinY * 6.5, focus.y + 0.88, focus.z + cosY * 6.5);
+      slug = `CHASE CAM • ${drvTag}`;
     }
 
     // Update cached F1 TV Broadcast Bug & Timeline Scrubber DOM at 15 Hz (zero per-frame getElementById / layout thrash!)
@@ -6194,15 +6983,15 @@ class InterlagosSim {
           if (els.lap.textContent !== lapTxt) els.lap.textContent = lapTxt;
         }
         if (els.slug && els.slug.textContent !== slug) els.slug.textContent = slug;
-        if (els.kmh) els.kmh.textContent = String(Math.round(pp.speedKmh));
-        if (els.gear) els.gear.textContent = pp.gear === -1 ? 'R' : String(pp.gear);
-        if (els.rpm) els.rpm.textContent = String(Math.round(pp.rpm));
-        if (els.thr) els.thr.style.width = `${Math.round(pp.throttle * 100)}%`;
-        if (els.brk) els.brk.style.width = `${Math.round(pp.brake * 100)}%`;
-        if (els.sm) els.sm.classList.toggle('hidden', !pp.drsActive);
+        if (els.kmh) els.kmh.textContent = String(Math.round(focus.speedKmh));
+        if (els.gear) els.gear.textContent = focus.gear === -1 ? 'R' : String(focus.gear);
+        if (els.rpm) els.rpm.textContent = String(Math.round(focus.rpm));
+        if (els.thr) els.thr.style.width = `${Math.round(focus.throttle * 100)}%`;
+        if (els.brk) els.brk.style.width = `${Math.round(focus.brake * 100)}%`;
+        if (els.sm) els.sm.classList.toggle('hidden', !focus.drsActive);
         if (els.ers) {
-          els.ers.classList.toggle('hidden', !pp.ersActive);
-          els.ers.textContent = pp.overtakeActive ? 'OVERTAKE' : 'BOOST';
+          els.ers.classList.toggle('hidden', !focus.ersActive);
+          els.ers.textContent = focus.overtakeActive ? 'OVERTAKE' : 'BOOST';
         }
         if (els.scrub && document.activeElement !== els.scrub && dur > 0) {
           els.scrub.value = String(Math.round((clamped / dur) * 10000));

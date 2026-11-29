@@ -12,9 +12,47 @@ import { encodeClientBatch, decodeWorldSnapshot } from './mpProtocol.js';
 
 const STORAGE_URL_KEY = 'f1_mp_server_url_v1';
 const MIN_INTERP_DELAY_MS = 46;  // ~1.38x the 33.3ms send interval on clean Wi-Fi/LAN
-const MAX_INTERP_DELAY_MS = 155; // expands automatically only when real Wi-Fi/TCP jitter spikes
+const MAX_INTERP_DELAY_MS = 185; // accommodates adaptive 7.5Hz distant AI & Wi-Fi jitter spikes
 const MAX_EXTRAP_MS = 160;
-const MAX_BUFFER_SAMPLES = 16;
+const MAX_BUFFER_SAMPLES = 16;   // power-of-two ring mask (& 15) for O(1) zero-alloc enqueue
+const BUFFER_MASK = MAX_BUFFER_SAMPLES - 1;
+const MAX_UPLINK_BUFFERED_BYTES = 4096; // drop stale telemetry frame if TCP uplink is stalled
+
+function copyCarFields(dst, src) {
+  dst.slotId = src.slotId;
+  dst.drsActive = src.drsActive;
+  dst.ersActive = src.ersActive;
+  dst.braking = src.braking;
+  dst.flickSpinActive = src.flickSpinActive;
+  dst.inPit = src.inPit;
+  dst.finished = src.finished;
+  dst.hazardGhost = src.hazardGhost;
+  dst.isAI = src.isAI;
+  dst.gear = src.gear;
+  dst.pitPhase = src.pitPhase;
+  dst.compound = src.compound;
+  dst.rpm = src.rpm;
+  dst.s = src.s;
+  dst.lat = src.lat;
+  dst.speed = src.speed;
+  dst.yaw = src.yaw;
+  dst.yawRate = src.yawRate;
+  dst.steerAngle = src.steerAngle;
+  dst.tireWear = src.tireWear;
+  dst.brakeTemp = src.brakeTemp;
+  dst.pitTimer = src.pitTimer;
+  dst.raceDist = src.raceDist;
+  dst.worldX = src.worldX;
+  dst.worldY = src.worldY;
+  dst.worldZ = src.worldZ;
+  dst.vx = src.vx;
+  dst.vz = src.vz;
+  dst.simTimeMs = src.simTimeMs;
+  dst.spinAngle = src.spinAngle;
+  dst.pitch = src.pitch;
+  dst.roll = src.roll;
+  return dst;
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -379,14 +417,25 @@ export class MultiplayerClient {
     this._sendJson({ type: 'pit_event', fromComp, toComp, duration });
   }
 
-  sendRaceFinish(finishTimeSec, penaltySec) {
-    this._sendJson({ type: 'race_finish', finishTimeSec, penaltySec });
+  sendRaceFinish(finishTimeSec, penaltySec, bestLapSec = null) {
+    const payload = { type: 'race_finish', finishTimeSec, penaltySec };
+    if (Number.isFinite(bestLapSec) && bestLapSec > 0) {
+      payload.bestLapSec = bestLapSec;
+    }
+    this._sendJson(payload);
+  }
+
+  sendCarHit(hit) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !hit) return;
+    this._sendJson({ type: 'car_hit', ...hit });
   }
 
   sendCarBatch(records) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !records.length) return;
-    const buf = encodeClientBatch(records, ++this._seq);
-    this.ws.send(buf);
+    // Prevent TCP bufferbloat queueing stale positions during momentary Wi-Fi drops
+    if (this.ws.bufferedAmount > MAX_UPLINK_BUFFERED_BYTES) return;
+    const view = encodeClientBatch(records, ++this._seq, true);
+    this.ws.send(view);
   }
 
   /**
@@ -399,12 +448,23 @@ export class MultiplayerClient {
     this.lastSnapshotRecvMs = recvMs;
     this.roomFlags = snap.roomFlags;
 
-    for (const rec of snap.cars) {
+    for (let ri = 0; ri < snap.cars.length; ri++) {
+      const rec = snap.cars[ri];
       const simMs = rec.simTimeMs >>> 0;
       let st = this.buffers.get(rec.slotId);
       if (!st) {
+        const ring = new Array(MAX_BUFFER_SAMPLES);
+        for (let k = 0; k < MAX_BUFFER_SAMPLES; k++) {
+          ring[k] = { simMs: 0, recvMs: 0, rec: null };
+        }
+        ring[0].simMs = simMs;
+        ring[0].recvMs = recvMs;
+        ring[0].rec = rec;
         st = {
-          samples: [{ simMs, recvMs, rec }],
+          ring,
+          head: 0,
+          len: 1,
+          outRec: copyCarFields({}, rec),
           clockOffsetMs: recvMs - simMs, // estimated (localPerfMs - senderSimMs) at minimum transit
           prevTransit: recvMs - simMs,
           cadenceMs: 33.3,
@@ -427,12 +487,16 @@ export class MultiplayerClient {
         continue;
       }
 
-      const prev = st.samples[st.samples.length - 1];
+      const prev = st.ring[(st.head + st.len - 1) & BUFFER_MASK];
       const dSim = (simMs - prev.simMs) | 0;
 
       // Reset slot timeline cleanly if sender reloaded or stalled > 2.5 s
       if (dSim > 2500 || dSim < -1000) {
-        st.samples = [{ simMs, recvMs, rec }];
+        st.head = 0;
+        st.len = 1;
+        st.ring[0].simMs = simMs;
+        st.ring[0].recvMs = recvMs;
+        st.ring[0].rec = rec;
         st.clockOffsetMs = recvMs - simMs;
         st.prevTransit = recvMs - simMs;
         st.jitterMs = 8;
@@ -450,14 +514,16 @@ export class MultiplayerClient {
       if (dSim <= 0) {
         // Still allow hazardGhost flag upgrade on a live watchdog pulse
         if (rec.hazardGhost && !prev.rec.hazardGhost) {
-          prev.rec = { ...prev.rec, hazardGhost: true };
+          prev.rec.hazardGhost = true;
         }
         continue;
       }
 
-      // Track sender's actual frame-driven send interval (e.g. 33.3ms @ 60/120Hz, 47.6ms @ 42 FPS)
-      // so lower-FPS laptops never starve the receiver's interpolation buffer!
-      st.cadenceMs += (clamp(dSim, 16, 110) - st.cadenceMs) * 0.12;
+      // Track sender's actual send interval (33.3ms @ 30Hz, 66ms @ 15Hz mid AI, 133ms @ 7.5Hz far AI)
+      // Ramp faster downward when an AI bot enters close range so delay tightens immediately!
+      const clampedCad = clamp(dSim, 16, 150);
+      const cadRate = clampedCad < st.cadenceMs ? 0.24 : 0.12;
+      st.cadenceMs += (clampedCad - st.cadenceMs) * cadRate;
 
       // Unwrap monotonic continuous sender timeline relative to existing samples
       const contSimMs = prev.simMs + dSim;
@@ -484,38 +550,50 @@ export class MultiplayerClient {
         st.highTransitStreak = 0;
       }
 
-      st.samples.push({ simMs: contSimMs, recvMs, rec });
-      if (st.samples.length > MAX_BUFFER_SAMPLES) {
-        st.samples.shift();
+      // O(1) zero-allocation circular ring append
+      let writeIdx;
+      if (st.len < MAX_BUFFER_SAMPLES) {
+        writeIdx = (st.head + st.len) & BUFFER_MASK;
+        st.len++;
+      } else {
+        writeIdx = st.head;
+        st.head = (st.head + 1) & BUFFER_MASK;
       }
+      const slotObj = st.ring[writeIdx];
+      slotObj.simMs = contSimMs;
+      slotObj.recvMs = recvMs;
+      slotObj.rec = rec;
     }
   }
 
   /**
    * Sample smooth Cubic Hermite interpolated pose for any remote car slot (`worldX, worldY, worldZ, vx, vz, yaw, ...`).
-   * Uses sender-clock timeline + adaptive jitter buffer + signed-velocity damped extrapolation + smooth error decay!
+   * Reuses a per-slot output object (zero GC pressure at 60-240 FPS across 10 cars!).
    */
   sampleSlot(slotId, totalTrackLen, nowPerfMs = performance.now(), frameDtSec = null) {
     const st = this.buffers.get(slotId);
-    if (!st || st.samples.length === 0) return null;
+    if (!st || st.len === 0) return null;
 
-    const list = st.samples;
+    const ring = st.ring;
+    const head = st.head;
+    const len = st.len;
     const fdt = frameDtSec !== null
       ? clamp(frameDtSec, 0.001, 0.08)
       : clamp((nowPerfMs - (st.lastSamplePerfMs || nowPerfMs)) / 1000, 0.001, 0.08);
     st.lastSamplePerfMs = nowPerfMs;
 
-    const last = list[list.length - 1];
+    const first = ring[head];
+    const last = ring[(head + len - 1) & BUFFER_MASK];
     const staleMs = Math.max(0, nowPerfMs - last.recvMs);
 
-    // Smoothly slew adaptive playback delay toward (1.35 * cadenceMs + 2.5 * jitterMs) within [46, 155] ms
-    // Widens quickly on TCP/Wi-Fi clumps or low-FPS senders; shrinks gently (1.4% clock rate) so speed stays visually uniform!
+    // Smoothly slew adaptive playback delay toward (1.35 * cadenceMs + 2.5 * jitterMs)
+    // Widens quickly on TCP/Wi-Fi clumps or adaptive distant AI; shrinks gently so speed stays visually uniform!
     const targetDelay = clamp((st.cadenceMs || 33.3) * 1.35 + st.jitterMs * 2.5, MIN_INTERP_DELAY_MS, MAX_INTERP_DELAY_MS);
     const delayDiff = targetDelay - st.delayMs;
     if (delayDiff > 0) {
-      st.delayMs += Math.min(delayDiff, 90 * fdt);
+      st.delayMs += Math.min(delayDiff, 95 * fdt);
     } else {
-      st.delayMs += Math.max(delayDiff, -14 * fdt);
+      st.delayMs += Math.max(delayDiff, -20 * fdt);
     }
 
     let playSimMs = nowPerfMs - st.clockOffsetMs - st.delayMs;
@@ -530,11 +608,12 @@ export class MultiplayerClient {
     }
     st.lastPlaySimMs = playSimMs;
 
-    let raw;
+    const out = st.outRec;
     let isExtrapolating = false;
 
-    if (list.length === 1 || playSimMs <= list[0].simMs) {
-      raw = { ...list[0].rec, staleMs };
+    if (len === 1 || playSimMs <= first.simMs) {
+      copyCarFields(out, first.rec);
+      out.staleMs = staleMs;
     } else if (playSimMs >= last.simMs) {
       // Velocity-damped extrapolation using TRUE signed world velocity (vx, vz) — accurate in reverse, drifts & spins!
       isExtrapolating = true;
@@ -545,28 +624,28 @@ export class MultiplayerClient {
       const rvz = r.vz || 0;
       const signedFwd = rvx * Math.sin(r.yaw) + rvz * Math.cos(r.yaw);
       const extrapS = ((r.s + signedFwd * effDt) % totalTrackLen + totalTrackLen) % totalTrackLen;
-      raw = {
-        ...r,
-        worldX: r.worldX + rvx * effDt,
-        worldZ: r.worldZ + rvz * effDt,
-        s: extrapS,
-        raceDist: r.raceDist + signedFwd * effDt,
-        yaw: wrapAngle(r.yaw + (r.yawRate || 0) * effDt * 0.65),
-        staleMs,
-      };
+      copyCarFields(out, r);
+      out.worldX = r.worldX + rvx * effDt;
+      out.worldZ = r.worldZ + rvz * effDt;
+      out.s = extrapS;
+      out.raceDist = r.raceDist + signedFwd * effDt;
+      out.yaw = wrapAngle(r.yaw + (r.yawRate || 0) * effDt * 0.65);
+      out.staleMs = staleMs;
     } else {
       // Find bracketing pair [a, b] containing playSimMs
-      let a = list[0];
-      let b = list[1];
-      for (let i = list.length - 2; i >= 0; i--) {
-        if (playSimMs >= list[i].simMs && playSimMs <= list[i + 1].simMs) {
-          a = list[i];
-          b = list[i + 1];
+      let a = first;
+      let b = ring[(head + 1) & BUFFER_MASK];
+      for (let i = len - 2; i >= 0; i--) {
+        const s0 = ring[(head + i) & BUFFER_MASK];
+        const s1 = ring[(head + i + 1) & BUFFER_MASK];
+        if (playSimMs >= s0.simMs && playSimMs <= s1.simMs) {
+          a = s0;
+          b = s1;
           break;
         }
       }
       const spanMs = Math.max(1, b.simMs - a.simMs);
-      const spanSec = clamp(spanMs / 1000, 0.004, 0.40);
+      const spanSec = clamp(spanMs / 1000, 0.004, 0.45);
       const t = clamp((playSimMs - a.simMs) / spanMs, 0, 1);
       const ra = a.rec;
       const rb = b.rec;
@@ -588,7 +667,6 @@ export class MultiplayerClient {
         st.errYaw = 0;
       } else {
         // Cubic Hermite spline on (worldX, worldZ) using exact signed world velocities (vx, vz)!
-        // Blend tangents slightly toward chord on extreme instant impact deceleration (|dv| > 24 m/s) to prevent wall ringing.
         const dvImpact = Math.hypot((rb.vx || 0) - (ra.vx || 0), (rb.vz || 0) - (ra.vz || 0));
         const hermiteW = dvImpact > 24 ? clamp(1 - (dvImpact - 24) / 36, 0.2, 1.0) : 1.0;
         const chordVx = dxAB / spanSec;
@@ -621,38 +699,36 @@ export class MultiplayerClient {
         }
       }
 
-      raw = {
-        ...rb,
-        worldX: wx,
-        worldY: ra.worldY + (rb.worldY - ra.worldY) * t,
-        worldZ: wz,
-        vx,
-        vz,
-        s: lerpTrackS(ra.s, rb.s, t, totalTrackLen),
-        lat: ra.lat + (rb.lat - ra.lat) * t,
-        speed: ra.speed + (rb.speed - ra.speed) * t,
-        yaw,
-        yawRate: (ra.yawRate || 0) + ((rb.yawRate || 0) - (ra.yawRate || 0)) * t,
-        pitch: (ra.pitch || 0) + ((rb.pitch || 0) - (ra.pitch || 0)) * t,
-        roll: (ra.roll || 0) + ((rb.roll || 0) - (ra.roll || 0)) * t,
-        steerAngle: ra.steerAngle + (rb.steerAngle - ra.steerAngle) * t,
-        rpm: ra.rpm + (rb.rpm - ra.rpm) * t,
-        raceDist: ra.raceDist + (rb.raceDist - ra.raceDist) * t,
-        spinAngle: lerpAngle(ra.spinAngle, rb.spinAngle, t),
-        staleMs,
-      };
+      copyCarFields(out, rb);
+      out.worldX = wx;
+      out.worldY = ra.worldY + (rb.worldY - ra.worldY) * t;
+      out.worldZ = wz;
+      out.vx = vx;
+      out.vz = vz;
+      out.s = lerpTrackS(ra.s, rb.s, t, totalTrackLen);
+      out.lat = ra.lat + (rb.lat - ra.lat) * t;
+      out.speed = ra.speed + (rb.speed - ra.speed) * t;
+      out.yaw = yaw;
+      out.yawRate = (ra.yawRate || 0) + ((rb.yawRate || 0) - (ra.yawRate || 0)) * t;
+      out.pitch = (ra.pitch || 0) + ((rb.pitch || 0) - (ra.pitch || 0)) * t;
+      out.roll = (ra.roll || 0) + ((rb.roll || 0) - (ra.roll || 0)) * t;
+      out.steerAngle = ra.steerAngle + (rb.steerAngle - ra.steerAngle) * t;
+      out.rpm = ra.rpm + (rb.rpm - ra.rpm) * t;
+      out.raceDist = ra.raceDist + (rb.raceDist - ra.raceDist) * t;
+      out.spinAngle = lerpAngle(ra.spinAngle, rb.spinAngle, t);
+      out.staleMs = staleMs;
     }
 
     // Smoothly absorb any discontinuity when recovering from extrapolation (e.g., after a 110ms Wi-Fi drop!)
     if (st.wasExtrapolating && !isExtrapolating) {
       const predX = st.lastOutX + st.lastOutVx * fdt;
       const predZ = st.lastOutZ + st.lastOutVz * fdt;
-      const gapX = predX - raw.worldX;
-      const gapZ = predZ - raw.worldZ;
+      const gapX = predX - out.worldX;
+      const gapZ = predZ - out.worldZ;
       if (Math.hypot(gapX, gapZ) < 14) {
         st.errX = gapX;
         st.errZ = gapZ;
-        st.errYaw = wrapAngle(st.lastOutYaw - raw.yaw);
+        st.errYaw = wrapAngle(st.lastOutYaw - out.yaw);
       }
     }
     st.wasExtrapolating = isExtrapolating;
@@ -666,22 +742,20 @@ export class MultiplayerClient {
     if (Math.abs(st.errZ) < 1e-4) st.errZ = 0;
     if (Math.abs(st.errYaw) < 1e-4) st.errYaw = 0;
 
-    const outX = raw.worldX + st.errX;
-    const outZ = raw.worldZ + st.errZ;
-    const outYaw = wrapAngle(raw.yaw + st.errYaw);
+    const outX = out.worldX + st.errX;
+    const outZ = out.worldZ + st.errZ;
+    const outYaw = wrapAngle(out.yaw + st.errYaw);
     st.lastOutX = outX;
     st.lastOutZ = outZ;
     st.lastOutYaw = outYaw;
-    st.lastOutVx = raw.vx || 0;
-    st.lastOutVz = raw.vz || 0;
+    st.lastOutVx = out.vx || 0;
+    st.lastOutVz = out.vz || 0;
 
-    return {
-      ...raw,
-      worldX: outX,
-      worldZ: outZ,
-      yaw: outYaw,
-      bufferDelayMs: Math.round(st.delayMs),
-      jitterMs: Math.round(st.jitterMs),
-    };
+    out.worldX = outX;
+    out.worldZ = outZ;
+    out.yaw = outYaw;
+    out.bufferDelayMs = Math.round(st.delayMs);
+    out.jitterMs = Math.round(st.jitterMs);
+    return out;
   }
 }

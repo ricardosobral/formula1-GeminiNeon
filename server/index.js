@@ -35,12 +35,16 @@ const MAX_GRID_SIZE = 10;
 const SNAPSHOT_HZ = 30;
 const STALE_GHOST_MS = 320;
 const HIGH_PING_GHOST_MS = 280;
+const MAX_WS_BACKPRESSURE_BYTES = 32 * 1024;
+const PODIUM_RETURN_DELAY_MS = 6400;     // 6.0s podium countdown + 0.4s grace
+const FIRST_FINISHER_GRACE_MS = 25_000;  // finish race cleanly if last racer is way behind / AFK
+const CAR_HIT_PAIR_COOLDOWN_MS = 55;
 const MAX_LEGAL_SPEED_MPS = 114; // ~410 km/h anti-cheat sanity ceiling
 const ALLOWED_TRACKS = new Set(['interlagos', 'imola', 'silverstone', 'monza', 'monaco']);
 const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
 const ALLOWED_WEATHER = new Set(['afternoon', 'golden', 'overcast']);
 const ALLOWED_AI_DIFF = new Set(['rookie', 'club', 'pro', 'legend']);
-const ALLOWED_COLLISIONS = new Set(['soft', 'ghost']);
+const ALLOWED_COLLISIONS = new Set(['realistic', 'soft', 'ghost']);
 const ALLOWED_PARITY = new Set(['open', 'simfun', 'pro']);
 const ALLOWED_COMPOUNDS = new Set(['soft', 'medium', 'hard']);
 const ALLOWED_LIVERIES = new Set([
@@ -121,6 +125,25 @@ function cleanText(raw, maxLen, fallback = '') {
   return cleaned || fallback;
 }
 
+function sanitizePhotoUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 360) return null;
+  if (!/^https:\/\/[^\s<>"'`]+$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+function getRoomFlags(room) {
+  const coll = room?.config?.collisions;
+  return (coll === 'ghost' ? 1 : 0) | (coll === 'realistic' ? 2 : 0);
+}
+
+function sendBinarySnapshot(ws, nodeBuf) {
+  if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount <= MAX_WS_BACKPRESSURE_BYTES) {
+    ws.send(nodeBuf, { binary: true });
+  }
+}
+
 function sanitizeDriver(raw = {}, verifiedUser = null) {
   const name = cleanText(raw.name || verifiedUser?.name, 28, 'Guest Driver');
   const codeRaw = String(raw.code || name.replace(/[^a-zA-Z0-9]/g, '') || 'DRV')
@@ -133,6 +156,7 @@ function sanitizeDriver(raw = {}, verifiedUser = null) {
   const livery = ALLOWED_LIVERIES.has(raw.livery) ? raw.livery : 'brasil';
   const handling = raw.handling === 'pro' ? 'pro' : 'simfun';
   const compound = ALLOWED_COMPOUNDS.has(raw.compound) ? raw.compound : 'soft';
+  const photoURL = sanitizePhotoUrl(verifiedUser?.picture || raw.photoURL || null);
   return {
     name,
     code: codeRaw,
@@ -141,6 +165,7 @@ function sanitizeDriver(raw = {}, verifiedUser = null) {
     livery,
     handling,
     compound,
+    photoURL,
     verified: Boolean(verifiedUser),
     uid: verifiedUser?.uid || null,
   };
@@ -277,6 +302,7 @@ function serializeRoomDetail(room) {
       driver: p.driver,
       finished: p.finished,
       finishTimeSec: p.finishTimeSec,
+      bestLapSec: p.bestLapSec,
       penaltySec: p.penaltySec,
       pitStops: p.pitStops,
       stints: p.stints,
@@ -356,10 +382,13 @@ function createRoom(hostClient, rawConfig) {
     createdAt: Date.now(),
     players: new Map(),
     carStates: new Map(), // slotId -> latest decoded car record
+    hitCooldowns: new Map(), // "src:dst" -> last ms
     chat: [],
     serverSeq: 0,
     raceMeta: null,
     results: null,
+    autoLobbyTimer: null,
+    finishGraceTimer: null,
   };
 
   rooms.set(room.id, room);
@@ -374,6 +403,44 @@ function createRoom(hostClient, rawConfig) {
   return { room };
 }
 
+function clearRoomTimers(room) {
+  if (!room) return;
+  if (room.autoLobbyTimer) {
+    clearTimeout(room.autoLobbyTimer);
+    room.autoLobbyTimer = null;
+  }
+  if (room.finishGraceTimer) {
+    clearTimeout(room.finishGraceTimer);
+    room.finishGraceTimer = null;
+  }
+}
+
+function finalizeRoomAndScheduleLobby(room) {
+  if (!room || room.status === 'lobby') return;
+  if (room.finishGraceTimer) {
+    clearTimeout(room.finishGraceTimer);
+    room.finishGraceTimer = null;
+  }
+  const now = Date.now();
+  room.status = 'finished';
+  room.results = buildOfficialResults(room);
+  const podiumEndsAtMs = now + PODIUM_RETURN_DELAY_MS;
+  if (room.autoLobbyTimer) clearTimeout(room.autoLobbyTimer);
+  room.autoLobbyTimer = setTimeout(() => {
+    room.autoLobbyTimer = null;
+    if (rooms.has(room.id) && room.status === 'finished') {
+      returnRoomToLobby(room);
+    }
+  }, PODIUM_RETURN_DELAY_MS);
+  scheduleDirectoryBroadcast();
+  broadcastRoomJson(room, {
+    type: 'race_results_update',
+    allFinished: true,
+    podiumEndsAtMs,
+    results: room.results,
+  });
+}
+
 function addClientToRoom(client, room) {
   if (client.roomId && client.roomId !== room.id) {
     removeClientFromCurrentRoom(client);
@@ -386,6 +453,7 @@ function addClientToRoom(client, room) {
   client.ready = false;
   client.finished = false;
   client.finishTimeSec = null;
+  client.bestLapSec = null;
   client.penaltySec = 0;
   client.pitStops = 0;
   client.stints = [client.driver.compound || 'soft'];
@@ -410,6 +478,7 @@ function removeClientFromCurrentRoom(client) {
   room.carStates.delete(client.slotId);
 
   if (room.players.size === 0) {
+    clearRoomTimers(room);
     rooms.delete(room.id);
     roomsByCode.delete(room.code);
     scheduleDirectoryBroadcast();
@@ -434,11 +503,16 @@ function removeClientFromCurrentRoom(client) {
   }
 
   broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+  // If everyone still in the room has already crossed the finish line, finalize & schedule auto-return!
+  if (room.status === 'racing' && room.players.size > 0 && Array.from(room.players.values()).every((p) => p.finished)) {
+    finalizeRoomAndScheduleLobby(room);
+  }
   scheduleDirectoryBroadcast();
 }
 
 function startRoomRace(room) {
   if (room.status !== 'lobby') return;
+  clearRoomTimers(room);
   const now = Date.now();
   const holdDurationSec = Number((0.75 + crypto.randomInt(0, 1400) / 1000).toFixed(3));
   const lightsStartEpochMs = now + 1300;
@@ -446,6 +520,7 @@ function startRoomRace(room) {
 
   room.status = 'lights';
   room.carStates.clear();
+  room.hitCooldowns.clear();
   room.results = null;
 
   // Re-pack slotIds cleanly 0..humanCount-1 so grid boxes are neat from P1 down!
@@ -454,6 +529,7 @@ function startRoomRace(room) {
     p.slotId = idx;
     p.finished = false;
     p.finishTimeSec = null;
+    p.bestLapSec = null;
     p.penaltySec = 0;
     p.pitStops = 0;
     p.stints = [p.driver.compound || 'soft'];
@@ -479,14 +555,17 @@ function startRoomRace(room) {
 }
 
 function returnRoomToLobby(room) {
+  clearRoomTimers(room);
   room.status = 'lobby';
   room.carStates.clear();
+  room.hitCooldowns.clear();
   room.raceMeta = null;
   room.results = null;
   for (const p of room.players.values()) {
     p.ready = false;
     p.finished = false;
     p.finishTimeSec = null;
+    p.bestLapSec = null;
     p.penaltySec = 0;
     p.pitStops = 0;
   }
@@ -512,6 +591,7 @@ function buildOfficialResults(room) {
       isAI: false,
       code: p.driver.code,
       name: p.driver.name,
+      photoURL: p.driver.photoURL || null,
       team: `${p.driver.teamName} #${p.driver.number}`,
       livery: p.driver.livery,
       handling: p.driver.handling,
@@ -519,6 +599,7 @@ function buildOfficialResults(room) {
       compound: st?.compound || p.driver.compound || 'soft',
       pitStops: p.pitStops || 0,
       penaltySec: p.penaltySec || 0,
+      bestLapSec: Number.isFinite(p.bestLapSec) ? p.bestLapSec : null,
       finished: p.finished,
       finishTimeSec: p.finishTimeSec,
       totalSec,
@@ -558,12 +639,10 @@ setInterval(() => {
     }
     if (ghostTransitions.length > 0) {
       const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
-      const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
-      const nodeBuf = Buffer.from(encodeWorldSnapshot(ghostTransitions, ++room.serverSeq, raceClockMs, roomFlags));
+      const roomFlags = getRoomFlags(room);
+      const nodeBuf = Buffer.from(encodeWorldSnapshot(ghostTransitions, ++room.serverSeq, raceClockMs, roomFlags, true));
       for (const p of room.players.values()) {
-        if (p.ws.readyState === WebSocket.OPEN) {
-          p.ws.send(nodeBuf, { binary: true });
-        }
+        sendBinarySnapshot(p.ws, nodeBuf);
       }
     }
   }
@@ -613,7 +692,11 @@ const httpServer = http.createServer((req, res) => {
   res.end(JSON.stringify({ error: 'Not found' }));
 });
 
-const wss = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
+const wss = new WebSocketServer({
+  server: httpServer,
+  maxPayload: 16 * 1024,
+  perMessageDeflate: false, // Binary 48-byte telemetry frames are incompressible; skip zlib CPU & queuing delay
+});
 
 wss.on('connection', (ws, req) => {
   // Disable TCP Nagle coalescing so small 48-byte telemetry snapshots transmit immediately (<1ms) instead of clumping!
@@ -632,6 +715,7 @@ wss.on('connection', (ws, req) => {
     driver: sanitizeDriver({}),
     finished: false,
     finishTimeSec: null,
+    bestLapSec: null,
     penaltySec: 0,
     pitStops: 0,
     stints: ['soft'],
@@ -706,13 +790,11 @@ wss.on('connection', (ws, req) => {
       // duplicate frozen ticks, client/server beat frequency & wasted self-echoes!)
       if (relayCars.length > 0 && room.players.size > 1) {
         const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
-        const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
-        const nodeBuf = Buffer.from(encodeWorldSnapshot(relayCars, ++room.serverSeq, raceClockMs, roomFlags));
+        const roomFlags = getRoomFlags(room);
+        const nodeBuf = Buffer.from(encodeWorldSnapshot(relayCars, ++room.serverSeq, raceClockMs, roomFlags, true));
         for (const p of room.players.values()) {
           if (p.id === client.id) continue;
-          if (p.ws.readyState === WebSocket.OPEN) {
-            p.ws.send(nodeBuf, { binary: true });
-          }
+          sendBinarySnapshot(p.ws, nodeBuf);
         }
       }
       return;
@@ -921,6 +1003,86 @@ wss.on('connection', (ws, req) => {
         break;
       }
 
+      case 'car_hit': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'racing' || room.config.collisions === 'ghost') return;
+        const targetSlot = Math.round(Number(msg.targetSlotId));
+        if (!Number.isInteger(targetSlot) || targetSlot < 0 || targetSlot >= MAX_GRID_SIZE || targetSlot === client.slotId) {
+          return;
+        }
+        const now = Date.now();
+        const pairKey = `${client.slotId}:${targetSlot}`;
+        const prevHitAt = room.hitCooldowns.get(pairKey) || 0;
+        if (now - prevHitAt < CAR_HIT_PAIR_COOLDOWN_MS) return;
+
+        // Proximity sanity validation prevents remote across-the-map punting exploits
+        const srcRec = room.carStates.get(client.slotId);
+        const dstRec = room.carStates.get(targetSlot);
+        if (srcRec && dstRec) {
+          const d2 = (srcRec.worldX - dstRec.worldX) ** 2 + (srcRec.worldZ - dstRec.worldZ) ** 2;
+          if (d2 > 13 * 13) return;
+        }
+
+        const isRealistic = room.config.collisions === 'realistic';
+        const maxDv = isRealistic ? 18.5 : 4.2;
+        const maxYaw = isRealistic ? 4.8 : 1.8;
+        const maxSep = isRealistic ? 0.48 : 0.24;
+
+        let dvx = Number.isFinite(msg.dvx) ? Number(msg.dvx) : 0;
+        let dvz = Number.isFinite(msg.dvz) ? Number(msg.dvz) : 0;
+        const dvMag = Math.hypot(dvx, dvz);
+        if (dvMag > maxDv && dvMag > 1e-4) {
+          const sc = maxDv / dvMag;
+          dvx *= sc;
+          dvz *= sc;
+        }
+        let sepX = Number.isFinite(msg.sepX) ? Number(msg.sepX) : 0;
+        let sepZ = Number.isFinite(msg.sepZ) ? Number(msg.sepZ) : 0;
+        const sepMag = Math.hypot(sepX, sepZ);
+        if (sepMag > maxSep && sepMag > 1e-4) {
+          const sc = maxSep / sepMag;
+          sepX *= sc;
+          sepZ *= sc;
+        }
+        const dYawRate = Math.max(-maxYaw, Math.min(maxYaw, Number.isFinite(msg.dYawRate) ? Number(msg.dYawRate) : 0));
+        const impactSpeed = Math.max(0, Math.min(45, Number.isFinite(msg.impactSpeed) ? Number(msg.impactSpeed) : dvMag));
+        if (dvMag < 0.12 && Math.abs(dYawRate) < 0.05 && sepMag < 0.01) return;
+
+        room.hitCooldowns.set(pairKey, now);
+
+        // Deliver directly to target human player, OR to room host if target is an AI-fill bot!
+        let recipient = null;
+        for (const p of room.players.values()) {
+          if (p.slotId === targetSlot) {
+            recipient = p;
+            break;
+          }
+        }
+        const targetIsAI = !recipient;
+        if (targetIsAI) {
+          if (!room.config.aiFill || client.id === room.hostId) return;
+          recipient = room.players.get(room.hostId);
+        }
+        if (recipient && recipient.id !== client.id) {
+          sendJson(recipient.ws, {
+            type: 'car_hit',
+            fromSlotId: client.slotId,
+            targetSlotId: targetSlot,
+            targetIsAI,
+            mode: room.config.collisions,
+            dvx: Number(dvx.toFixed(3)),
+            dvz: Number(dvz.toFixed(3)),
+            dYawRate: Number(dYawRate.toFixed(3)),
+            sepX: Number(sepX.toFixed(3)),
+            sepZ: Number(sepZ.toFixed(3)),
+            impactSpeed: Number(impactSpeed.toFixed(2)),
+            cpX: Number.isFinite(msg.cpX) ? Number(msg.cpX) : null,
+            cpZ: Number.isFinite(msg.cpZ) ? Number(msg.cpZ) : null,
+          });
+        }
+        break;
+      }
+
       case 'race_finish': {
         const room = rooms.get(client.roomId);
         if (!room || (room.status !== 'racing' && room.status !== 'finished')) return;
@@ -933,6 +1095,8 @@ wss.on('connection', (ws, req) => {
           Number.isFinite(clientTime) && Math.abs(clientTime - serverElapsedSec) <= 2.5
             ? clientTime
             : serverElapsedSec;
+        const bestLap = Number(msg.bestLapSec);
+        client.bestLapSec = Number.isFinite(bestLap) && bestLap >= 25 && bestLap < 600 ? bestLap : null;
         let pen = Math.max(0, Math.min(300, Math.round(Number(msg.penaltySec) || 0)));
         if (room.config.laps >= 18) {
           const uniq = new Set(client.stints).size;
@@ -946,20 +1110,30 @@ wss.on('connection', (ws, req) => {
         room.results = buildOfficialResults(room);
         const allFinished = Array.from(room.players.values()).every((p) => p.finished);
         if (allFinished) {
-          room.status = 'finished';
-          scheduleDirectoryBroadcast();
+          finalizeRoomAndScheduleLobby(room);
+        } else {
+          // Arm checkered-flag grace timer so an AFK / way-behind driver never stalls the lobby forever
+          if (!room.finishGraceTimer) {
+            room.finishGraceTimer = setTimeout(() => {
+              room.finishGraceTimer = null;
+              if (rooms.has(room.id) && room.status === 'racing') {
+                finalizeRoomAndScheduleLobby(room);
+              }
+            }, FIRST_FINISHER_GRACE_MS);
+          }
+          broadcastRoomJson(room, {
+            type: 'race_results_update',
+            allFinished: false,
+            results: room.results,
+          });
         }
-        broadcastRoomJson(room, {
-          type: 'race_results_update',
-          allFinished,
-          results: room.results,
-        });
         break;
       }
 
       case 'return_to_lobby': {
         const room = rooms.get(client.roomId);
-        if (!room || room.hostId !== client.id) return;
+        if (!room || room.status === 'lobby') return;
+        if (room.hostId !== client.id && room.status !== 'finished') return;
         returnRoomToLobby(room);
         break;
       }
