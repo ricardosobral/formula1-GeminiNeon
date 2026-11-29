@@ -169,6 +169,10 @@ export class AIRivalManager {
         flickSpinActive: false,
         flickDir: 0,
         revSteer: 0,
+        hadContactSinceLaunch: false,
+        lastPassDir: 0,
+        drsOpen: false,
+        pathYaw: null,
         yaw: null,
         pitch: 0,
         roll: 0,
@@ -176,6 +180,7 @@ export class AIRivalManager {
         rearSpin: 0,
         steerVisual: 0,
         worldX: 0,
+        worldY: 0,
         worldZ: 0,
         // Standing-start Grand Prix race telemetry
         gridSlot: 0,
@@ -270,6 +275,9 @@ export class AIRivalManager {
       c.flickSpinActive = false;
       c.flickDir = 0;
       c.revSteer = 0;
+      c.hadContactSinceLaunch = false;
+      c.lastPassDir = 0;
+      c.drsOpen = false;
       c.rearSpin = c.spin;
       c._prevSkid = null;
       c.steerVisual = 0;
@@ -278,8 +286,10 @@ export class AIRivalManager {
       const y = sp.y + sp.ry * gridLat;
       const z = sp.z + sp.rz * gridLat;
       c.worldX = x;
+      c.worldY = y;
       c.worldZ = z;
-      c.yaw = Math.atan2(sp.fx, sp.fz);
+      c.pathYaw = Math.atan2(sp.fx, sp.fz);
+      c.yaw = c.pathYaw;
       c.pitch = -Math.asin(sp.fy);
       c.roll = -sp.bank;
       c.model.root.position.set(x, y, z);
@@ -321,16 +331,55 @@ export class AIRivalManager {
   }
 
   _getTrackWallBounds(sp, s) {
+    const total = this.track.totalLength;
     const pitCfg = resolvePitConfig(this.track);
     const pitSide = pitCfg.side ?? -1;
-    let leftWall = -(sp.hw + 2.8);
-    let rightWall = sp.hw + 2.8;
+    const streetPad = this.track.theme?.streetBarrierPad || 0;
+    const outerPad = streetPad > 0 ? Math.max(0.55, streetPad - 1.05) : 2.8;
+    let leftWall = -(sp.hw + outerPad);
+    let rightWall = sp.hw + outerPad;
+
+    // Smoothly taper into and out of the concrete pit divider wall over 24 m so an
+    // off-track car sliding across wallStartS or exitWallEndS glides instead of jumping.
+    const taperLen = 24.0;
+    let pitWeight = 0;
     if (isInPitWallSpan(s, pitCfg)) {
+      pitWeight = 1;
+    } else {
+      let dBefore = pitCfg.wallStartS - s;
+      if (dBefore > total * 0.5) dBefore -= total;
+      if (dBefore < -total * 0.5) dBefore += total;
+      if (dBefore > 0 && dBefore < taperLen) {
+        pitWeight = 1 - smoothstep(0, taperLen, dBefore);
+      } else {
+        let dAfter = s - pitCfg.exitWallEndS;
+        if (dAfter > total * 0.5) dAfter -= total;
+        if (dAfter < -total * 0.5) dAfter += total;
+        if (dAfter > 0 && dAfter < taperLen) {
+          pitWeight = 1 - smoothstep(0, taperLen, dAfter);
+        }
+      }
+    }
+    if (pitWeight > 0) {
       const wOff = getPitWallOffset(sp, s, pitCfg);
-      if (pitSide < 0) leftWall = wOff + 1.26;
-      else rightWall = wOff - 1.26;
+      if (pitSide < 0) {
+        const pitBound = wOff + 1.26;
+        leftWall = leftWall + (pitBound - leftWall) * pitWeight;
+      } else {
+        const pitBound = wOff - 1.26;
+        rightWall = rightWall + (pitBound - rightWall) * pitWeight;
+      }
     }
     return [leftWall, rightWall];
+  }
+
+  /** Sign-proof local arc-length ratio |dp/ds| at lateral offset `lat` on tight corners/hairpins. */
+  _getArcLengthScale(s, lat) {
+    const spB = this.track.sampleSmoothAtS(s - 0.5);
+    const spA = this.track.sampleSmoothAtS(s + 0.5);
+    const dx = (spA.x + spA.rx * lat) - (spB.x + spB.rx * lat);
+    const dz = (spA.z + spA.rz * lat) - (spB.z + spB.rz * lat);
+    return Math.max(0.4, Math.min(2.2, Math.hypot(dx, dz)));
   }
 
   /** Spread AI rivals back into rolling Track Day lapping positions */
@@ -361,8 +410,12 @@ export class AIRivalManager {
       c.flickSpinActive = false;
       c.flickDir = 0;
       c.revSteer = 0;
+      c.hadContactSinceLaunch = false;
+      c.lastPassDir = 0;
+      c.drsOpen = false;
       c.rearSpin = c.spin;
       c._prevSkid = null;
+      c.pathYaw = null;
       c.yaw = null;
       c.pitPhase = 'none';
       c.inPit = false;
@@ -399,9 +452,11 @@ export class AIRivalManager {
         c.finishTime = Math.max(0.1, this.raceClock);
       }
 
-      if (tgt.distToBox <= 0.45 || (c.speed < 0.45 && tgt.distToBox < 2.2)) {
-        c.s = c.pitBoxS;
-        c.pitLat = tgt.lat;
+      if (tgt.distToBox <= 0.18 || (c.speed < 0.45 && tgt.distToBox < 2.2)) {
+        if (tgt.distToBox <= 0.18) {
+          c.s = c.pitBoxS;
+          c.pitLat = tgt.lat;
+        }
         c.speed = 0;
         c.pitPhase = 'service';
         c.pitServiceTimer = 0;
@@ -475,12 +530,14 @@ export class AIRivalManager {
     const targetRoll = -sp.bank;
 
     if (c.yaw === null) {
+      c.pathYaw = targetYaw;
       c.yaw = targetYaw;
     } else if (c.speed > 0.35) {
       let dy = targetYaw - c.yaw;
       while (dy > Math.PI) dy -= Math.PI * 2;
       while (dy < -Math.PI) dy += Math.PI * 2;
       c.yaw += dy * (1 - Math.exp(-12 * dt));
+      c.pathYaw = c.yaw;
     }
     const angAlpha = 1 - Math.exp(-14 * dt);
     c.pitch = (c.pitch || 0) + (targetPitch - (c.pitch || 0)) * angAlpha;
@@ -490,30 +547,13 @@ export class AIRivalManager {
     c.worldY = y;
     c.worldZ = z;
     c.avoidOffset = c.pitLat - sp.racingLine;
-    c.model.root.position.set(x, y, z);
-    c.model.root.rotation.order = 'YXZ';
-    c.model.root.rotation.y = c.yaw;
-    c.model.root.rotation.x = c.pitch;
-    c.model.root.rotation.z = c.roll;
-
-    if (c.model.sidewallBlurMat) {
-      const blurFrac = Math.max(0, Math.min(1, (c.speed - 10) / 22));
-      c.model.sidewallBlurMat.opacity = blurFrac;
-      c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
-    }
     c.spin += (c.speed / 0.36) * dt;
     c.rearSpin = c.spin;
-    const steerTgt = Math.max(-0.34, Math.min(0.34, -dLatDs * 1.4));
-    c.steerVisual = (c.steerVisual || 0) + (steerTgt - (c.steerVisual || 0)) * Math.min(1, dt * 10);
-    for (let w = 0; w < 4; w++) {
-      if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = c.steerVisual;
-      c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
-      c.model.brakeDiscMats[w].emissiveIntensity = 0;
-    }
-    if (c.model.drsFlap) c.model.drsFlap.rotation.x = 0;
-    if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = 0.26;
-    if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = 0.36;
-    c.model.rainLightMat.emissiveIntensity = c.pitPhase === 'service' ? 2.6 : (c.speed <= PIT_LIMIT_MPS + 1 ? 1.8 : 0.2);
+    c.drsOpen = false;
+    c.brakingVisual = false;
+    c.pitRainLight = c.pitPhase === 'service' ? 2.6 : (c.speed <= PIT_LIMIT_MPS + 1 ? 1.8 : 0.2);
+    c.steerTarget = Math.max(-0.34, Math.min(0.34, dLatDs * 1.4));
+    c.brakeTemp = Math.max(45, (c.brakeTemp ?? 180) - ((c.brakeTemp ?? 180) - 45) * 0.08 * dt);
     void prevS;
   }
 
@@ -685,11 +725,19 @@ export class AIRivalManager {
 
   /**
    * Apply equal-mass 2D rigid-body collision impulse (jx, jz) at lever arm (rX, rZ)
-   * plus immediate positional separation (sepX, sepZ) so multi-substep ticks never double-hit!
+   * plus immediate wall-clamped positional separation (sepX, sepZ) kept strictly in sync
+   * between (s, avoidOffset) and (worldX, worldY, worldZ) across every 240 Hz substep!
+   * Returns { appliedX, appliedZ } so the solver can transfer unabsorbed wall-pinned remainder.
    */
   applyContactImpulse(c, jx, jz, rX, rZ, sepX, sepZ, impactSpeed = 0) {
     const total = this.track.totalLength;
     const sp = this.track.sampleSmoothAtS(c.s);
+    const prevX = c.worldX;
+    const prevZ = c.worldZ;
+
+    if (impactSpeed > 0.05 || Math.abs(jx) + Math.abs(jz) > 1.0 || sepX * sepX + sepZ * sepZ > 1e-4) {
+      c.hadContactSinceLaunch = true;
+    }
 
     // 1. Linear momentum change projected into track-local forward & lateral axes (m = 798 kg)
     const dvx = jx / AI_MASS;
@@ -703,7 +751,10 @@ export class AIRivalManager {
     const tauY = rZ * jx - rX * jz;
     const dOmega = tauY / 1040;
     c.spinVel = Math.max(-6.4, Math.min(6.4, (c.spinVel || 0) + dOmega));
-    if (Math.abs(c.spinVel) > 0.68 || Math.abs(c.spinAngle || 0) > 0.16) {
+    // Only reset into 'skid' on an actual rotational/hard impact — zero-impulse separation brushes
+    // must never abort an active pause/reverse/flick recovery!
+    if ((Math.abs(dOmega) > 0.25 || impactSpeed > 0.8) &&
+        (Math.abs(c.spinVel) > 0.68 || Math.abs(c.spinAngle || 0) > 0.16)) {
       c.recoveryPhase = 'skid';
       c.flickSpinActive = false;
       c.recoveryTimer = 0;
@@ -715,19 +766,33 @@ export class AIRivalManager {
       c.contactThrottleHold = Math.max(c.contactThrottleHold || 0, hold);
     }
 
-    // 4. Immediate positional separation in track & world space
+    // 4. Immediate positional separation in track & world space (curvature-scaled, new-s racingLine & wall-clamped!)
+    const curLat = sp.racingLine + c.avoidOffset;
     const sepFwd = sepX * sp.fx + sepZ * sp.fz;
     const sepRgt = sepX * sp.rx + sepZ * sp.rz;
-    c.s = wrapS(c.s + sepFwd, total);
-    c.raceDist += sepFwd;
-    const [minLatBound, maxLatBound] = this._getTrackWallBounds(sp, c.s);
-    const nextLat = Math.max(minLatBound, Math.min(maxLatBound, sp.racingLine + c.avoidOffset + sepRgt));
-    c.avoidOffset = nextLat - sp.racingLine;
-    c.worldX += sepX;
-    c.worldZ += sepZ;
+    const arcScale = Math.abs(sepFwd) > 1e-5 ? this._getArcLengthScale(c.s, curLat) : 1.0;
+    const ds = sepFwd / arcScale;
+    c.s = wrapS(c.s + ds, total);
+    c.raceDist += ds;
+
+    const spNew = this.track.sampleSmoothAtS(c.s);
+    const [minLatBound, maxLatBound] = this._getTrackWallBounds(spNew, c.s);
+    const nextLat = Math.max(minLatBound, Math.min(maxLatBound, curLat + sepRgt));
+    c.avoidOffset = nextLat - spNew.racingLine;
+
+    // Recompute exact world coordinates immediately so worldX/Z NEVER desync past barriers!
+    const kerbLift = this.track.getKerbHeightAt(c.s, nextLat, spNew.hw, 0.90);
+    c.worldX = spNew.x + spNew.rx * nextLat;
+    c.worldY = spNew.y + spNew.ry * nextLat + kerbLift;
+    c.worldZ = spNew.z + spNew.rz * nextLat;
+    return {
+      appliedX: c.worldX - prevX,
+      appliedZ: c.worldZ - prevZ,
+    };
   }
 
-  update(dt, timeSec, playerPhys = null) {
+  /** Step all local AI kinematics, strategy & recovery at fixed substep `dt` (no Three.js material/DOM work). */
+  stepPhysics(dt, timeSec, playerPhys = null) {
     if (!this.visible) return;
     const n = this.track.count;
     const total = this.track.totalLength;
@@ -744,11 +809,19 @@ export class AIRivalManager {
       playerFwdSpeed = Math.max(0, playerPhys.vx * pSp.fx + playerPhys.vz * pSp.fz);
     }
 
+    const pitCfgNow = resolvePitConfig(this.track);
+    const entryStart = pitCfgNow.entryStartS;
+    const playerInPit = Boolean(playerPhys && playerPhys.currentSurface === 'PIT LANE');
+    const wrapPi = (ang) => {
+      while (ang > Math.PI) ang -= Math.PI * 2;
+      while (ang < -Math.PI) ang += Math.PI * 2;
+      return ang;
+    };
+
     for (const c of this.cars) {
       if (c.hidden || c.netControlled) continue;
       // Hold AI stationary in its staggered white grid box while the 5 red FIA starting lights are counting down!
       if (c.gridHold) {
-        c.model.rainLightMat.emissiveIntensity = Math.sin(timeSec * 12 + c.gridSlot) > 0 ? 2.4 : 0.6;
         continue;
       }
 
@@ -756,9 +829,7 @@ export class AIRivalManager {
       c.contactThrottleHold = Math.max(0, (c.contactThrottleHold || 0) - dt);
 
       // Trigger planned strategic AI pit stop when approaching pit entry mouth!
-      const pitCfgNow = resolvePitConfig(this.track);
-      const entryStart = pitCfgNow.entryStartS;
-      const spPre = this.track.sampleAtS(c.s);
+      const spPre = this.track.sampleSmoothAtS(c.s);
       if (
         c.pitPhase === 'none' &&
         c.plannedPitLap !== null &&
@@ -766,7 +837,7 @@ export class AIRivalManager {
         c.pitStops === 0 &&
         c.s >= entryStart &&
         c.s <= entryStart + 75 &&
-        Math.abs(c.spinAngle || 0) < 0.25
+        Math.abs(c.spinAngle || 0) < 0.08
       ) {
         const aiLap = Math.floor(Math.max(0, c.raceDist) / total) + 1;
         if (aiLap >= c.plannedPitLap) {
@@ -783,6 +854,7 @@ export class AIRivalManager {
         this._stepCarPit(c, dt, total);
         continue;
       }
+      c.pitRainLight = null;
 
       // Smooth interpolated target speed from physics-matched per-difficulty speed table
       // scaled by authentic Pirelli compound speed offset & stint tire-wear degradation!
@@ -838,13 +910,12 @@ export class AIRivalManager {
         }
       };
 
-      const playerInPit = Boolean(playerPhys && playerPhys.currentSurface === 'PIT LANE');
       if (playerPhys && !playerInPit) {
         applyFollowLimit(playerPhys.trackS, playerPhys.trackLat, playerFwdSpeed);
       }
       for (const other of this.cars) {
-        if (other === c || other.inPit) continue;
-        const oSp = this.track.sampleAtS(other.s);
+        if (other === c || other.inPit || other.hidden) continue;
+        const oSp = this.track.sampleSmoothAtS(other.s);
         applyFollowLimit(other.s, oSp.racingLine + other.avoidOffset, other.speed);
       }
       // Subtle extra top-speed ceiling when pulling cleanly in a slipstream tow on a straight (not braking!)
@@ -860,11 +931,6 @@ export class AIRivalManager {
       // Authentic physical crash recovery & F1 180° burnout "flick-spin" state machine
       // (ZERO magic in-place turntable rotation while wheels are stopped!)
       const [leftWallPre, rightWallPre] = this._getTrackWallBounds(spPre, c.s);
-      const wrapPi = (ang) => {
-        while (ang > Math.PI) ang -= Math.PI * 2;
-        while (ang < -Math.PI) ang += Math.PI * 2;
-        return ang;
-      };
       const chooseFlickDir = (angle, curLatNow) => {
         // Near ±180°, swing the nose inward toward open track center instead of toward the nearest barrier!
         if (Math.abs(angle) > 2.45) {
@@ -885,11 +951,19 @@ export class AIRivalManager {
         c.recoveryTimer = 0;
       }
 
-      const clampAvoidToWalls = (spRef, nextAvoid) => {
-        const nextLat = spRef.racingLine + nextAvoid;
-        if (nextLat > rightWallPre - 0.15) return (rightWallPre - 0.15) - spRef.racingLine;
-        if (nextLat < leftWallPre + 0.15) return (leftWallPre + 0.15) - spRef.racingLine;
-        return nextAvoid;
+      // Advance world-space track lateral `curLat` across a change in `c.s`, keeping it clamped inside barriers
+      // and re-referenced against `spAfter.racingLine` so racingLine slopes never cause lateral jumps!
+      const applyManualWorldMove = (stepAlong, stepRight) => {
+        const curLat = spPre.racingLine + c.avoidOffset;
+        const arcScale = Math.abs(stepAlong) > 1e-5 ? this._getArcLengthScale(c.s, curLat) : 1.0;
+        const ds = stepAlong / arcScale;
+        c.s = wrapS(c.s + ds, total);
+        c.raceDist += ds;
+        const spAfter = this.track.sampleSmoothAtS(c.s);
+        const [minW, maxW] = this._getTrackWallBounds(spAfter, c.s);
+        const nextLat = Math.max(minW, Math.min(maxW, curLat + stepRight));
+        c.avoidOffset = nextLat - spAfter.racingLine;
+        return nextLat;
       };
 
       const phase = c.recoveryPhase || 'none';
@@ -949,9 +1023,7 @@ export class AIRivalManager {
         const noseRight = -Math.sin(c.spinAngle);
         const backAlong = -noseAlong * revSpeed;
         const backRight = -noseRight * revSpeed;
-        c.s = wrapS(c.s + backAlong * dt, total);
-        c.raceDist += backAlong * dt;
-        c.avoidOffset = clampAvoidToWalls(spPre, c.avoidOffset + backRight * dt);
+        const curLatNow = applyManualWorldMove(backAlong * dt, backRight * dt);
         c.avoidVel = 0;
         // Ackermann yaw strictly coupled to real reverse wheel rolling speed!
         c.spinVel = revSpeed * 0.21 * (c.revSteer || 1);
@@ -961,7 +1033,6 @@ export class AIRivalManager {
         recoverySteerTarget = -(c.revSteer || 1) * 0.38;
         recoveryMovedManually = true;
 
-        const curLatNow = spPre.racingLine + c.avoidOffset;
         const nextNoseTip = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
         const clearOfWall = nextNoseTip < rightWallPre - 2.25 && nextNoseTip > leftWallPre + 2.25;
         if ((clearOfWall && c.recoveryTimer < 0.62) || c.recoveryTimer <= 0) {
@@ -990,9 +1061,7 @@ export class AIRivalManager {
         const noseRight = -Math.sin(c.spinAngle);
         const stepFwd = noseAlong * arcSpeed * dt;
         const stepLat = noseRight * arcSpeed * dt;
-        c.s = wrapS(c.s + stepFwd, total);
-        c.raceDist += stepFwd;
-        c.avoidOffset = clampAvoidToWalls(spPre, c.avoidOffset + stepLat);
+        applyManualWorldMove(stepFwd, stepLat);
         c.avoidVel = 0;
         c.spin += (arcSpeed / 0.36) * dt;
         c.rearSpin = (c.rearSpin ?? c.spin) + 56.0 * dt; // violent rear-wheel burnout spin!
@@ -1086,16 +1155,18 @@ export class AIRivalManager {
         // During rollout (angled nose), drive along the actual nose direction instead of sliding crabwise!
         const driveCos = c.recoveryPhase === 'rollout' ? Math.cos(c.spinAngle) : 1.0;
         const driveSin = c.recoveryPhase === 'rollout' ? -Math.sin(c.spinAngle) : 0.0;
-        const stepDist = c.speed * driveCos * dt;
-        c.s = wrapS(c.s + stepDist, total);
-        c.raceDist += stepDist;
+        const stepAlong = c.speed * driveCos * dt;
+        if (driveSin !== 0 || c.recoveryPhase === 'skid') {
+          applyManualWorldMove(stepAlong, c.speed * driveSin * dt);
+        } else {
+          c.s = wrapS(c.s + stepAlong, total);
+          c.raceDist += stepAlong;
+        }
+        const stepDist = c.raceDist - prevDist;
         if (Number.isFinite(this.raceTargetDist) && !c.finished && stepDist > 0) {
           const cliffLaps = AI_COMPOUND_CLIFF_LAPS[c.compound] || AI_COMPOUND_CLIFF_LAPS.medium;
           const wRate = 0.65 / (cliffLaps * Math.max(1000, total));
           c.tireWear = Math.min(1, (c.tireWear || 0) + stepDist * wRate);
-        }
-        if (driveSin !== 0) {
-          c.avoidOffset = clampAvoidToWalls(spPre, c.avoidOffset + c.speed * driveSin * dt);
         }
         if (!c.finished && Number.isFinite(this.raceTargetDist) && c.raceDist >= this.raceTargetDist && stepDist > 1e-5) {
           const overFrac = Math.max(0, Math.min(1, (this.raceTargetDist - prevDist) / stepDist));
@@ -1109,7 +1180,7 @@ export class AIRivalManager {
       // Hold each car straight inside its staggered white grid lane off the line, then gently ease onto the
       // Turn 1 racing line between 48 m and 225 m — except unlock early dodge after 22 m if a car directly
       // ahead stalled/bogged so cars behind pass cleanly instead of braking behind their gearbox!
-      const spNow = this.track.sampleAtS(c.s);
+      const spNow = this.track.sampleSmoothAtS(c.s);
       const distSinceLaunch = c.raceDist - c.startRaceDist;
       let closingOnSlowPlayer = false;
       if (playerPhys && c.launchElapsed >= 1.25 && c.speed >= 12) {
@@ -1130,6 +1201,7 @@ export class AIRivalManager {
       const canShiftLaterally = avoidAuthority > 0.01 && (closingOnSlowPlayer || (c.launchElapsed >= 2.2 && c.speed >= 18));
 
       // Early slipstream & passing awareness (starts moving smoothly out from 44 m back instead of 10 m!)
+      let passingActive = false;
       if (playerPhys && !playerInPit && canShiftLaterally) {
         let dsAhead = playerPhys.trackS - c.s; // positive = player is AHEAD of AI
         if (dsAhead > total * 0.5) dsAhead -= total;
@@ -1143,7 +1215,13 @@ export class AIRivalManager {
               : Math.max(0, 1 + dsAhead / 11);
             const roomRight = safeEdge - playerPhys.trackLat;
             const roomLeft = playerPhys.trackLat - (-safeEdge);
-            const passDir = Math.abs(sepLat) > 0.72 ? Math.sign(sepLat) : (roomRight >= roomLeft ? 1 : -1);
+            let passDir = Math.abs(sepLat) > 0.72
+              ? Math.sign(sepLat)
+              : (c.lastPassDir && (c.lastPassDir > 0 ? roomRight > 2.4 : roomLeft > 2.4))
+                ? c.lastPassDir
+                : (roomRight >= roomLeft ? 1 : -1);
+            c.lastPassDir = passDir;
+            passingActive = true;
             const targetLat = Math.max(-safeEdge, Math.min(safeEdge, playerPhys.trackLat + passDir * 3.15));
             const dodgeAvoid = (targetLat - spNow.racingLine) * Math.min(1, prox * 1.15);
             desiredAvoid = desiredAvoid * (1 - avoidAuthority) + dodgeAvoid * avoidAuthority;
@@ -1155,48 +1233,65 @@ export class AIRivalManager {
       if (canShiftLaterally) {
         const myLat = spNow.racingLine + c.avoidOffset;
         for (const other of this.cars) {
-          if (other === c || other.inPit) continue;
+          if (other === c || other.inPit || other.hidden) continue;
           let dsAhead = other.s - c.s; // positive = other car is AHEAD of c
           if (dsAhead > total * 0.5) dsAhead -= total;
           if (dsAhead < -total * 0.5) dsAhead += total;
           const faster = c.speed > other.speed + 0.5 || (c.speed > other.speed - 0.8 && c.relPace > other.relPace);
           if (dsAhead > -8 && dsAhead < 40 && faster) {
-            const otherLat = spNow.racingLine + other.avoidOffset;
+            const oSp = this.track.sampleSmoothAtS(other.s);
+            const otherLat = oSp.racingLine + other.avoidOffset;
             if (Math.abs(otherLat - myLat) >= 2.95) continue; // already clear in adjacent lane!
             const blend = dsAhead > 0
               ? (1 - smoothstep(10, 40, dsAhead))
               : Math.max(0, 1 + dsAhead / 8);
             const roomRight = safeEdge - otherLat;
             const roomLeft = otherLat - (-safeEdge);
-            const passDir = Math.abs(myLat - otherLat) > 0.75 ? Math.sign(myLat - otherLat) : (roomRight >= roomLeft ? 1 : -1);
+            const passDir = Math.abs(myLat - otherLat) > 0.75
+              ? Math.sign(myLat - otherLat)
+              : (c.lastPassDir && (c.lastPassDir > 0 ? roomRight > 2.4 : roomLeft > 2.4))
+                ? c.lastPassDir
+                : (roomRight >= roomLeft ? 1 : -1);
             const targetLat = Math.max(-safeEdge, Math.min(safeEdge, otherLat + passDir * 2.95));
             const passOffset = (targetLat - spNow.racingLine) * Math.min(1, blend * 1.15) * avoidAuthority;
-            if (Math.abs(passOffset) > Math.abs(desiredAvoid)) desiredAvoid = passOffset;
+            if (Math.abs(passOffset) > Math.abs(desiredAvoid)) {
+              desiredAvoid = passOffset;
+              c.lastPassDir = passDir;
+              passingActive = true;
+            }
           }
         }
       }
+      if (!passingActive) c.lastPassDir = 0;
 
-      const maxShift = Math.max(2.0, safeEdge);
-      desiredAvoid = Math.max(-maxShift, Math.min(maxShift, desiredAvoid));
+      // Keep target line inside asphalt safeEdge (never teleporting off-track cars back inside!)
+      const desiredWorldLat = Math.max(-safeEdge, Math.min(safeEdge, spNow.racingLine + desiredAvoid));
+      desiredAvoid = desiredWorldLat - spNow.racingLine;
 
       // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap (<= ~4.9 deg!)
-      // Guarantees cars cannot crab-walk sideways at standstill or low speed!
+      // Guarantees cars cannot crab-walk sideways at standstill or low speed, AND never snaps back to gridLat after a launch crash!
       if (recoveryMovedManually) {
         // Position & lateral path already driven directly by reverse/burnout-flick physics above
         c.avoidVel = 0;
-      } else if (distSinceLaunch <= avoidStart && !isDisturbed) {
+      } else if (distSinceLaunch <= avoidStart && !isDisturbed && !c.hadContactSinceLaunch) {
         // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
         c.avoidOffset = c.gridLat - spNow.racingLine;
         c.avoidVel = 0;
       } else {
-        const speedLatFactor = Math.max(0, Math.min(1, (c.speed - 4) / 30));
+        const curLatCheck = spNow.racingLine + c.avoidOffset;
+        const offTrackNow = Math.abs(curLatCheck) > spNow.hw - 1.25;
+        let speedLatFactor = Math.max(0, Math.min(1, (c.speed - 4) / 30));
+        // Gentle low-speed rejoin steering when stranded off-track & rolling forward so cars smoothly drive back onto asphalt
+        if (offTrackNow && c.speed > 1.2 && c.recoveryPhase !== 'skid') {
+          speedLatFactor = Math.max(speedLatFactor, 0.30 * Math.min(1, c.speed / 6.0));
+        }
         // Weaken line-return spring while sliding sideways so post-crash slides play out naturally
         const recoverFactor = Math.max(0.22, 1 - slipSin * 0.85);
         const kSpring = 3.6 * speedLatFactor * speedLatFactor * recoverFactor;
         const cDamp = 2.0 * Math.sqrt(Math.max(0.25, kSpring));
         const aLat = (desiredAvoid - c.avoidOffset) * kSpring - c.avoidVel * cDamp;
         c.avoidVel += aLat * dt;
-        const maxLatVel = c.speed * 0.085; // max ~4.9° lateral path angle per meter traveled
+        const maxLatVel = Math.max(offTrackNow ? c.speed * 0.14 : 0, c.speed * 0.085);
         if (c.avoidVel > maxLatVel) c.avoidVel = maxLatVel;
         else if (c.avoidVel < -maxLatVel) c.avoidVel = -maxLatVel;
         c.avoidOffset += c.avoidVel * dt;
@@ -1219,16 +1314,19 @@ export class AIRivalManager {
       }
       const dAvoidDs = c.speed > 3.5 ? Math.max(-0.09, Math.min(0.09, c.avoidVel / c.speed)) : 0;
 
-      // C1-continuous cubic Catmull-Rom position & symmetric centered tangent -> eliminates 7 Hz 10m polygon vertex snaps!
+      // C1-continuous cubic Catmull-Rom position & symmetric centered tangent -> continuous barrier clamp ONLY
+      // (NO discontinuous isDisturbed boolean step clamp — eliminates 4.05 m off-track teleport/flicker!)
       const halfSpan = 2.6;
-      const sp = this.track.sampleSmoothAtS(c.s);
+      const sp = spNow;
       const spBack = this.track.sampleSmoothAtS(c.s - halfSpan);
       const spAhead = this.track.sampleSmoothAtS(c.s + halfSpan);
-      const latLimit = isDisturbed ? (sp.hw + 2.8) : (sp.hw - 1.25);
-      const clampLat = (val) => Math.max(-latLimit, Math.min(latLimit, val));
-      const lat = clampLat(sp.racingLine + c.avoidOffset);
-      const latB = clampLat(spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan);
-      const latA = clampLat(spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan);
+      const [leftBound, rightBound] = this._getTrackWallBounds(sp, c.s);
+      const [leftBoundB, rightBoundB] = this._getTrackWallBounds(spBack, wrapS(c.s - halfSpan, total));
+      const [leftBoundA, rightBoundA] = this._getTrackWallBounds(spAhead, wrapS(c.s + halfSpan, total));
+      const lat = Math.max(leftBound, Math.min(rightBound, sp.racingLine + c.avoidOffset));
+      c.avoidOffset = lat - sp.racingLine;
+      const latB = Math.max(leftBoundB, Math.min(rightBoundB, spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan));
+      const latA = Math.max(leftBoundA, Math.min(rightBoundA, spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan));
 
       const kerbLift = this.track.getKerbHeightAt(c.s, lat, sp.hw, 0.90);
       const x = sp.x + sp.rx * lat;
@@ -1243,36 +1341,57 @@ export class AIRivalManager {
       const ax = spAhead.x + spAhead.rx * latA;
       const az = spAhead.z + spAhead.rz * latA;
       const pathYaw = Math.atan2(ax - bx, az - bz);
-      const targetYaw = pathYaw + (c.spinAngle || 0);
       const targetPitch = -Math.asin(sp.fy);
       const targetRoll = -sp.bank;
 
-      if (c.yaw === null) {
-        c.yaw = targetYaw;
+      // Smooth tangent pathYaw independently of spinAngle so c.yaw is 100% continuous across every spin threshold!
+      if (c.yaw === null || c.pathYaw === null) {
+        c.pathYaw = pathYaw;
+        c.yaw = pathYaw + (c.spinAngle || 0);
         c.pitch = targetPitch;
         c.roll = targetRoll;
-      } else if (Math.abs(c.spinAngle || 0) > 0.02 || Math.abs(c.spinVel || 0) > 0.08) {
-        // Direct crisp yaw during rigid-body spins so rotation is immediate and lag-free!
-        c.yaw = targetYaw;
-        const angAlpha = 1 - Math.exp(-16 * dt);
-        c.pitch += (targetPitch - c.pitch) * angAlpha;
-        c.roll += (targetRoll - c.roll) * angAlpha;
       } else {
-        let dy = targetYaw - c.yaw;
-        while (dy > Math.PI) dy -= Math.PI * 2;
-        while (dy < -Math.PI) dy += Math.PI * 2;
-        // Fast exponential angular filter damps any remaining micro-kink without cornering lag
+        const dyPath = wrapPi(pathYaw - c.pathYaw);
         const angAlpha = 1 - Math.exp(-16 * dt);
-        c.yaw += dy * angAlpha;
+        c.pathYaw = wrapPi(c.pathYaw + dyPath * angAlpha);
+        c.yaw = c.pathYaw + (c.spinAngle || 0);
         c.pitch += (targetPitch - c.pitch) * angAlpha;
         c.roll += (targetRoll - c.roll) * angAlpha;
       }
 
-      c.model.root.position.set(x, y, z);
+      const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
+      c.steerTarget = recoverySteerTarget !== null
+        ? recoverySteerTarget
+        : Math.abs(c.spinAngle || 0) > 0.08
+          ? Math.max(-0.42, Math.min(0.42, -c.spinAngle * 0.65))
+          : Math.max(-0.34, Math.min(0.34, curvNow * 4.4));
+      c.drsOpen = drsOpenNow;
+      c.brakingVisual = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;
+      const heavyDecel = Math.max(0, decelNow - 9.0);
+      const aiHeat = heavyDecel * c.speed * 0.16;
+      const aiCool = ((c.brakeTemp ?? 180) - 45) * (0.020 + c.speed * 0.00095);
+      c.brakeTemp = Math.max(45, Math.min(1080, (c.brakeTemp ?? 180) + (aiHeat - aiCool) * dt));
+      void rearOverspinNow;
+    }
+    void timeSec;
+  }
+
+  /** Sync Three.js car meshes, wheels, flaps & glowing brakes ONCE per rendered frame using final post-contact pose. */
+  syncVisuals(dt, timeSec) {
+    if (!this.visible) return;
+    const steerAlpha = Math.min(1, dt * 12);
+    for (const c of this.cars) {
+      if (c.hidden || c.netControlled) continue;
+      if (c.gridHold) {
+        c.model.rainLightMat.emissiveIntensity = Math.sin(timeSec * 12 + c.gridSlot) > 0 ? 2.4 : 0.6;
+        continue;
+      }
+
+      c.model.root.position.set(c.worldX, c.worldY ?? 0, c.worldZ);
       c.model.root.rotation.order = 'YXZ';
-      c.model.root.rotation.y = c.yaw;
-      c.model.root.rotation.x = c.pitch;
-      c.model.root.rotation.z = c.roll;
+      c.model.root.rotation.y = c.yaw ?? 0;
+      c.model.root.rotation.x = c.pitch ?? 0;
+      c.model.root.rotation.z = c.roll ?? 0;
 
       // Crossfade sharp Pirelli sidewall lettering -> smooth high-speed blur ring on rivals too!
       if (c.model.sidewallBlurMat) {
@@ -1282,15 +1401,10 @@ export class AIRivalManager {
       }
 
       // Visually turn front wheels into reverse/burnout flick lock, counter-steer a skid, or follow racing line!
-      const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
-      const targetSteer = recoverySteerTarget !== null
-        ? recoverySteerTarget
-        : Math.abs(c.spinAngle || 0) > 0.08
-          ? Math.max(-0.42, Math.min(0.42, -c.spinAngle * 0.65))
-          : Math.max(-0.34, Math.min(0.34, curvNow * 4.4));
-      c.steerVisual += (targetSteer - c.steerVisual) * Math.min(1, dt * 12);
+      const targetSteer = c.steerTarget ?? 0;
+      c.steerVisual = (c.steerVisual || 0) + (targetSteer - (c.steerVisual || 0)) * steerAlpha;
 
-      const drsOpen = drsOpenNow;
+      const drsOpen = Boolean(c.drsOpen);
       if (c.model.drsFlap) {
         c.model.drsFlap.rotation.x = drsOpen ? -0.46 : 0;
       }
@@ -1298,21 +1412,30 @@ export class AIRivalManager {
         c.model.frontFlap2.rotation.x = drsOpen ? 0.09 : 0.26;
         c.model.frontFlap3.rotation.x = drsOpen ? 0.11 : 0.36;
       }
-      const braking = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;
-      const heavyDecel = Math.max(0, decelNow - 9.0);
-      const aiHeat = heavyDecel * c.speed * 0.16;
-      const aiCool = ((c.brakeTemp ?? 180) - 45) * (0.020 + c.speed * 0.00095);
-      c.brakeTemp = Math.max(45, Math.min(1080, (c.brakeTemp ?? 180) + (aiHeat - aiCool) * dt));
+      const inPitVis = c.pitPhase && c.pitPhase !== 'none';
       for (let w = 0; w < 4; w++) {
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : (c.rearSpin ?? c.spin);
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -c.steerVisual;
-        const wTemp = w < 2 ? c.brakeTemp : 45 + (c.brakeTemp - 45) * 0.78;
-        const glow = Math.max(0, Math.min(1, (wTemp - 640) / 420));
-        c.model.brakeDiscMats[w].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
-        c.model.brakeDiscMats[w].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
+        if (inPitVis) {
+          c.model.brakeDiscMats[w].emissiveIntensity = 0;
+        } else {
+          const wTemp = w < 2 ? (c.brakeTemp ?? 180) : 45 + ((c.brakeTemp ?? 180) - 45) * 0.78;
+          const glow = Math.max(0, Math.min(1, (wTemp - 640) / 420));
+          c.model.brakeDiscMats[w].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
+          c.model.brakeDiscMats[w].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
+        }
       }
-      c.model.rainLightMat.emissiveIntensity = braking && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
+      if (c.pitRainLight !== null && c.pitRainLight !== undefined) {
+        c.model.rainLightMat.emissiveIntensity = c.pitRainLight;
+      } else {
+        c.model.rainLightMat.emissiveIntensity = c.brakingVisual && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
+      }
     }
+  }
+
+  update(dt, timeSec, playerPhys = null) {
+    this.stepPhysics(dt, timeSec, playerPhys);
+    this.syncVisuals(dt, timeSec);
   }
 }
 

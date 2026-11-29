@@ -1011,7 +1011,7 @@ class InterlagosSim {
       if (isHost && cfg.aiFill) {
         for (const c of this.ai.cars) {
           if (c.hidden || c.isRemote) continue;
-          const sp = this.track.sampleAtS(c.s || 0);
+          const sp = this.track.sampleSmoothAtS(c.s || 0);
           const aiLat = c.inPit ? (c.pitLat || 0) : (sp.racingLine + (c.avoidOffset || 0));
           batch.push({
             slotId: c.gridSlot,
@@ -2974,7 +2974,7 @@ class InterlagosSim {
       // Progressive separation rate: gentle micro-grazes push apart softly instead of snapping!
       const penFrac = smoothstep(0.0, 0.050, contact.pen);
       const sepScale = 0.26 + 0.66 * Math.min(1.0, penFrac + (imp ? imp.compliance * 0.45 : 0));
-      const corr = Math.max(0, contact.pen - 0.004) * sepScale;
+      const corr = Math.min(0.45, Math.max(0, contact.pen - 0.004) * sepScale);
       const halfSepX = contact.nx * corr * 0.5;
       const halfSepZ = contact.nz * corr * 0.5;
       p.x += halfSepX;
@@ -2992,6 +2992,7 @@ class InterlagosSim {
         this.race.contactGraceAnnounced = false;
       }
 
+      let aiMoved = null;
       if (imp) {
         // Player gets +J (capped on remote human soft-contact rubs so ping spikes never punt cars into orbit!)
         let dvx = imp.jx * invM;
@@ -3018,7 +3019,7 @@ class InterlagosSim {
 
         // Only local AI rivals accept direct local impulse; remote human / host-synced cars resolve locally on their owner!
         if (!c.netControlled) {
-          this.ai.applyContactImpulse(
+          aiMoved = this.ai.applyContactImpulse(
             c, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale,
             -halfSepX, -halfSepZ, effImp
           );
@@ -3035,18 +3036,23 @@ class InterlagosSim {
             playerTint, parseColorHex(c.dotColor, 0x252c37), true
           );
         }
-      } else if (corr > 0) {
-        this.ai.applyContactImpulse(c, 0, 0, 0, 0, -halfSepX, -halfSepZ, 0);
+      } else if (corr > 0 && !c.netControlled) {
+        aiMoved = this.ai.applyContactImpulse(c, 0, 0, 0, 0, -halfSepX, -halfSepZ, 0);
+      }
+      // Transfer any separation blocked by a barrier back onto the player so wall-pinning stays solid & jitter-free!
+      if (aiMoved) {
+        p.x += halfSepX + aiMoved.appliedX;
+        p.z += halfSepZ + aiMoved.appliedZ;
       }
     }
 
-    // 2. AI vs AI multi-part compliant contacts (realistic pack battles & debris on multi-car wrecks!)
+    // 2. AI vs AI multi-part compliant contacts (skip hidden, ghosted & guest netControlled cars!)
     for (let i = 0; i < cars.length; i++) {
       const a = cars[i];
-      if (a.gridHold || a.inPit) continue;
+      if (a.hidden || a.gridHold || a.inPit || a.netControlled || a.hazardGhost) continue;
       for (let j = i + 1; j < cars.length; j++) {
         const b = cars[j];
-        if (b.gridHold || b.inPit) continue;
+        if (b.hidden || b.gridHold || b.inPit || b.netControlled || b.hazardGhost) continue;
         const dx = a.worldX - b.worldX;
         const dz = a.worldZ - b.worldZ;
         if (dx * dx + dz * dz > 35) continue;
@@ -3062,12 +3068,14 @@ class InterlagosSim {
         );
         const penFrac = smoothstep(0.0, 0.050, contact.pen);
         const sepScale = 0.26 + 0.64 * Math.min(1.0, penFrac + (imp ? imp.compliance * 0.45 : 0));
-        const corr = Math.max(0, contact.pen - 0.005) * sepScale;
+        const corr = Math.min(0.45, Math.max(0, contact.pen - 0.005) * sepScale);
         const sx = contact.nx * corr * 0.5;
         const sz = contact.nz * corr * 0.5;
+        let movedA = null;
+        let movedB = null;
         if (imp) {
-          this.ai.applyContactImpulse(a, imp.jx, imp.jz, imp.rAx * imp.yawScale, imp.rAz * imp.yawScale, sx, sz, imp.effectiveImpact);
-          this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale, -sx, -sz, imp.effectiveImpact);
+          movedA = this.ai.applyContactImpulse(a, imp.jx, imp.jz, imp.rAx * imp.yawScale, imp.rAz * imp.yawScale, sx, sz, imp.effectiveImpact);
+          movedB = this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale, -sx, -sz, imp.effectiveImpact);
           const aiSev = Math.min(1.0, imp.effectiveImpact / 11.5);
           if (aiSev >= 0.20) {
             emitImpactFx(
@@ -3078,8 +3086,20 @@ class InterlagosSim {
             );
           }
         } else if (corr > 0) {
-          this.ai.applyContactImpulse(a, 0, 0, 0, 0, sx, sz, 0);
-          this.ai.applyContactImpulse(b, 0, 0, 0, 0, -sx, -sz, 0);
+          movedA = this.ai.applyContactImpulse(a, 0, 0, 0, 0, sx, sz, 0);
+          movedB = this.ai.applyContactImpulse(b, 0, 0, 0, 0, -sx, -sz, 0);
+        }
+        if (movedA && movedB) {
+          const remAx = -sx - movedB.appliedX;
+          const remAz = -sz - movedB.appliedZ;
+          if (remAx * remAx + remAz * remAz > 1e-6) {
+            this.ai.applyContactImpulse(a, 0, 0, 0, 0, -remAx, -remAz, 0);
+          }
+          const remBx = sx - movedA.appliedX;
+          const remBz = sz - movedA.appliedZ;
+          if (remBx * remBx + remBz * remBz > 1e-6) {
+            this.ai.applyContactImpulse(b, 0, 0, 0, 0, -remBx, -remBz, 0);
+          }
         }
       }
     }
@@ -6031,9 +6051,12 @@ class InterlagosSim {
       while (this.accumulator >= this.fixedDt && substeps < 16) {
         if (this.started && !holdingGrid && !playerAutoDriven) {
           this.physics.step(this.fixedDt, controls);
+          this.ai.stepPhysics(this.fixedDt, this.simTime, this.physics);
           this._resolveCarContacts();
           controls.drsToggle = false;
           controls.shiftDir = null;
+        } else {
+          this.ai.stepPhysics(this.fixedDt, this.simTime, this.started ? this.physics : null);
         }
         this.accumulator -= this.fixedDt;
         substeps++;
@@ -6099,7 +6122,7 @@ class InterlagosSim {
         }
         this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
       }
-      this.ai.update(rawDt, this.simTime, this.started ? this.physics : null);
+      this.ai.syncVisuals(rawDt, this.simTime);
       if (this._mpActive && this.started) {
         this._stepMultiplayerSync(rawDt);
       }
