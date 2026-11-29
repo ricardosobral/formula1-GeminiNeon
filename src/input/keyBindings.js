@@ -21,6 +21,7 @@ export const ACTION_DEFS = [
   { id: 'drs',        label: 'Active Aero (SM)',     short: 'Straight Mode',  group: 'drive',  hold: false },
   { id: 'ers',        label: 'ERS Boost / Overtake', short: 'Boost / OT',     group: 'drive',  hold: true },
   { id: 'camera',     label: 'Cycle Camera',         short: 'Camera',         group: 'race',   hold: false },
+  { id: 'lookBack',   label: 'Look Back (Rear View)',short: 'Look Back',      group: 'race',   hold: true },
   { id: 'replay',     label: 'Full-Race TV Replay',  short: 'Replay',         group: 'race',   hold: false },
   { id: 'pit',        label: 'Box / Pit Stop',       short: 'Box / Pit',      group: 'race',   hold: false },
   { id: 'standings',  label: 'Standings Tower',      short: 'Standings',      group: 'race',   hold: false },
@@ -43,6 +44,7 @@ export const DEFAULT_BINDINGS = {
   drs:        'Tab',
   ers:        'KeyW',
   camera:     'KeyC',
+  lookBack:   'KeyZ',
   replay:     'KeyV',
   pit:        'KeyB',
   standings:  'KeyT',
@@ -238,7 +240,7 @@ export class KeyBindingsManager {
     // If any non-preset action collided with a newly assigned preset key, move it back to its default or a free key
     const presetKeys = new Set(Object.keys(preset.overrides));
     const usedByPreset = new Set(Object.values(preset.overrides));
-    const fallbackPool = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyN', 'KeyX', 'KeyY', 'KeyZ', 'Semicolon', 'Quote', 'Slash'];
+    const fallbackPool = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyN', 'KeyX', 'KeyY', 'Semicolon', 'Quote', 'Slash', 'KeyZ'];
 
     for (const def of ACTION_DEFS) {
       if (presetKeys.has(def.id)) continue;

@@ -706,6 +706,7 @@ class InterlagosSim {
         `<span><kbd>${escapeHtml(kb.label('drs'))}</kbd> Straight Mode</span>` +
         `<span><kbd>${escapeHtml(kb.label('ers'))}</kbd> Boost / Overtake</span>` +
         `<span><kbd>${escapeHtml(kb.label('camera'))}</kbd> Camera</span>` +
+        `<span><kbd>${escapeHtml(kb.label('lookBack'))}</kbd> Look Back</span>` +
         `<span><kbd>${escapeHtml(kb.label('standings'))}</kbd> Standings</span>` +
         `<span><kbd>${escapeHtml(kb.label('pit'))}</kbd> Box / Pit</span>` +
         `<span><kbd>${escapeHtml(kb.label('racingLine'))}</kbd> Racing Line</span>` +
@@ -4965,6 +4966,21 @@ class InterlagosSim {
     }
 
     const mode = CAMERA_MODES[this.camIndex];
+    const isLookBack = Boolean(
+      !this.menuOpen &&
+      !this.setupOpen &&
+      !this.mpOverlay?.isOpen &&
+      !this.replay?.active &&
+      this.keys.has(this.keyBindings.get('lookBack'))
+    );
+    if (this._wasLookBack !== isLookBack || (isLookBack && this._lastLookBackMode !== mode)) {
+      this._wasLookBack = isLookBack;
+      this._lastLookBackMode = mode;
+      if (this.hud?.elCamName) {
+        this.hud.elCamName.textContent = isLookBack ? `${mode} ◀` : mode;
+      }
+    }
+
     const sinY = Math.sin(p.yaw);
     const cosY = Math.cos(p.yaw);
     const fwd = this._tmpCamFwd.set(sinY, Math.sin(p.roadPitch), cosY).normalize();
@@ -4983,26 +4999,48 @@ class InterlagosSim {
     const shX = Math.sin(this.shakePhase * 1.7) * shakeMag;
     const shY = Math.cos(this.shakePhase * 2.3) * shakeMag;
 
-    // Show T-Cam roll-hoop pod & airbox rim in external/cockpit/customCamera views; hide only inside live T-CAM / T-CAM HI!
+    // Show T-Cam roll-hoop pod & airbox rim in external/nose/customCamera views; hide inside T-CAM, T-CAM HI, or COCKPIT rear glance!
     const isTCamMode = (mode === 'T-CAM' || mode === 'T-CAM HI') && !this.customCamera;
+    const hideRollHoopForLens = isTCamMode || (mode === 'COCKPIT' && isLookBack && !this.customCamera);
     if (this.carModel.tCamPod) {
-      this.carModel.tCamPod.visible = !isTCamMode;
+      this.carModel.tCamPod.visible = !hideRollHoopForLens;
     }
     if (this.carModel.airboxRimGroup) {
-      this.carModel.airboxRimGroup.visible = !isTCamMode;
+      this.carModel.airboxRimGroup.visible = !hideRollHoopForLens;
     }
 
     // Fixed broadcast vertical FOV (Hor+): T-CAM (67.5° crisp broadcast) & T-CAM HI (72° classic higher/further-back overhead view!)
     const targetFov =
-      mode === 'COCKPIT'  ? 66 + p.speed * 0.09 :
-      mode === 'T-CAM'    ? 67.5 + p.speed * 0.085 :
-      mode === 'T-CAM HI' ? 72.0 + p.speed * 0.10 :
+      mode === 'COCKPIT'  ? (isLookBack ? 70 : 66) + p.speed * 0.09 :
+      mode === 'T-CAM'    ? (isLookBack ? 72.0 : 67.5) + p.speed * 0.085 :
+      mode === 'T-CAM HI' ? (isLookBack ? 75.0 : 72.0) + p.speed * 0.10 :
+      mode === 'NOSE' && isLookBack ? 68 + p.speed * 0.10 :
                             58 + p.speed * 0.16;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
 
     if (isTCamMode) {
       const isHigh = mode === 'T-CAM HI';
+      if (isLookBack) {
+        // Rear-facing F1 TV roll-hoop onboard looking back over the 2026 dorsal spine, shark fin & rear wing!
+        const rFwd = isHigh ? -0.26 : -0.42;
+        const rUp = isHigh ? 1.38 : 1.24;
+        const rPitch = isHigh ? -0.105 : -0.075;
+        const pos = this._tmpCamPos.set(p.x, p.y, p.z)
+          .addScaledVector(fwd, rFwd)
+          .addScaledVector(up, rUp + p.heave * 0.42 + (this.pit?.jackLiftY || 0) * 0.85)
+          .addScaledVector(rgt, shX * 0.5);
+        pos.y += shY * 0.5;
+        const look = this._tmpCamLook.set(
+          pos.x - sinY * 28,
+          pos.y + Math.sin(-p.roadPitch + rPitch) * 28,
+          pos.z - cosY * 28
+        );
+        this.camera.position.copy(pos);
+        this.camera.lookAt(look);
+        return;
+      }
+
       // Both T-CAM and T-CAM HI stay strictly centered laterally (ZERO side offset!) with airbox rim hidden behind lens:
       // - T-CAM: crisp forward broadcast framing (~44% car, ~56% track)
       // - T-CAM HI: classic slightly further back & slightly higher overhead view showing full painted helmet crown & cockpit!
@@ -5035,6 +5073,23 @@ class InterlagosSim {
     }
 
     if (mode === 'COCKPIT') {
+      if (isLookBack) {
+        // Clear helmet-top rear glance rising cleanly above the carbon headrest & hollow airbox duct
+        const pos = this._tmpCamPos.set(p.x, p.y, p.z)
+          .addScaledVector(fwd, -0.34)
+          .addScaledVector(up, 1.16 + p.heave * 0.48)
+          .addScaledVector(rgt, shX * 0.32);
+        pos.y += shY * 0.32;
+        const look = this._tmpCamLook.set(
+          pos.x - sinY * 26,
+          pos.y + Math.sin(-p.roadPitch - 0.065) * 26,
+          pos.z - cosY * 26
+        );
+        this.camera.position.copy(pos);
+        this.camera.lookAt(look);
+        return;
+      }
+
       // Sim-playable steady visor view: gentle damped apex gaze (max ±1.5°) & subtle lateral lean so keyboard taps never whip the horizon!
       const gazeAlpha = 1 - Math.exp(-4.2 * dt);
       const latAlpha = 1 - Math.exp(-5.0 * dt);
@@ -5066,6 +5121,21 @@ class InterlagosSim {
     }
 
     if (mode === 'NOSE') {
+      if (isLookBack) {
+        // Iconic F1 nose-cone reverse onboard staring straight back at wishbones, Halo, helmet & 2026 hexagonal airbox!
+        const pos = this._tmpCamPos.set(p.x, p.y, p.z)
+          .addScaledVector(fwd, 2.38)
+          .addScaledVector(up, 0.74 + p.heave * 0.8);
+        const look = this._tmpCamLook.set(
+          pos.x - sinY * 26,
+          pos.y + Math.sin(-p.roadPitch + 0.035) * 26,
+          pos.z - cosY * 26
+        );
+        this.camera.position.copy(pos);
+        this.camera.lookAt(look);
+        return;
+      }
+
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
         .addScaledVector(fwd, 2.35)
         .addScaledVector(up, 0.56 + p.heave);
@@ -5091,6 +5161,25 @@ class InterlagosSim {
 
       const cSin = Math.sin(this.camSmoothYaw);
       const cCos = Math.cos(this.camSmoothYaw);
+      if (isLookBack) {
+        // Front-to-rear reverse chase camera framing the full front silhouette of the 2026 F1 car & rivals behind!
+        const frontDist = 5.45 + p.speed * 0.008;
+        const camH = 1.88 + Math.sin(this.camSmoothPitch) * 1.15;
+        this.camPos.set(
+          p.x + cSin * frontDist + shX * 0.35,
+          p.y + camH + shY * 0.35,
+          p.z + cCos * frontDist
+        );
+        this.camLook.set(
+          p.x - cSin * 6.5,
+          p.y + 0.86 - Math.sin(this.camSmoothPitch) * 2.2,
+          p.z - cCos * 6.5
+        );
+        this.camera.position.copy(this.camPos);
+        this.camera.lookAt(this.camLook);
+        return;
+      }
+
       const backDist = 5.75 + p.speed * 0.008;
       const camH = 1.96 - Math.sin(this.camSmoothPitch) * 1.15;
 
@@ -5109,7 +5198,20 @@ class InterlagosSim {
       return;
     }
 
-    // TRACKSIDE TV broadcast cameras!
+    // TRACKSIDE TV broadcast cameras! (Hold Z for low rear-gearbox slipstream check!)
+    if (isLookBack) {
+      const pos = this._tmpCamPos.set(p.x, p.y, p.z)
+        .addScaledVector(fwd, -2.85)
+        .addScaledVector(up, 0.72 + p.heave * 0.5);
+      const look = this._tmpCamLook.set(
+        pos.x - sinY * 28,
+        pos.y + Math.sin(-p.roadPitch - 0.015) * 28,
+        pos.z - cosY * 28
+      );
+      this.camera.position.copy(pos);
+      this.camera.lookAt(look);
+      return;
+    }
     const cams = this.tvCameras.length ? this.tvCameras : [{ id: '01', s: 20, lat: -15, h: 5.4, name: 'Start/Finish' }];
     let bestCam = cams[0];
     let bestDist = Infinity;
