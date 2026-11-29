@@ -84,17 +84,21 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
   return geo;
 }
 
-/** Build a continuous extruded concrete barrier wall with SPLIT hard normals (zero 45°-tilted overhead glare!) */
+/** Build a continuous solid extruded concrete/Armco barrier wall with outward-facing SPLIT hard normals & end-caps! */
 function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, closed = false) {
   const count = closed ? steps : steps + 1;
+  const capVerts = closed ? 0 : 8; // 4 start-cap + 4 end-cap unshared vertices for open walls
   // 6 unshared vertices per ring: [0:leftBot, 1:leftTop, 2:topLeft, 3:topRight, 4:rightTop, 5:rightBot]
-  const positions = new Float32Array(count * 6 * 3);
-  const normals = new Float32Array(count * 6 * 3);
-  const uvs = new Float32Array(count * 6 * 2);
+  const positions = new Float32Array((count * 6 + capVerts) * 3);
+  const normals = new Float32Array((count * 6 + capVerts) * 3);
+  const uvs = new Float32Array((count * 6 + capVerts) * 2);
   const indices = [];
   const totalLen = track.totalLength;
   const span = closed ? totalLen : (endS >= startS ? endS - startS : endS + totalLen - startS);
   const halfThick = 0.24;
+
+  let firstRing = null;
+  let lastRing = null;
 
   for (let i = 0; i < count; i++) {
     const frac = i / steps;
@@ -115,6 +119,11 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
     const p1 = [bx - hrx * halfThick, by + height, bz - hrz * halfThick];
     const p2 = [bx + hrx * halfThick, by + height, bz + hrz * halfThick];
     const p3 = [bx + hrx * halfThick, by, bz + hrz * halfThick];
+
+    if (!closed) {
+      if (i === 0) firstRing = { p0, p1, p2, p3, sp };
+      if (i === count - 1) lastRing = { p0, p1, p2, p3, sp };
+    }
 
     const ring = [
       [p0, [-hrx, 0, -hrz], 1],
@@ -139,6 +148,7 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
     }
   }
 
+  // CCW outward-facing winding: cross(b - a, c - a) matches [-hrx,0,-hrz], [0,+1,0], [+hrx,0,+hrz]!
   for (let i = 0; i < steps; i++) {
     const nI = (i + 1) % count;
     for (const k of [0, 2, 4]) {
@@ -146,8 +156,35 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
       const b = i * 6 + k + 1;
       const c = nI * 6 + k;
       const d = nI * 6 + k + 1;
-      indices.push(a, c, b, b, c, d);
+      indices.push(a, b, c, b, d, c);
     }
+  }
+
+  // Solid start & end cap quads on open walls (e.g. pit divider wall, seawall, cliff retaining walls)
+  if (!closed && firstRing && lastRing) {
+    const writeQuad = (baseIdx, pts, nrm, flip) => {
+      const qUvs = [[0, 1], [0, 0], [1, 0], [1, 1]];
+      for (let q = 0; q < 4; q++) {
+        const vi = (baseIdx + q) * 3;
+        positions[vi] = pts[q][0];
+        positions[vi + 1] = pts[q][1];
+        positions[vi + 2] = pts[q][2];
+        normals[vi] = nrm[0];
+        normals[vi + 1] = nrm[1];
+        normals[vi + 2] = nrm[2];
+        const ti = (baseIdx + q) * 2;
+        uvs[ti] = qUvs[q][0];
+        uvs[ti + 1] = qUvs[q][1];
+      }
+      if (flip) indices.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx, baseIdx + 3, baseIdx + 2);
+      else indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
+    };
+    const f0 = firstRing.sp;
+    const f1 = lastRing.sp;
+    // Start cap faces -f; cross(p1-p0, p2-p0) = cross(+Y, +r) = +f, so flip=true faces -f!
+    writeQuad(count * 6, [firstRing.p0, firstRing.p1, firstRing.p2, firstRing.p3], [-f0.fx, 0, -f0.fz], true);
+    // End cap faces +f (flip=false)
+    writeQuad(count * 6 + 4, [lastRing.p0, lastRing.p1, lastRing.p2, lastRing.p3], [f1.fx, 0, f1.fz], false);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -1681,18 +1718,18 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     }
   }
 
-  // 8. Extended Continuous Concrete Pit Divider Wall
+  // 8. Extended Continuous Solid Concrete Pit Divider Wall (height=1.22 from y-0.18 => top flush at y+1.04m!)
   const pitWallGeo = buildBarrierWall(
     track, pitCfg.wallStartS, pitCfg.exitWallEndS, 145,
     (sp, s) => getPitWallOffset(sp, s, pitCfg),
-    1.05,
+    1.22,
     false
   );
-  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, roughness: 0.68 }));
+  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, roughness: 0.72 }));
   pitWall.castShadow = pitWall.receiveShadow = true;
   world.add(pitWall);
 
-  // Signature red/white FIA safety rail cap atop the pit exit wall
+  // Signature red/white FIA safety rail cap sitting FLUSH on top of the solid concrete pit exit wall (zero air gap!)
   {
     const capC = document.createElement('canvas');
     capC.width = 64;
@@ -1709,13 +1746,18 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
       track, pitCfg.limitEndS, pitCfg.exitWallEndS, 80,
       (sp, s) => {
         const wOff = getPitWallOffset(sp, s, pitCfg);
-        return [wOff - 0.25, wOff + 0.25];
+        return [wOff - 0.245, wOff + 0.245];
       },
-      () => [1.068, 1.068],
+      () => [1.046, 1.046],
       0.16,
       false
     );
-    world.add(new THREE.Mesh(capGeo, new THREE.MeshBasicMaterial({ map: capTex })));
+    world.add(new THREE.Mesh(capGeo, new THREE.MeshBasicMaterial({
+      map: capTex,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    })));
   }
 
   // Team Pit-Wall Telemetry Consoles & Canopies
@@ -2041,28 +2083,40 @@ function _buildOverheadBridge(world, track, s, boardTex) {
   g.rotation.y = Math.atan2(sp.fx, sp.fz);
 
   const streetPad = track.theme?.streetBarrierPad || 0;
-  const span = streetPad ? (sp.hw * 2 + streetPad * 2 + 2.4) : (sp.hw * 2 + 11.6);
+  const pitCfg = resolvePitConfig(track);
+  const pitSide = pitCfg.side ?? -1;
+  const baseHalf = streetPad ? (sp.hw + streetPad + 1.2) : (sp.hw + 5.8);
+  const overPitCorridor = isInPitWrapSpan(s, pitCfg.ribbonStartS - 6, pitCfg.exitRibbonEndS + 6);
+  // Keep overhead bridge pillars strictly outside the pit lane / exit apron (local +X = LEFT, -X = RIGHT!)
+  let leftExt = baseHalf;
+  let rightExt = baseHalf;
+  if (overPitCorridor) {
+    if (pitSide < 0) leftExt = Math.max(leftExt, sp.hw + 13.4);
+    else rightExt = Math.max(rightExt, sp.hw + 13.8);
+  }
+  const span = leftExt + rightExt;
+  const centerX = 0.5 * (leftExt - rightExt); // local +X offset
   const steel = new THREE.MeshStandardMaterial({ color: 0x1e2632, metalness: 0.65, roughness: 0.35 });
-  for (const side of [-1, 1]) {
+  for (const legX of [leftExt, -rightExt]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(1.0, 8.6, 1.3), steel);
-    leg.position.set(side * (span * 0.5), 4.3, 0);
+    leg.position.set(legX, 4.3, 0);
     leg.castShadow = true;
     g.add(leg);
   }
   const deck = new THREE.Mesh(new THREE.BoxGeometry(span + 1.4, 2.35, 1.65), steel);
-  deck.position.set(0, 8.0, 0);
+  deck.position.set(centerX, 8.0, 0);
   deck.castShadow = true;
   g.add(deck);
 
   const bw = Math.min(span - 2.4, 13.6);
   const bh = bw * (160 / 1024);
   const signF = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ map: boardTex }));
-  signF.position.set(0, 8.0, -0.84);
+  signF.position.set(centerX, 8.0, -0.84);
   signF.rotation.y = Math.PI;
   g.add(signF);
 
   const signB = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ map: boardTex }));
-  signB.position.set(0, 8.0, 0.84);
+  signB.position.set(centerX, 8.0, 0.84);
   g.add(signB);
 
   world.add(g);
