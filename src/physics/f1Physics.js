@@ -181,6 +181,8 @@ export class F1Physics {
     // Controls
     this.steerInput = 0;
     this.steerAngle = 0; // road-wheel center angle rad
+    this._kbSteerHold = 0;
+    this._kbSteerVel = 0;
     this.throttle = 0;
     this.brake = 0;
 
@@ -220,6 +222,9 @@ export class F1Physics {
       w.lockup = 0;
       w.wheelspin = 0;
       w.skidIntensity = 0;
+      w.rumble = 0;
+      w.bumpY = 0;
+      w.surface = SURFACE.ASPHALT;
       w.temp = 93;
       w.brakeTemp = 200;
     }
@@ -1070,13 +1075,23 @@ export class F1Physics {
     const nearPitSpan = isInPitWrapSpan(postProj.s, pitCfg.wallStartS - 12, pitCfg.exitWallEndS + 12);
     const basePitWallLat = getPitWallOffset(baseSp, postProj.s, pitCfg);
     const onPitSideOfWall = pitSide < 0 ? (postProj.lat < basePitWallLat) : (postProj.lat > basePitWallLat);
+    const streetPad = this.track.theme?.streetBarrierPad || 0;
+    const totLen = this.track.totalLength;
+    const streetPitStart = wrapS(pitCfg.ribbonStartS - 18, totLen);
+    const streetPitEnd = wrapS(pitCfg.exitRibbonEndS + 18, totLen);
+    const getStreetPitBlend = (sVal) => {
+      if (!streetPad || !isInPitWrapSpan(sVal, streetPitStart, streetPitEnd)) return 0;
+      const u0 = Math.min(1, wrapS(sVal - streetPitStart, totLen) / 20);
+      const u1 = Math.min(1, wrapS(streetPitEnd - sVal, totLen) / 20);
+      const t = Math.min(u0, u1);
+      return t * t * (3 - 2 * t);
+    };
 
     for (let hi = 0; hi < hullPts.length; hi++) {
       const [lx, lz] = hullPts[hi];
       const px = this.x + hFwdX * lx + hRgtX * lz;
       const pz = this.z + hFwdZ * lx + hRgtZ * lz;
       // Only run exact per-corner projection when near either barrier or pit wall corridor (fast O(1) on track!)
-      const streetPad = this.track.theme?.streetBarrierPad || 0;
       const approxLat = (px - baseSp.x) * baseSp.rx + (pz - baseSp.z) * baseSp.rz;
       const leftSkipBound = (nearPitSpan && pitSide < 0) || streetPad ? -(baseSp.hw + 0.4) : -(baseSp.hw + 9.2);
       const rightSkipBound = (nearPitSpan && pitSide > 0) || streetPad ? (baseSp.hw + 0.4) : (baseSp.hw + 11.2);
@@ -1087,13 +1102,15 @@ export class F1Physics {
       const hasLeftTire = this.track.hasGravelAt(cp.s, -1, 8.0);
       const hasRightTire = this.track.hasGravelAt(cp.s, 1, 8.0);
       const inPitWallSpan = isInPitWallSpan(cp.s, pitCfg);
+      const spBlend = streetPad ? getStreetPitBlend(cp.s) : 0;
+      const baseStreetWall = streetPad - 0.14;
       // 0.04m visual paint margin strictly inside inner concrete/tire-stack faces!
       // Extended pit concrete divider wall is solid on BOTH sides for BOTH left (-1) and right (+1) pit circuits!
       let wallMinLat = streetPad
-        ? -(chw + (nearPitSpan && pitSide < 0 ? 12.30 : streetPad - 0.14))
+        ? -(chw + baseStreetWall + (pitSide < 0 ? spBlend * (12.30 - baseStreetWall) : 0))
         : -(chw + (hasLeftTire ? (isInterlagos ? 11.18 : 20.28) : 12.30));
       let wallMaxLat = streetPad
-        ? chw + (nearPitSpan && pitSide > 0 ? 13.30 : streetPad - 0.14)
+        ? chw + baseStreetWall + (pitSide > 0 ? spBlend * (13.30 - baseStreetWall) : 0)
         : chw + (hasRightTire ? 20.28 : 13.30);
       let leftIsConcretePit = false;
       let rightIsConcretePit = false;

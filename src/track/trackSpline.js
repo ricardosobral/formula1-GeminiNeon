@@ -1,4 +1,4 @@
-import { INTERLAGOS_PIT_CONFIG, isInPitWrapSpan } from './pitLanePath.js';
+import { INTERLAGOS_PIT_CONFIG, isInPitWrapSpan, getPitAsphaltEdges } from './pitLanePath.js';
 
 export const SURFACE = {
   RACING_LINE: 'RACING LINE',
@@ -548,6 +548,25 @@ export class TrackSpline {
         leftBarrier,
         rightBarrier,
       };
+    }
+
+    // Continuous paved pit entry, garage apron, fast lane, box stalls & exit chute asphalt!
+    // Prevents grass/kerb rumble, drag & false off-track flags when entering or exiting the pits manually.
+    const pitCfg = this.pitConfig || INTERLAGOS_PIT_CONFIG;
+    if (isInPitWrapSpan(s, pitCfg.ribbonStartS - 2, pitCfg.exitRibbonEndS + 2)) {
+      const [pLeft, pRight] = getPitAsphaltEdges(sample, s, pitCfg);
+      if (lat >= pLeft - 0.25 && lat <= pRight + 0.25) {
+        return {
+          ...proj,
+          surface: SURFACE.ASPHALT,
+          grip: 0.99,
+          drag: 1.0,
+          bumpY: 0,
+          rumble: 0,
+          leftBarrier,
+          rightBarrier,
+        };
+      }
     }
 
     const over = absLat - hw;

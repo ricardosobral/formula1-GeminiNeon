@@ -111,6 +111,10 @@ import {
   PIT_LIMIT_MPS,
   MANDATORY_PIT_MIN_LAPS,
   MANDATORY_RULE_PENALTY_SEC,
+  isInPitWrapSpan,
+  isInPitWallSpan,
+  getPitWallOffset,
+  signedTrackDelta,
   getPitEntryTarget,
   getPitExitTarget,
 } from './track/pitLanePath.js';
@@ -301,6 +305,8 @@ class InterlagosSim {
       stops: 0,
       limiterOffAnnounced: false,
       jackLiftY: 0,
+      entryLatOffset: 0,
+      entryYawOffset: 0,
     };
     this.camIndex = 0; // Starts in T-CAM (iconic F1 broadcast + best apex & elevation feel!)
     this.customCamera = null; // Used by showcase/critic inspection hook
@@ -2303,7 +2309,10 @@ class InterlagosSim {
 
     // Pit compound selector inside #pit-overlay
     document.querySelectorAll('#pit-comp-row .pit-cbtn').forEach((btn) => {
-      btn.addEventListener('click', () => this._setPitNextCompound(btn.dataset.val));
+      btn.addEventListener('click', () => {
+        this._setPitNextCompound(btn.dataset.val);
+        btn.blur();
+      });
     });
 
     // Live per-channel Audio Mixer sliders (Master, Engine, Tires, Kerbs, Rivals, Wind)
@@ -2345,6 +2354,7 @@ class InterlagosSim {
 
     // Corner practice teleports (both interactive SVG circuit pins & quick corner chip buttons!)
     const teleportToS = (s, label) => {
+      if (this.pit.phase !== 'none' || this.race.inPitLane) this._resetPitState();
       this.physics.resetAtS(s, s === 4260 ? 0 : 190, 0);
       this.vfx.resetMarks();
       this.camSmoothYaw = this.physics.yaw;
@@ -2382,7 +2392,10 @@ class InterlagosSim {
     document.getElementById('hud-pos-wrap')?.addEventListener('click', () => {
       this.hud.toggleStandingsTower();
     });
-    document.getElementById('btn-box')?.addEventListener('click', () => this._togglePitRequest());
+    document.getElementById('btn-box')?.addEventListener('click', (e) => {
+      this._togglePitRequest();
+      e.currentTarget?.blur?.();
+    });
     document.getElementById('btn-line')?.addEventListener('click', () => {
       const order = ['off', 'corners', 'full'];
       const next = order[(order.indexOf(this.racingLineMode) + 1) % order.length];
@@ -3028,9 +3041,18 @@ class InterlagosSim {
     const cars = this.ai.cars;
     const playerInPitNow = Boolean(this.race?.inPitLane);
     const mpGhostRoom = Boolean(this._mpActive && this.mp?.room?.config?.collisions === 'ghost');
+    const pCfgWall = resolvePitConfig(this.track);
+    const pInWallSpan = isInPitWallSpan(p.trackS, pCfgWall);
+    const pWallLat = pInWallSpan ? getPitWallOffset(this.track.sampleSmoothAtS(p.trackS), p.trackS, pCfgWall) : 0;
+    const pOnPitSide = pInWallSpan && ((pCfgWall.side ?? -1) < 0 ? p.trackLat < pWallLat : p.trackLat > pWallLat);
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c.hidden || c.gridHold || playerInPitNow || c.inPit || mpGhostRoom || c.hazardGhost) continue;
+      if (pInWallSpan && isInPitWallSpan(c.s ?? 0, pCfgWall)) {
+        const cWallLat = getPitWallOffset(this.track.sampleSmoothAtS(c.s), c.s, pCfgWall);
+        const cOnPitSide = (pCfgWall.side ?? -1) < 0 ? (c.lat ?? 0) < cWallLat : (c.lat ?? 0) > cWallLat;
+        if (pOnPitSide !== cOnPitSide) continue;
+      }
       const dx = p.x - c.worldX;
       const dz = p.z - c.worldZ;
       if (dx * dx + dz * dz > 35) continue;
@@ -3237,7 +3259,7 @@ class InterlagosSim {
     r.recentContactGrace = Math.max(0, (r.recentContactGrace || 0) - dt);
     const TRACK_LIMIT_MARGIN_M = 0.46;
     let allFourClearlyOff = false;
-    if (p.offWheelCount >= 4 && !r.inPitLane) {
+    if (p.offWheelCount >= 4 && !r.inPitLane && !this._isInPitCorridor(p.trackS, p.trackLat)) {
       allFourClearlyOff = true;
       for (let wi = 0; wi < 4; wi++) {
         const w = p.wheels[wi];
@@ -3692,6 +3714,9 @@ class InterlagosSim {
   }
 
   resetOnTrack() {
+    if (this.pit.phase !== 'none' || this.race.inPitLane) {
+      this._resetPitState();
+    }
     this.physics.resetAtS(this.physics.trackS, 0, 0);
     this.vfx.resetMarks();
     this.camSmoothYaw = this.physics.yaw;
@@ -4463,6 +4488,49 @@ class InterlagosSim {
     return curComp === 'soft' ? 'medium' : 'soft';
   }
 
+  /** True when car lies on the pit-lane side inside the pit entry / garage / exit corridor. */
+  _isInPitCorridor(s, lat) {
+    const pCfg = resolvePitConfig(this.track);
+    if (!isInPitWrapSpan(s, pCfg.ribbonStartS - 2, pCfg.exitRibbonEndS + 2)) return false;
+    const sp = this.track.sampleSmoothAtS(s);
+    const pSide = pCfg.side ?? -1;
+    return pSide < 0 ? lat < -(sp.hw - 0.5) : lat > (sp.hw - 0.5);
+  }
+
+  /** Zero any carried-over kerb, grass, scrub, lockup, or camera-shake channels while on smooth pit asphalt. */
+  _clearPitVibrationState(p, longAccel = 0, latAccel = 0) {
+    p.kerbRumbleAudio = 0;
+    p.kerbPan = 0;
+    p.kerbWheelFrac = 0;
+    p.frontScrubAudio = 0;
+    p.rearHowlAudio = 0;
+    p.wheelspinAmount = 0;
+    p.wheelspinAudio = 0;
+    p.rearSpinSlipVel = 0;
+    p.rearSpinPan = 0;
+    p.gravelAudio = 0;
+    p.lockupAudio = 0;
+    p.barrierHit = 0;
+    p.sparkIntensity = 0;
+    p.heave = 0;
+    p.roll = 0;
+    p.pitch = Math.max(-0.008, Math.min(0.008, -longAccel * 0.00032));
+    p.axBody = longAccel;
+    p.ayBody = latAccel;
+    p.axFilt = longAccel;
+    p.ayFilt = latAccel;
+    p.offTrack = false;
+    p.offWheelCount = 0;
+    for (const w of p.wheels) {
+      w.bumpY = 0;
+      w.rumble = 0;
+      w.lockup = 0;
+      w.wheelspin = 0;
+      w.skidIntensity = 0;
+      w.surface = 'ASPHALT';
+    }
+  }
+
   _resetPitState() {
     this.pit.requested = false;
     this.pit.phase = 'none';
@@ -4470,6 +4538,8 @@ class InterlagosSim {
     this.pit.gunsFired = 0;
     this.pit.limiterOffAnnounced = false;
     this.pit.jackLiftY = 0;
+    this.pit.entryLatOffset = 0;
+    this.pit.entryYawOffset = 0;
     this.race.inPitLane = false;
     if (this.carModel) this.carModel._pitSwappedCompound = null;
     if (this.pitCrewRig) this.pitCrewRig.hide(this.carModel);
@@ -4526,11 +4596,31 @@ class InterlagosSim {
     } else {
       this._setPitNextCompound(this.pit.nextCompound || this._suggestLegalPitCompound());
     }
+    const pCfg = resolvePitConfig(this.track);
+    const total = this.track.totalLength;
+    const initTgt = getPitEntryTarget(this.track, p.trackS, pCfg.playerBoxS);
     this.pit.requested = false;
     this.pit.phase = 'entry';
     this.pit.prevCompound = curComp;
     this.pit.s = p.trackS;
     this.pit.lat = p.trackLat;
+    this.pit.entryLatOffset = p.trackLat - initTgt.lat;
+    const spInitB = this.track.sampleSmoothAtS(p.trackS - 2.5);
+    const spInitA = this.track.sampleSmoothAtS(p.trackS + 2.5);
+    const sInitB = signedTrackDelta(pCfg.entryStartS - 24, ((p.trackS - 2.5) % total + total) % total, total) < 0
+      ? (pCfg.entryStartS - 24)
+      : ((p.trackS - 2.5) % total + total) % total;
+    const sInitA = ((p.trackS + 2.5) % total + total) % total;
+    const latInitB = getPitEntryTarget(this.track, sInitB, pCfg.playerBoxS).lat + this.pit.entryLatOffset;
+    const latInitA = getPitEntryTarget(this.track, sInitA, pCfg.playerBoxS).lat + this.pit.entryLatOffset;
+    const initYaw = Math.atan2(
+      (spInitA.x + spInitA.rx * latInitA) - (spInitB.x + spInitB.rx * latInitB),
+      (spInitA.z + spInitA.rz * latInitA) - (spInitB.z + spInitB.rz * latInitB)
+    );
+    let initYawDiff = p.yaw - initYaw;
+    while (initYawDiff > Math.PI) initYawDiff -= Math.PI * 2;
+    while (initYawDiff < -Math.PI) initYawDiff += Math.PI * 2;
+    this.pit.entryYawOffset = initYawDiff;
     this.pit.speed = Math.min(68, Math.max(18, p.speed));
     this.pit.serviceTimer = 0;
     this.pit.gunsFired = 0;
@@ -4541,6 +4631,7 @@ class InterlagosSim {
     p.drsRequested = false;
     p.drsActive = false;
     p.ersActive = false;
+    this._clearPitVibrationState(p);
     const rig = this._ensurePitCrewRig();
     rig.update(this.pit, this.carModel, curComp, this.pit.nextCompound);
     document.getElementById('btn-box')?.classList.add('box-armed');
@@ -4644,21 +4735,53 @@ class InterlagosSim {
       }
     }
 
-    const prevLat = pit.lat;
+    const prevSpeed = pit.speed;
     let underLimiterNow = true;
+
+    // Curved diagonal arc-length scale (including lateral pull-in/out slope!) so real 3D ground speed matches HUD km/h everywhere!
+    const evalBaseLat = (sq) => {
+      const spQ = this.track.sampleSmoothAtS(sq);
+      if (pit.phase === 'entry') {
+        if (signedTrackDelta(sq, boxS, total) <= 0) return pSide * (spQ.hw + pCfg.workBoxOff);
+        const minEntryS = pCfg.entryStartS - 24;
+        const clampedS = signedTrackDelta(minEntryS, sq, total) < 0 ? minEntryS : sq;
+        return getPitEntryTarget(this.track, clampedS, boxS).lat;
+      }
+      if (signedTrackDelta(boxS, sq, total) <= 0) return pSide * (spQ.hw + pCfg.workBoxOff);
+      return getPitExitTarget(this.track, sq, boxS).lat;
+    };
+    const computeArcScale = (sVal, latOff = 0) => {
+      const hA = 0.85;
+      const sB = ((sVal - hA) % total + total) % total;
+      const sA = ((sVal + hA) % total + total) % total;
+      const spB = this.track.sampleSmoothAtS(sB);
+      const spA = this.track.sampleSmoothAtS(sA);
+      const lB = evalBaseLat(sB) + latOff;
+      const lA = evalBaseLat(sA) + latOff;
+      const dx = (spA.x + spA.rx * lA) - (spB.x + spB.rx * lB);
+      const dz = (spA.z + spA.rz * lA) - (spB.z + spB.rz * lB);
+      return Math.max(0.32, Math.min(1.85, Math.hypot(dx, dz) / (2 * hA)));
+    };
+    const arcScale = pit.phase === 'service' ? 1 : computeArcScale(pit.s, pit.entryLatOffset || 0);
 
     if (pit.phase === 'entry') {
       const tgt = getPitEntryTarget(this.track, pit.s, boxS);
       underLimiterNow = tgt.underLimiter;
       const rate = tgt.targetSpeed < pit.speed ? 19.0 : 9.0;
       pit.speed += Math.sign(tgt.targetSpeed - pit.speed) * Math.min(Math.abs(tgt.targetSpeed - pit.speed), rate * dt);
-      pit.s = (pit.s + pit.speed * dt) % total;
-      pit.lat += (tgt.lat - pit.lat) * Math.min(1, dt * (tgt.underLimiter ? 5.2 : 4.4));
+      pit.s = ((pit.s + (pit.speed * dt) / arcScale) % total + total) % total;
+      pit.entryLatOffset = (pit.entryLatOffset || 0) * Math.exp(-4.2 * dt);
+      if (Math.abs(pit.entryLatOffset) < 1e-4) pit.entryLatOffset = 0;
+      const tgtAfter = getPitEntryTarget(this.track, pit.s, boxS);
+      underLimiterNow = tgtAfter.underLimiter;
+      pit.lat = tgtAfter.lat + pit.entryLatOffset;
 
-      if (tgt.distToBox <= 0.38 || (pit.speed < 0.4 && tgt.distToBox < 2.2)) {
+      if (tgtAfter.distToBox <= 0.35 || (pit.speed < 0.38 && tgtAfter.distToBox < 2.0)) {
         const spBox = this.track.sampleSmoothAtS(boxS);
         pit.s = boxS;
         pit.lat = pSide * (spBox.hw + pCfg.workBoxOff);
+        pit.entryLatOffset = 0;
+        pit.entryYawOffset = 0;
         pit.speed = 0;
         pit.phase = 'service';
         pit.serviceTimer = 0;
@@ -4668,6 +4791,8 @@ class InterlagosSim {
       }
     } else if (pit.phase === 'service') {
       pit.speed = 0;
+      pit.entryLatOffset = 0;
+      pit.entryYawOffset = 0;
       pit.serviceTimer += dt;
       // 4 crisp stereo-panned pneumatic F1 wheel-gun bursts timed to wheel detach & re-tighten!
       const gunTimes = [0.22, 0.38, 1.66, 1.82];
@@ -4700,31 +4825,67 @@ class InterlagosSim {
         }
         pit.phase = 'exit';
         pit.limiterOffAnnounced = false;
+        pit.entryLatOffset = 0;
+        pit.entryYawOffset = 0;
         this.audio.triggerStartLightTone(true);
         this.hud.showToast(`🟢 ${pit.serviceDuration.toFixed(1)}s STOP — FRESH ${nextC.toUpperCase()} TIRES!`, 2.4);
       }
     } else if (pit.phase === 'exit') {
+      const raceFinished = Boolean(this.race?.isRace && this.race.phase === 'finished');
       const tgt = getPitExitTarget(this.track, pit.s, boxS);
       underLimiterNow = tgt.underLimiter;
-      if (!tgt.underLimiter && !pit.limiterOffAnnounced) {
-        pit.limiterOffAnnounced = true;
-        this.hud.showToast(`🟢 PIT LIMITER OFF — ${(pCfg.exitLabel || 'EXITING PIT LANE').toUpperCase()}`, 2.0);
-      }
       const accelRate = tgt.underLimiter ? 14.8 : (tgt.targetSpeed > pit.speed ? 12.2 : 14.5);
       pit.speed += Math.sign(tgt.targetSpeed - pit.speed) * Math.min(Math.abs(tgt.targetSpeed - pit.speed), accelRate * dt);
-      pit.s = (pit.s + pit.speed * dt) % total;
-      pit.lat += (tgt.lat - pit.lat) * Math.min(1, dt * (tgt.segment === 'merge' ? 4.0 : 4.9));
+      pit.s = ((pit.s + (pit.speed * dt) / arcScale) % total + total) % total;
+      pit.entryLatOffset = (pit.entryLatOffset || 0) * Math.exp(-4.2 * dt);
+      if (Math.abs(pit.entryLatOffset) < 1e-4) pit.entryLatOffset = 0;
+      const tgtAfter = getPitExitTarget(this.track, pit.s, boxS);
+      underLimiterNow = tgtAfter.underLimiter;
+      pit.lat = tgtAfter.lat + pit.entryLatOffset;
 
-      if (tgt.rejoinReady) {
-        // Hand seamless control back to 240 Hz F1Physics at the end of the pit exit blend!
-        const spOut = this.track.sampleSmoothAtS(pit.s);
-        const rejoinYaw = Math.atan2(spOut.fx, spOut.fz);
-        p.resetAtS(pit.s, pit.speed * 3.6, pit.lat);
-        p.gear = p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : 5;
-        p.yaw = rejoinYaw;
+      // Return full manual control immediately at the green PIT LIMITER OFF line (no 500 m post-limiter lockout!).
+      // If the checkered flag already fell while inside the pit lane, guide cleanly past the concrete wall first so cooldown never teleports across it.
+      const readyForHandoff = raceFinished ? tgtAfter.rejoinReady : !tgtAfter.underLimiter;
+      if (!tgtAfter.underLimiter && !pit.limiterOffAnnounced && raceFinished) {
+        pit.limiterOffAnnounced = true;
+        this.hud.showToast('🏁 RACE FINISHED — GUIDING TO COOLDOWN LAP', 2.0);
+      }
+
+      if (readyForHandoff) {
+        const spBH = this.track.sampleSmoothAtS(pit.s - 2.5);
+        const spAH = this.track.sampleSmoothAtS(pit.s + 2.5);
+        const sBH = ((pit.s - 2.5) % total + total) % total;
+        const sAH = ((pit.s + 2.5) % total + total) % total;
+        const latBH = getPitExitTarget(this.track, sBH, boxS).lat;
+        const latAH = getPitExitTarget(this.track, sAH, boxS).lat;
+        const handoffYaw = Math.atan2(
+          (spAH.x + spAH.rx * latAH) - (spBH.x + spBH.rx * latBH),
+          (spAH.z + spAH.rz * latAH) - (spBH.z + spBH.rz * latBH)
+        );
+        const handoffSpeed = pit.speed;
+        const handoffSteer = p.steerAngle || 0;
+        const handoffSteerIn = p.steerInput || 0;
+        const savedErs = p.ersEnergy;
+        p.resetAtS(pit.s, handoffSpeed * 3.6, pit.lat);
+        p.yaw = handoffYaw;
+        p.vx = Math.sin(handoffYaw) * handoffSpeed;
+        p.vz = Math.cos(handoffYaw) * handoffSpeed;
+        p.vLong = handoffSpeed;
+        p.vLat = 0;
+        p.steerAngle = handoffSteer;
+        p.steerInput = handoffSteerIn;
+        p.gear = p._idealGearForSpeed ? p._idealGearForSpeed(handoffSpeed) : 2;
+        p.rpm = p._rpmFromWheelSpeed ? p._rpmFromWheelSpeed(handoffSpeed / 0.36, p.gear) : 8400;
+        p.ersEnergy = savedErs;
+        p.prevTrackS = p.trackS;
         this._resetPitState();
-        this.hud.showToast('⚡ REJOINED MAIN TRACK — FULL CONTROL!', 1.8);
-        return true;
+        this.hud.showToast(
+          raceFinished
+            ? '🏁 RACE FINISHED — COOLDOWN LAP'
+            : '⚡ PIT LIMITER OFF — FULL CONTROL!',
+          2.0
+        );
+        return false; // Same-frame handoff into 240 Hz live F1Physics controls!
       }
     }
 
@@ -4735,28 +4896,50 @@ class InterlagosSim {
       pit.jackLiftY = 0;
     }
 
-    // Compute smooth path-tangent heading & front wheel steering across entry chicane, box pull-in & Senna S exit!
+    // Exact guided world trajectory: tight 0.45m chord for zero-crab heading + 3.0m chord for smooth Ackermann steering!
     const spNow = this.track.sampleSmoothAtS(pit.s);
-    const dsMove = Math.max(0.001, Math.abs(pit.speed * dt));
-    const dLatDs = pit.speed > 0.8 ? Math.max(-0.28, Math.min(0.28, (pit.lat - prevLat) / dsMove)) : 0;
-    const halfSpan = 2.2;
-    const spB = this.track.sampleSmoothAtS(pit.s - halfSpan);
-    const spA = this.track.sampleSmoothAtS(pit.s + halfSpan);
-    const bx = spB.x + spB.rx * (pit.lat - dLatDs * halfSpan);
-    const bz = spB.z + spB.rz * (pit.lat - dLatDs * halfSpan);
-    const ax = spA.x + spA.rx * (pit.lat + dLatDs * halfSpan);
-    const az = spA.z + spA.rz * (pit.lat + dLatDs * halfSpan);
+    const arcNow = pit.phase === 'service' ? 1 : computeArcScale(pit.s, pit.entryLatOffset || 0);
+    const sampleGuidedWorld = (u) => {
+      const sq = ((pit.s + u) % total + total) % total;
+      const spQ = this.track.sampleSmoothAtS(sq);
+      const baseLat = evalBaseLat(sq);
+      const decayArg = Math.max(-0.55, Math.min(0.55, (-4.2 * (u * arcNow)) / Math.max(6.0, pit.speed)));
+      const latQ = baseLat + (pit.entryLatOffset || 0) * Math.exp(decayArg);
+      return { x: spQ.x + spQ.rx * latQ, z: spQ.z + spQ.rz * latQ };
+    };
+
+    const pt0 = { x: spNow.x + spNow.rx * pit.lat, z: spNow.z + spNow.rz * pit.lat };
+    const hYaw = 0.45;
+    const ptYB = sampleGuidedWorld(-hYaw);
+    const ptYA = sampleGuidedWorld(hYaw);
+    const hCurv = 3.0;
+    const ptB = sampleGuidedWorld(-hCurv);
+    const ptA = sampleGuidedWorld(hCurv);
+    const yawB = Math.atan2(pt0.x - ptB.x, pt0.z - ptB.z);
+    const yawA = Math.atan2(ptA.x - pt0.x, ptA.z - pt0.z);
+    let dYaw = yawA - yawB;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const segLen = Math.max(0.5, 0.5 * (Math.hypot(pt0.x - ptB.x, pt0.z - ptB.z) + Math.hypot(ptA.x - pt0.x, ptA.z - pt0.z)));
+    const kappaRight = pit.phase === 'service' ? 0 : (-dYaw / segLen); // + right turn, - left turn
+
     const targetYaw = pit.phase === 'service'
       ? Math.atan2(spNow.fx, spNow.fz)
-      : Math.atan2(ax - bx, az - bz);
-    let dy = targetYaw - p.yaw;
-    while (dy > Math.PI) dy -= Math.PI * 2;
-    while (dy < -Math.PI) dy += Math.PI * 2;
-    p.yaw += dy * Math.min(1, dt * (pit.phase === 'service' ? 14 : 11));
+      : Math.atan2(ptYA.x - ptYB.x, ptYA.z - ptYB.z);
+    if (pit.phase === 'service') {
+      let dySvc = targetYaw - p.yaw;
+      while (dySvc > Math.PI) dySvc -= Math.PI * 2;
+      while (dySvc < -Math.PI) dySvc += Math.PI * 2;
+      p.yaw += dySvc * (1 - Math.exp(-14 * dt));
+    } else {
+      pit.entryYawOffset = (pit.entryYawOffset || 0) * Math.exp(-7.5 * dt);
+      if (Math.abs(pit.entryYawOffset) < 1e-4) pit.entryYawOffset = 0;
+      p.yaw = targetYaw + pit.entryYawOffset;
+    }
 
-    p.x = spNow.x + spNow.rx * pit.lat;
+    p.x = pt0.x;
     p.y = spNow.y + spNow.ry * pit.lat;
-    p.z = spNow.z + spNow.rz * pit.lat;
+    p.z = pt0.z;
     p.prevTrackS = p.trackS;
     p.trackS = pit.s;
     p.trackLat = pit.lat;
@@ -4768,31 +4951,44 @@ class InterlagosSim {
     p.vLat = 0;
     p.speed = pit.speed;
     p.speedKmh = pit.speed * 3.6;
-    p.yawRate = dy * 2.5;
+    p.yawRate = -kappaRight * pit.speed; // Three.js Y-up: +yawRate turns LEFT (-kappaRight)
     p.beta = 0;
-    const tgtSteer = pit.phase === 'service' ? 0 : Math.max(-0.36, Math.min(0.36, dLatDs * 1.45));
-    p.steerAngle = (p.steerAngle || 0) + (tgtSteer - (p.steerAngle || 0)) * Math.min(1, dt * 10);
-    p.steerInput = p.steerAngle / 0.36;
-    p.gear = pit.speed < 1 ? 1 : (underLimiterNow ? 2 : (p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : 4));
-    p.throttle = pit.phase === 'service' ? 0 : (underLimiterNow ? 0.35 : 0.78);
+
+    // True Ackermann road-wheel steering angle (tracks circuit curvature + pull-in/out counter-steer naturally!)
+    const WHEELBASE_M = 3.60;
+    const MAX_PIT_STEER = 0.34;
+    const tgtSteer = (pit.phase === 'service' || pit.speed < 0.35)
+      ? 0
+      : Math.max(-MAX_PIT_STEER, Math.min(MAX_PIT_STEER, Math.atan(WHEELBASE_M * kappaRight)));
+    p.steerAngle = (p.steerAngle || 0) + (tgtSteer - (p.steerAngle || 0)) * (1 - Math.exp(-14 * dt));
+    p.steerInput = Math.max(-1, Math.min(1, p.steerAngle / MAX_PIT_STEER));
+
+    const longAccel = dt > 1e-4 ? (pit.speed - prevSpeed) / dt : 0;
+    const latAccel = pit.speed * pit.speed * kappaRight;
+    this._clearPitVibrationState(p, longAccel, latAccel);
+
+    p.gear = pit.speed < 1 ? 1 : (p._idealGearForSpeed ? p._idealGearForSpeed(pit.speed) : (underLimiterNow ? 1 : 4));
+    p.throttle = pit.phase === 'service' ? 0 : (underLimiterNow ? 0.34 : 0.78);
     p.brake = pit.phase === 'entry' && pit.speed > PIT_LIMIT_MPS + 1.5 ? 0.65 : 0;
+    const atPitLimit = pit.phase !== 'service' && underLimiterNow && pit.speed >= PIT_LIMIT_MPS - 0.6;
     if (pit.phase === 'service') {
       p.rpm = 4600;
     } else if (underLimiterNow) {
-      p.rpm = 7200 + (pit.speed / PIT_LIMIT_MPS) * 2400 + Math.sin(this.simTime * 52) * 180;
+      const wheelRpm = p._rpmFromWheelSpeed
+        ? p._rpmFromWheelSpeed(pit.speed / 0.36, p.gear)
+        : 7200 + (pit.speed / PIT_LIMIT_MPS) * 2000;
+      const ecuFlutter = atPitLimit ? Math.sin(this.simTime * 26) * 22 : 0;
+      p.rpm = Math.max(4600, wheelRpm + ecuFlutter);
     } else {
       p.rpm = p._rpmFromWheelSpeed ? p._rpmFromWheelSpeed(pit.speed / 0.36, p.gear) : 9800;
     }
-    p.limiterCut = pit.phase !== 'service' && underLimiterNow && pit.speed >= PIT_LIMIT_MPS - 0.5;
-    p.offWheelCount = 0;
+    p.limiterCut = false; // No harsh 28 Hz full spark-cut rev-limiter stutter at 80 km/h
+    p.tcCut = atPitLimit ? 0.18 : 0; // Subtle selective-cylinder F1 pit-limiter ECU purr
     p.currentSurface = 'PIT LANE';
     for (const w of p.wheels) {
       w.omega = pit.speed / 0.36;
       w.spinAngle += w.omega * dt;
       w.steerAngle = w.isFront ? p.steerAngle : 0;
-      w.lockup = 0;
-      w.wheelspin = 0;
-      w.skidIntensity = 0;
     }
     this._renderPitOverlay();
     return true;
