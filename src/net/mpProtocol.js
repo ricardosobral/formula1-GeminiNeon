@@ -1,10 +1,11 @@
 /**
- * Browser copy of the shared 28-byte binary telemetry codec (mirrors server/protocol.js byte-for-byte).
+ * Browser copy of the shared 48-byte v2 binary telemetry codec (mirrors server/protocol.js byte-for-byte).
  */
 
-export const MSG_CAR_STATE_BATCH = 0x01;
-export const MSG_WORLD_SNAPSHOT = 0x02;
-export const CAR_RECORD_BYTES = 28;
+export const PROTOCOL_VERSION = 2;
+export const MSG_CAR_STATE_BATCH = 0x11;
+export const MSG_WORLD_SNAPSHOT = 0x12;
+export const CAR_RECORD_BYTES = 48;
 export const CLIENT_HEADER_BYTES = 4;
 export const SERVER_HEADER_BYTES = 10;
 
@@ -63,8 +64,15 @@ export function writeCarRecord(dv, off, c) {
   dv.setUint8(off + 18, clamp(Math.round(((c.brakeTemp ?? 180) - 100) / 1100 * 255), 0, 255));
   dv.setUint8(off + 19, clamp(Math.round((c.pitTimer || 0) * 40), 0, 255));
   dv.setFloat32(off + 20, Number.isFinite(c.raceDist) ? c.raceDist : 0, true);
-  dv.setInt16(off + 24, clamp(Math.round((c.worldY || 0) * 256), -32767, 32767), true);
-  dv.setInt16(off + 26, clamp(Math.round((wrapAngle(c.spinAngle) / Math.PI) * 32767), -32767, 32767), true);
+  dv.setFloat32(off + 24, Number.isFinite(c.worldX) ? c.worldX : 0, true);
+  dv.setFloat32(off + 28, Number.isFinite(c.worldY) ? c.worldY : 0, true);
+  dv.setFloat32(off + 32, Number.isFinite(c.worldZ) ? c.worldZ : 0, true);
+  dv.setInt16(off + 36, clamp(Math.round((c.vx || 0) * 128), -32767, 32767), true);
+  dv.setInt16(off + 38, clamp(Math.round((c.vz || 0) * 128), -32767, 32767), true);
+  dv.setUint32(off + 40, (Math.round(c.simTimeMs || 0) >>> 0), true);
+  dv.setInt16(off + 44, clamp(Math.round((wrapAngle(c.spinAngle) / Math.PI) * 32767), -32767, 32767), true);
+  dv.setInt8(off + 46, clamp(Math.round((c.pitch || 0) * 127), -127, 127));
+  dv.setInt8(off + 47, clamp(Math.round((c.roll || 0) * 127), -127, 127));
 }
 
 export function readCarRecord(dv, off) {
@@ -85,8 +93,15 @@ export function readCarRecord(dv, off) {
   const brakeTemp = 100 + (dv.getUint8(off + 18) / 255) * 1100;
   const pitTimer = dv.getUint8(off + 19) / 40;
   const raceDist = dv.getFloat32(off + 20, true);
-  const worldY = dv.getInt16(off + 24, true) / 256;
-  const spinAngle = (dv.getInt16(off + 26, true) / 32767) * Math.PI;
+  const worldX = dv.getFloat32(off + 24, true);
+  const worldY = dv.getFloat32(off + 28, true);
+  const worldZ = dv.getFloat32(off + 32, true);
+  const vx = dv.getInt16(off + 36, true) / 128;
+  const vz = dv.getInt16(off + 38, true) / 128;
+  const simTimeMs = dv.getUint32(off + 40, true);
+  const spinAngle = (dv.getInt16(off + 44, true) / 32767) * Math.PI;
+  const pitch = dv.getInt8(off + 46) / 127;
+  const roll = dv.getInt8(off + 47) / 127;
   return {
     slotId,
     drsActive: Boolean(flags & FLAG_DRS),
@@ -111,8 +126,15 @@ export function readCarRecord(dv, off) {
     brakeTemp,
     pitTimer,
     raceDist,
+    worldX,
     worldY,
+    worldZ,
+    vx,
+    vz,
+    simTimeMs,
     spinAngle,
+    pitch,
+    roll,
   };
 }
 
@@ -134,7 +156,7 @@ export function decodeWorldSnapshot(arrayBuffer) {
   const dv = new DataView(arrayBuffer);
   if (dv.getUint8(0) !== MSG_WORLD_SNAPSHOT) return null;
   const count = dv.getUint8(1);
-  if (arrayBuffer.byteLength < SERVER_HEADER_BYTES + count * CAR_RECORD_BYTES) return null;
+  if (arrayBuffer.byteLength !== SERVER_HEADER_BYTES + count * CAR_RECORD_BYTES) return null;
   const serverSeq = dv.getUint16(2, true);
   const raceClockMs = dv.getUint32(4, true);
   const roomFlags = dv.getUint16(8, true);

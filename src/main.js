@@ -741,6 +741,7 @@ class InterlagosSim {
   _initMultiplayer() {
     this._mpActive = false;
     this._mpSendAccum = 0;
+    this._mpLastSendMs = 0;
     this._mpRaceMeta = null;
     this._mpSlotToCar = new Map();
     this.mp = new MultiplayerClient();
@@ -874,6 +875,7 @@ class InterlagosSim {
     this.race.gridSlot = mySlot;
     this._mpActive = true;
     this._mpSendAccum = 0;
+    this._mpLastSendMs = 0;
     this._mpRaceMeta = room.raceMeta || null;
     this.ai.restoreDefaultSpecs();
 
@@ -952,7 +954,11 @@ class InterlagosSim {
     void total;
   }
 
-  _stepMultiplayerSync(rawDt) {
+  /**
+   * Apply smooth Cubic Hermite interpolated poses to all netControlled cars (remote humans + guest AI)
+   * BEFORE the 240 Hz physics/collision/VFX/audio step so contacts, radar, slipstream & visuals align 1:1!
+   */
+  _applyMultiplayerSnapshots(rawDt) {
     if (!this._mpActive || !this.mp || this.mp.status !== 'connected' || !this.mp.room) return;
     const room = this.mp.room;
     const cfg = room.config || {};
@@ -966,103 +972,31 @@ class InterlagosSim {
       }
     }
 
-    // 2. Transmit packed 28-byte binary state @ 25 Hz (local car + host's AI-fill bots!)
-    this._mpSendAccum += rawDt;
-    if (this._mpSendAccum >= 0.04) {
-      this._mpSendAccum %= 0.04;
-      const p = this.physics;
-      const me = this.mp.myPlayer;
-      const mySlot = me ? me.slotId : (this.race.gridSlot || 0);
-      const localHazard =
-        Boolean(this.race?.inPitLane) ||
-        Boolean(p.flickSpinActive) ||
-        (this.race?.phase === 'racing' && (p.headingAlign < 0.25 || p.speed < 2.8));
-
-      const batch = [
-        {
-          slotId: mySlot,
-          isAI: false,
-          drsActive: Boolean(p.drsActive),
-          ersActive: Boolean(p.ersActive || p.overtakeActive),
-          braking: (p.brake || 0) > 0.15,
-          flickSpinActive: Boolean(p.flickSpinActive),
-          inPit: Boolean(this.race?.inPitLane),
-          finished: this.race?.phase === 'finished',
-          hazardGhost: localHazard,
-          gear: p.gear ?? 1,
-          pitPhase: this.pit?.phase || 'none',
-          compound: p.setup.compound || 'soft',
-          rpm: p.rpm || 4200,
-          s: p.trackS || 0,
-          lat: p.trackLat || 0,
-          speed: p.speed || 0,
-          yaw: p.yaw || 0,
-          yawRate: p.yawRate || 0,
-          steerAngle: p.steerAngle || 0,
-          tireWear: p.maxTireWear || 0,
-          brakeTemp: Math.max(...(p.wheels || []).map((w) => w.brakeTemp || 180), 180),
-          pitTimer: this.pit?.serviceTimer || 0,
-          raceDist: this.race?.playerRaceDist || 0,
-          worldY: p.y || 0,
-          spinAngle: 0,
-        },
-      ];
-
-      if (isHost && cfg.aiFill) {
-        for (const c of this.ai.cars) {
-          if (c.hidden || c.isRemote) continue;
-          const sp = this.track.sampleSmoothAtS(c.s || 0);
-          const aiLat = c.inPit ? (c.pitLat || 0) : (sp.racingLine + (c.avoidOffset || 0));
-          batch.push({
-            slotId: c.gridSlot,
-            isAI: true,
-            drsActive: Boolean(c.drsOpen),
-            ersActive: false,
-            braking: (c.brakeTemp || 180) > 480,
-            flickSpinActive: Boolean(c.flickSpinActive),
-            inPit: Boolean(c.inPit),
-            finished: Boolean(c.finished),
-            hazardGhost: Boolean(c.inPit) || Math.abs(c.spinAngle || 0) > 0.65,
-            gear: Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1)),
-            pitPhase: c.pitPhase || 'none',
-            compound: c.compound || 'medium',
-            rpm: 4800 + Math.min(1, (c.speed || 0) / 92) * 7600,
-            s: c.s || 0,
-            lat: aiLat,
-            speed: c.speed || 0,
-            yaw: c.yaw ?? 0,
-            yawRate: c.spinVel || 0,
-            steerAngle: -(c.steerVisual || 0),
-            tireWear: c.tireWear || 0,
-            brakeTemp: c.brakeTemp || 180,
-            pitTimer: c.pitServiceTimer || 0,
-            raceDist: c.raceDist || 0,
-            worldY: c.worldY ?? sp.y,
-            spinAngle: c.spinAngle || 0,
-          });
-        }
-      }
-      this.mp.sendCarBatch(batch);
-    }
-
-    // 3. Apply smooth buffered (s, lat) spline interpolation to all netControlled cars (remote humans + guest AI)!
+    // 2. Sample sender-timestamped Cubic Hermite pose for every remote car
     const nowPerf = performance.now();
     const ghostRoom = cfg.collisions === 'ghost';
     for (const c of this.ai.cars) {
       if (c.hidden || !c.netControlled) continue;
-      const rec = this.mp.sampleSlot(c.gridSlot, total, nowPerf);
+      const rec = this.mp.sampleSlot(c.gridSlot, total, nowPerf, rawDt);
       if (!rec) continue;
 
       const sp = this.track.sampleSmoothAtS(rec.s);
-      const wx = sp.x + sp.rx * rec.lat;
-      const wy = sp.y + sp.ry * rec.lat;
-      const wz = sp.z + sp.rz * rec.lat;
+      const hasWorld = Number.isFinite(rec.worldX) && Number.isFinite(rec.worldZ);
+      const wx = hasWorld ? rec.worldX : (sp.x + sp.rx * rec.lat);
+      const wz = hasWorld ? rec.worldZ : (sp.z + sp.rz * rec.lat);
+      const wy = Number.isFinite(rec.worldY) ? rec.worldY : (sp.y + sp.ry * rec.lat);
+      const pitch = Number.isFinite(rec.pitch) ? rec.pitch : -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
+      const roll = Number.isFinite(rec.roll) ? rec.roll : -sp.bank;
 
       c.s = rec.s;
       c.avoidOffset = rec.lat - sp.racingLine;
       c.speed = rec.speed;
+      c.netVx = Number.isFinite(rec.vx) ? rec.vx : Math.sin(rec.yaw) * rec.speed;
+      c.netVz = Number.isFinite(rec.vz) ? rec.vz : Math.cos(rec.yaw) * rec.speed;
       c.raceDist = rec.raceDist;
       c.yaw = rec.yaw;
+      c.pitch = pitch;
+      c.roll = roll;
       c.spinVel = rec.yawRate;
       c.spinAngle = rec.spinAngle;
       c.flickSpinActive = rec.flickSpinActive;
@@ -1075,7 +1009,7 @@ class InterlagosSim {
       c.worldX = wx;
       c.worldY = wy;
       c.worldZ = wz;
-      c.hazardGhost = ghostRoom || rec.hazardGhost || rec.staleMs > 220;
+      c.hazardGhost = ghostRoom || rec.hazardGhost || rec.staleMs > 320;
 
       if (rec.compound && rec.compound !== c.compound) {
         c.compound = rec.compound;
@@ -1085,20 +1019,21 @@ class InterlagosSim {
       c.model.root.position.set(wx, wy, wz);
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.y = rec.yaw;
-      c.model.root.rotation.x = -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
-      c.model.root.rotation.z = -sp.bank;
+      c.model.root.rotation.x = pitch;
+      c.model.root.rotation.z = roll;
 
-      // Wheel spin, steer angle, glowing carbon-ceramic brake discs & active-aero DRS flap!
-      c.spin = (c.spin || 0) + (rec.speed / 0.36) * rawDt;
-      c.rearSpin = c.spin;
+      // Signed wheel spin (rotates backward when reversing!), steer angle, brake discs & active-aero DRS flap!
+      const signedSpd = c.netVx * Math.sin(rec.yaw) + c.netVz * Math.cos(rec.yaw);
+      c.spin = (c.spin || 0) + (signedSpd / 0.36) * rawDt;
+      c.rearSpin = c.flickSpinActive ? ((c.rearSpin ?? c.spin) + 52 * rawDt) : c.spin;
       const glow = Math.max(0, Math.min(2.6, (rec.brakeTemp - 420) / 260));
       for (let w = 0; w < 4; w++) {
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -rec.steerAngle;
-        c.model.wheelNodes[w].spinPivot.rotation.x = c.spin;
+        c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : c.rearSpin;
         if (c.model.brakeDiscMats?.[w]) c.model.brakeDiscMats[w].emissiveIntensity = glow;
       }
       if (c.model.sidewallBlurMat) {
-        const blurFrac = Math.max(0, Math.min(1, (rec.speed - 10) / 22));
+        const blurFrac = Math.max(0, Math.min(1, (Math.abs(signedSpd) - 10) / 22));
         c.model.sidewallBlurMat.opacity = blurFrac;
         c.model.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
       }
@@ -1109,6 +1044,117 @@ class InterlagosSim {
         c.model.rainLightMat.emissiveIntensity = rec.braking || rec.inPit || c.hazardGhost ? 3.2 : 0.25;
       }
     }
+  }
+
+  /**
+   * Transmit 48-byte v2 binary state @ rock-steady 30 Hz (every 2 frames on 60 Hz laptops via 31ms gate!)
+   * stamped with exact post-physics `simTimeMs = nowPerf - accumulator * 1000` (sub-ms accuracy!).
+   */
+  _sendMultiplayerTelemetry() {
+    if (!this._mpActive || !this.mp || this.mp.status !== 'connected' || !this.mp.room) return;
+    const nowPerf = performance.now();
+    if (this._mpLastSendMs > 0 && (nowPerf - this._mpLastSendMs) < 31) return;
+    this._mpLastSendMs = nowPerf;
+
+    const room = this.mp.room;
+    const cfg = room.config || {};
+    const isHost = this.mp.isHost;
+    const simTimeMs = Math.max(0, Math.round(nowPerf - (this.accumulator || 0) * 1000)) >>> 0;
+
+    const p = this.physics;
+    const me = this.mp.myPlayer;
+    const mySlot = me ? me.slotId : (this.race.gridSlot || 0);
+    const localHazard =
+      Boolean(this.race?.inPitLane) ||
+      Boolean(p.flickSpinActive) ||
+      (this.race?.phase === 'racing' && (p.headingAlign < 0.25 || p.speed < 2.8));
+    const proj = this.track.projectPoint(p.x, p.z, p.trackS);
+
+    const batch = [
+      {
+        slotId: mySlot,
+        isAI: false,
+        drsActive: Boolean(p.drsActive),
+        ersActive: Boolean(p.ersActive || p.overtakeActive),
+        braking: (p.brake || 0) > 0.15,
+        flickSpinActive: Boolean(p.flickSpinActive),
+        inPit: Boolean(this.race?.inPitLane),
+        finished: this.race?.phase === 'finished',
+        hazardGhost: localHazard,
+        gear: p.gear ?? 1,
+        pitPhase: this.pit?.phase || 'none',
+        compound: p.setup.compound || 'soft',
+        rpm: p.rpm || 4200,
+        s: proj.s,
+        lat: proj.lat,
+        speed: p.speed || 0,
+        yaw: p.yaw || 0,
+        yawRate: p.yawRate || 0,
+        steerAngle: p.steerAngle || 0,
+        tireWear: p.maxTireWear || 0,
+        brakeTemp: Math.max(...(p.wheels || []).map((w) => w.brakeTemp || 180), 180),
+        pitTimer: this.pit?.serviceTimer || 0,
+        raceDist: this.race?.playerRaceDist || 0,
+        worldX: p.x || 0,
+        worldY: p.y || 0,
+        worldZ: p.z || 0,
+        vx: p.vx || 0,
+        vz: p.vz || 0,
+        simTimeMs,
+        spinAngle: 0,
+        pitch: -(p.roadPitch || 0),
+        roll: -(p.roadBank || 0),
+      },
+    ];
+
+    if (isHost && cfg.aiFill) {
+      for (const c of this.ai.cars) {
+        if (c.hidden || c.isRemote) continue;
+        const sp = this.track.sampleSmoothAtS(c.s || 0);
+        const aiLat = c.inPit ? (c.pitLat || 0) : (sp.racingLine + (c.avoidOffset || 0));
+        const vel = this.ai.getCarWorldVelocity(c);
+        batch.push({
+          slotId: c.gridSlot,
+          isAI: true,
+          drsActive: Boolean(c.drsOpen),
+          ersActive: false,
+          braking: (c.brakeTemp || 180) > 480,
+          flickSpinActive: Boolean(c.flickSpinActive),
+          inPit: Boolean(c.inPit),
+          finished: Boolean(c.finished),
+          hazardGhost: Boolean(c.inPit) || Math.abs(c.spinAngle || 0) > 0.65,
+          gear: Math.max(1, Math.min(8, Math.round((c.speed || 0) / 11) + 1)),
+          pitPhase: c.pitPhase || 'none',
+          compound: c.compound || 'medium',
+          rpm: 4800 + Math.min(1, (c.speed || 0) / 92) * 7600,
+          s: c.s || 0,
+          lat: aiLat,
+          speed: c.speed || 0,
+          yaw: c.yaw ?? 0,
+          yawRate: c.spinVel || 0,
+          steerAngle: -(c.steerVisual || 0),
+          tireWear: c.tireWear || 0,
+          brakeTemp: c.brakeTemp || 180,
+          pitTimer: c.pitServiceTimer || 0,
+          raceDist: c.raceDist || 0,
+          worldX: Number.isFinite(c.worldX) ? c.worldX : (sp.x + sp.rx * aiLat),
+          worldY: Number.isFinite(c.worldY) ? c.worldY : (sp.y + sp.ry * aiLat),
+          worldZ: Number.isFinite(c.worldZ) ? c.worldZ : (sp.z + sp.rz * aiLat),
+          vx: vel.vx,
+          vz: vel.vz,
+          simTimeMs,
+          spinAngle: c.spinAngle || 0,
+          pitch: c.pitch ?? -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy))),
+          roll: c.roll ?? -sp.bank,
+        });
+      }
+    }
+    this.mp.sendCarBatch(batch);
+  }
+
+  _stepMultiplayerSync(rawDt) {
+    this._applyMultiplayerSnapshots(rawDt);
+    this._sendMultiplayerTelemetry();
   }
 
   _applyUrlShotPreset() {
@@ -2963,7 +3009,10 @@ class InterlagosSim {
       if (!contact) continue;
 
       const cVel = c.netControlled
-        ? { vx: Math.sin(cYaw) * (c.speed || 0), vz: Math.cos(cYaw) * (c.speed || 0) }
+        ? {
+            vx: Number.isFinite(c.netVx) ? c.netVx : Math.sin(cYaw) * (c.speed || 0),
+            vz: Number.isFinite(c.netVz) ? c.netVz : Math.cos(cYaw) * (c.speed || 0),
+          }
         : this.ai.getCarWorldVelocity(c);
       const imp = solveImpulse(
         p.x, p.z, p.vx, p.vz, p.yawRate,
@@ -6041,6 +6090,9 @@ class InterlagosSim {
       const inPitActive = this.started && !holdingGrid && this._stepPitSequence(rawDt);
       const inCooldown = this.started && !holdingGrid && !inPitActive && this._stepCooldownAutoDrive(rawDt);
       const playerAutoDriven = inPitActive || inCooldown;
+      if (this._mpActive && this.started) {
+        this._applyMultiplayerSnapshots(rawDt);
+      }
       if (this.started && !holdingGrid && !playerAutoDriven) {
         this.physics.updateAeroWake(this.ai.cars, this.ai.visible);
       } else {
@@ -6124,7 +6176,7 @@ class InterlagosSim {
       }
       this.ai.syncVisuals(rawDt, this.simTime);
       if (this._mpActive && this.started) {
-        this._stepMultiplayerSync(rawDt);
+        this._sendMultiplayerTelemetry();
       }
       if (this.started && !holdingGrid) {
         this._recordReplayFrame(rawDt);

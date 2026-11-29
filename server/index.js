@@ -19,6 +19,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  PROTOCOL_VERSION,
   MSG_CAR_STATE_BATCH,
   decodeClientBatch,
   encodeWorldSnapshot,
@@ -31,7 +32,9 @@ const MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY = Math.max(
   Number(process.env.MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY || 10)
 );
 const MAX_GRID_SIZE = 10;
-const SNAPSHOT_HZ = 25;
+const SNAPSHOT_HZ = 30;
+const STALE_GHOST_MS = 320;
+const HIGH_PING_GHOST_MS = 280;
 const MAX_LEGAL_SPEED_MPS = 114; // ~410 km/h anti-cheat sanity ceiling
 const ALLOWED_TRACKS = new Set(['interlagos', 'imola', 'silverstone', 'monza', 'monaco']);
 const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
@@ -531,7 +534,7 @@ function buildOfficialResults(room) {
   return rows;
 }
 
-// --- 25 Hz Binary World Snapshot Broadcast Loop ---
+// --- Authoritative Lights-Out & Stale-Car Ghost Watchdog (20 Hz, zero duplicate position rebroadcasts!) ---
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
@@ -542,34 +545,29 @@ setInterval(() => {
     if (room.status !== 'lights' && room.status !== 'racing' && room.status !== 'finished') continue;
     if (room.carStates.size === 0 || room.players.size === 0) continue;
 
-    // Mark stale / high-ping (>220ms) human cars as auto-ghost hazards so ping spikes never punt rivals!
-    const snapshotCars = [];
-    for (const [slotId, rec] of room.carStates.entries()) {
-      let hazardGhost = rec.hazardGhost;
-      if (!rec.isAI) {
-        for (const p of room.players.values()) {
-          if (p.slotId === slotId) {
-            if ((now - p.lastStateAt) > 220 || (p.pingMs || 0) > 220) {
-              hazardGhost = true;
-            }
-            break;
-          }
-        }
-      }
-      snapshotCars.push(hazardGhost === rec.hazardGhost ? rec : { ...rec, hazardGhost });
-    }
-
-    const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
-    const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
-    const buf = encodeWorldSnapshot(snapshotCars, ++room.serverSeq, raceClockMs, roomFlags);
-    const nodeBuf = Buffer.from(buf);
+    // Only notify peers when a human car transitions INTO stale/high-ping auto-ghost (never duplicate frozen ticks!)
+    const ghostTransitions = [];
     for (const p of room.players.values()) {
-      if (p.ws.readyState === WebSocket.OPEN) {
-        p.ws.send(nodeBuf, { binary: true });
+      const rec = room.carStates.get(p.slotId);
+      if (!rec || rec.isAI || rec.hazardGhost || !p.lastStateAt) continue;
+      if ((now - p.lastStateAt) > STALE_GHOST_MS || (p.pingMs || 0) > HIGH_PING_GHOST_MS) {
+        const flagged = { ...rec, hazardGhost: true, simTimeMs: ((rec.simTimeMs || 0) + 1) >>> 0 };
+        room.carStates.set(p.slotId, flagged);
+        ghostTransitions.push(flagged);
+      }
+    }
+    if (ghostTransitions.length > 0) {
+      const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
+      const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
+      const nodeBuf = Buffer.from(encodeWorldSnapshot(ghostTransitions, ++room.serverSeq, raceClockMs, roomFlags));
+      for (const p of room.players.values()) {
+        if (p.ws.readyState === WebSocket.OPEN) {
+          p.ws.send(nodeBuf, { binary: true });
+        }
       }
     }
   }
-}, Math.round(1000 / SNAPSHOT_HZ));
+}, 50);
 
 // --- HTTP + WebSocket Server (Cloud Run listens on process.env.PORT = 8080) ---
 const httpServer = http.createServer((req, res) => {
@@ -597,6 +595,8 @@ const httpServer = http.createServer((req, res) => {
         publicOnlinePlayers: stats.publicOnlineCount,
         minOnlineForExtraPublic: MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY,
         snapshotHz: SNAPSHOT_HZ,
+        protocolVersion: PROTOCOL_VERSION,
+        relayMode: 'immediate',
         uptimeSec: Math.round(process.uptime()),
       })
     );
@@ -615,7 +615,12 @@ const httpServer = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  // Disable TCP Nagle coalescing so small 48-byte telemetry snapshots transmit immediately (<1ms) instead of clumping!
+  try {
+    req?.socket?.setNoDelay?.(true);
+    ws._socket?.setNoDelay?.(true);
+  } catch { /* ignore */ }
   const client = {
     id: genId('drv'),
     ws,
@@ -638,6 +643,7 @@ wss.on('connection', (ws) => {
   sendJson(ws, {
     type: 'welcome',
     clientId: client.id,
+    protocolVersion: PROTOCOL_VERSION,
     serverNowMs: Date.now(),
     directory: getPublicDirectoryStats(),
   });
@@ -656,21 +662,57 @@ wss.on('connection', (ws) => {
 
       const now = Date.now();
       const isHost = room.hostId === client.id;
+      const relayCars = [];
       for (const rec of decoded.cars) {
-        // Anti-cheat sanity clamp on speed
+        // Anti-cheat sanity clamp on speed & world velocity
         if (!Number.isFinite(rec.speed) || rec.speed > MAX_LEGAL_SPEED_MPS) {
           rec.speed = Math.min(MAX_LEGAL_SPEED_MPS, Math.max(0, rec.speed || 0));
+        }
+        const vMag = Math.hypot(rec.vx || 0, rec.vz || 0);
+        if (vMag > MAX_LEGAL_SPEED_MPS && vMag > 1e-4) {
+          const sc = MAX_LEGAL_SPEED_MPS / vMag;
+          rec.vx *= sc;
+          rec.vz *= sc;
         }
         if (rec.isAI) {
           // Only current authoritative Room Host may publish AI-fill bot states!
           if (!isHost || !room.config.aiFill) continue;
           if (rec.slotId < room.players.size || rec.slotId >= MAX_GRID_SIZE) continue;
+          const prev = room.carStates.get(rec.slotId);
+          if (prev) {
+            const dMs = (rec.simTimeMs - prev.simTimeMs) | 0;
+            if (dMs <= 0 && dMs > -2500) continue; // reject duplicate/out-of-order sample
+          }
           room.carStates.set(rec.slotId, rec);
+          relayCars.push(rec);
         } else {
           // Humans may only publish their own assigned slotId!
           rec.slotId = client.slotId;
+          const prev = room.carStates.get(client.slotId);
+          if (prev) {
+            const dMs = (rec.simTimeMs - prev.simTimeMs) | 0;
+            if (dMs <= 0 && dMs > -2500) continue; // reject duplicate/out-of-order sample
+          }
+          if ((client.pingMs || 0) > HIGH_PING_GHOST_MS) {
+            rec.hazardGhost = true;
+          }
           client.lastStateAt = now;
           room.carStates.set(client.slotId, rec);
+          relayCars.push(rec);
+        }
+      }
+
+      // Immediately relay fresh records to all OTHER players (eliminates 0..40ms server hold queue,
+      // duplicate frozen ticks, client/server beat frequency & wasted self-echoes!)
+      if (relayCars.length > 0 && room.players.size > 1) {
+        const raceClockMs = room.raceMeta ? Math.max(0, now - room.raceMeta.lightsOutEpochMs) : 0;
+        const roomFlags = room.config.collisions === 'ghost' ? 1 : 0;
+        const nodeBuf = Buffer.from(encodeWorldSnapshot(relayCars, ++room.serverSeq, raceClockMs, roomFlags));
+        for (const p of room.players.values()) {
+          if (p.id === client.id) continue;
+          if (p.ws.readyState === WebSocket.OPEN) {
+            p.ws.send(nodeBuf, { binary: true });
+          }
         }
       }
       return;
