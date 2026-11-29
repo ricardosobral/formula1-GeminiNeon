@@ -100,6 +100,27 @@ export function getPitWallOffset(sp, s, cfgOrTrack = INTERLAGOS_PIT_CONFIG) {
   return side * (baseWall + (cfg.wallExitExtraOff ?? 0.62) * t);
 }
 
+/**
+ * Authentic FIA solid white pit-exit blend line offset (signed: - LEFT, + RIGHT).
+ * Begins flush at the nose of the concrete pit divider wall (`exitWallEndS`), sweeps onto
+ * the main track surface strictly on the track-center side of the exiting car's lane, and
+ * runs parallel along the edge of the main track until `exitBlendEndS` so exiting cars NEVER
+ * cross the solid white line while protecting them from main-track traffic!
+ */
+export function getPitExitBlendLineOffset(sp, s, cfgOrTrack = INTERLAGOS_PIT_CONFIG) {
+  const cfg = resolvePitConfig(cfgOrTrack);
+  const side = cfg.side ?? -1;
+  const hw = sp.hw;
+  // Continue seamlessly from the main track's white track-limit line (~0.35 m inside hw)
+  // right beside the end of the concrete pit divider wall, sweeping ONTO the main track surface!
+  const startAbs = hw - hw * 0.047; // aligns with baked asphalt white edge line center (u = 0.0235)
+  const blendInset = hw < 6.2 ? 3.05 : 3.55;
+  const trackLineAbs = hw - blendInset;
+  const span = Math.max(18, cfg.exitBlendEndS - cfg.exitWallEndS);
+  const tLine = pitSmoothstep(cfg.exitWallEndS, cfg.exitWallEndS + span * 0.72, s);
+  return side * (startAbs + (trackLineAbs - startAbs) * tLine);
+}
+
 /** Ordered [leftEdge, rightEdge] asphalt bounds for continuous pit entry, garage apron & exit chute (+Y normal guaranteed!). */
 export function getPitAsphaltEdges(sp, s, cfgOrTrack = INTERLAGOS_PIT_CONFIG) {
   const cfg = resolvePitConfig(cfgOrTrack);
@@ -243,7 +264,9 @@ export function getPitExitTarget(track, s, boxS, cfgOverride = null) {
 
   if (s >= cfg.exitWallEndS) {
     const mergeT = pitSmoothstep(cfg.exitWallEndS + 6, cfg.exitHandoffS, s);
-    const rejoinLat = side * (hw - 2.35);
+    // Stay centered inside the dedicated FIA pit-exit lane (strictly on the pit side of the solid white blend line!)
+    const rejoinInset = hw < 6.2 ? 1.45 : 1.75;
+    const rejoinLat = side * (hw - rejoinInset);
     lat = exitLat + (rejoinLat - exitLat) * mergeT;
   }
 

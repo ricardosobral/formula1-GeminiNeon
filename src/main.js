@@ -1618,6 +1618,26 @@ class InterlagosSim {
       this.hud.toggleMinimalMode(true);
       api.teleport(1920, 212, -2.0);
       api.simulate(0.16, { throttle: 1.0, brake: 0, steer: 0.18, ers: true });
+    } else if (shot === 'pit_exit') {
+      const pCfg = resolvePitConfig(this.track);
+      const midS = 0.5 * (pCfg.exitWallEndS + pCfg.exitBlendEndS);
+      const tgtMid = getPitExitTarget(this.track, midS, pCfg.playerBoxS, pCfg);
+      const spCam = this.track.sampleSmoothAtS(pCfg.exitWallEndS - 18);
+      const spLook = this.track.sampleSmoothAtS(pCfg.exitBlendEndS - 6);
+      const side = pCfg.side ?? -1;
+      const camLat = side * (spCam.hw + 4.2);
+      const lookLat = side * (spLook.hw - 2.6);
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      api.setHudVisible(false);
+      this.ai.setVisible(false);
+      api.teleport(midS, 165, tgtMid.lat);
+      api.setCustomCamera(
+        [spCam.x + spCam.rx * camLat, spCam.y + spCam.ry * camLat + 7.5, spCam.z + spCam.rz * camLat],
+        [spLook.x + spLook.rx * lookLat, spLook.y + spLook.ry * lookLat + 0.6, spLook.z + spLook.rz * lookLat],
+        48
+      );
     } else if (shot === 'drs_line_check') {
       api.start();
       api.setPaused(true);

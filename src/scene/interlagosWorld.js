@@ -7,6 +7,7 @@ import {
   isInPitWrapSpan,
   getPitAsphaltEdges,
   getPitWallOffset,
+  getPitExitBlendLineOffset,
   pitSmoothstep,
 } from '../track/pitLanePath.js';
 import {
@@ -1473,49 +1474,99 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     world.add(entryDecal);
   }
 
-  // 5. Pit Exit Outer Edge Line & Solid FIA White Blend Line
+  // 5. Mask baked main-track outer white line across open pit ENTRY & EXIT mouths so cars never cross a stray edge line!
+  {
+    const maskMat = new THREE.MeshStandardMaterial({
+      color: 0x35373c,
+      roughness: 0.86,
+      metalness: 0.05,
+      normalMap: tex.asphaltNormal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+    });
+    const entryMouthGeo = buildTrackRibbon(
+      track, pitCfg.ribbonStartS + 2, goreStartS + 4, 24,
+      (sp) => orderLatPair(pitSide * (sp.hw - sp.hw * 0.078), pitSide * (sp.hw + 0.08)),
+      () => [0.015, 0.015],
+      0.08,
+      false
+    );
+    const entryMouthMesh = new THREE.Mesh(entryMouthGeo, maskMat);
+    entryMouthMesh.receiveShadow = true;
+    world.add(entryMouthMesh);
+
+    const exitMouthGeo = buildTrackRibbon(
+      track, pitCfg.exitWallEndS, pitCfg.exitRibbonEndS - 1, 32,
+      (sp) => orderLatPair(pitSide * (sp.hw - sp.hw * 0.078), pitSide * (sp.hw + 0.14)),
+      () => [0.018, 0.018],
+      0.08,
+      false
+    );
+    const exitMouthMesh = new THREE.Mesh(exitMouthGeo, maskMat);
+    exitMouthMesh.receiveShadow = true;
+    world.add(exitMouthMesh);
+  }
+
+  // Dedicated depth-biased FIA white paint material so lines on main asphalt NEVER z-fight with asphaltMat's polygonOffset!
+  const blendLineMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -10,
+  });
+
+  // Pit Exit Outer Edge White Line — sweeps smoothly from the outer pit exit chute into the main track's outer white edge line!
   const exitOuterLineGeo = buildTrackRibbon(
-    track, pitCfg.limitEndS, pitCfg.exitBlendEndS, 92,
+    track, pitCfg.limitEndS, pitCfg.exitRibbonEndS, 96,
     (sp, s) => {
       const [e0, e1] = getPitAsphaltEdges(sp, s, pitCfg);
       const outerEdge = pitSide < 0 ? e0 : e1;
-      return orderLatPair(outerEdge - pitSide * 0.14, outerEdge - pitSide * 0.36);
+      const lineCenter = outerEdge - pitSide * (sp.hw * 0.047);
+      return orderLatPair(lineCenter - 0.13, lineCenter + 0.13);
     },
-    () => [0.025, 0.025],
+    () => [0.032, 0.032],
     1,
     false
   );
-  world.add(new THREE.Mesh(exitOuterLineGeo, whitePaintMat));
+  const exitOuterLineMesh = new THREE.Mesh(exitOuterLineGeo, blendLineMat);
+  exitOuterLineMesh.renderOrder = 4;
+  world.add(exitOuterLineMesh);
 
-  // Solid FIA Pit Exit White Blend Line (extends past concrete divider wall)
+  // Authentic FIA Solid White Pit-Exit Blend Line — continues unbroken from the main track's edge line
+  // beside the concrete divider wall nose, sweeping ONTO the main track surface strictly on the track-center
+  // side of the exiting car's lane until `exitBlendEndS` (zero cones/bollards blocking merge!)
   const exitBlendLineGeo = buildTrackRibbon(
-    track, pitCfg.exitWallEndS - 2, pitCfg.exitBlendEndS, 28,
+    track, pitCfg.exitWallEndS - 2, pitCfg.exitBlendEndS, 48,
     (sp, s) => {
-      const [e0, e1] = getPitAsphaltEdges(sp, s, pitCfg);
-      const innerEdge = pitSide < 0 ? e1 : e0;
-      return orderLatPair(innerEdge - pitSide * 0.12, innerEdge + pitSide * 0.18);
+      const cOff = getPitExitBlendLineOffset(sp, s, pitCfg);
+      return orderLatPair(cOff - 0.15, cOff + 0.15);
     },
-    () => [0.028, 0.028],
+    () => [0.036, 0.036],
     1,
     false
   );
-  world.add(new THREE.Mesh(exitBlendLineGeo, whitePaintMat));
+  const exitBlendLineMesh = new THREE.Mesh(exitBlendLineGeo, blendLineMat);
+  exitBlendLineMesh.renderOrder = 4;
+  world.add(exitBlendLineMesh);
 
-  // Soft FIA orange/white flexi-bollards along the pit exit blend zone
+  // Flush FIA yellow/black foam crash attenuator cap strictly on the concrete pit-exit wall nose (zero cones on asphalt!)
   {
-    const bolGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.72, 8);
-    const bolMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.45 });
-    const bStart = pitCfg.exitWallEndS + 8;
-    const bEnd = pitCfg.exitBlendEndS - 18;
-    for (let bs = bStart; bs <= bEnd; bs += 11) {
-      const bsp = track.sampleSmoothAtS(bs);
-      const [e0, e1] = getPitAsphaltEdges(bsp, bs, pitCfg);
-      const innerEdge = pitSide < 0 ? e1 : e0;
-      const latB = innerEdge + pitSide * 0.04;
-      const bm = new THREE.Mesh(bolGeo, bolMat);
-      bm.position.set(bsp.x + bsp.rx * latB, bsp.y + bsp.ry * latB + 0.36, bsp.z + bsp.rz * latB);
-      world.add(bm);
-    }
+    const noseSp = track.sampleSmoothAtS(pitCfg.exitWallEndS);
+    const noseLat = getPitWallOffset(noseSp, pitCfg.exitWallEndS, pitCfg);
+    const atten = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 1.02, 0.85),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 })
+    );
+    atten.position.set(
+      noseSp.x + noseSp.rx * noseLat + noseSp.fx * 0.35,
+      noseSp.y + noseSp.ry * noseLat + 0.51,
+      noseSp.z + noseSp.rz * noseLat + noseSp.fz * 0.35
+    );
+    atten.rotation.y = Math.atan2(noseSp.fx, noseSp.fz);
+    atten.castShadow = true;
+    world.add(atten);
   }
 
   // 6. FIA 80 KM/H Pit Speed Limit Start Line & SC Line 2 "LIMITER OFF" Line + Trackside Sign Boards!
