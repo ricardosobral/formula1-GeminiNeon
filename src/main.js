@@ -92,7 +92,7 @@ const BroadcastGradeShader = {
   `,
 };
 import { TrackSpline } from './track/trackSpline.js';
-import { F1Physics } from './physics/f1Physics.js';
+import { F1Physics, COMPOUNDS } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
@@ -199,6 +199,7 @@ class InterlagosSim {
     this.world = built.world;
     this.startLightMats = built.startLightMats;
     this.setRacingLineWorldMode = built.setRacingLineMode;
+    this.updateRacingLineWorld = built.updateRacingLine;
     this.racingLineMode = 'off';
     try {
       const savedLine = typeof localStorage !== 'undefined' && localStorage.getItem('interlagos_racing_line_v1');
@@ -455,6 +456,7 @@ class InterlagosSim {
       this.world = built.world;
       this.startLightMats = built.startLightMats;
       this.setRacingLineWorldMode = built.setRacingLineMode;
+    this.updateRacingLineWorld = built.updateRacingLine;
       if (this.setRacingLineWorldMode) this.setRacingLineWorldMode(this.racingLineMode);
 
       this.physics.setTrack(this.track);
@@ -1661,13 +1663,22 @@ class InterlagosSim {
       api.teleport(320, 45, -15.5);
       this.ai.setVisible(false);
     } else if (shot === 'racing_line_check') {
-      // Verify dynamic green -> amber -> red braking chevron racing line entering Turn 1 S do Senna!
+      // Verify live speed-reactive cyan -> green -> amber -> red -> crimson racing line!
+      const spParams = new URLSearchParams(window.location.search);
+      const shotS = Number(spParams.get('s'));
+      const shotKmh = Number(spParams.get('kmh'));
+      const shotMode = spParams.get('lineMode') === 'corners' ? 'corners' : 'full';
       api.start();
       api.setPaused(true);
       api.setWeather('golden');
       api.setCameraMode('T-CAM');
-      this._applyRacingLineMode('full', false, false);
-      api.teleport(195, 295, 1.5);
+      this._applyRacingLineMode(shotMode, false, false);
+      api.teleport(
+        Number.isFinite(shotS) && spParams.has('s') ? shotS : 195,
+        Number.isFinite(shotKmh) && spParams.has('kmh') ? shotKmh : 295,
+        1.5
+      );
+      this._updateRacingLineVisuals(0.016, true);
       this.ai.setVisible(false);
     } else if (shot === 'race_grid') {
       // Standing-start Grand Prix P5 midfield view with 4 of 5 red FIA lights lit (3D gantry + HUD bar!)
@@ -3700,10 +3711,26 @@ class InterlagosSim {
     t.liveDelta = NaN;
   }
 
+  _updateRacingLineVisuals(dt = 0.016, instant = false, phys = this.physics) {
+    if (!this.updateRacingLineWorld || this.racingLineMode === 'off' || !phys) return;
+    const compKey = phys.setup?.compound || this.physics?.setup?.compound || 'medium';
+    const compoundMu = COMPOUNDS[compKey]?.peakMu ?? 1.97;
+    const tireWear = Number.isFinite(phys.maxTireWear) ? phys.maxTireWear : (this.physics?.maxTireWear ?? 0);
+    const forceStatic = !this.started || (this.race?.isRace && this.race?.phase === 'lights' && !this.replay?.active);
+    this.updateRacingLineWorld(phys.trackS ?? 0, phys.speed ?? 0, dt, {
+      vLong: phys.vLong ?? phys.speed ?? 0,
+      compoundMu,
+      tireWear,
+      instant,
+      forceStatic,
+    });
+  }
+
   _applyRacingLineMode(mode, notify = false, persist = true) {
     const valid = mode === 'corners' || mode === 'full' ? mode : 'off';
     this.racingLineMode = valid;
     if (this.setRacingLineWorldMode) this.setRacingLineWorldMode(valid);
+    if (valid !== 'off') this._updateRacingLineVisuals(0.016, true);
     this._syncPillGroup('setup-line', valid);
     const btn = document.getElementById('btn-line');
     if (btn) {
@@ -5772,6 +5799,7 @@ class InterlagosSim {
         pp.wheels[i].bumpY = 0;
       }
     }
+    this._updateRacingLineVisuals(dt, forceUi, pp);
     if (rp.camMode === 'tcam') {
       this.carModel.syncFromPhysics(pp, this.simTime);
     } else {
@@ -6213,6 +6241,7 @@ class InterlagosSim {
       if (this.pit && this.pit.jackLiftY) {
         this.carModel.root.position.y += this.pit.jackLiftY;
       }
+      this._updateRacingLineVisuals(rawDt, false, this.physics);
       this.sky.update(
         { x: this.physics.x, y: this.physics.y, z: this.physics.z },
         this.simTime,

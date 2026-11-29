@@ -1001,10 +1001,10 @@ export function buildInterlagosWorld(scene, track, tex) {
   // 13b. Spatially-chunked lossless static geometry batching (collapses ~1,288 static world meshes -> ~100-140 draw calls!)
   _batchStaticWorldMeshes(world, startLightMats);
 
-  // 14. Optional Dynamic Physics-Colored F1 Racing Line Overlay (OFF | CORNERS | FULL)
-  const setRacingLineMode = _buildDynamicRacingLine(world, track);
+  // 14. Optional Dynamic Speed-Reactive F1 Racing Line Overlay (OFF | CORNERS | FULL)
+  const { setRacingLineMode, updateRacingLine } = _buildDynamicRacingLine(world, track);
 
-  return { world, startLightMats, setRacingLineMode };
+  return { world, startLightMats, setRacingLineMode, updateRacingLine };
 }
 
 /**
@@ -1088,9 +1088,15 @@ function _batchStaticWorldMeshes(world, dynamicMats = []) {
 }
 
 /**
- * Builds an optional dynamic F1 2026 racing-line chevron overlay following the optimal minimum-curvature line.
- * Colors shift smoothly from emerald green (full throttle) -> amber/gold (lift / apex) -> vivid red (braking zone)
- * derived from actual v² downforce cornering & braking limits along Interlagos!
+ * Builds an optional live speed-reactive F1 2026 racing-line chevron overlay following the optimal minimum-curvature line.
+ * Colors adapt in real time to the driver's live speed, compound & tire wear vs. the aero-braking & cornering envelope:
+ *   - Electric Cyan (#00cfff): noticeably below optimal pace (too slow — push / accelerate!)
+ *   - Emerald Green (#1fe070): on target pace & safely inside grip limit (full throttle)
+ *   - Amber / Gold  (#ffbe18): approaching braking limit or apex grip ceiling (lift / trail-brake)
+ *   - Vivid Red     (#f2303c): over safe braking envelope (too fast — brake now!)
+ *   - Hot Crimson   (#ff0a20): far above safe braking envelope (way too fast — heavy braking!)
+ * Beyond ~155–250 m ahead (or when stationary on the grid), smoothly blends into the baseline braking profile
+ * so distant upcoming corners remain readable down long straights.
  */
 function _buildDynamicRacingLine(world, track) {
   // Match asphaltGeo's exact 2150 longitudinal rings so vertices lie strictly coplanar with the tarmac (zero crest/dip hover!)
@@ -1117,37 +1123,60 @@ function _buildDynamicRacingLine(world, track) {
     curv[i] = Math.abs((v1x * v2z - v1z * v2x) / (l1 * l2)) / (0.5 * (l1 + l2));
   }
 
-  // Forward power-limited & backward v² aero-braking speed profile along the racing line
-  const vProf = new Float64Array(N);
-  const m = 798, g = 9.81, muLat = 1.94, clA = 5.75, rho = 1.13;
+  // Box-smooth helper (periodic around closed circuit)
+  const smoothArr = (arr, radius) => {
+    const out = new Float32Array(N);
+    const inv = 1 / (radius * 2 + 1);
+    for (let i = 0; i < N; i++) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += arr[(i + k + N) % N];
+      out[i] = sum * inv;
+    }
+    return out;
+  };
+
+  // Pure lateral-grip cornering ceiling (vApex), backward braking envelope (vSafe), & optimal lap profile (vProf)
+  const vApexRaw = new Float32Array(N);
+  const m = 798, g = 9.81, muLat = 1.97, clA = 5.95, rho = 1.13;
   for (let i = 0; i < N; i++) {
     const k = Math.max(0.0003, curv[i]);
     const denom = m * k - 0.5 * muLat * rho * clA;
-    let cv = denom > 0.05 ? Math.sqrt((muLat * m * g) / denom) : 92;
+    let cv = denom > 0.05 ? Math.sqrt((muLat * m * g) / denom) : 104;
     cv *= 1 + Math.abs(samples[i].bank) * 0.65;
-    vProf[i] = Math.min(90, Math.max(20.5, cv));
+    // 12.2 m/s (44 km/h) floor accurately models tight street hairpins like Monaco Grand Hotel / Rascasse!
+    // 104 m/s straightline ceiling keeps worn-tire grip scaling from falsely lowering flat-out straight speeds.
+    vApexRaw[i] = Math.min(104, Math.max(12.2, cv));
   }
+  const vApex = smoothArr(vApexRaw, 2);
+  const vSafe = new Float32Array(vApex);
+  const vProf = new Float32Array(vApex);
+
+  // Backward aero-assisted carbon-ceramic braking envelope (~100 m from 310 -> 105 km/h; includes human reaction margin)
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = N - 1; i >= 0; i--) {
+      const nv = vSafe[(i + 1) % N];
+      const brakeG = Math.min(4.15, 2.20 + nv * nv * 0.00048);
+      const decel = Math.max(14.5, brakeG * g + g * samples[i].fy);
+      vSafe[i] = Math.min(vSafe[i], Math.sqrt(nv * nv + 2 * decel * stepLen));
+    }
+  }
+  // Forward power-limited + backward braking reference lap speed (for optimal pace & static far-ahead landmarks)
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < N; i++) {
       const ni = (i + 1) % N;
-      const v = Math.max(12, vProf[i]);
-      const fDrive = Math.min(640000 / v, m * 13.0);
+      const v = Math.max(10.5, vProf[i]);
+      const fDrive = Math.min(660000 / v, m * 12.6);
       const fDrag = 0.5 * rho * 1.22 * v * v;
       const fGrade = m * g * samples[i].fy;
-      const aMax = Math.max(0.8, (fDrive - fDrag - fGrade) / m);
+      const aMax = Math.max(0.6, (fDrive - fDrag - fGrade) / m);
       vProf[ni] = Math.min(vProf[ni], Math.sqrt(v * v + 2 * aMax * stepLen));
     }
   }
-  for (let pass = 0; pass < 3; pass++) {
-    for (let i = N - 1; i >= 0; i--) {
-      const nv = vProf[(i + 1) % N];
-      const brakeG = 2.35 + nv * nv * 0.00027;
-      const decel = Math.max(15, brakeG * g + g * samples[i].fy);
-      vProf[i] = Math.min(vProf[i], Math.sqrt(nv * nv + 2 * decel * stepLen));
-    }
+  for (let i = 0; i < N; i++) {
+    vProf[i] = Math.min(94, vProf[i], vSafe[i]);
   }
 
-  // Smooth forward braking demand & corner visibility mask (for CORNERS-only mode!)
+  // Smooth baseline braking demand & corner visibility mask (for stationary preview, far landmarks & CORNERS mode!)
   const brakeHeat = new Float32Array(N);
   const cornerMask = new Float32Array(N);
   for (let i = 0; i < N; i++) {
@@ -1159,17 +1188,6 @@ function _buildDynamicRacingLine(world, track) {
     brakeHeat[i] = Math.max(brakeFrac, apexLift);
     cornerMask[i] = decel > 1.6 || curv[i] > 0.0048 ? 1.0 : 0.0;
   }
-  // Box-smooth both profiles so transitions from green -> amber -> red and corner fades are silky smooth!
-  const smoothArr = (arr, radius) => {
-    const out = new Float32Array(N);
-    const inv = 1 / (radius * 2 + 1);
-    for (let i = 0; i < N; i++) {
-      let sum = 0;
-      for (let k = -radius; k <= radius; k++) sum += arr[(i + k + N) % N];
-      out[i] = sum * inv;
-    }
-    return out;
-  };
   const heatS = smoothArr(smoothArr(brakeHeat, 7), 5);
   const maskS = smoothArr(smoothArr(cornerMask, 19), 13);
 
@@ -1232,16 +1250,24 @@ function _buildDynamicRacingLine(world, track) {
   const positions = new Float32Array(N * 2 * 3);
   const normals = new Float32Array(N * 2 * 3);
   const uvs = new Float32Array(N * 2 * 2);
-  const colorsFull = new Float32Array(N * 2 * 4);
-  const colorsCorners = new Float32Array(N * 2 * 4);
+  const baseColorsFull = new Float32Array(N * 2 * 4);
+  const baseColorsCorners = new Float32Array(N * 2 * 4);
+  const activeColors = new Float32Array(N * 2 * 4);
   const indices = [];
   const halfW = 0.54; // sleek 1.08m wide painted guide strip
   const flushY = 0.005; // 5mm flush with road (down from 32mm hover!) — zero parallax gap!
 
-  // Authentic matte/satin FIA road-paint pigments (lit by sun & shadowed by cars/trees/grandstands!)
+  // Authentic matte/satin FIA road-paint pigments converted to Three.js linear working space
+  const cCyan = new THREE.Color(0x00cfff);
   const cGreen = new THREE.Color(0x1fe070);
   const cAmber = new THREE.Color(0xffbe18);
   const cRed = new THREE.Color(0xf2303c);
+  const cCrimson = new THREE.Color(0xff0a20);
+  const cCyanR = cCyan.r, cCyanG = cCyan.g, cCyanB = cCyan.b;
+  const cGreenR = cGreen.r, cGreenG = cGreen.g, cGreenB = cGreen.b;
+  const cAmberR = cAmber.r, cAmberG = cAmber.g, cAmberB = cAmber.b;
+  const cRedR = cRed.r, cRedG = cRed.g, cRedB = cRed.b;
+  const cCrimR = cCrimson.r, cCrimG = cCrimson.g, cCrimB = cCrimson.b;
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < N; i++) {
@@ -1275,17 +1301,18 @@ function _buildDynamicRacingLine(world, track) {
 
     const ci = i * 8;
     for (let k = 0; k < 2; k++) {
-      colorsFull[ci + k * 4]     = tmpCol.r;
-      colorsFull[ci + k * 4 + 1] = tmpCol.g;
-      colorsFull[ci + k * 4 + 2] = tmpCol.b;
-      colorsFull[ci + k * 4 + 3] = alphaFull;
+      baseColorsFull[ci + k * 4]     = tmpCol.r;
+      baseColorsFull[ci + k * 4 + 1] = tmpCol.g;
+      baseColorsFull[ci + k * 4 + 2] = tmpCol.b;
+      baseColorsFull[ci + k * 4 + 3] = alphaFull;
 
-      colorsCorners[ci + k * 4]     = tmpCol.r;
-      colorsCorners[ci + k * 4 + 1] = tmpCol.g;
-      colorsCorners[ci + k * 4 + 2] = tmpCol.b;
-      colorsCorners[ci + k * 4 + 3] = alphaCorner;
+      baseColorsCorners[ci + k * 4]     = tmpCol.r;
+      baseColorsCorners[ci + k * 4 + 1] = tmpCol.g;
+      baseColorsCorners[ci + k * 4 + 2] = tmpCol.b;
+      baseColorsCorners[ci + k * 4 + 3] = alphaCorner;
     }
   }
+  activeColors.set(baseColorsFull);
   for (let i = 0; i < N; i++) {
     const a = i * 2, b = a + 1;
     const c = ((i + 1) % N) * 2, d = c + 1;
@@ -1296,9 +1323,9 @@ function _buildDynamicRacingLine(world, track) {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  const colAttrFull = new THREE.BufferAttribute(colorsFull, 4);
-  const colAttrCorners = new THREE.BufferAttribute(colorsCorners, 4);
-  geo.setAttribute('color', colAttrFull);
+  const colAttr = new THREE.BufferAttribute(activeColors, 4);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('color', colAttr);
   geo.setIndex(indices);
 
   // Lit PBR road-paint material: receives car/tree/grandstand shadows & embeds into asphalt aggregate grain!
@@ -1346,6 +1373,12 @@ function _buildDynamicRacingLine(world, track) {
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor * (0.86 + pebble * 0.24), 0.56, 0.98);`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        // Subtle reflective paint self-luminance so cyan/green/amber/red cues stay crisp in grandstand shadows & Monaco tunnel!
+        totalEmissiveRadiance += diffuseColor.rgb * 0.36;`
       );
   };
 
@@ -1354,17 +1387,204 @@ function _buildDynamicRacingLine(world, track) {
   lineMesh.visible = false;
   world.add(lineMesh);
 
-  return (mode) => {
-    if (mode === 'full') {
-      geo.setAttribute('color', colAttrFull);
+  let activeMode = 'off';
+  let smoothedSpeed = 0;
+  let speedInit = false;
+
+  // Pre-allocated ring scratch buffers for silky-smooth zero-GC dynamic window updates ([-18m .. +265m])
+  const BACK_M = 18;
+  const AHEAD_M = 265;
+  const backSteps = Math.max(4, Math.ceil(BACK_M / stepLen));
+  const aheadSteps = Math.max(24, Math.ceil(AHEAD_M / stepLen));
+  const winLen = backSteps + aheadSteps + 1;
+  const winHeat = new Float32Array(winLen);
+  const winSlow = new Float32Array(winLen);
+  const winDanger = new Float32Array(winLen);
+  const winBlend = new Float32Array(winLen);
+  const winRingIdx = new Int32Array(winLen);
+
+  const clamp01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
+  const smoothstep01 = (x) => {
+    const t = clamp01(x);
+    return t * t * (3 - 2 * t);
+  };
+
+  const setRacingLineMode = (mode) => {
+    activeMode = mode === 'full' || mode === 'corners' ? mode : 'off';
+    if (activeMode === 'full') {
+      activeColors.set(baseColorsFull);
+      colAttr.needsUpdate = true;
       lineMesh.visible = true;
-    } else if (mode === 'corners') {
-      geo.setAttribute('color', colAttrCorners);
+      speedInit = false;
+    } else if (activeMode === 'corners') {
+      activeColors.set(baseColorsCorners);
+      colAttr.needsUpdate = true;
       lineMesh.visible = true;
+      speedInit = false;
     } else {
       lineMesh.visible = false;
     }
   };
+
+  /**
+   * Updates vertex colors in the active road window ahead of the player based on live speed, compound grip & wear.
+   * @param {number} playerS      Current arc-length s (meters)
+   * @param {number} speedMps     Current forward speed (m/s)
+   * @param {number} dt           Frame delta time (seconds)
+   * @param {object} [opts]       Optional { vLong, compoundMu, tireWear, instant, forceStatic }
+   */
+  const updateRacingLine = (playerS, speedMps, dt = 0.016, opts = null) => {
+    if (activeMode === 'off' || !lineMesh.visible) return;
+    const baseArr = activeMode === 'corners' ? baseColorsCorners : baseColorsFull;
+    activeColors.set(baseArr);
+
+    const forceStatic = Boolean(opts?.forceStatic);
+    const rawV = Number.isFinite(speedMps) ? Math.max(0, speedMps) : 0;
+    const vLong = opts && Number.isFinite(opts.vLong) ? opts.vLong : rawV;
+    if (!speedInit || opts?.instant) {
+      smoothedSpeed = rawV;
+      speedInit = true;
+    } else {
+      const alpha = Math.min(1, Math.max(0.02, dt * 14));
+      smoothedSpeed += (rawV - smoothedSpeed) * alpha;
+    }
+
+    // Sitting stopped on the grid / reversing: keep reference profile visible so Turn 1 braking point is readable
+    const liveWeight = forceStatic || vLong < -1.0 ? 0 : smoothstep01((smoothedSpeed - 2.0) / 6.5);
+    if (liveWeight <= 0.001) {
+      colAttr.needsUpdate = true;
+      return;
+    }
+
+    // Subtle compound + tire-wear grip scaling (worn Hard tires shift braking zone ~15-22 m earlier than fresh Softs!)
+    const compoundMu = opts && Number.isFinite(opts.compoundMu) ? opts.compoundMu : 1.97;
+    const tireWear = opts && Number.isFinite(opts.tireWear) ? clamp01(opts.tireWear) : 0;
+    const gripScale = Math.max(0.89, Math.min(1.04, Math.sqrt(compoundMu / 1.97) * (1 - tireWear * 0.08)));
+
+    const wrappedS = ((playerS % totalLen) + totalLen) % totalLen;
+    const centerIdx = Math.floor((wrappedS / totalLen) * N) % N;
+    const vCar = smoothedSpeed;
+    const vCarSq = vCar * vCar;
+
+    // 1. Evaluate raw live heat (overspeed), danger (severe overspeed) & slowness (under-pace) in [-18m .. +265m]
+    for (let w = 0; w < winLen; w++) {
+      const rel = w - backSteps;
+      const distM = rel * stepLen;
+      const idx = (centerIdx + rel + N) % N;
+      winRingIdx[w] = idx;
+
+      const vSafeEff = vSafe[idx] * gripScale;
+      const vOptEff = vProf[idx] * gripScale;
+      const vApexEff = vApex[idx] * gripScale;
+
+      // Positive overSafe => car is currently FASTER than the safe braking envelope at this point!
+      const overSafe = vCar - vSafeEff;
+      let heat;
+      if (overSafe <= -1.5) {
+        heat = clamp01((overSafe + 5.5) / 4.0) * 0.45;
+      } else {
+        heat = 0.45 + clamp01((overSafe + 1.5) / 4.3) * 0.55;
+      }
+      // Subtle amber apex grip cue when carrying 84%..98% of lateral limit through genuine corners
+      const apexHint = curv[idx] > 0.0075
+        ? clamp01((vCar / Math.max(10, vApexEff) - 0.84) / 0.14) * 0.46
+        : 0;
+      const dynHeat = heat > apexHint ? heat : apexHint;
+      const danger = clamp01((overSafe - 2.8) / 5.7);
+
+      // Under-pace ("TOO SLOW") cue compares fractional deficit against optimal lap speed (>20% slow -> Cyan)
+      // so fast straight approaches (e.g. 275 on a 325 km/h straight = 15% under) stay Emerald Green into Amber -> Red!
+      const vArrive = Math.min(94, Math.sqrt(vCarSq + 2 * 7.5 * (distM > 0 ? distM : 0)));
+      const underOpt = vOptEff - vArrive;
+      const underFrac = underOpt / Math.max(15, vOptEff);
+      const slowness = dynHeat < 0.25
+        ? clamp01((underFrac - 0.20) / 0.28) * (1 - dynHeat / 0.25)
+        : 0;
+
+      // Spatial blend: 1.0 across immediate driver horizon [0 .. 155m], smooth fade behind [-18..0m] & far ahead [155..255m]
+      let spatial;
+      if (distM < 0) {
+        spatial = smoothstep01((distM + BACK_M) / BACK_M);
+      } else if (distM <= 155) {
+        spatial = 1.0;
+      } else {
+        spatial = 1.0 - smoothstep01((distM - 155) / 100);
+      }
+
+      winHeat[w] = dynHeat;
+      winSlow[w] = slowness;
+      winDanger[w] = danger;
+      winBlend[w] = spatial * liveWeight;
+    }
+
+    // 2. Smooth 3-tap blur + write vertex colors (linear space) with zero per-frame allocations
+    const isCorners = activeMode === 'corners';
+    for (let w = 0; w < winLen; w++) {
+      const b = winBlend[w];
+      if (b <= 0.001) continue;
+      const wm = w > 0 ? w - 1 : 0;
+      const wp = w + 1 < winLen ? w + 1 : winLen - 1;
+      const h = (winHeat[wm] + winHeat[w] * 2 + winHeat[wp]) * 0.25;
+      const s = (winSlow[wm] + winSlow[w] * 2 + winSlow[wp]) * 0.25;
+      const d = (winDanger[wm] + winDanger[w] * 2 + winDanger[wp]) * 0.25;
+
+      let r, gg, bl;
+      if (h < 0.45) {
+        const t = h / 0.45;
+        r = cGreenR + (cAmberR - cGreenR) * t;
+        gg = cGreenG + (cAmberG - cGreenG) * t;
+        bl = cGreenB + (cAmberB - cGreenB) * t;
+        if (s > 0.001) {
+          // Too slow -> smoothly pull toward Electric Cyan (#00cfff) with zero threshold jump
+          r += (cCyanR - r) * s;
+          gg += (cCyanG - gg) * s;
+          bl += (cCyanB - bl) * s;
+        }
+      } else {
+        const t = (h - 0.45) / 0.55;
+        r = cAmberR + (cRedR - cAmberR) * t;
+        gg = cAmberG + (cRedG - cAmberG) * t;
+        bl = cAmberB + (cRedB - cAmberB) * t;
+        if (d > 0.001) {
+          r += (cCrimR - r) * d;
+          gg += (cCrimG - gg) * d;
+          bl += (cCrimB - bl) * d;
+        }
+      }
+
+      const idx = winRingIdx[w];
+      const ci = idx * 8;
+      const baseR = baseArr[ci];
+      const baseG = baseArr[ci + 1];
+      const baseB = baseArr[ci + 2];
+      const baseA = baseArr[ci + 3];
+
+      let dynA = 0.62 + h * 0.20 + d * 0.12 + s * 0.08;
+      if (isCorners) {
+        // In CORNERS mode, wake up hidden fast kinks automatically whenever the driver enters too fast!
+        const wakeMask = Math.max(Math.min(1, maskS[idx] * 1.45), smoothstep01((h - 0.28) / 0.42));
+        dynA = wakeMask * (0.64 + h * 0.20 + d * 0.12);
+      }
+
+      const outR = baseR + (r - baseR) * b;
+      const outG = baseG + (gg - baseG) * b;
+      const outB = baseB + (bl - baseB) * b;
+      const outA = baseA + (dynA - baseA) * b;
+
+      activeColors[ci]     = outR;
+      activeColors[ci + 1] = outG;
+      activeColors[ci + 2] = outB;
+      activeColors[ci + 3] = outA;
+      activeColors[ci + 4] = outR;
+      activeColors[ci + 5] = outG;
+      activeColors[ci + 6] = outB;
+      activeColors[ci + 7] = outA;
+    }
+
+    colAttr.needsUpdate = true;
+  };
+
+  return { setRacingLineMode, updateRacingLine };
 }
 
 function _makePitSignTexture(topTxt, mainTxt, bgHex, accentHex, textHex = '#ffffff') {
