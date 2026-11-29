@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
+import {
+  MONACO_CHICANE_S0,
+  MONACO_CHICANE_S1,
+  sampleMonacoWallPoint,
+  isInsideMonacoChicanePlaza,
+} from '../track/monacoChicane.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -287,13 +293,23 @@ export function buildMonacoCatchFences(world, track, getLeftOff, getRightOff, tu
       const frac = i / steps;
       const s = startS + frac * span;
       const sp = track.sampleSmoothAtS(s);
-      const off = getOff(sp, s);
-      const bx = sp.x + sp.rx * off;
-      const by = sp.y + sp.ry * off;
-      const bz = sp.z + sp.rz * off;
-      const cantOff = off - sideSign * 0.25;
-      const cx = sp.x + sp.rx * cantOff;
-      const cz = sp.z + sp.rz * cantOff;
+      const mPt = sampleMonacoWallPoint(track, s, sideSign);
+      let bx, by, bz, cx, cz;
+      if (mPt) {
+        bx = mPt.x;
+        by = mPt.y;
+        bz = mPt.z;
+        cx = bx - mPt.rx * sideSign * 0.25;
+        cz = bz - mPt.rz * sideSign * 0.25;
+      } else {
+        const off = getOff(sp, s);
+        bx = sp.x + sp.rx * off;
+        by = sp.y + sp.ry * off;
+        bz = sp.z + sp.rz * off;
+        const cantOff = off - sideSign * 0.25;
+        cx = sp.x + sp.rx * cantOff;
+        cz = sp.z + sp.rz * cantOff;
+      }
       const u = (frac * span) * 0.34;
       const vi = i * 9;
       positions[vi]     = bx; positions[vi + 1] = by + 1.02; positions[vi + 2] = bz;
@@ -344,21 +360,30 @@ export function buildMonacoCatchFences(world, track, getLeftOff, getRightOff, tu
       const sp = track.sampleSmoothAtS(s);
       const yaw = Math.atan2(sp.fx, sp.fz);
       for (const side of [-1, 1]) {
-        const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
-        const bx = sp.x + sp.rx * off;
-        const by = sp.y + sp.ry * off;
-        const bz = sp.z + sp.rz * off;
+        const mPt = sampleMonacoWallPoint(track, s, side);
+        let bx, by, bz, rx, rz, postYaw;
+        if (mPt) {
+          bx = mPt.x; by = mPt.y; bz = mPt.z;
+          rx = mPt.rx; rz = mPt.rz;
+          postYaw = Math.atan2(mPt.fx, mPt.fz);
+        } else {
+          const off = side === -1 ? getLeftOff(sp, s) : getRightOff(sp, s);
+          bx = sp.x + sp.rx * off;
+          by = sp.y + sp.ry * off;
+          bz = sp.z + sp.rz * off;
+          rx = sp.rx; rz = sp.rz;
+          postYaw = yaw;
+        }
 
         dummy.position.set(bx, by + 2.16, bz);
-        dummy.rotation.set(0, yaw, 0);
+        dummy.rotation.set(0, postYaw, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         postMats.push(dummy.matrix.clone());
 
-        // Angled upper debris overhang bracket (local +X = LEFT = -sp.r!)
-        const midOff = off - side * 0.125;
-        dummy.position.set(sp.x + sp.rx * midOff, by + 3.58, sp.z + sp.rz * midOff);
-        dummy.rotation.set(0, yaw, side === -1 ? 0.36 : -0.36, 'YXZ');
+        // Angled upper debris overhang bracket (local +X = LEFT = -r!)
+        dummy.position.set(bx - rx * side * 0.125, by + 3.58, bz - rz * side * 0.125);
+        dummy.rotation.set(0, postYaw, side === -1 ? 0.36 : -0.36, 'YXZ');
         dummy.updateMatrix();
         armMats.push(dummy.matrix.clone());
       }
@@ -804,6 +829,10 @@ function createPalmTrunkTexture() {
 function isClearOfTrackAndPit(track, pitCfg, x, z, radius, minY = -20, maxY = 120, extraMargin = 1.6) {
   const streetPad = track.theme?.streetBarrierPad || 2.15;
   const pitSide = pitCfg.side ?? 1;
+  // Never spawn buildings, yachts, palms or stone walls inside Monaco's open Nouvelle Chicane harbor plaza!
+  if (maxY >= 5.2 && minY <= 15.8 && isInsideMonacoChicanePlaza(track, x, z, radius + extraMargin + 0.6)) {
+    return false;
+  }
   for (let i = 0; i < track.count; i++) {
     const p = track.points[i];
     if (maxY < p.y - 0.8 || minY > p.y + 6.9) continue;
@@ -921,7 +950,7 @@ function createSuperyachtMesh(mats) {
  * - Painted Monte-Carlo city street pedestrian zebra crossings, red/yellow apex bollards & curved feathered Date Palms
  */
 export function buildMonacoScenery(world, track, helpers) {
-  const { buildTrackRibbon, buildBarrierWall } = helpers;
+  const { buildTrackRibbon, buildBarrierWall, tex } = helpers;
   const pitCfg = resolvePitConfig(track);
   const streetPad = track.theme?.streetBarrierPad || 2.15;
   const totalLen = track.totalLength;
@@ -1008,7 +1037,8 @@ export function buildMonacoScenery(world, track, helpers) {
     const bGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.24, 8);
     const bMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 });
     const bPos = [
-      [2125, -1], [2150, 1], [2558, -1], [2598, 1], [2728, 1], [2760, -1],
+      [2114, -1], [2126, -1], [2142, 1], [2154, 1], [2172, -1], [2184, -1],
+      [2558, -1], [2598, 1], [2728, 1], [2760, -1],
     ];
     const bInst = new THREE.InstancedMesh(bGeo, bMat, bPos.length);
     bPos.forEach(([bs, side], idx) => {
@@ -1021,6 +1051,118 @@ export function buildMonacoScenery(world, track, helpers) {
       bInst.setMatrixAt(idx, tmpObj.matrix);
     });
     world.add(bInst);
+
+    // =========================================================================
+    // 2b. OPEN NOUVELLE CHICANE PAVED HARBOR ESPLANADE (s = 1988..2212 m)
+    //     Wide flat dark-asphalt harbor plaza between straight outer walls,
+    //     painted FIA white diagonal chevron hatch islands & escape-road slalom boards!
+    // =========================================================================
+    const plazaSteps = 84;
+    const pPos = new Float32Array((plazaSteps + 1) * 2 * 3);
+    const pUvs = new Float32Array((plazaSteps + 1) * 2 * 2);
+    const pIdx = [];
+    for (let i = 0; i <= plazaSteps; i++) {
+      const u = i / plazaSteps;
+      const s = MONACO_CHICANE_S0 + u * (MONACO_CHICANE_S1 - MONACO_CHICANE_S0);
+      const pL = sampleMonacoWallPoint(track, s, -1);
+      const pR = sampleMonacoWallPoint(track, s, 1);
+      const vi = i * 6;
+      const lx = pL.x - pL.rx * 0.25;
+      const lz = pL.z - pL.rz * 0.25;
+      const rx = pR.x + pR.rx * 0.25;
+      const rz = pR.z + pR.rz * 0.25;
+      pPos[vi]     = lx; pPos[vi + 1] = pL.y - 0.030; pPos[vi + 2] = lz;
+      pPos[vi + 3] = rx; pPos[vi + 4] = pR.y - 0.030; pPos[vi + 5] = rz;
+      const ti = i * 4;
+      pUvs[ti] = 0; pUvs[ti + 1] = u * 18;
+      pUvs[ti + 2] = 2.4; pUvs[ti + 3] = u * 18;
+      if (i < plazaSteps) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        pIdx.push(a, b, c, b, d, c);
+      }
+    }
+    const plazaGeo = new THREE.BufferGeometry();
+    plazaGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    plazaGeo.setAttribute('uv', new THREE.BufferAttribute(pUvs, 2));
+    plazaGeo.setIndex(pIdx);
+    plazaGeo.computeVertexNormals();
+    const plazaMat = new THREE.MeshStandardMaterial({
+      color: 0x383e47,
+      normalMap: tex?.asphaltNormal || null,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.87,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: 3,
+      polygonOffsetUnits: 4,
+    });
+    const plazaMesh = new THREE.Mesh(plazaGeo, plazaMat);
+    plazaMesh.receiveShadow = true;
+    world.add(plazaMesh);
+
+    // Painted white FIA diagonal hatch chevrons along the Nouvelle Chicane kerb islands & escape apron
+    const hCan = document.createElement('canvas');
+    hCan.width = 256;
+    hCan.height = 256;
+    const hg = hCan.getContext('2d');
+    hg.clearRect(0, 0, 256, 256);
+    hg.fillStyle = 'rgba(238, 242, 246, 0.42)';
+    for (let y = -256; y < 512; y += 52) {
+      hg.beginPath();
+      hg.moveTo(16, y);
+      hg.lineTo(240, y + 112);
+      hg.lineTo(240, y + 132);
+      hg.lineTo(16, y + 20);
+      hg.closePath();
+      hg.fill();
+    }
+    hg.fillStyle = 'rgba(238, 242, 246, 0.72)';
+    hg.fillRect(0, 0, 12, 256);
+    const hTex = new THREE.CanvasTexture(hCan);
+    hTex.colorSpace = THREE.SRGBColorSpace;
+    hTex.wrapS = THREE.ClampToEdgeWrapping;
+    hTex.wrapT = THREE.RepeatWrapping;
+    const hatchMat = new THREE.MeshStandardMaterial({
+      map: hTex,
+      transparent: true,
+      roughness: 0.86,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    for (const [hs0, hs1, hSide, hW] of [
+      [2088, 2144, -1, 3.8], // T10 inside left chevron island
+      [2126, 2174,  1, 4.4], // T11 inside right / escape chevron island
+      [2156, 2200, -1, 3.4], // Exit left chevron apron
+    ]) {
+      const hGeo = buildTrackRibbon(
+        track, hs0, hs1, 20,
+        (sp) => hSide < 0 ? [-(sp.hw + 1.2 + hW), -(sp.hw + 1.2)] : [sp.hw + 1.2, sp.hw + 1.2 + hW],
+        () => [0.012, 0.012],
+        0.18,
+        false
+      );
+      const hm = new THREE.Mesh(hGeo, hatchMat);
+      hm.receiveShadow = true;
+      world.add(hm);
+    }
+
+    // Orange/white FIA foam slalom return boards tucked far back inside the straight-on escape road!
+    const foamMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.60 });
+    for (const [es, insetFromRightWall] of [[2114, 4.4], [2140, 6.2], [2164, 4.8]]) {
+      const mR = sampleMonacoWallPoint(track, es, 1);
+      if (!mR) continue;
+      const slGrp = new THREE.Group();
+      slGrp.position.set(mR.x - mR.rx * insetFromRightWall, mR.y, mR.z - mR.rz * insetFromRightWall);
+      slGrp.rotation.y = Math.atan2(mR.fx, mR.fz);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 0.24), foamMat);
+      body.position.y = 0.21;
+      slGrp.add(body);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.57, 0.11, 0.26), whiteTrimMat);
+      band.position.y = 0.23;
+      slGrp.add(band);
+      world.add(slGrp);
+    }
   }
 
   // =========================================================================
@@ -1055,12 +1197,22 @@ export function buildMonacoScenery(world, track, helpers) {
       let blockIdx = 0;
       for (let s = tz.start; s <= tz.end; s += 1.24) {
         const sp = track.sampleSmoothAtS(s);
-        // Center at hw + 2.02 -> inner face at hw + 1.88m (3 cm proud of Armco @ hw+1.91m, safely > hw+1.82m audit limit!)
-        const off = tz.side * (sp.hw + streetPad - 0.13);
-        const px = sp.x + sp.rx * off;
-        const py = sp.y + sp.ry * off + 0.50;
-        const pz = sp.z + sp.rz * off;
-        const ry = Math.atan2(sp.fx, sp.fz);
+        const mPt = sampleMonacoWallPoint(track, s, tz.side);
+        let px, py, pz, ry;
+        if (mPt) {
+          // Sit flush against the pushed-back straight outer wall of the open Nouvelle Chicane escape road!
+          px = mPt.x - mPt.rx * tz.side * 0.34;
+          py = mPt.y + 0.50;
+          pz = mPt.z - mPt.rz * tz.side * 0.34;
+          ry = Math.atan2(mPt.fx, mPt.fz);
+        } else {
+          // Center at hw + 2.02 -> inner face at hw + 1.88m (3 cm proud of Armco @ hw+1.91m, safely > hw+1.82m audit limit!)
+          const off = tz.side * (sp.hw + streetPad - 0.13);
+          px = sp.x + sp.rx * off;
+          py = sp.y + sp.ry * off + 0.50;
+          pz = sp.z + sp.rz * off;
+          ry = Math.atan2(sp.fx, sp.fz);
+        }
 
         tmpObj.position.set(px, py, pz);
         tmpObj.rotation.set(0, ry, 0);
@@ -1106,13 +1258,47 @@ export function buildMonacoScenery(world, track, helpers) {
   });
   const getQuayW = (s) => (s >= 2585 && s <= 2725 ? 26.5 : 9.2);
 
-  const quayGeo = buildTrackRibbon(
-    track, 1990, 2945, 160,
-    (sp, s) => [-(sp.hw + streetPad + getQuayW(s)), -(sp.hw + streetPad - 0.1)],
-    () => [-0.14, -0.05],
-    0.04,
-    false
-  );
+  // Build quay deck starting cleanly OUTSIDE sampleMonacoWallPoint(-1) across the open Nouvelle Chicane!
+  const quaySteps = 160;
+  const qPos = new Float32Array((quaySteps + 1) * 2 * 3);
+  const qUvs = new Float32Array((quaySteps + 1) * 2 * 2);
+  const qIdx = [];
+  for (let i = 0; i <= quaySteps; i++) {
+    const frac = i / quaySteps;
+    const s = 1990 + frac * (2945 - 1990);
+    const sp = track.sampleSmoothAtS(s);
+    const qw = getQuayW(s);
+    const mPt = sampleMonacoWallPoint(track, s, -1);
+    let ix, iy, iz, ox, oy, oz;
+    if (mPt) {
+      ix = mPt.x + mPt.rx * 0.10;
+      iz = mPt.z + mPt.rz * 0.10;
+      iy = mPt.y - 0.05;
+      ox = mPt.x - mPt.rx * qw;
+      oz = mPt.z - mPt.rz * qw;
+      oy = mPt.y - 0.14;
+    } else {
+      const inOff = -(sp.hw + streetPad - 0.1);
+      const outOff = -(sp.hw + streetPad + qw);
+      ix = sp.x + sp.rx * inOff; iy = sp.y - 0.05; iz = sp.z + sp.rz * inOff;
+      ox = sp.x + sp.rx * outOff; oy = sp.y - 0.14; oz = sp.z + sp.rz * outOff;
+    }
+    const vi = i * 6;
+    qPos[vi]     = ox; qPos[vi + 1] = oy; qPos[vi + 2] = oz;
+    qPos[vi + 3] = ix; qPos[vi + 4] = iy; qPos[vi + 5] = iz;
+    const ti = i * 4;
+    qUvs[ti] = 0; qUvs[ti + 1] = frac * (2945 - 1990) * 0.04;
+    qUvs[ti + 2] = 1; qUvs[ti + 3] = frac * (2945 - 1990) * 0.04;
+    if (i < quaySteps) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      qIdx.push(a, b, c, b, d, c);
+    }
+  }
+  const quayGeo = new THREE.BufferGeometry();
+  quayGeo.setAttribute('position', new THREE.BufferAttribute(qPos, 3));
+  quayGeo.setAttribute('uv', new THREE.BufferAttribute(qUvs, 2));
+  quayGeo.setIndex(qIdx);
+  quayGeo.computeVertexNormals();
   const quayDeck = new THREE.Mesh(quayGeo, quayDeckMat);
   quayDeck.receiveShadow = true;
   world.add(quayDeck);
@@ -1122,7 +1308,13 @@ export function buildMonacoScenery(world, track, helpers) {
     track, 1990, 2945, 160,
     (sp, s) => -(sp.hw + streetPad + getQuayW(s)),
     4.6,
-    false
+    false,
+    (_, s) => {
+      const mPt = sampleMonacoWallPoint(track, s, -1);
+      if (!mPt) return null;
+      const qw = getQuayW(s);
+      return { x: mPt.x - mPt.rx * qw, y: mPt.y, z: mPt.z - mPt.rz * qw, rx: mPt.rx, rz: mPt.rz };
+    }
   );
   seawallGeo.translate(0, -4.5, 0);
   const seawallMesh = new THREE.Mesh(seawallGeo, darkStoneMat);
@@ -1139,28 +1331,33 @@ export function buildMonacoScenery(world, track, helpers) {
 
   for (let s = 2005; s <= 2930; s += 16) {
     const sp = track.sampleSmoothAtS(s);
-    const off = -(sp.hw + streetPad + getQuayW(s) - 0.7);
-    tmpObj.position.set(sp.x + sp.rx * off, sp.y + 0.14, sp.z + sp.rz * off);
+    const qw = getQuayW(s);
+    const mPt = sampleMonacoWallPoint(track, s, -1);
+    const bx = mPt ? (mPt.x - mPt.rx * (qw - 0.7)) : (sp.x - sp.rx * (sp.hw + streetPad + qw - 0.7));
+    const bz = mPt ? (mPt.z - mPt.rz * (qw - 0.7)) : (sp.z - sp.rz * (sp.hw + streetPad + qw - 0.7));
+    tmpObj.position.set(bx, (mPt ? mPt.y : sp.y) + 0.14, bz);
     tmpObj.rotation.set(0, 0, 0);
     tmpObj.scale.set(1, 1, 1);
     tmpObj.updateMatrix();
     bollardMats.push(tmpObj.matrix.clone());
 
     if (Math.round(s) % 32 === 5 && !(s >= 2610 && s <= 2700)) {
-      const fOff = -(sp.hw + streetPad + getQuayW(s) - 1.3);
-      const fx = sp.x + sp.rx * fOff;
-      const fz = sp.z + sp.rz * fOff;
-      const yaw = Math.atan2(sp.fx, sp.fz);
-      tmpObj.position.set(fx, sp.y + 3.0, fz);
+      const fx = mPt ? (mPt.x - mPt.rx * (qw - 1.3)) : (sp.x - sp.rx * (sp.hw + streetPad + qw - 1.3));
+      const fz = mPt ? (mPt.z - mPt.rz * (qw - 1.3)) : (sp.z - sp.rz * (sp.hw + streetPad + qw - 1.3));
+      const fwdX = mPt ? mPt.fx : sp.fx;
+      const fwdZ = mPt ? mPt.fz : sp.fz;
+      const baseY = mPt ? mPt.y : sp.y;
+      const yaw = Math.atan2(fwdX, fwdZ);
+      tmpObj.position.set(fx, baseY + 3.0, fz);
       tmpObj.rotation.set(0, yaw, 0);
       tmpObj.updateMatrix();
       flagPoleM.push(tmpObj.matrix.clone());
 
-      tmpObj.position.set(fx + sp.fx * 0.68, sp.y + 5.72, fz + sp.fz * 0.68);
+      tmpObj.position.set(fx + fwdX * 0.68, baseY + 5.72, fz + fwdZ * 0.68);
       tmpObj.updateMatrix();
       flagRedM.push(tmpObj.matrix.clone());
 
-      tmpObj.position.set(fx + sp.fx * 0.68, sp.y + 5.30, fz + sp.fz * 0.68);
+      tmpObj.position.set(fx + fwdX * 0.68, baseY + 5.30, fz + fwdZ * 0.68);
       tmpObj.updateMatrix();
       flagWhtM.push(tmpObj.matrix.clone());
     }
@@ -1221,11 +1418,12 @@ export function buildMonacoScenery(world, track, helpers) {
       // Keep Sainte-Dévote Chapel front vista open
       if (side === -1 && s >= 205 && s <= 248) continue;
 
-      const lat = side * (sp.hw + streetPad + 1.52);
-      const wx = sp.x + sp.rx * lat;
-      const wz = sp.z + sp.rz * lat;
+      const mPt = sampleMonacoWallPoint(track, s, side);
+      const wx = mPt ? (mPt.x + mPt.rx * side * 1.55) : (sp.x + sp.rx * side * (sp.hw + streetPad + 1.52));
+      const wz = mPt ? (mPt.z + mPt.rz * side * 1.55) : (sp.z + sp.rz * side * (sp.hw + streetPad + 1.52));
+      const wYaw = mPt ? Math.atan2(mPt.fx, mPt.fz) : yaw;
       if (isInHarborOrSea(wx, wz, 1.5)) continue;
-      if (!isBoxClearOfTrackAndPit(track, pitCfg, wx, wz, 0.72, 3.18, yaw, sp.y, sp.y + 5.8, 0.28)) continue;
+      if (!isBoxClearOfTrackAndPit(track, pitCfg, wx, wz, 0.72, 3.18, wYaw, sp.y, sp.y + 5.8, 0.28)) continue;
 
       // Taller hillside retaining walls on uphill cliff sides (Beau Rivage left, Massenet left, Mirabeau right!)
       const isCliffSide = (side === -1 && s >= 285 && s <= 725) || (side === 1 && s >= 990 && s <= 1255);
@@ -1233,7 +1431,7 @@ export function buildMonacoScenery(world, track, helpers) {
       const topY = sp.y + 3.1 * wallScaleY - 0.15;
 
       tmpObj.position.set(wx, sp.y + 1.55 * wallScaleY - 0.15, wz);
-      tmpObj.rotation.set(0, yaw, 0);
+      tmpObj.rotation.set(0, wYaw, 0);
       tmpObj.scale.set(1, wallScaleY, 1);
       tmpObj.updateMatrix();
       tWallM.push(tmpObj.matrix.clone());
@@ -1335,13 +1533,16 @@ export function buildMonacoScenery(world, track, helpers) {
   for (const ys of quayYachtS) {
     const sp = track.sampleSmoothAtS(ys);
     const sc = 0.98 + yachtRng() * 0.48;
-    const distFromCenter = sp.hw + streetPad + getQuayW(ys) + 14.5 * sc;
-    const yx = sp.x - sp.rx * distFromCenter;
-    const yz = sp.z - sp.rz * distFromCenter;
+    const mPt = sampleMonacoWallPoint(track, ys, -1);
+    const rx = mPt ? mPt.rx : sp.rx;
+    const rz = mPt ? mPt.rz : sp.rz;
+    const quayOut = getQuayW(ys) + 14.5 * sc;
+    const yx = mPt ? (mPt.x - rx * quayOut) : (sp.x - rx * (sp.hw + streetPad + quayOut));
+    const yz = mPt ? (mPt.z - rz * quayOut) : (sp.z - rz * (sp.hw + streetPad + quayOut));
     if (!isClearOfTrackAndPit(track, pitCfg, yx, yz, 13.0 * sc, 2.0, 14.0, 2.2)) continue;
     const yg = createSuperyachtMesh(yachtMats);
     yg.position.set(yx, 3.05, yz);
-    yg.rotation.y = Math.atan2(-sp.rx, -sp.rz) + (yachtRng() - 0.5) * 0.10;
+    yg.rotation.y = Math.atan2(-rx, -rz) + (yachtRng() - 0.5) * 0.10;
     yg.scale.setScalar(sc);
     world.add(yg);
   }
@@ -1514,11 +1715,11 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // Luxury terraced Riviera hotel blocks perched above the Tunnel Louis II roof slab
+  // Luxury terraced Riviera hotel blocks perched above the Tunnel Louis II roof slab (authentic 3-5 story height!)
   const modernMat = new THREE.MeshStandardMaterial({ map: modernTex, roughness: 0.56, metalness: 0.14 });
   for (let s = tunStart + 26; s <= tunEnd - 26; s += 36) {
     const sp = track.sampleSmoothAtS(s);
-    const h = 18 + ((s * 17) % 20);
+    const h = 10 + ((s * 17) % 10);
     const off = sp.hw * 0.35 + 4.0;
     const bx = sp.x + sp.rx * off;
     const bz = sp.z + sp.rz * off;
@@ -1577,26 +1778,42 @@ export function buildMonacoScenery(world, track, helpers) {
       portalDoor.position.set(0, 2.2, 6.75);
       chapel.add(portalDoor);
 
-      // Iconic arched stone railway viaduct bridging the steep Sainte-Dévote gorge behind the chapel!
-      const viaductDeck = new THREE.Mesh(new THREE.BoxGeometry(64, 2.8, 6.0), limestoneMat);
-      viaductDeck.position.set(0, 21.0, -11.5);
-      chapel.add(viaductDeck);
-      for (const vx of [-26, -13, 0, 13, 26]) {
-        const vp = new THREE.Mesh(new THREE.BoxGeometry(2.9, 23, 5.0), darkStoneMat);
-        vp.position.set(vx, 10.5, -11.5);
-        chapel.add(vp);
+      // Iconic arched stone railway viaduct bridging the steep Sainte-Dévote gorge strictly BEHIND the chapel!
+      // Every individual pier's world (wx, wz) is validated clear of Turn 1 exit & Beau Rivage so zero stone piers intrude!
+      const chapYaw = chapel.rotation.y;
+      const sinC = Math.sin(chapYaw);
+      const cosC = Math.cos(chapYaw);
+      const vzLocal = -19.5;
+      const safePiers = [];
+      for (const vx of [-20, -10, 0, 10, 20]) {
+        const wx = cx + vx * cosC + vzLocal * sinC;
+        const wz = cz - vx * sinC + vzLocal * cosC;
+        if (isClearOfTrackAndPit(track, pitCfg, wx, wz, 2.8, spSD.y - 2, spSD.y + 24, 2.5)) {
+          safePiers.push(vx);
+          const vp = new THREE.Mesh(new THREE.BoxGeometry(2.6, 21, 4.4), darkStoneMat);
+          vp.position.set(vx, 10.2, vzLocal);
+          chapel.add(vp);
+        }
+      }
+      if (safePiers.length >= 2) {
+        const minVx = safePiers[0];
+        const maxVx = safePiers[safePiers.length - 1];
+        const deckW = (maxVx - minVx) + 6.0;
+        const viaductDeck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 2.4, 5.4), limestoneMat);
+        viaductDeck.position.set((minVx + maxVx) * 0.5, 20.5, vzLocal);
+        chapel.add(viaductDeck);
       }
       world.add(chapel);
     }
   }
 
-  // 9b. ORNATE GRAND CASINO DE MONTE-CARLO PALACE (textured Beaux-Arts portico + verdigris domes + Place du Casino!)
+  // 9b. ORNATE GRAND CASINO DE MONTE-CARLO PALACE (authentic historic Belle Époque palace height & zero awning overhang!)
   {
     const spCas = track.sampleSmoothAtS(925);
-    const casOff = -(spCas.hw + streetPad + 16.5);
+    const casOff = -(spCas.hw + streetPad + 18.2);
     const cx = spCas.x + spCas.rx * casOff;
     const cz = spCas.z + spCas.rz * casOff;
-    if (isClearOfTrackAndPit(track, pitCfg, cx, cz, 12.5, spCas.y - 2, spCas.y + 34, 1.5)) {
+    if (isClearOfTrackAndPit(track, pitCfg, cx, cz, 12.2, spCas.y - 2, spCas.y + 26, 1.2)) {
       const casino = new THREE.Group();
       casino.position.set(cx, spCas.y - 0.6, cz);
       casino.rotation.y = Math.atan2(spCas.fx, spCas.fz);
@@ -1604,47 +1821,47 @@ export function buildMonacoScenery(world, track, helpers) {
       const porticoTex = createCasinoPorticoTexture();
       const porticoMat = new THREE.MeshStandardMaterial({ map: porticoTex, roughness: 0.62 });
       const casinoFacadeMat = new THREE.MeshStandardMaterial({ map: belleTex, color: 0xf7ecd4, roughness: 0.66 });
-      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(21.0, 17.5, 58.0), casinoFacadeMat);
-      mainWing.position.y = 8.75;
+      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(20.0, 13.2, 56.0), casinoFacadeMat);
+      mainWing.position.y = 6.6;
       casino.add(mainWing);
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(22.4, 1.1, 59.4), whiteTrimMat);
-      cornice.position.y = 17.6;
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.95, 57.4), whiteTrimMat);
+      cornice.position.y = 13.3;
       casino.add(cornice);
 
-      // Textured Beaux-Arts projecting portico facing inward (-X = right toward track!)
-      const portico = new THREE.Mesh(new THREE.BoxGeometry(5.5, 19.2, 24.0), porticoMat);
-      portico.position.set(-11.2, 9.6, 0);
+      // Textured Beaux-Arts projecting portico facing inward (-X = right toward track, staying behind Armco wall!)
+      const portico = new THREE.Mesh(new THREE.BoxGeometry(4.8, 14.6, 23.0), porticoMat);
+      portico.position.set(-10.8, 7.3, 0);
       casino.add(portico);
-      const gable = new THREE.Mesh(new THREE.ConeGeometry(14.5, 4.4, 4), goldTrimMat);
+      const gable = new THREE.Mesh(new THREE.ConeGeometry(13.8, 3.6, 4), goldTrimMat);
       gable.rotation.y = Math.PI * 0.25;
       gable.scale.set(0.32, 1.0, 1.22);
-      gable.position.set(-11.5, 21.3, 0);
+      gable.position.set(-11.0, 16.3, 0);
       casino.add(gable);
       // 8 fluted marble Ionic columns proud of the portico face
       for (let czp = -10.5; czp <= 10.5; czp += 3.0) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 12.6, 10), whiteTrimMat);
-        col.position.set(-14.4, 6.8, czp);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.40, 10.2, 10), whiteTrimMat);
+        col.position.set(-13.4, 5.4, czp);
         casino.add(col);
       }
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.55, 15.6), redAwningMat);
-      canopy.position.set(-14.8, 4.5, 0);
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.48, 14.8), redAwningMat);
+      canopy.position.set(-13.4, 4.4, 0);
       casino.add(canopy);
 
       // Twin verdigris copper Belle Époque turrets & domes + gold spires + central atrium dome
-      for (const dz of [-21.5, 21.5]) {
-        const turret = new THREE.Mesh(new THREE.BoxGeometry(10.5, 22.5, 10.5), casinoFacadeMat);
-        turret.position.set(-6.0, 11.25, dz);
+      for (const dz of [-21.0, 21.0]) {
+        const turret = new THREE.Mesh(new THREE.BoxGeometry(9.8, 16.8, 9.8), casinoFacadeMat);
+        turret.position.set(-5.8, 8.4, dz);
         casino.add(turret);
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(5.2, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), copperDomeMat);
-        dome.position.set(-6.0, 22.2, dz);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(4.6, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), copperDomeMat);
+        dome.position.set(-5.8, 16.6, dz);
         casino.add(dome);
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.45, 3.6, 8), goldTrimMat);
-        spire.position.set(-6.0, 28.4, dz);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.38, 2.8, 8), goldTrimMat);
+        spire.position.set(-5.8, 21.8, dz);
         casino.add(spire);
       }
-      const centerDome = new THREE.Mesh(new THREE.SphereGeometry(8.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), copperDomeMat);
-      centerDome.scale.set(0.85, 0.72, 1.35);
-      centerDome.position.set(0, 17.5, 0);
+      const centerDome = new THREE.Mesh(new THREE.SphereGeometry(7.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), copperDomeMat);
+      centerDome.scale.set(0.85, 0.68, 1.32);
+      centerDome.position.set(0, 13.2, 0);
       casino.add(centerDome);
       world.add(casino);
     }
@@ -1676,11 +1893,11 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // 9c. FAIRMONT MONTE-CARLO MULTI-WING CURVED HAIRPIN HOTEL (s = 1280..1338 m!)
+  // 9c. FAIRMONT MONTE-CARLO MULTI-WING CURVED HAIRPIN HOTEL (s = 1280..1338 m, authentic 6-7 story scale!)
   for (const [hs, extraOff, w, d, h] of [
-    [1304, 13.0, 17.5, 38.0, 28.0],
-    [1262, 12.2, 13.5, 24.0, 24.0],
-    [1344, 12.2, 13.5, 24.0, 22.0],
+    [1304, 13.0, 17.5, 38.0, 18.5],
+    [1262, 12.2, 13.5, 24.0, 16.0],
+    [1344, 12.2, 13.5, 24.0, 15.0],
   ]) {
     const spFH = track.sampleSmoothAtS(hs);
     const fOff = spFH.hw + streetPad + extraOff;
@@ -1731,12 +1948,12 @@ export function buildMonacoScenery(world, track, helpers) {
     const rock = new THREE.Group();
     rock.position.set(-475, 0, 710);
     const cliffMat = new THREE.MeshStandardMaterial({ map: cliffTex, roughness: 0.94 });
-    // Sculpted multi-crag Mediterranean limestone headland (replaces smooth single beige cylinder!)
+    // Sculpted multi-crag Mediterranean limestone headland (true ~62m Rock of Monaco elevation!)
     const crags = [
-      [0, 36, 0, 140, 195, 76, 1.35, 0.95],
-      [-95, 28, -45, 95, 130, 62, 1.15, 1.0],
-      [98, 26, -32, 88, 125, 58, 1.2, 0.9],
-      [22, 42, 48, 110, 148, 84, 1.25, 0.85],
+      [0, 28, 0, 140, 195, 58, 1.35, 0.95],
+      [-95, 22, -45, 95, 130, 48, 1.15, 1.0],
+      [98, 21, -32, 88, 125, 45, 1.2, 0.9],
+      [22, 31, 48, 110, 148, 62, 1.25, 0.85],
     ];
     for (const [cx, cy, cz, rt, rb, ch, sx, sz] of crags) {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, ch, 14), cliffMat);
@@ -1745,27 +1962,27 @@ export function buildMonacoScenery(world, track, helpers) {
       rock.add(m);
     }
     // Crenelated medieval limestone fortress rampart wall crowning the Rock
-    const rampart = new THREE.Mesh(new THREE.BoxGeometry(176, 12, 62), limestoneMat);
-    rampart.position.set(6, 75, -18);
+    const rampart = new THREE.Mesh(new THREE.BoxGeometry(176, 9.5, 62), limestoneMat);
+    rampart.position.set(6, 58, -18);
     rampart.rotation.y = 0.25;
     rock.add(rampart);
     // Palais Princier de Monaco cream palace wings + towers + terracotta roofs
     const palaceMat = new THREE.MeshStandardMaterial({ map: belleTex, color: 0xf2dfc0, roughness: 0.72 });
-    const palace = new THREE.Mesh(new THREE.BoxGeometry(104, 18, 42), palaceMat);
-    palace.position.set(10, 86, -14);
+    const palace = new THREE.Mesh(new THREE.BoxGeometry(104, 13, 42), palaceMat);
+    palace.position.set(10, 66.5, -14);
     palace.rotation.y = 0.25;
     rock.add(palace);
-    const pRoof = new THREE.Mesh(new THREE.BoxGeometry(108, 2.8, 46), terracottaMat);
-    pRoof.position.set(10, 96, -14);
+    const pRoof = new THREE.Mesh(new THREE.BoxGeometry(108, 2.2, 46), terracottaMat);
+    pRoof.position.set(10, 74, -14);
     pRoof.rotation.y = 0.25;
     rock.add(pRoof);
-    for (const [tx, tz, th] of [[-44, -22, 26], [56, -8, 24], [-82, -16, 17], [92, 4, 16]]) {
+    for (const [tx, tz, th] of [[-44, -22, 18], [56, -8, 17], [-82, -16, 13], [92, 4, 12]]) {
       const tw = new THREE.Mesh(new THREE.BoxGeometry(18, th, 18), palaceMat);
-      tw.position.set(tx, 79 + th * 0.5, tz);
+      tw.position.set(tx, 61 + th * 0.5, tz);
       tw.rotation.y = 0.25;
       rock.add(tw);
-      const tr = new THREE.Mesh(new THREE.BoxGeometry(19.5, 2.2, 19.5), terracottaMat);
-      tr.position.set(tx, 79 + th + 1.0, tz);
+      const tr = new THREE.Mesh(new THREE.BoxGeometry(19.5, 2.0, 19.5), terracottaMat);
+      tr.position.set(tx, 61 + th + 0.9, tz);
       tr.rotation.y = 0.25;
       rock.add(tr);
     }
@@ -1794,18 +2011,25 @@ export function buildMonacoScenery(world, track, helpers) {
       if (isInsideGrandstandSpan(s, side)) continue;
 
       const width = 16.5 + rng() * 3.5;
-      const height = 21.0 + rng() * 26.0;
+      // Authentic Monte-Carlo street-front heights: 3-5 stories along the harborfront, 4-6 stories on uphill streets!
+      const isHarborfront = s >= 1985 && s <= 2965;
+      const height = isHarborfront ? (10.2 + rng() * 6.2) : (11.5 + rng() * 8.2);
+      const mWall = sampleMonacoWallPoint(track, s, side);
+      const bYaw = mWall ? Math.atan2(mWall.fx, mWall.fz) : roadYaw;
       let placed = false;
       for (const depth of [11.5 + rng() * 4.5, 7.6]) {
-        const lat = side * (sp.hw + streetPad + depth * 0.5 + 2.35);
-        const bx = sp.x + sp.rx * lat;
-        const bz = sp.z + sp.rz * lat;
+        const bx = mWall
+          ? (mWall.x + mWall.rx * side * (depth * 0.5 + 2.4))
+          : (sp.x + sp.rx * side * (sp.hw + streetPad + depth * 0.5 + 2.35));
+        const bz = mWall
+          ? (mWall.z + mWall.rz * side * (depth * 0.5 + 2.4))
+          : (sp.z + sp.rz * side * (sp.hw + streetPad + depth * 0.5 + 2.35));
         if (isInHarborOrSea(bx, bz, 5)) continue;
-        if (!isBoxClearOfTrackAndPit(track, pitCfg, bx, bz, depth * 0.5, width * 0.48, roadYaw, sp.y - 2, sp.y + height, 0.55)) {
+        if (!isBoxClearOfTrackAndPit(track, pitCfg, bx, bz, depth * 0.5, width * 0.48, bYaw, sp.y - 2, sp.y + height, 0.55)) {
           continue;
         }
-        const rec = { x: bx, y: sp.y - 4.0, z: bz, w: depth, h: height + 4.0, d: width, rot: roadYaw, toneIdx: Math.floor(rng() * 7) };
-        if (rng() < 0.76) belleBlocks.push(rec);
+        const rec = { x: bx, y: sp.y - 4.0, z: bz, w: depth, h: height + 4.0, d: width, rot: bYaw, toneIdx: Math.floor(rng() * 7) };
+        if (rng() < 0.80) belleBlocks.push(rec);
         else modernBlocks.push(rec);
         placed = true;
         break;
@@ -1814,17 +2038,27 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // Pass B: Dense second-row & cliffside terraced Belle Époque + modern Riviera high-rise skyline
+  // Pass B: Dense second-row & cliffside terraced Belle Époque + realistic modern Riviera skyline
   for (let i = 0; i < 5200 && (belleBlocks.length + modernBlocks.length) < 490; i++) {
     const x = -1140 + rng() * 1980;
     const z = -1200 + rng() * 1880;
     if (isInHarborOrSea(x, z, 20)) continue;
     const baseY = track.sampleTerrainElevation(x, z);
     if (baseY < 5.5) continue;
-    const isModern = rng() < 0.45;
-    const w = isModern ? (18 + rng() * 19) : (15 + rng() * 18);
-    const d = isModern ? (16 + rng() * 18) : (14 + rng() * 18);
-    const h = isModern ? (40 + rng() * 68) : (20 + rng() * 30);
+    // Scale taller modern towers back onto the distant hillside slope instead of towering directly beside the track!
+    let minD2 = Infinity;
+    for (let k = 0; k < track.count; k += 4) {
+      const p = track.points[k];
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < minD2) minD2 = d2;
+    }
+    const isFarHillside = minD2 > 135 * 135;
+    const isModern = rng() < (isFarHillside ? 0.48 : 0.30);
+    const w = isModern ? (16 + rng() * 16) : (14 + rng() * 16);
+    const d = isModern ? (14 + rng() * 16) : (13 + rng() * 16);
+    const h = isModern
+      ? (isFarHillside ? (24 + rng() * 24) : (17 + rng() * 15))
+      : (12.5 + rng() * 12.5);
     const halfR = Math.hypot(w, d) * 0.52;
     if (!isClearOfTrackAndPit(track, pitCfg, x, z, halfR, baseY - 2, baseY + h, 4.2)) continue;
     const rec = { x, y: baseY - 8.0, z, w, h: h + 8.0, d, rot: rng() * Math.PI, toneIdx: Math.floor(rng() * 7) };
@@ -1886,11 +2120,12 @@ export function buildMonacoScenery(world, track, helpers) {
   for (let s = 2005; s <= 2925; s += 26) {
     if (s >= 2612 && s <= 2698) continue;
     const sp = track.sampleSmoothAtS(s);
-    const off = -(sp.hw + streetPad + 4.4);
-    const px = sp.x + sp.rx * off;
-    const pz = sp.z + sp.rz * off;
-    if (isClearOfTrackAndPit(track, pitCfg, px, pz, 1.5, sp.y, sp.y + 11, 1.2)) {
-      palmSpots.push({ x: px, y: sp.y - 0.1, z: pz, sc: 0.90 + rng() * 0.34, rot: rng() * Math.PI * 2 });
+    const mPt = sampleMonacoWallPoint(track, s, -1);
+    const px = mPt ? (mPt.x - mPt.rx * 4.4) : (sp.x - sp.rx * (sp.hw + streetPad + 4.4));
+    const pz = mPt ? (mPt.z - mPt.rz * 4.4) : (sp.z - sp.rz * (sp.hw + streetPad + 4.4));
+    const py = mPt ? mPt.y : sp.y;
+    if (isClearOfTrackAndPit(track, pitCfg, px, pz, 1.5, py, py + 11, 1.2)) {
+      palmSpots.push({ x: px, y: py - 0.1, z: pz, sc: 0.90 + rng() * 0.34, rot: rng() * Math.PI * 2 });
     }
   }
   for (let s = 240; s <= 1520; s += 34) {
@@ -1969,10 +2204,10 @@ export function buildMonacoScenery(world, track, helpers) {
     const sp = track.sampleSmoothAtS(s);
     const side = (s >= 1990 && s <= 2940) ? -1 : ((Math.round(s / 40) % 2 === 0) ? -1 : 1);
     if (side === pitCfg.side && isInPitWrapSpan(s, pitCfg.ribbonStartS - 18, pitCfg.exitRibbonEndS + 18)) continue;
-    const off = side * (sp.hw + streetPad + 1.45);
-    const lx = sp.x + sp.rx * off;
-    const lz = sp.z + sp.rz * off;
-    lampSpots.push({ x: lx, y: sp.y, z: lz });
+    const mPt = sampleMonacoWallPoint(track, s, side);
+    const lx = mPt ? (mPt.x + mPt.rx * side * 1.55) : (sp.x + sp.rx * side * (sp.hw + streetPad + 1.45));
+    const lz = mPt ? (mPt.z + mPt.rz * side * 1.55) : (sp.z + sp.rz * side * (sp.hw + streetPad + 1.45));
+    lampSpots.push({ x: lx, y: mPt ? mPt.y : sp.y, z: lz });
   }
   if (lampSpots.length) {
     const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.055, 0.09, 5.4, 6), ironMat, lampSpots.length);

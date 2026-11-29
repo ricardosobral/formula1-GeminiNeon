@@ -28,6 +28,7 @@ import {
   buildInterlagosOverheadBridge,
   buildInterlagosScenery,
 } from './interlagosScenery.js';
+import { sampleMonacoWallPoint } from '../track/monacoChicane.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -97,7 +98,7 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
 }
 
 /** Build a continuous solid extruded concrete/Armco barrier wall with outward-facing SPLIT hard normals & end-caps! */
-function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, closed = false) {
+function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, closed = false, getCustomPoint = null) {
   const count = closed ? steps : steps + 1;
   const capVerts = closed ? 0 : 8; // 4 start-cap + 4 end-cap unshared vertices for open walls
   // 6 unshared vertices per ring: [0:leftBot, 1:leftTop, 2:topLeft, 3:topRight, 4:rightTop, 5:rightBot]
@@ -116,16 +117,26 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
     const frac = i / steps;
     const s = wrapS(startS + frac * span, totalLen);
     const sp = track.sampleSmoothAtS(s);
-    const off = getOffset(sp, s);
+    const custom = getCustomPoint ? getCustomPoint(sp, s) : null;
 
-    const bx = sp.x + sp.rx * off;
-    const by = sp.y + sp.ry * off - 0.18;
-    const bz = sp.z + sp.rz * off;
-
-    // Strictly horizontal flat normal for vertical concrete walls (stops overhead sun specular sliding down barriers!)
-    const hLen = Math.hypot(sp.rx, sp.rz) || 1;
-    const hrx = sp.rx / hLen;
-    const hrz = sp.rz / hLen;
+    let bx, by, bz, hrx, hrz;
+    if (custom) {
+      bx = custom.x;
+      by = custom.y - 0.18;
+      bz = custom.z;
+      const hLen = Math.hypot(custom.rx, custom.rz) || 1;
+      hrx = custom.rx / hLen;
+      hrz = custom.rz / hLen;
+    } else {
+      const off = getOffset(sp, s);
+      bx = sp.x + sp.rx * off;
+      by = sp.y + sp.ry * off - 0.18;
+      bz = sp.z + sp.rz * off;
+      // Strictly horizontal flat normal for vertical concrete walls (stops overhead sun specular sliding down barriers!)
+      const hLen = Math.hypot(sp.rx, sp.rz) || 1;
+      hrx = sp.rx / hLen;
+      hrz = sp.rz / hLen;
+    }
 
     const p0 = [bx - hrx * halfThick, by, bz - hrz * halfThick];
     const p1 = [bx - hrx * halfThick, by + height, bz - hrz * halfThick];
@@ -599,8 +610,13 @@ export function buildInterlagosWorld(scene, track, tex) {
         : baseWall;
     };
 
-    // Strip 1: Level drivable grass shoulder from green runoff edge right under the concrete barrier wall
+    // Strip 1: Level drivable shoulder from runoff edge right under the concrete barrier wall
     buildStripMesh(1080, (sp, s) => {
+      const mPt = isMonacoScene ? sampleMonacoWallPoint(track, s, side) : null;
+      if (mPt) {
+        // Sink strip cleanly beneath Monaco's seamless dark-asphalt Nouvelle Chicane harbor plaza!
+        return [mPt.x, mPt.y - 0.35, mPt.z, mPt.x, mPt.y - 0.35, mPt.z];
+      }
       const latIn = side * (sp.hw + (streetPad ? streetPad : 4.45));
       const latWall = side * (streetPad ? Math.max(sp.hw + streetPad + 0.08, getWallDist(sp, s)) : getWallDist(sp, s));
       const ix = sp.x + sp.rx * latIn;
@@ -614,6 +630,14 @@ export function buildInterlagosWorld(scene, track, tex) {
 
     // Strip 2: Outer embankment skirt strictly BEHIND the barrier walls sloping down into bowl terrain
     buildStripMesh(1080, (sp, s) => {
+      const mPt = isMonacoScene ? sampleMonacoWallPoint(track, s, side) : null;
+      if (mPt) {
+        const ox = mPt.x + mPt.rx * side * 3.8;
+        const oz = mPt.z + mPt.rz * side * 3.8;
+        const wy = mPt.y - 0.065;
+        const oy = Math.min(wy - 0.35, track.sampleTerrainElevation(ox, oz) - 0.08);
+        return side === -1 ? [ox, oy, oz, mPt.x, wy, mPt.z] : [mPt.x, wy, mPt.z, ox, oy, oz];
+      }
       const wallD = getWallDist(sp, s);
       const insideCurv = side * sp.curvature;
       const skirtW = streetPad ? 3.8 : 8.5;
@@ -932,8 +956,10 @@ export function buildInterlagosWorld(scene, track, tex) {
   };
 
   const wallSteps = hasFlushBarrierAtlas ? 1360 : 1080;
-  const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true);
-  const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true);
+  const monacoLeftPt = isMonacoScene ? (_, s) => sampleMonacoWallPoint(track, s, -1) : null;
+  const monacoRightPt = isMonacoScene ? (_, s) => sampleMonacoWallPoint(track, s, 1) : null;
+  const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true, monacoLeftPt);
+  const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true, monacoRightPt);
   if (hasFlushBarrierAtlas) {
     // Scale U repeat for 2048px 8-panel Armco + sponsor atlas (~48m cycle);
     // flip U sign on right wall so sponsor lettering reads forward left-to-right on BOTH sides of the cockpit!
@@ -2551,12 +2577,19 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
       // Keep boards out of Tunnel Louis II interior wall
       if (isMonaco && s >= 1565 && s <= 1985) continue;
       const sp = track.sampleAtS(s);
-      // On tight street circuits, mount strictly outside the Armco wall (hw + streetPad + halfBoardW + margin)
+      // On tight street circuits, mount strictly outside the Armco wall (following Monaco's open chicane wall!)
       const boardW = streetPad ? 1.65 : 2.15;
-      const off = bz.side * (streetPad ? (sp.hw + streetPad + boardW * 0.5 + 0.35) : (sp.hw + 2.8));
+      const mPt = isMonaco ? sampleMonacoWallPoint(track, s, bz.side) : null;
       const grp = new THREE.Group();
-      grp.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
-      grp.rotation.y = Math.atan2(sp.fx, sp.fz);
+      if (mPt) {
+        const extra = bz.side * (boardW * 0.5 + 0.42);
+        grp.position.set(mPt.x + mPt.rx * extra, mPt.y, mPt.z + mPt.rz * extra);
+        grp.rotation.y = Math.atan2(mPt.fx, mPt.fz);
+      } else {
+        const off = bz.side * (streetPad ? (sp.hw + streetPad + boardW * 0.5 + 0.35) : (sp.hw + 2.8));
+        grp.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
+        grp.rotation.y = Math.atan2(sp.fx, sp.fz);
+      }
 
       const sign = new THREE.Mesh(
         new THREE.BoxGeometry(boardW, streetPad ? 1.05 : 1.32, 0.16),
@@ -2631,10 +2664,16 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   for (const ms of hutList) {
     const sp = track.sampleAtS(ms);
     const hSide = isMonaco ? 1 : (!isInterlagos && track.hasGravelAt(ms, -1, 8) ? 1 : -1);
-    const off = hSide * (streetPad ? sp.hw + streetPad + 2.3 : sp.hw + 15.8);
+    const mPt = isMonaco ? sampleMonacoWallPoint(track, ms, hSide) : null;
     const hut = new THREE.Group();
-    hut.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
-    hut.rotation.y = Math.atan2(sp.fx, sp.fz);
+    if (mPt) {
+      hut.position.set(mPt.x + mPt.rx * hSide * 2.4, mPt.y, mPt.z + mPt.rz * hSide * 2.4);
+      hut.rotation.y = Math.atan2(mPt.fx, mPt.fz);
+    } else {
+      const off = hSide * (streetPad ? sp.hw + streetPad + 2.3 : sp.hw + 15.8);
+      hut.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off, sp.z + sp.rz * off);
+      hut.rotation.y = Math.atan2(sp.fx, sp.fz);
+    }
     const hb = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.5, 2.2), hutBodyMat);
     hb.position.y = 1.25;
     hb.castShadow = true;
@@ -2685,7 +2724,7 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
     return;
   }
   if (scenery === 'monaco') {
-    buildMonacoScenery(world, track, { buildTrackRibbon, buildBarrierWall });
+    buildMonacoScenery(world, track, { buildTrackRibbon, buildBarrierWall, tex });
     return;
   }
 

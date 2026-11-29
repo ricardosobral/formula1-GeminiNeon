@@ -1,5 +1,6 @@
 import { SURFACE, wrapS } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
+import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from '../track/monacoChicane.js';
 
 export const COMPOUNDS = {
   // Real 18-inch low-profile F1 slicks: distinct lap-time hierarchy (Soft fastest, Med ~+0.55s/L, Hard ~+1.05s/L)
@@ -1132,6 +1133,31 @@ export class F1Physics {
             wallMinLat = wallCenter + 0.28;
             leftIsConcretePit = true;
           }
+        }
+      }
+
+      // Monaco open Nouvelle Chicane harbor plaza (s = 1988..2212): collide with wide straight outer walls
+      // instead of tight snake Armco around the Left-Right-Left kerbs!
+      if (isInMonacoOpenChicane(this.track, cp.s)) {
+        const ev = evaluateMonacoChicaneWalls(this.track, px, pz, 0.28);
+        if (ev) {
+          if (ev.penL > worstPen) {
+            worstPen = ev.penL;
+            hitSide = -1;
+            hitLx = lx;
+            hitRx = ev.nxL;
+            hitRz = ev.nzL;
+            hitTireWall = false;
+          }
+          if (ev.penR > worstPen) {
+            worstPen = ev.penR;
+            hitSide = 1;
+            hitLx = lx;
+            hitRx = -ev.nxR;
+            hitRz = -ev.nzR;
+            hitTireWall = cp.s >= 2075 && cp.s <= 2188;
+          }
+          continue;
         }
       }
 

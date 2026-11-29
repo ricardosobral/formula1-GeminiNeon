@@ -1,4 +1,5 @@
 import { INTERLAGOS_PIT_CONFIG, isInPitWrapSpan, getPitAsphaltEdges } from './pitLanePath.js';
+import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from './monacoChicane.js';
 
 export const SURFACE = {
   RACING_LINE: 'RACING LINE',
@@ -585,6 +586,23 @@ export class TrackSpline {
         leftBarrier,
         rightBarrier,
       };
+    }
+
+    // Monaco open Nouvelle Chicane paved harbor esplanade (smooth tarmac between straight outer walls!)
+    if (isInMonacoOpenChicane(this, s)) {
+      const ev = evaluateMonacoChicaneWalls(this, x, z, 0.05);
+      if (ev && ev.inside) {
+        return {
+          ...proj,
+          surface: SURFACE.RUNOFF,
+          grip: 0.90,
+          drag: 1.04,
+          bumpY: kerbH > 0 ? kerbH : -0.01,
+          rumble: kerbH > 0 ? 0.25 : 0.04,
+          leftBarrier,
+          rightBarrier,
+        };
+      }
     }
 
     if (over <= 4.2) {
