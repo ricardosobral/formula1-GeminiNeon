@@ -5976,6 +5976,7 @@ class InterlagosSim {
   _updateCamera(dt) {
     if (this.customCamera) {
       if (this.carModel.tCamPod) this.carModel.tCamPod.visible = true;
+      if (this.carModel.helmetGrp) this.carModel.helmetGrp.visible = true;
       this.camera.position.set(...this.customCamera.pos);
       this.camera.lookAt(...this.customCamera.look);
       if (this.customCamera.fov && Math.abs(this.camera.fov - this.customCamera.fov) > 0.1) {
@@ -5990,6 +5991,7 @@ class InterlagosSim {
     // Title screen dramatic slow cinematic pan around the F1 car on the Interlagos P1 Grid!
     if (!this.started) {
       if (this.carModel.tCamPod) this.carModel.tCamPod.visible = true;
+      if (this.carModel.helmetGrp) this.carModel.helmetGrp.visible = true;
       const a = this.simTime * 0.18 + 0.55;
       const cx = p.x + Math.sin(p.yaw + a) * 6.8;
       const cz = p.z + Math.cos(p.yaw + a) * 6.8;
@@ -6052,6 +6054,10 @@ class InterlagosSim {
     }
     if (this.carModel.airboxRimGroup) {
       this.carModel.airboxRimGroup.visible = !hideRollHoopForLens;
+    }
+    // The COCKPIT camera sits at the driver's eyes, inside the helmet: hide our own helmet so the visor never blocks the view
+    if (this.carModel.helmetGrp) {
+      this.carModel.helmetGrp.visible = !(mode === 'COCKPIT' && !isLookBack);
     }
 
     // Fixed broadcast vertical FOV (Hor+): T-CAM (67.5° crisp broadcast) & T-CAM HI (72° classic higher/further-back overhead view!)
@@ -6142,9 +6148,12 @@ class InterlagosSim {
       const targetLat = Math.max(-0.014, Math.min(0.014, -p.ayFilt * 0.00038));
       this._cockpitLatShift = (this._cockpitLatShift || 0) + (targetLat - (this._cockpitLatShift || 0)) * latAlpha;
 
+      // Real driver's-eye position: behind the visor, BELOW the halo hoop (the old 0.90 m point was above the helmet
+      // crown, level with the halo, so the hoop sat right across the horizon).
+      const eye = this.carModel.driverEye || { up: 0.739, fwd: 0.235 };
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
-        .addScaledVector(fwd, 0.14)
-        .addScaledVector(up, 0.90 + p.heave * 0.48)
+        .addScaledVector(fwd, eye.fwd)
+        .addScaledVector(up, eye.up + p.heave * 0.48)
         .addScaledVector(rgt, this._cockpitLatShift + shX * 0.32);
       pos.y += shY * 0.32;
 
@@ -7050,6 +7059,7 @@ class InterlagosSim {
     this._updateRacingLineVisuals(dt, forceUi, focus);
     this.sky.update({ x: focus.x, y: focus.y, z: focus.z }, this.simTime);
     const hidePlayerPod = rp.camMode === 'tcam' && targetIdx < 0;
+    if (this.carModel.helmetGrp) this.carModel.helmetGrp.visible = true;
     if (this.carModel.tCamPod) this.carModel.tCamPod.visible = !hidePlayerPod;
     if (this.carModel.airboxRimGroup) this.carModel.airboxRimGroup.visible = !hidePlayerPod;
 

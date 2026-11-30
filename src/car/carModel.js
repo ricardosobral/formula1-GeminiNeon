@@ -1975,6 +1975,9 @@ export class F1CarModel {
     this.airboxRimGroup = null;
     this.helmetGrp = null;
     this._hBasePos = new THREE.Vector3(0, 0.668, 0.14);
+    // Where the driver's eyes are (behind the upper half of the visor), as height above the road and distance ahead of
+    // the car origin. The COCKPIT camera sits exactly here, so it always follows the helmet if the seat is ever moved.
+    this.driverEye = { up: VISUAL_RIDE_LIFT + this._hBasePos.y + 0.035, fwd: this._hBasePos.z + 0.095 };
     this.driverGloves = [];
     this._hRoll = 0;
     this._hYaw = 0;
