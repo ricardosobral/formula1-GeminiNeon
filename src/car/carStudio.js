@@ -1,0 +1,408 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { F1CarModel, LIVERIES } from './carModel.js';
+import { createTrackTextures } from '../scene/textures.js';
+
+const BG_HEX = 0x011947; // Exact FIA 2026 reference navy backdrop
+
+// 10 camera presets carefully matched to the 10 FIA 2026 reference images!
+// Car orientation in F1CarModel: +Z = forward (nose), -Z = rear (rear wing), +X = car LEFT, -X = car RIGHT, +Y = up.
+// Note: In side view (aaf642c6.jpg), nose points LEFT -> camera sits on car's LEFT (+X) looking toward -X!
+// Wait: if camera is at +X looking at 0 with up=+Y, then right on screen = cross(forward(-X), up(+Y)) = -Z (rear)!
+// So +Z (nose) is on the LEFT of screen and -Z (rear) is on the RIGHT! Matches aaf642c6.jpg, a7c81eff.jpg, 1ff1b64f.jpg, 162b0131.jpg!
+const VIEW_PRESETS = {
+  // 1. media_1796004079297_aaf642c6.jpg — Pure Side Profile (full nose-to-tail framing!)
+  side: {
+    label: '02 SIDE PROFILE (ref: aaf642c6)',
+    ortho: false,
+    fov: 18,
+    pos: [24.0, 0.56, 0.12],
+    target: [0, 0.54, 0.12],
+  },
+  // 2. media_1796004079343_162b0131.jpg — Pure Top Planform (full nose-to-tail framing!)
+  top: {
+    label: '08 TOP VIEW (ref: 162b0131)',
+    ortho: true,
+    orthoHalfH: 2.35,
+    pos: [0.0, 14.0, 0.12],
+    target: [0, 0.35, 0.12],
+    up: [-1, 0, 0],
+  },
+  // 3. media_1796004079327_ee9668ad.jpg — Pure Front Low-Level View
+  front: {
+    label: '03 FRONT VIEW (ref: ee9668ad)',
+    ortho: false,
+    fov: 24,
+    pos: [0, 0.52, 8.2],
+    target: [0, 0.50, 0.4],
+  },
+  // 4. media_1796004079353_ef067827.jpg — Front Slightly Elevated View
+  front_hi: {
+    label: '07 FRONT ELEVATED (ref: ef067827)',
+    ortho: false,
+    fov: 26,
+    pos: [0, 1.55, 7.6],
+    target: [0, 0.42, 0.5],
+  },
+  // 5. media_1796004079356_1ff1b64f.jpg — Slightly Elevated Side Profile (nose left)
+  side_hi: {
+    label: '10 SIDE SLIGHTLY ELEVATED (ref: 1ff1b64f)',
+    ortho: false,
+    fov: 21,
+    pos: [18.5, 4.5, 0.20],
+    target: [0, 0.46, 0.10],
+  },
+  // 6. media_1796004079302_a7c81eff.jpg — High Side / Top-Left 3/4 (nose left)
+  top_side_34: {
+    label: '01 HIGH SIDE VIEW (ref: a7c81eff)',
+    ortho: false,
+    fov: 23,
+    pos: [13.5, 8.6, 0.40],
+    target: [0, 0.38, 0.10],
+  },
+  // 7. media_1796004079359_59e4e79d.jpg — Front-Top 3/4 Nose/Wing/Cockpit Close-up
+  front_closeup: {
+    label: '04 FRONT CLOSEUP (ref: 59e4e79d)',
+    ortho: false,
+    fov: 30,
+    pos: [2.85, 2.85, 4.65],
+    target: [0.02, 0.32, 1.42],
+  },
+  // 8. media_1796004079351_3a200ef4.jpg — Low Hero Front-Left 3/4 (nose left)
+  low_front_34: {
+    label: '05 LOW FRONT-LEFT 3/4 (ref: 3a200ef4)',
+    ortho: false,
+    fov: 28,
+    pos: [6.4, 1.12, 5.9],
+    target: [0, 0.44, 0.18],
+  },
+  // 9. media_1796004079356_ad437cff.jpg — High Rear-Right 3/4 (nose right, rear left)
+  rear_34: {
+    label: '06 REAR-RIGHT 3/4 (ref: ad437cff)',
+    ortho: false,
+    fov: 27,
+    pos: [-6.8, 3.8, -5.8],
+    target: [0, 0.38, -0.15],
+  },
+  // 10. media_1796004079352_9468cdde.jpg — High Front-Right 3/4 (nose right)
+  front_right_34: {
+    label: '09 HIGH FRONT-RIGHT 3/4 (ref: 9468cdde)',
+    ortho: false,
+    fov: 28,
+    pos: [-5.8, 2.85, 6.1],
+    target: [0, 0.40, 0.20],
+  },
+  // 11. Dedicated close-up inspecting Airbox Intake, Sculpted Helmet & Recessed Steering Wheel/Column!
+  cockpit_34: {
+    label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
+    ortho: false,
+    fov: 28,
+    pos: [1.55, 1.38, 1.85],
+    target: [0, 0.72, 0.12],
+  },
+};
+
+const params = new URLSearchParams(window.location.search);
+const initView = params.get('view') || 'side';
+const initLivery = params.get('livery') || (LIVERIES.fia2026 ? 'fia2026' : 'cobalt');
+const initCompound = params.get('compound') || 'medium';
+const hideHud = params.get('hud') === '0';
+const showDriverInit = params.get('driver') === '1';
+
+const wrap = document.getElementById('canvas-wrap');
+const hud = document.getElementById('hud');
+const labelEl = document.getElementById('label');
+if (hideHud) {
+  hud.classList.add('hidden');
+  labelEl.style.display = 'none';
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+wrap.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BG_HEX);
+
+// Crisp automotive studio lighting matching FIA 2026 press renders!
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.035).texture;
+scene.environmentIntensity = 1.05;
+
+const hemi = new THREE.HemisphereLight(0xdbeafe, 0x041236, 0.95);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(6, 12, 7);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 1;
+keyLight.shadow.camera.far = 30;
+const d = 4.2;
+keyLight.shadow.camera.left = -d;
+keyLight.shadow.camera.right = d;
+keyLight.shadow.camera.top = d;
+keyLight.shadow.camera.bottom = -d;
+keyLight.shadow.bias = -0.0004;
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0x93c5fd, 1.15);
+fillLight.position.set(-8, 7, -4);
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xe0f2fe, 1.25);
+rimLight.position.set(0, 6, -9);
+scene.add(rimLight);
+
+// Seamless deep-navy studio floor catching subtle soft shadows (2mm below tire tangent so zero bottom clipping!)
+const floorMat = new THREE.ShadowMaterial({ opacity: 0.55 });
+const studioFloor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), floorMat);
+studioFloor.rotation.x = -Math.PI * 0.5;
+studioFloor.position.y = -0.002;
+studioFloor.receiveShadow = true;
+scene.add(studioFloor);
+
+const textures = createTrackTextures(8);
+const car = new F1CarModel(textures.carbonMap, {
+  livery: initLivery,
+  carbonNormal: textures.carbonNormal,
+  flakeNormal: textures.flakeNormal,
+  carAoMap: textures.carAoMap,
+});
+car.setCompound(initCompound);
+scene.add(car.root);
+
+let showDriver = showDriverInit;
+function applyDriverVisibility() {
+  if (car.helmetGrp) car.helmetGrp.visible = showDriver;
+  for (const a of car.driverArms || []) {
+    if (a.armMesh) a.armMesh.visible = showDriver;
+  }
+  for (const g of car.driverGloves || []) {
+    g.visible = showDriver;
+  }
+  if (car.driverVisGroup) car.driverVisGroup.visible = showDriver;
+}
+applyDriverVisibility();
+
+let drsActive = false;
+function applyDrs() {
+  if (car.drsFlap) car.drsFlap.rotation.x = drsActive ? -0.46 : 0;
+  if (car.frontFlap2) car.frontFlap2.rotation.x = drsActive ? 0.08 : 0.24;
+  if (car.frontFlap3) car.frontFlap3.rotation.x = drsActive ? 0.10 : 0.34;
+}
+
+const perspCam = new THREE.PerspectiveCamera(24, window.innerWidth / window.innerHeight, 0.1, 100);
+const orthoCam = new THREE.OrthographicCamera(-3.5, 3.5, 2, -2, 0.1, 100);
+let activeCam = perspCam;
+
+const controls = new OrbitControls(perspCam, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+
+let currentView = initView;
+
+function configureCamForPreset(preset, aspect) {
+  if (preset.ortho) {
+    const hh = preset.orthoHalfH || 1.9;
+    const hw = hh * aspect;
+    orthoCam.left = -hw;
+    orthoCam.right = hw;
+    orthoCam.top = hh;
+    orthoCam.bottom = -hh;
+    orthoCam.up.set(...(preset.up || [0, 1, 0]));
+    orthoCam.position.set(...preset.pos);
+    orthoCam.lookAt(...preset.target);
+    orthoCam.updateProjectionMatrix();
+    return orthoCam;
+  }
+  perspCam.fov = preset.fov || 24;
+  perspCam.aspect = aspect;
+  perspCam.up.set(...(preset.up || [0, 1, 0]));
+  perspCam.position.set(...preset.pos);
+  perspCam.lookAt(...preset.target);
+  perspCam.updateProjectionMatrix();
+  controls.target.set(...preset.target);
+  controls.update();
+  return perspCam;
+}
+
+const GRID6_KEYS = ['side', 'top', 'front', 'top_side_34', 'rear_34', 'front_right_34'];
+const SHEET1_KEYS = ['side', 'top', 'front', 'front_hi'];
+const SHEET2_KEYS = ['top_side_34', 'front_closeup', 'low_front_34', 'rear_34'];
+const SHEET3_KEYS = ['front_right_34', 'side_hi', 'cockpit_34', 'front'];
+const GRID10_KEYS = [
+  'top_side_34', 'side', 'front', 'front_closeup', 'low_front_34',
+  'rear_34', 'front_hi', 'top', 'front_right_34', 'side_hi',
+];
+
+function setView(name) {
+  currentView = name;
+  document.querySelectorAll('#hud button[data-view]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === name);
+  });
+  if (name === 'grid6' || name === 'grid10' || name === 'sheet1' || name === 'sheet2' || name === 'sheet3') {
+    labelEl.textContent = name.toUpperCase();
+    renderNow();
+    return;
+  }
+  const p = VIEW_PRESETS[name] || VIEW_PRESETS.side;
+  activeCam = configureCamForPreset(p, window.innerWidth / window.innerHeight);
+  labelEl.textContent = p.label;
+  renderNow();
+}
+
+function renderMultiGrid(keys, cols, rows) {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const cw = Math.floor(W / cols);
+  const ch = Math.floor(H / rows);
+  renderer.setScissorTest(true);
+  renderer.setViewport(0, 0, W, H);
+  renderer.setScissor(0, 0, W, H);
+  renderer.clear();
+
+  keys.forEach((k, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = col * cw;
+    const y = H - (row + 1) * ch;
+    const cam = configureCamForPreset(VIEW_PRESETS[k], cw / ch);
+    renderer.setViewport(x, y, cw, ch);
+    renderer.setScissor(x, y, cw, ch);
+    renderer.render(scene, cam);
+  });
+  renderer.setScissorTest(false);
+}
+
+function renderNow() {
+  if (currentView === 'grid6') {
+    renderMultiGrid(GRID6_KEYS, 3, 2);
+  } else if (currentView === 'grid10') {
+    renderMultiGrid(GRID10_KEYS, 5, 2);
+  } else if (currentView === 'sheet1') {
+    renderMultiGrid(SHEET1_KEYS, 2, 2);
+  } else if (currentView === 'sheet2') {
+    renderMultiGrid(SHEET2_KEYS, 2, 2);
+  } else if (currentView === 'sheet3') {
+    renderMultiGrid(SHEET3_KEYS, 2, 2);
+  } else {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    renderer.render(scene, activeCam);
+  }
+}
+
+// Populate UI controls
+const selLiv = document.getElementById('sel-livery');
+for (const [k, v] of Object.entries(LIVERIES)) {
+  const opt = document.createElement('option');
+  opt.value = k;
+  opt.textContent = v.name;
+  if (k === initLivery) opt.selected = true;
+  selLiv.appendChild(opt);
+}
+selLiv.addEventListener('change', () => {
+  car.setLivery(selLiv.value);
+  renderNow();
+});
+document.getElementById('btn-drs').addEventListener('click', (e) => {
+  drsActive = !drsActive;
+  e.target.classList.toggle('active', drsActive);
+  applyDrs();
+  renderNow();
+});
+document.getElementById('btn-driver').addEventListener('click', (e) => {
+  showDriver = !showDriver;
+  e.target.classList.toggle('active', showDriver);
+  applyDriverVisibility();
+  renderNow();
+});
+document.querySelectorAll('#hud button[data-view]').forEach((b) => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
+
+const boundsEl = document.getElementById('bounds-info');
+function updateBoundsReadout() {
+  car.root.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(car.root);
+  const sz = b.getSize(new THREE.Vector3());
+  if (boundsEl) {
+    boundsEl.textContent = `L=${sz.z.toFixed(2)}m W=${sz.x.toFixed(2)}m H=${sz.y.toFixed(2)}m Z=[${b.min.z.toFixed(2)}..${b.max.z.toFixed(2)}] Y=[${b.min.y.toFixed(2)}..${b.max.y.toFixed(2)}]`;
+  }
+}
+updateBoundsReadout();
+
+const packTag = params.get('tag') || 'v2';
+const btnSaveOne = document.getElementById('btn-save-one');
+if (btnSaveOne) {
+  btnSaveOne.addEventListener('click', () => {
+    renderNow();
+    const url = renderer.domElement.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${packTag}_${currentView}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    btnSaveOne.textContent = `Saved ${a.download}`;
+  });
+}
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  setView(currentView);
+});
+
+// Expose programmatic API for automated multi-angle capture & verification!
+window.__CAR_STUDIO__ = {
+  setView,
+  setLivery: (k) => { car.setLivery(k); selLiv.value = k; renderNow(); },
+  setCompound: (c) => { car.setCompound(c); renderNow(); },
+  setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); renderNow(); },
+  setDrs: (v) => { drsActive = Boolean(v); applyDrs(); renderNow(); },
+  views: Object.keys(VIEW_PRESETS),
+  captureDataUrl: (viewName) => {
+    setView(viewName);
+    renderNow();
+    return renderer.domElement.toDataURL('image/png');
+  },
+  downloadView: (viewName, filename) => {
+    setView(viewName);
+    renderNow();
+    const url = renderer.domElement.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || `f1_${viewName}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return a.download;
+  },
+  getBounds: () => {
+    car.root.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(car.root);
+    return {
+      min: b.min.toArray(),
+      max: b.max.toArray(),
+      size: b.getSize(new THREE.Vector3()).toArray(),
+    };
+  },
+};
+
+setView(initView);
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (!['grid6', 'grid10', 'sheet1', 'sheet2', 'sheet3'].includes(currentView) && activeCam === perspCam) {
+    controls.update();
+    renderer.render(scene, activeCam);
+  }
+}
+animate();

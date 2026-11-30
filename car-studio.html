@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FIA 2026 F1 Car Model Studio</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #011947; font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: #f8fafc; }
+      #canvas-wrap { position: fixed; inset: 0; }
+      canvas { display: block; width: 100%; height: 100%; }
+      #hud {
+        position: fixed; top: 12px; left: 12px; z-index: 10;
+        display: flex; flex-wrap: wrap; gap: 6px; max-width: 96vw;
+        background: rgba(2, 12, 34, 0.72); backdrop-filter: blur(8px);
+        padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14);
+      }
+      #hud.hidden { display: none; }
+      button, select {
+        background: rgba(255,255,255,0.10); color: #f8fafc; border: 1px solid rgba(255,255,255,0.20);
+        border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer;
+      }
+      button.active { background: #eab308; color: #051330; font-weight: 700; border-color: #facc15; }
+      #label {
+        position: fixed; bottom: 12px; right: 16px; z-index: 10;
+        font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+        color: rgba(255,255,255,0.72); pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="canvas-wrap"></div>
+    <div id="hud">
+      <button data-view="side">Side</button>
+      <button data-view="top">Top</button>
+      <button data-view="front">Front</button>
+      <button data-view="front_hi">Front High</button>
+      <button data-view="side_hi">Side High</button>
+      <button data-view="top_side_34">Top-Side 3/4</button>
+      <button data-view="front_closeup">Front Close</button>
+      <button data-view="low_front_34">Low Front 3/4</button>
+      <button data-view="rear_34">Rear 3/4</button>
+      <button data-view="front_right_34">Front-R 3/4</button>
+      <button data-view="cockpit_34">Cockpit &amp; Helmet</button>
+      <button data-view="sheet1">Sheet 1</button>
+      <button data-view="sheet2">Sheet 2</button>
+      <button data-view="sheet3">Sheet 3</button>
+      <button data-view="grid6">6-View Sheet</button>
+      <select id="sel-livery"></select>
+      <button id="btn-drs">Active Aero</button>
+      <button id="btn-driver">Driver</button>
+      <button id="btn-save-one">Save PNG</button>
+      <span id="bounds-info" style="font-size:11px;opacity:0.8;align-self:center;padding-left:6px;"></span>
+    </div>
+    <div id="label"></div>
+    <script type="module" src="/src/car/carStudio.js"></script>
+  </body>
+</html>

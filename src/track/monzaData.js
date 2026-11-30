@@ -165,9 +165,9 @@ export const THEME = {
   },
   aiLabels: {
     rookie: '~1:30',
-    club:   '~1:25',
+    club:   '~1:24',
     pro:    '~1:21',
-    legend: '~1:17',
+    legend: '~1:16',
   },
   weatherLabels: {
     afternoon: 'Lombardy Sun',

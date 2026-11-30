@@ -731,7 +731,11 @@ export class F1Physics {
         const boostTaper = kmh > 290 ? clamp(1 - ((kmh - 290) / 55) * 0.75, 0.25, 1.0) : 1.0;
         baseW = 130000 * boostTaper;
       }
-      ersPowerW = baseW * gearTorqueMap * (1 - tcCutNow * 0.75);
+      // Off the line a real F1 car is traction-limited, not power-limited: the extra electrical power only
+      // starts to count once downforce builds. Fade deployment in between 50 and 130 km/h so a boosted
+      // standing start stays inside real-world figures (0-100 in ~2.6-2.9 s, 0-200 in ~4.6-5.4 s).
+      const lowSpeedFade = clamp((kmh - 50) / 80, 0.2, 1.0);
+      ersPowerW = baseW * gearTorqueMap * lowSpeedFade * (1 - tcCutNow * 0.75);
       if (this.launchQualityTimer > 0 && this.launchGripBonus < -0.10 && this.speed < 36) {
         const bogFade = Math.min(1, this.launchQualityTimer / 0.95);
         ersPowerW *= clamp(1 + this.launchGripBonus * 1.15 * bogFade, 0.32, 1.0);

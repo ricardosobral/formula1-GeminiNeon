@@ -68,25 +68,25 @@ const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
 export const AI_DIFFICULTY = {
   rookie: {
     name: 'Rookie', label: 'Rookie (~1:22)', desc: 'Accessible GP pace',
-    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0,
+    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0, ersUse: 0.55,
     launchDelayMin: 0.16, launchDelaySpread: 0.18, launchSpoolStart: 0.58, launchSpoolTime: 0.46,
     launchTractionG: 1.15, launchErsW: 98000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
   },
   club: {
     name: 'Club', label: 'Club (~1:15)', desc: 'Real F1 race pace',
-    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5,
+    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5, ersUse: 0.75,
     launchDelayMin: 0.10, launchDelaySpread: 0.12, launchSpoolStart: 0.68, launchSpoolTime: 0.36,
     launchTractionG: 1.24, launchErsW: 145000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
   },
   pro: {
     name: 'Pro', label: 'Pro (~1:11)', desc: 'Front-row qualifying pace',
-    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5,
+    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5, ersUse: 0.90,
     launchDelayMin: 0.05, launchDelaySpread: 0.08, launchSpoolStart: 0.78, launchSpoolTime: 0.26,
     launchTractionG: 1.32, launchErsW: 190000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
   },
   legend: {
     name: 'Legend', label: 'Legend (~1:07)', desc: 'Elite Q3 pole & full ERS attack',
-    mult: 1.0, muScale: 1.16, brakeScale: 1.10, powerW: 592000, vCap: 98.5,
+    mult: 1.0, muScale: 1.16, brakeScale: 1.10, powerW: 592000, vCap: 98.5, ersUse: 1.00,
     launchDelayMin: 0.02, launchDelaySpread: 0.05, launchSpoolStart: 0.85, launchSpoolTime: 0.19,
     launchTractionG: 1.40, launchErsW: 240000, launchSpreadMin: 0.99, launchSpreadGain: 0.36,
   },
@@ -280,6 +280,11 @@ export class AIRivalManager {
       c.lastPassDir = 0;
       c.stuckTimer = 0;
       c.drsOpen = false;
+      c.ersEnergy = 1;
+      c.ersActive = false;
+      c.overtakeActive = false;
+      c.ersBonusV = 0;
+      c.overtakeLatch = 0;
       c.rearSpin = c.spin;
       c._prevSkid = null;
       c.steerVisual = 0;
@@ -416,6 +421,11 @@ export class AIRivalManager {
       c.lastPassDir = 0;
       c.stuckTimer = 0;
       c.drsOpen = false;
+      c.ersEnergy = 1;
+      c.ersActive = false;
+      c.overtakeActive = false;
+      c.ersBonusV = 0;
+      c.overtakeLatch = 0;
       c.rearSpin = c.spin;
       c._prevSkid = null;
       c.pathYaw = null;
@@ -885,9 +895,14 @@ export class AIRivalManager {
       let nearestSlowClearGap = Infinity;
       let nearestSlowLat = 0;
       const slowObstacles = [];
+      // Nearest car ahead / behind along the lap (for 2026 Overtake Mode eligibility and defensive Boost)
+      let ersGapAhead = Infinity;
+      let ersGapBehind = Infinity;
       const applyFollowLimit = (aheadS, aheadLat, aheadSpeed) => {
         let dsAhead = aheadS - c.s;
         if (dsAhead < 0) dsAhead += total;
+        if (dsAhead > 0.4 && dsAhead < 120 && dsAhead < ersGapAhead) ersGapAhead = dsAhead;
+        if (dsAhead > total - 120 && total - dsAhead < ersGapBehind) ersGapBehind = total - dsAhead;
         if (dsAhead <= 0.4 || dsAhead >= 56) return;
         const latGap = Math.abs(myLatPre - aheadLat);
         if (aheadSpeed < 9.5 && dsAhead < 32) {
@@ -1204,9 +1219,55 @@ export class AIRivalManager {
         const curvAbsNow = Math.abs(this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac);
         const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale, spPre.bank);
         const exitThrottleRamp = 0.78 + 0.22 * longAvail;
-        const driverPowerW =
+        let driverPowerW =
           diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * exitThrottleRamp +
           (diffCfg.launchErsW || 0) * launchErsFade;
+
+        // --- 2026 ERS for AI drivers, same rules as the player ---
+        // Boost: usable anywhere while the battery has charge (+130 kW, tapering above 290 km/h).
+        // Overtake Mode: only within 1.0 s of the car ahead (+220 kW held up to 337 km/h, slower battery drain).
+        const kmhNow = c.speed * 3.6;
+        const vRef = Math.max(20, c.speed);
+        const gapSecAhead = ersGapAhead / vRef;
+        const gapSecBehind = ersGapBehind / vRef;
+        c.overtakeLatch = gapSecAhead <= 1.0 ? 2.5 : Math.max(0, (c.overtakeLatch || 0) - dt);
+        const overtakeOk = c.overtakeLatch > 0;
+        // No deployment if the car will be braking within ~3 s (keeps corner entry speeds on the speed table)
+        const lookSamples = Math.max(1, Math.round((c.speed * 3.0) / (total / n)));
+        let minAheadV = Infinity;
+        for (let k = 1; k <= lookSamples; k++) minAheadV = Math.min(minAheadV, tbl[(i0 + k) % n]);
+        const brakingSoon = isBrakingSlope || minAheadV * paceFactor < c.speed * 0.97;
+        const onPower = targetV > c.speed - 0.3 && longAvail > 0.9 && !followBraking &&
+          c.contactThrottleHold <= 0 && launchT > 8 && !c.finished && Math.abs(c.spinAngle || 0) < 0.1;
+        const energy = c.ersEnergy ?? 1;
+        // Keep a reserve unless attacking (within 1 s ahead) or defending (a car within 1.2 s behind)
+        const reserve = overtakeOk ? 0.03 : gapSecBehind < 1.2 ? 0.10 : 0.40;
+        const deploy = onPower && !brakingSoon && kmhNow > 110 && energy > (c.ersActive ? 0.02 : reserve);
+        const ersSkill = diffCfg.ersUse ?? 1.0;
+        if (deploy) {
+          let ersW;
+          if (overtakeOk) {
+            ersW = 220000 * (kmhNow > 337 ? Math.max(0.25, 1 - (kmhNow - 337) / 22) : 1.0);
+          } else {
+            ersW = 130000 * (kmhNow > 290 ? Math.max(0.25, 1 - ((kmhNow - 290) / 55) * 0.75) : 1.0);
+          }
+          driverPowerW += ersW * ersSkill;
+          c.ersEnergy = Math.max(0, energy - dt * (overtakeOk ? 0.079 : 0.110));
+        } else if (targetV < c.speed - 1.5 && c.speed > 15) {
+          c.ersEnergy = Math.min(1, energy + dt * 0.112); // harvesting under braking
+        } else {
+          c.ersEnergy = Math.min(1, energy + dt * 0.014);
+        }
+        c.ersActive = deploy;
+        c.overtakeActive = deploy && overtakeOk;
+        // Extra straight-line speed over the table while deploying; bleeds away before the next braking zone
+        const bonusGoal = deploy ? (overtakeOk ? 4.5 : 2.5) * ersSkill : 0;
+        const bonusNow = c.ersBonusV || 0;
+        c.ersBonusV = bonusNow + Math.max(-1.6 * dt, Math.min(1.2 * dt, bonusGoal - bonusNow));
+        if (!isBrakingSlope && !followBraking && c.ersBonusV > 0.01) {
+          // never more than ~4 km/h beyond this difficulty's top-speed ceiling
+          targetV = Math.min(targetV + c.ersBonusV, Math.max(targetV, diffCfg.vCap + 1.1));
+        }
         const launchG = diffCfg.launchTractionG ?? 1.18;
         const baseTractionG = launchT < 4.0
           ? launchG + (1.26 - launchG) * smoothstep(2.6, 4.0, launchT)

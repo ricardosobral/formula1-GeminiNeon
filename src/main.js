@@ -7,6 +7,30 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 // Broadcast-grade sRGB post-processing lens & color pass (runs AFTER OutputPass so shadows never crush or shift purple!)
 // Adds speed-coupled peripheral radial motion blur (>165 km/h, center apex razor-sharp!), subtle corner CA, warm solar lens halation & anti-banding dither.
+// Sanitises the HDR scene before bloom. One invalid pixel (NaN, or a specular glint that overflows the
+// half-float buffer to Infinity) is otherwise smeared by the bloom blur chain across most of the screen and
+// comes out of tone mapping as a black frame. Invalid values become black and brightness is capped.
+const HdrGuardShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 t = texture2D(tDiffuse, vUv);
+      vec3 c = t.rgb;
+      if (isnan(c.r) || isnan(c.g) || isnan(c.b)) c = vec3(0.0);
+      gl_FragColor = vec4(clamp(c, 0.0, 48.0), 1.0);
+    }
+  `,
+};
+
 const BroadcastGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -161,6 +185,8 @@ class InterlagosSim {
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.hdrGuardPass = new ShaderPass(HdrGuardShader);
+    this.composer.addPass(this.hdrGuardPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
       0.14,
@@ -1550,7 +1576,7 @@ class InterlagosSim {
         ar.slotId = c.gridSlot;
         ar.isAI = true;
         ar.drsActive = Boolean(c.drsOpen);
-        ar.ersActive = false;
+        ar.ersActive = Boolean(c.ersActive);
         ar.braking = (c.brakeTemp || 180) > 480;
         ar.flickSpinActive = Boolean(c.flickSpinActive);
         ar.inPit = Boolean(c.inPit);

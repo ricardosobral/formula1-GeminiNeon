@@ -737,7 +737,8 @@ export class TrackSpline {
   isInDrsZone(sInput) {
     const s = wrapS(sInput, this.totalLength);
     for (const z of this.drsZones) {
-      if (s >= z.start && s <= z.end) return true;
+      // Zones that run across the start/finish line are written with start > end (e.g. Monza 5220 -> 550)
+      if (z.start <= z.end ? (s >= z.start && s <= z.end) : (s >= z.start || s <= z.end)) return true;
     }
     return false;
   }
