@@ -2736,7 +2736,7 @@ export class F1CarModel {
     if (!this.isGhost) {
       // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
       // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
-      const T_NECK = [0, 0.575, 0.150], T_WAIST = [0, 0.410, 0.620];
+      const T_NECK = [0, 0.545, 0.150], T_WAIST = [0, 0.392, 0.620];
       const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
       const tLen = Math.hypot(tDy, tDz);
       const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
@@ -2814,7 +2814,7 @@ export class F1CarModel {
           // Slim shoulder cap joining the chest to the arm
           const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.047, 16, 12), this.sleeveMat);
           shCap.scale.set(1.0, 0.86, 1.08);
-          shCap.position.set(s * 0.172, 0.562, 0.206);
+          shCap.position.set(s * 0.172, 0.535, 0.206);
           driverVisGroup.add(shCap);
 
           // A flat band laid on the chest between two spine positions (so it can never float or dig in)
@@ -2841,7 +2841,7 @@ export class F1CarModel {
 
       // Inner natural ~11.5° reclined F1 driver head posture (preserved cleanly under spring-damper G-force rotations!)
       const helmetTilt = new THREE.Group();
-      helmetTilt.rotation.x = -0.20;
+      helmetTilt.rotation.x = -0.04; // head level, looking straight ahead (it used to pitch up 11 degrees)
       helmetTilt.scale.setScalar(1.10); // real helmet size: ~27 cm wide, 30 cm tall and long (it read as too small in the car)
       helmetGrp.add(helmetTilt);
 
@@ -3228,7 +3228,7 @@ export class F1CarModel {
             side: s,
             rings: RINGS,
             segs: SEGS,
-            shoulder: new THREE.Vector3(s * 0.172, 0.562, 0.206),
+            shoulder: new THREE.Vector3(s * 0.172, 0.535, 0.206),
             pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
             upperLen: 0.265,
             foreLen: 0.250,

@@ -1164,7 +1164,10 @@ export function buildFia2026Halo() {
     const arcBend = smoothstep(0.40, 1.0, t);
 
     // Beefy 42mm-wide aero blade stem tapering into 150mm nose foot & flaring smoothly to ±142mm flush inside hoop!
-    const rx   = 0.0210 + footBlend * 0.012 + yFlare * 0.122;
+    // Slim waist through the middle of the stem (24 mm wide instead of 42 mm) so the driver can see past it;
+    // it keeps its full width at the nose foot and where it fans out into the hoop.
+    const waist = smoothstep(0.08, 0.30, t) * (1 - smoothstep(0.55, 0.80, t));
+    const rx   = 0.0210 - 0.0090 * waist + footBlend * 0.012 + yFlare * 0.122;
     // Perpendicular thickness transitions seamlessly to 27.2mm (1mm inside 28.3mm hoop brow -> ZERO top specular seam!)
     const rTop = 0.0285 + footBlend * 0.014 - yFlare * 0.0014;
     const rBot = 0.0440 + footBlend * 0.022 - yFlare * 0.0168;
@@ -1348,7 +1351,7 @@ export function buildFia2026Helmet() {
   // is its most forward point and the visor/forehead lean back from it; the back is shorter and rounder.
   const lengthAt = (y, uz) => {
     const lean = Math.min(1, Math.max(0, (0.06 - y) / 0.11));
-    const front = 1.24 + 0.07 * lean * lean * (3 - 2 * lean); // 1.24 at the brow -> 1.31 at the chin bar
+    const front = 1.22 + 0.10 * lean * lean * (3 - 2 * lean); // 1.22 at the brow -> 1.32 at the chin bar (jaw bigger than the top)
     return SZ_REAR + (front - SZ_REAR) * smoothstep(-0.3, 0.3, uz);
   };
   const surface = (ny, ux, uz) => {
