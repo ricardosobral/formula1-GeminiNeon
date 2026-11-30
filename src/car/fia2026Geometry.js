@@ -1222,52 +1222,42 @@ export function buildFia2026MirrorShell() {
  * a wide eyeport across the whole front, and no aero add-ons (no pointed chin, no rear spoiler).
  */
 export function buildFia2026Helmet() {
-  const R = 0.130;      // base radius
-  const SX = 0.95;      // width factor  (helmet is ~0.247 m wide)
-  const SZ = 1.06;      // length factor (helmet is ~0.276 m long)
-  const BASE_Y = -0.112; // flat underside
-  const shell = new THREE.SphereGeometry(R, 56, 40);
+  // Proportions taken from the reference photo: ~11% taller than wide, widest at visor height,
+  // dome 12.5 cm above that line and a 15 cm wall below it.
+  const R = 0.130;       // base radius
+  const SX = 0.95;       // width factor  (helmet is ~0.247 m wide)
+  const SZ = 1.06;       // length factor (helmet is ~0.276 m long)
+  const Y0 = 0.020;      // height of the widest line (visor mid-height)
+  const RT = 0.125;      // dome height above Y0
+  const BASE_D = -0.150; // wall depth below Y0 (flat underside at y = -0.130)
+  // NOTE: getHelmetCrownTexture() in carModel.js repeats Y0 / RT / BASE_D to place the paint bands.
+
+  // Point on the outer shell for latitude ny (1 = crown, 0 = widest line, -1 = centre of the underside)
+  // and horizontal unit direction (ux, uz).
+  const surface = (ny, ux, uz) => {
+    if (ny >= 0) {
+      const h = Math.sqrt(Math.max(0, 1 - ny * ny));
+      return [ux * h * R * SX, Y0 + ny * RT, uz * h * R * SZ];
+    }
+    const t = -ny;
+    const wallT = Math.min(1, t / 0.80);
+    // The wall drops almost straight down, tucks in ~7% and rounds into a flat underside
+    const wallR = 1 - 0.045 * wallT * wallT - 0.050 * smoothstep(0.86, 1.0, wallT);
+    const under = t > 0.80 ? 1 - smoothstep(0.80, 1.0, t) : 1;
+    return [ux * R * SX * wallR * under, Y0 + BASE_D * wallT - (1 - under) * 0.003, uz * R * SZ * wallR * under];
+  };
+  const nyOfY = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
+
+  const shell = new THREE.SphereGeometry(R, 64, 48);
   const pos = shell.attributes.position;
   const uv = shell.attributes.uv;
-
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
     const r = Math.hypot(px, py, pz) || 1;
     const nx = px / r, ny = py / r, nz = pz / r;
     const h = Math.max(1e-4, Math.hypot(nx, nz));
-    const ux = nx / h, uz = nz / h; // horizontal direction of this vertex
-    let x, y, z;
-
-    if (ny >= 0) {
-      // Upper half: a plain round dome
-      x = nx * R * SX;
-      y = ny * R;
-      z = nz * R * SZ;
-    } else {
-      // Lower half: instead of curving back in like a ball, the wall drops almost straight down
-      // (narrowing ~9% by the base) and then closes with a flat underside.
-      const t = -ny; // 0 at visor level, 1 at the bottom pole
-      const wallT = Math.min(1, t / 0.80);
-      const wallR = 1 - 0.065 * wallT * wallT - 0.045 * smoothstep(0.82, 1.0, wallT);
-      const under = t > 0.80 ? 1 - smoothstep(0.80, 1.0, t) : 1;
-      x = ux * R * SX * wallR * under;
-      z = uz * R * SZ * wallR * under;
-      y = BASE_Y * wallT - (1 - under) * 0.004;
-      // Chin bar stands a few millimetres proud of the visor opening, evenly across the front
-      const chin = smoothstep(0.13, 0.24, t) * smoothstep(0.0, 0.55, uz) * under;
-      z += chin * 0.006;
-    }
-
-    // Wide eyeport: the shell steps in behind the visor all the way round to the temples
-    if (nz > 0.02 && ny > -0.14 && ny < 0.34) {
-      const eyeY = smoothstep(-0.14, -0.05, ny) * (1 - smoothstep(0.22, 0.32, ny));
-      const eyeZ = smoothstep(0.02, 0.30, nz);
-      const mask = eyeY * eyeZ;
-      x *= 1 - mask * 0.075;
-      z -= mask * 0.016;
-    }
-
-    pos.setXYZ(i, x, y, z);
+    const p = surface(ny, nx / h, nz / h);
+    pos.setXYZ(i, p[0], p[1], p[2]);
     // Keep the sphere's own seam (texture must use RepeatWrapping): front of the helmet at u = 0.75
     uv.setXY(i, uv.getX(i) + 0.5, Math.acos(Math.max(-1, Math.min(1, ny))) / Math.PI);
   }
@@ -1275,20 +1265,18 @@ export function buildFia2026Helmet() {
   uv.needsUpdate = true;
   shell.computeVertexNormals();
 
-  const makeVisorArc = (phiMin, phiMax, rScale, zOff) => {
-    const segU = 30, segV = 8;
+  // A curved sheet lying just proud of the shell between two heights, wrapping round to the temples
+  const makeVisorArc = (yTop, yBot, proud, azMax) => {
+    const segU = 48, segV = 16;
     const vPos = [], vUv = [], vIdx = [];
     for (let iv = 0; iv <= segV; iv++) {
       const tv = iv / segV;
-      const phi = phiMin + (phiMax - phiMin) * tv;
-      const sp = Math.sin(phi), cp = Math.cos(phi);
+      const ny = nyOfY(yTop + (yBot - yTop) * tv);
       for (let iu = 0; iu <= segU; iu++) {
         const tu = iu / segU;
-        const az = (tu * 2 - 1) * 1.36; // wraps round to the temples
-        const vx = Math.sin(az) * sp * R * SX * rScale;
-        const vy = cp * R * rScale;
-        const vz = Math.cos(az) * sp * R * SZ * rScale + zOff;
-        vPos.push(vx, vy, vz);
+        const az = (tu * 2 - 1) * azMax;
+        const p = surface(ny, Math.sin(az), Math.cos(az));
+        vPos.push(p[0] * proud, p[1] + (ny > 0 ? (proud - 1) * ny * RT : 0), p[2] * proud);
         vUv.push(tu, tv);
       }
     }
@@ -1307,8 +1295,9 @@ export function buildFia2026Helmet() {
     return g;
   };
 
-  const visor      = makeVisorArc(1.26, 1.66, 0.965, 0.002);
-  const zylonStrip = makeVisorArc(1.14, 1.27, 1.012, 0.0); // sits just proud of the shell so it never cuts into it
+  // Tall visor (about a third of the helmet's height) with the dark sun strip across its top
+  const visor      = makeVisorArc(0.068, -0.028, 1.010, 1.42);
+  const zylonStrip = makeVisorArc(0.069, 0.040, 1.016, 1.42);
   // A classic helmet has no rear aero spoiler: keep the part (the car model still asks for it) but leave it empty.
   const spoiler = new THREE.BufferGeometry();
   spoiler.setAttribute('position', new THREE.Float32BufferAttribute([], 3));

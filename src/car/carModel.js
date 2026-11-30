@@ -514,65 +514,74 @@ function getHaloDecalTexture() {
 /** Modern metallic multi-tone Senna/Brasil GP helmet crown graphic texture (UV y=0..180 maps directly to the top crown seen in T-CAM!) */
 function getHelmetCrownTexture() {
   if (_sharedHelmetTopTex) return _sharedHelmetTopTex;
-  // Classic yellow helmet paint: green band over the visor, blue/white/green stripes under it, black chin panel.
-  // (No sponsor logos.) The shell's texture coordinate runs by latitude, so each stripe is a horizontal band:
-  // canvas y for a given latitude ny (1 = top of the dome, -1 = underside), front of the helmet at canvas x = 3/4 width.
-  const W = 1024, H = 512;
+  // Classic yellow helmet paint: green band over the visor, navy/white/green stripes under it, black chin panel.
+  // (No sponsor logos.) Bands are placed by real height on the helmet (metres, helmet-local y).
+  // Y0 / RT / BASE_D must match buildFia2026Helmet() in fia2026Geometry.js. Front of the helmet = canvas x at 3/4 width.
+  const W = 2048, H = 1024;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d');
-  const Y = (ny) => (1 - Math.acos(Math.max(-1, Math.min(1, ny))) / Math.PI) * H;
-  const band = (nyTop, nyBot, color) => {
-    ctx.fillStyle = color;
-    ctx.fillRect(0, Y(nyBot), W, Math.max(1, Y(nyTop) - Y(nyBot)));
-  };
+  const Y0 = 0.020, RT = 0.125, BASE_D = -0.150;
+  const nyOf = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
   // NOTE: with the default flipped canvas texture, larger canvas y = higher on the helmet.
+  const Y = (y) => (1 - Math.acos(Math.max(-1, Math.min(1, nyOf(y)))) / Math.PI) * H;
+  const band = (yTop, yBot, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, Y(yBot), W, Math.max(1, Y(yTop) - Y(yBot)));
+  };
+  const panel = (cxPx, halfWPx, yTop, yBot, radius, fill, stroke, lw) => {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(cxPx - halfWPx, Y(yBot), halfWPx * 2, Y(yTop) - Y(yBot), radius);
+    else ctx.rect(cxPx - halfWPx, Y(yBot), halfWPx * 2, Y(yTop) - Y(yBot));
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
+  };
 
-  ctx.fillStyle = '#f7c600'; // warm yellow base
+  ctx.fillStyle = '#f6c400'; // warm yellow base
   ctx.fillRect(0, 0, W, H);
 
-  // Above the visor: thin black + white pinstripes, then the broad green band
-  band(0.745, 0.730, '#101418');
-  band(0.730, 0.705, '#f8fafc');
-  band(0.705, 0.420, '#0a8f3c');
-  band(0.420, 0.405, '#101418');
+  // Above the visor: thin black + white pinstripes, then the green band (its lower edge runs under the visor)
+  band(0.1015, 0.0995, '#101418');
+  band(0.0995, 0.0965, '#f8fafc');
+  band(0.0965, 0.0580, '#0a8a3a');
 
-  // Below the visor: dark blue band, then white / green / white pinstripes
-  // (the blue band starts right at the visor's lower edge, as on the reference helmet)
-  band(-0.060, -0.200, '#0c2a8a');
-  band(-0.200, -0.218, '#f8fafc');
-  band(-0.218, -0.250, '#0a8f3c');
-  band(-0.250, -0.265, '#f8fafc');
+  // Below the visor: thin navy band, then white / green / white pinstripes
+  band(-0.0260, -0.0380, '#0a1c66');
+  band(-0.0380, -0.0412, '#f8fafc');
+  band(-0.0412, -0.0462, '#0a8a3a');
+  band(-0.0462, -0.0492, '#f8fafc');
 
-  // Black chin panel across the front with two bright vent slots and a fine mesh strip
+  // Wide black chin panel with white block lettering and mesh strips under it
   const cx = W * 0.75;
-  const halfW = W * 0.092;
-  const yTop = Y(-0.360), yBot = Y(-0.545); // yTop is the upper edge on the helmet (larger canvas y)
-  ctx.fillStyle = '#0d1014';
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(cx - halfW, yBot, halfW * 2, yTop - yBot, 6);
-  else ctx.rect(cx - halfW, yBot, halfW * 2, yTop - yBot);
-  ctx.fill();
-  ctx.fillStyle = '#c9ced6';
-  const slotY = Y(-0.425);
-  ctx.fillRect(cx - halfW * 0.86, slotY - 2, halfW * 0.50, 5);
-  ctx.fillRect(cx + halfW * 0.36, slotY - 2, halfW * 0.50, 5);
-  ctx.fillStyle = '#3a4048';
-  const meshY = Y(-0.500);
-  ctx.fillRect(cx - halfW * 0.86, meshY - 2, halfW * 0.50, 4);
-  ctx.fillRect(cx + halfW * 0.36, meshY - 2, halfW * 0.50, 4);
+  const halfW = W * 0.106;
+  panel(cx, halfW, -0.0555, -0.0850, 4, '#0d1014');
+  ctx.save();
+  ctx.translate(cx, (Y(-0.0555) + Y(-0.0850)) / 2);
+  ctx.scale(1.35, -1); // canvas is flipped vertically; stretch sideways to offset the tighter vertical mapping
+  ctx.fillStyle = '#f4f6f8';
+  ctx.font = '900 ' + Math.round((Y(-0.0555) - Y(-0.0850)) * 0.78) + 'px Arial, Helvetica, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BRASIL', 0, 2);
+  ctx.restore();
+  ctx.fillStyle = '#2a2f36';
+  for (const sx of [-0.58, 0.58]) {
+    ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0895) - 3, halfW * 0.44, 6);
+  }
 
-  // Small dark-blue badge on the front of the crown (text is drawn mirrored vertically because the canvas is flipped)
-  const bY = Y(0.86), bH = 26, bW = 132;
-  ctx.fillStyle = '#0c2a8a';
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(cx - bW / 2, bY - bH / 2, bW, bH, 5);
-  else ctx.rect(cx - bW / 2, bY - bH / 2, bW, bH);
-  ctx.fill();
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  // Plain white tags low on each cheek
+  for (const sx of [-1, 1]) {
+    panel(cx + sx * W * 0.150, W * 0.013, -0.0900, -0.1160, 4, '#f4f6f8', '#c81e2a', 3);
+  }
+
+  // Navy badge with a white outline across the front of the crown
+  panel(cx, W * 0.074, 0.1385, 0.1200, 8, '#0a1c66', '#f8fafc', 4);
 
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -2783,9 +2792,9 @@ export class F1CarModel {
 
       // Recessed wrap-around iridescent mirror polycarbonate visor
       const visorMat = new THREE.MeshPhysicalMaterial({
-        color: 0x061526,
-        metalness: 0.96,
-        roughness: 0.04,
+        color: 0x2a3440, // smoke tint, a shade lighter than the black sun strip above it
+        metalness: 0.85,
+        roughness: 0.05,
         clearcoat: 1.0,
         iridescence: 0.65,
         iridescenceIOR: 1.5,
@@ -2809,32 +2818,34 @@ export class F1CarModel {
       });
       helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
 
-      // Crisp wide horizontal carbon chinbar intake vent slot (clean angular Bell HP77 jaw — zero center notch!)
-      const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.013, 0.012), alcantaraMat);
-      chinVent.position.set(0, -0.060, 0.100); // tucked inside the shell: the classic chin shows only the painted vent slots
-      chinVent.rotation.x = 0.18;
-      helmetTilt.add(chinVent);
-
-      // Small body-coloured (yellow) crown vents, as on the classic helmet
-      const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf7c600, roughness: 0.22, metalness: 0.1, clearcoat: 1.0 });
+      // Small body-coloured (yellow) crown vents and visor pivots, as on the classic helmet
+      const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf6c400, roughness: 0.2, metalness: 0.1, clearcoat: 1.0 });
       for (const s of [-1, 1]) {
-        const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 12), this.rimMat);
+        const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.005, 16), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
-        pivotBolt.position.set(s * 0.120, 0.016, 0.046);
+        pivotBolt.position.set(s * 0.1185, 0.020, 0.040);
         helmetTilt.add(pivotBolt);
 
-        // Twin top-crown aero intake scoops
-        const topVent = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.026), helmetVentMat);
-        topVent.position.set(s * 0.046, 0.1075, 0.062); // seated on the front of the round dome
-        topVent.rotation.x = 0.50;
+        // Low rounded vent bump sitting on the front of the dome, just above the green band
+        const topVent = new THREE.Group();
+        topVent.position.set(s * 0.0327, 0.1150, 0.0820);
+        topVent.rotation.order = 'ZXY';
+        topVent.rotation.x = 0.62;
+        topVent.rotation.z = -s * 0.22;
+        const ventBump = new THREE.Mesh(new THREE.SphereGeometry(0.011, 16, 10), helmetVentMat);
+        ventBump.scale.set(1.0, 0.42, 1.25);
+        topVent.add(ventBump);
+        const ventSlot = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.0028, 0.004), alcantaraMat);
+        ventSlot.position.set(0, 0.0012, 0.0122);
+        topVent.add(ventSlot);
         helmetTilt.add(topVent);
       }
 
-      // Black rubber base rim around the flat underside of the classic shell
-      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.110, 0.009, 8, 32), alcantaraMat);
+      // Thin black rubber lip around the flat underside of the classic shell
+      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.005, 8, 40), alcantaraMat);
       neckGasket.rotation.x = Math.PI * 0.5;
-      neckGasket.scale.set(0.98, 1.10, 1.0);
-      neckGasket.position.set(0, -0.113, 0.001);
+      neckGasket.scale.set(1.0, 1.12, 1.0);
+      neckGasket.position.set(0, -0.131, 0.0);
       helmetTilt.add(neckGasket);
 
       this.chassis.add(helmetGrp);
