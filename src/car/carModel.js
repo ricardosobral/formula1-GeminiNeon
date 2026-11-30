@@ -1974,7 +1974,7 @@ export class F1CarModel {
     this.tCamPod = null;
     this.airboxRimGroup = null;
     this.helmetGrp = null;
-    this._hBasePos = new THREE.Vector3(0, 0.668, 0.14);
+    this._hBasePos = new THREE.Vector3(0, 0.703, 0.14); // raised 35 mm: helmet crown now sits just under the halo hoop, as in a real car
     // Where the driver's eyes are (behind the upper half of the visor), as height above the road and distance ahead of
     // the car origin. The COCKPIT camera sits exactly here, so it always follows the helmet if the seat is ever moved.
     this.driverEye = { up: VISUAL_RIDE_LIFT + this._hBasePos.y + 0.035, fwd: this._hBasePos.z + 0.095 };
@@ -2117,7 +2117,7 @@ export class F1CarModel {
     const haloGeo = new THREE.TorusGeometry(0.28, 0.022, 5, 12, Math.PI);
     haloGeo.rotateX(Math.PI * 0.5);
     addPart(haloGeo, 0, 0.78, 0.26, 0.12, 0, 0, 0.96, 0.75, 1.48);
-    addPart(new THREE.SphereGeometry(0.135, 10, 7), 0, 0.668, 0.14);
+    addPart(new THREE.SphereGeometry(0.135, 10, 7), 0, 0.703, 0.14);
 
     // 9. Four muscular FIA 2026 outer slick tires (r=0.376m, 0.375m F / 0.475m R, kissing y=0!)
     const wheelSpecs = [
@@ -2736,7 +2736,7 @@ export class F1CarModel {
     if (!this.isGhost) {
       // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
       // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
-      const T_NECK = [0, 0.540, 0.150], T_WAIST = [0, 0.385, 0.620];
+      const T_NECK = [0, 0.575, 0.150], T_WAIST = [0, 0.410, 0.620];
       const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
       const tLen = Math.hypot(tDy, tDz);
       const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
@@ -2814,7 +2814,7 @@ export class F1CarModel {
           // Slim shoulder cap joining the chest to the arm
           const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.047, 16, 12), this.sleeveMat);
           shCap.scale.set(1.0, 0.86, 1.08);
-          shCap.position.set(s * 0.172, 0.527, 0.206);
+          shCap.position.set(s * 0.172, 0.562, 0.206);
           driverVisGroup.add(shCap);
 
           // A flat band laid on the chest between two spine positions (so it can never float or dig in)
@@ -2842,6 +2842,7 @@ export class F1CarModel {
       // Inner natural ~11.5° reclined F1 driver head posture (preserved cleanly under spring-damper G-force rotations!)
       const helmetTilt = new THREE.Group();
       helmetTilt.rotation.x = -0.20;
+      helmetTilt.scale.setScalar(1.10); // real helmet size: ~27 cm wide, 30 cm tall and long (it read as too small in the car)
       helmetGrp.add(helmetTilt);
 
       const hMat = new THREE.MeshPhysicalMaterial({
@@ -3225,7 +3226,7 @@ export class F1CarModel {
             side: s,
             rings: RINGS,
             segs: SEGS,
-            shoulder: new THREE.Vector3(s * 0.172, 0.527, 0.206),
+            shoulder: new THREE.Vector3(s * 0.172, 0.562, 0.206),
             pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
             upperLen: 0.265,
             foreLen: 0.250,
