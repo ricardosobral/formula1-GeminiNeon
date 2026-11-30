@@ -4571,7 +4571,7 @@ class InterlagosSim {
     setTxt('gcar-t-diff', `${s.diffLockPct}%`);
 
     // Tint SVG body to match active constructor livery
-    const liveryColors = { brasil: '#0d6e43', crimson: '#c80815', papaya: '#f97316', silver: '#94a3b8' };
+    const liveryColors = { brasil: '#0d6e43', crimson: '#c80815', papaya: '#f97316', silver: '#94a3b8', fia2026: '#062666' };
     const bodyEl = document.getElementById('gcar-body');
     if (bodyEl) bodyEl.setAttribute('fill', liveryColors[this._currentLivery] || '#0d6e43');
 
@@ -4805,7 +4805,7 @@ class InterlagosSim {
       if (d.weather && ['afternoon', 'golden', 'overcast'].includes(d.weather)) {
         this._setWeatherUI?.(d.weather);
       }
-      if (d.livery && ['brasil', 'crimson', 'papaya', 'silver'].includes(d.livery)) {
+      if (d.livery && ['brasil', 'crimson', 'papaya', 'silver', 'fia2026'].includes(d.livery)) {
         this._setLiveryUI?.(d.livery);
       }
       if (d.compound && ['soft', 'medium', 'hard'].includes(d.compound)) {

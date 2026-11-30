@@ -2731,39 +2731,103 @@ export class F1CarModel {
     this.driverVisGroup = driverVisGroup;
 
     if (!this.isGhost) {
-      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.19, 10, 16), this.sleeveMat);
-      torso.scale.set(1.38, 0.58, 0.90);
-      torso.position.set(0, 0.500, 0.360);
-      torso.rotation.x = 1.24;
-      driverVisGroup.add(torso);
+      // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
+      // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
+      const T_NECK = [0, 0.540, 0.150], T_WAIST = [0, 0.385, 0.620];
+      const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
+      const tLen = Math.hypot(tDy, tDz);
+      const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
+      // [position along spine 0..1, half width, half depth of the chest side]
+      const T_RINGS = [
+        [0.00, 0.060, 0.048],
+        [0.06, 0.120, 0.056],
+        [0.12, 0.168, 0.062],
+        [0.30, 0.160, 0.084],
+        [0.55, 0.138, 0.080],
+        [0.80, 0.125, 0.076],
+        [1.00, 0.118, 0.072],
+      ];
+      const torsoShape = (t) => {
+        let i = 0;
+        while (i < T_RINGS.length - 2 && t > T_RINGS[i + 1][0]) i++;
+        const a = T_RINGS[i], b = T_RINGS[i + 1];
+        let f = Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0])));
+        f = f * f * (3 - 2 * f);
+        return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+      };
+      const torsoPoint = (t, x, lift) => {
+        // point on the chest surface at spine position t and sideways offset x (plus a small lift above the cloth)
+        const [w, d] = torsoShape(t);
+        const dep = d * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) / w), 2.6)), 1 / 2.6) + lift;
+        return new THREE.Vector3(x, T_NECK[1] + tDy * t + tUpY * dep, T_NECK[2] + tDz * t + tUpZ * dep);
+      };
+      {
+        const TR = 26, TS = 28;
+        const tp = [], tuv = [], ti = [];
+        for (let r = 0; r <= TR; r++) {
+          const t = r / TR;
+          const [w, d] = torsoShape(t);
+          const cy = T_NECK[1] + tDy * t, cz = T_NECK[2] + tDz * t;
+          for (let k = 0; k <= TS; k++) {
+            const ang = (k / TS) * Math.PI * 2;
+            const ca = Math.cos(ang), sa = Math.sin(ang);
+            const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / 2.6) * w;
+            const ed = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / 2.6) * d * (sa < 0 ? 0.6 : 1); // flatter back
+            tp.push(ex, cy + tUpY * ed, cz + tUpZ * ed);
+            tuv.push(k / TS, t);
+          }
+        }
+        const st = TS + 1;
+        for (let r = 0; r < TR; r++) {
+          for (let k = 0; k < TS; k++) {
+            const a = r * st + k, b = a + 1, c = a + st, d2 = c + 1;
+            ti.push(a, b, c, b, d2, c);
+          }
+        }
+        for (const end of [0, 1]) {
+          const ci = tp.length / 3;
+          tp.push(0, T_NECK[1] + tDy * end, T_NECK[2] + tDz * end);
+          tuv.push(0.5, end);
+          for (let k = 0; k < TS; k++) {
+            const a = end * TR * st + k;
+            if (end) ti.push(ci, a + 1, a);
+            else ti.push(ci, a, a + 1);
+          }
+        }
+        const torsoGeo = new THREE.BufferGeometry();
+        torsoGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
+        torsoGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tuv, 2));
+        torsoGeo.setIndex(ti);
+        torsoGeo.computeVertexNormals();
+        driverVisGroup.add(new THREE.Mesh(torsoGeo, this.sleeveMat));
+      }
+      const tRecline = Math.atan2(-tDy, tDz); // how far the chest leans back from horizontal
 
       if (!this.isAI) {
-        // Woven-carbon FIA HANS collar & dark crimson Sabelt shoulder harness straps resting ON TOP of reclined chest!
-        const hansGeo = new THREE.TorusGeometry(0.118, 0.015, 8, 20, Math.PI * 1.10);
-        hansGeo.rotateX(Math.PI * 0.48);
-        const hans = new THREE.Mesh(hansGeo, this.carbonMat);
-        hans.position.set(0, 0.578, 0.245);
-        hans.rotation.y = Math.PI;
-        driverVisGroup.add(hans);
-
+        // HANS legs (carbon) lying on the upper chest under the red shoulder belts, which follow the reclined chest
         const strapMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85, metalness: 0.04 });
         const buckleMat = new THREE.MeshStandardMaterial({ color: 0xb0bac8, roughness: 0.28, metalness: 0.85 });
         for (const s of [-1, 1]) {
-          // Muscular deltoid shoulder bolster seamlessly joining chest to continuous IK arm mesh!
-          const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 12), this.sleeveMat);
-          shCap.scale.set(0.96, 0.76, 1.12);
-          shCap.position.set(s * 0.168, 0.556, 0.285);
+          // Slim shoulder cap joining the chest to the arm
+          const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.047, 16, 12), this.sleeveMat);
+          shCap.scale.set(1.0, 0.86, 1.08);
+          shCap.position.set(s * 0.172, 0.527, 0.206);
           driverVisGroup.add(shCap);
 
-          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.009, 0.22), strapMat);
-          strap.position.set(s * 0.088, 0.568, 0.348);
-          strap.rotation.x = 0.22;
-          strap.rotation.y = s * -0.09;
-          driverVisGroup.add(strap);
+          // A flat band laid on the chest between two spine positions (so it can never float or dig in)
+          const layBand = (t0, x0, t1, x1, width, thick, lift, mat) => {
+            const p0 = torsoPoint(t0, x0, lift), p1 = torsoPoint(t1, x1, lift);
+            const band = new THREE.Mesh(new THREE.BoxGeometry(width, thick, p0.distanceTo(p1)), mat);
+            band.position.copy(p0).add(p1).multiplyScalar(0.5);
+            band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), p1.clone().sub(p0).normalize());
+            driverVisGroup.add(band);
+          };
+          layBand(0.10, s * 0.082, 0.27, s * 0.076, 0.050, 0.008, 0.002, this.carbonMat); // HANS leg
+          layBand(0.12, s * 0.084, 0.47, s * 0.060, 0.040, 0.006, 0.008, strapMat);       // shoulder belt
 
-          const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.013, 0.022), buckleMat);
-          buckle.position.set(s * 0.082, 0.560, 0.400);
-          buckle.rotation.x = 0.22;
+          const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.011, 0.022), buckleMat);
+          buckle.position.copy(torsoPoint(0.47, s * 0.060, 0.010));
+          buckle.rotation.x = tRecline;
           driverVisGroup.add(buckle);
         }
       }
@@ -2816,7 +2880,9 @@ export class F1CarModel {
         opacity: 0.72,
         side: THREE.DoubleSide,
       });
-      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
+      if (this.geos.helmetGeos.spoiler?.attributes?.position?.count > 0) {
+        helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
+      }
 
       // Small body-coloured (yellow) crown vents and visor pivots, as on the classic helmet
       const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf6c400, roughness: 0.2, metalness: 0.1, clearcoat: 1.0 });
@@ -2853,7 +2919,20 @@ export class F1CarModel {
     }
 
     // Sculpted Lowered Flat-Blade Aero FIA 2026 Halo Hoop + Wide Y-Fillet Pillar!
-    const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, this.solidPaintMat));
+    // The halo is ALWAYS glossy black carbon, whatever the livery (owner's request) - never body colour.
+    const haloMat = this.isGhost
+      ? this.carbonMat
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x08090b,
+          normalMap: this.carbonNormal,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          metalness: 0.26,
+          roughness: 0.18,
+          clearcoat: 0.96,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.65,
+        });
+    const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, haloMat));
     this.chassis.add(haloMesh);
 
     // Sleek Low-Profile FIA 2026 Wing Mirrors with Crisp Thin L-Stay (horizontal upper blade + vertical lower stay!)
@@ -3143,10 +3222,10 @@ export class F1CarModel {
             side: s,
             rings: RINGS,
             segs: SEGS,
-            shoulder: new THREE.Vector3(s * 0.168, 0.556, 0.285),
+            shoulder: new THREE.Vector3(s * 0.172, 0.527, 0.206),
             pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
-            upperLen: 0.205,
-            foreLen: 0.208,
+            upperLen: 0.265,
+            foreLen: 0.250,
             wristAnchor,
             armMesh,
             armGeo,
@@ -3232,13 +3311,13 @@ export class F1CarModel {
     this.swTiltPivot.updateMatrix();
     this.steeringWheelSpin.updateMatrix();
 
-    // Anatomical padded 3-layer FIA Nomex arm radius profile (shoulder 0.056m -> elbow 0.047m -> forearm 0.043m -> wrist 0.032m!)
+    // Lean athletic arm in a race suit (radius: shoulder 47 mm -> bicep 42 -> elbow 37 -> forearm 36 -> wrist 29)
     const evalRadius = (t) => {
-      if (t < 0.25) return 0.056 - (t / 0.25) * 0.006;             // deltoid -> bicep
-      if (t < 0.50) return 0.050 - ((t - 0.25) / 0.25) * 0.003;    // bicep -> elbow gather
-      if (t < 0.68) return 0.047 - ((t - 0.50) / 0.18) * 0.004;    // brachioradialis swell
+      if (t < 0.25) return 0.047 - (t / 0.25) * 0.005;             // shoulder -> bicep
+      if (t < 0.50) return 0.042 - ((t - 0.25) / 0.25) * 0.005;    // bicep -> elbow
+      if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
       const u = (t - 0.68) / 0.32;
-      return 0.043 - u * 0.011;                                    // forearm taper into matte glove cuff
+      return 0.036 - u * 0.007;                                    // forearm taper into the glove cuff
     };
 
     for (let i = 0; i < this.driverArms.length; i++) {
