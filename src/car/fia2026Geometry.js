@@ -212,37 +212,38 @@ export function buildFia2026UnifiedBody() {
       let px = sx * wMax;
       let py = cy + sy * ry;
 
-      // A. SLIM FLAT-SIDED DOLPHIN ENGINE COVER SPINE + GENEROUS SILKY CONCAVE SHOULDER FILLET (Refs 2, 6, 9!)
+      // A. SLIM FLAT-SIDED DOLPHIN ENGINE COVER SPINE + GENEROUS SILKY CONCAVE SHOULDER FILLET (C1-CONTINUOUS AT EQUATOR!)
+      // Multiply upper-deck offsets by smooth `sy` weight (0 at sa=0 equator -> 1 across top deck) so py(0+) === py(0-)!
+      // Completely eliminates ANY horizontal mid-flank ledge, step, or shadow void along the sidepods!
       if (isTop && dorsalH > 0.001) {
         const ax = Math.abs(px);
-        // Slim rounded crest (~7.5cm half-width at top) flaring smoothly through a wide generous concave fillet into shoulder!
         const uSpine = ax / Math.max(0.055, dorsalW * 1.48);
         const coreSpine = Math.exp(-Math.pow(uSpine, 2.25));
         const softFillet = Math.exp(-Math.pow(ax / Math.max(0.14, dorsalW * 3.10), 2.0)) * 0.16;
         const spineShape = Math.min(1.0, coreSpine * 0.88 + softFillet);
-        // Subtle smooth outer shoulder drop (clean downwash deck, ZERO pinched trough!)
-        const outerDrop = Math.pow(Math.min(1, ax / Math.max(0.28, wMax)), 2.15) * 0.095 * pm;
-        py = yDeck + dorsalH * spineShape - outerDrop;
+        const outerDrop = Math.pow(Math.min(1, ax / Math.max(0.28, wMax)), 2.2) * 0.065 * pm;
+        const topBlend = Math.pow(Math.max(0, sy), 0.75); // 0 cleanly at equator -> 1 on top deck!
+        py = cy + sy * ry + topBlend * (dorsalH * spineShape - outerDrop);
       } else if (isTop && pm > 0.01) {
-        // Gentle downward sweep across outer sidepod upper shoulder beside cockpit
+        // Gentle downward sweep across outer sidepod upper shoulder beside cockpit (0 at equator -> smooth C1!)
         const ax = Math.abs(px);
-        const outerT = smoothstep(0.26, Math.max(0.32, wMax), ax);
-        py -= outerT * outerT * 0.068 * pm;
+        const outerT = smoothstep(0.28, Math.max(0.34, wMax), ax);
+        const topBlend = Math.pow(Math.max(0, sy), 0.75);
+        py -= topBlend * outerT * outerT * 0.052 * pm;
       }
 
-      // B. TAUT, SUBTLE LOWER SIDEPOD UNDERCUT ONLY NEAR FLOOR (FULL CONVEX BLUE BELLY ALL THE WAY DOWN!)
+      // B. TAUT, SUBTLE LOWER SIDEPOD UNDERCUT ONLY NEAR FLOOR (ONE UNBROKEN CONVEX C-CURVE DOWN TO FLOOR!)
       if (!isTop && uc > 0.001) {
         const axFrac = Math.abs(sx);
-        // Concentrated strictly in the bottom 35% of the lower curve so mid-flank stays 100% convex & full!
-        const bottomOnly = Math.pow(Math.max(0, -sa), 1.85) * Math.sin(Math.min(1, -sa) * Math.PI);
+        const bottomOnly = Math.pow(Math.max(0, -sa), 1.95) * Math.sin(Math.min(1, -sa) * Math.PI);
         px *= 1 - uc * bottomOnly * axFrac;
       }
 
-      // C. GENTLE SMOOTH FORWARD CHIN UNDERCUT BELOW SIDEPOD BROW (strictly smooth — ZERO void/ledge!)
-      if (frontChinMask > 0.001 && Math.abs(px) > 0.30 && py < 0.34) {
-        const outM = smoothstep(0.30, 0.50, Math.abs(px));
-        const lowM = smoothstep(0.34, 0.10, py);
-        px *= 1 - frontChinMask * outM * lowM * 0.22;
+      // C. SUBTLE FORWARD CHIN UNDERCUT STRICTLY BELOW BARGEBOARD HEIGHT (ZERO mid-height crease!)
+      if (frontChinMask > 0.001 && Math.abs(px) > 0.34 && py < 0.28) {
+        const outM = smoothstep(0.34, 0.56, Math.abs(px));
+        const lowM = smoothstep(0.28, 0.08, py);
+        px *= 1 - frontChinMask * outM * lowM * 0.16;
       }
 
       // D. SMOOTH ROUNDED U-SHAPED COCKPIT OPENING (covered cleanly by dedicated spline-lofted coaming rim bezel!)
@@ -555,13 +556,13 @@ export function buildFia2026SidepodIntake(s) {
     return g;
   };
 
-  // Wide sleek horizontal-D overbite mouth sitting slightly proud of swept leading shoulder & blending back cleanly!
-  // Outer cheek wraps smoothly to x=0.695 (wide horizontal presence in Refs 3 & 7!), lower lip dropped to y=0.355!
-  const rBlend = makeD(0.275, 0.725, 0.335, 0.580, 0.420, 0.180, 0.035);
-  const rLip   = makeD(0.282, 0.695, 0.350, 0.562, 0.575, 0.340, 0.075);
-  const rIn    = makeD(0.296, 0.674, 0.364, 0.546, 0.568, 0.334, 0.068);
-  const rMid   = makeD(0.305, 0.650, 0.370, 0.538, 0.485, 0.265, 0.045);
-  const rDeep  = makeD(0.315, 0.605, 0.378, 0.525, 0.285, 0.145, 0.020);
+  // Flush seamlessly-blended wide horizontal-D intake hugging the EXACT 38° swept leading shoulder wMax(z)!
+  // At x=0.29 -> z=0.58; at x=0.64 -> z=0.25 (DEAD FLUSH on sidepod shoulder — ZERO protruding box collar under mirror!)
+  const rBlend = makeD(0.270, 0.655, 0.320, 0.585, 0.380, 0.060, 0.025);
+  const rLip   = makeD(0.285, 0.635, 0.345, 0.556, 0.575, 0.245, 0.055);
+  const rIn    = makeD(0.298, 0.618, 0.358, 0.542, 0.568, 0.240, 0.048);
+  const rMid   = makeD(0.306, 0.595, 0.365, 0.534, 0.485, 0.195, 0.032);
+  const rDeep  = makeD(0.315, 0.560, 0.375, 0.520, 0.280, 0.110, 0.015);
 
   return {
     lip: loft([rMid, rIn, rLip, rBlend], false, false),
@@ -664,15 +665,15 @@ export function buildFia2026FloorAndBargeboard() {
   };
 
   const makeBargeboardAndScroll = (s) => {
-    // Part A: TALL (~40% tire height!) vertical-leading-edge curving 3D in-wash bargeboard twisting gracefully INWARD!
+    // Part A: TALL (~42% tire height!) vertical-leading-edge curving 3D in-wash bargeboard w/ sleek CONVEX top arch!
     // Matches Refs 1, 2, 4, 5, 6, 8, 9 cleanly — NO blocky rectangular floor shelf!
     const inwashVane = makeLoftedBlade(s, [
-      { z:  1.08, xBot: 0.900, xTop: 0.925, yBot: 0.044, yTop: 0.365, thick: 0.017 },
-      { z:  0.94, xBot: 0.875, xTop: 0.900, yBot: 0.044, yTop: 0.352, thick: 0.018 },
-      { z:  0.74, xBot: 0.825, xTop: 0.840, yBot: 0.045, yTop: 0.295, thick: 0.017 },
-      { z:  0.50, xBot: 0.755, xTop: 0.755, yBot: 0.046, yTop: 0.215, thick: 0.015 },
-      { z:  0.26, xBot: 0.680, xTop: 0.675, yBot: 0.048, yTop: 0.135, thick: 0.014 },
-      { z:  0.08, xBot: 0.625, xTop: 0.620, yBot: 0.050, yTop: 0.088, thick: 0.012 },
+      { z:  1.08, xBot: 0.900, xTop: 0.925, yBot: 0.044, yTop: 0.398, thick: 0.017 },
+      { z:  0.94, xBot: 0.875, xTop: 0.900, yBot: 0.044, yTop: 0.390, thick: 0.018 },
+      { z:  0.74, xBot: 0.825, xTop: 0.840, yBot: 0.045, yTop: 0.345, thick: 0.017 },
+      { z:  0.50, xBot: 0.755, xTop: 0.755, yBot: 0.046, yTop: 0.260, thick: 0.015 },
+      { z:  0.26, xBot: 0.680, xTop: 0.675, yBot: 0.048, yTop: 0.160, thick: 0.014 },
+      { z:  0.08, xBot: 0.625, xTop: 0.620, yBot: 0.050, yTop: 0.095, thick: 0.012 },
     ], 26, 8, 0.022);
 
     // Subtle slim horizontal floor-foot vane ONLY tucked along bottom edge of bargeboard (Ref 4 & Ref 5!)
@@ -790,19 +791,20 @@ export function buildFia2026FrontWing() {
     sweepBack: 0.11, ampArch: 0.048, centerDip: 0.010, tipDrop: 0.006, tipLift: 0.068,
   });
 
-  // TALL (~65% front tire height = 0.465m local -> 0.533m world!), THIN, INWARD-CAMBERED curved front wing endplate (Refs 2, 3, 5, 7, 9!)
+  // EXACT-HEIGHT (~50% front tire OD = 0.295m local -> 0.378m world, DEAD LEVEL w/ wheel hub & strictly BELOW nose in Ref 2!)
+  // Smooth rounded convex upper sweep (NO overly tall pointy shark-fin peak!) + subtle inward camber (Refs 2, 3, 5, 7, 9!)
   const makeCurvedFwEndplate = (s) => {
     const epShape = new THREE.Shape();
     // sx = -z: front at sx=-0.02 (z=+0.02), rear at sx=+0.66 (z=-0.66)
-    epShape.moveTo(-0.02, 0.012);
-    epShape.quadraticCurveTo(0.02, -0.010, 0.14, -0.010);
-    epShape.lineTo(0.61, -0.008);
-    epShape.quadraticCurveTo(0.66, 0.004, 0.66, 0.075);
-    epShape.lineTo(0.64, 0.415);
-    epShape.quadraticCurveTo(0.61, 0.465, 0.49, 0.448);
-    // Bold sweeping convex upper dolphin-fin arc rising cleanly to ~65% tire height (Ref 2 & Ref 5!)
-    epShape.bezierCurveTo(0.32, 0.415, 0.14, 0.260, 0.03, 0.115);
-    epShape.quadraticCurveTo(-0.02, 0.052, -0.02, 0.012);
+    epShape.moveTo(-0.02, 0.010);
+    epShape.quadraticCurveTo(0.02, -0.008, 0.14, -0.008);
+    epShape.lineTo(0.61, -0.006);
+    epShape.quadraticCurveTo(0.66, 0.006, 0.66, 0.068);
+    epShape.lineTo(0.64, 0.245);
+    epShape.quadraticCurveTo(0.61, 0.296, 0.48, 0.290);
+    // Smooth gentle convex dolphin-fin upper sweep staying strictly below nosecone profile (Ref 2 & Ref 5!)
+    epShape.bezierCurveTo(0.32, 0.272, 0.15, 0.185, 0.03, 0.090);
+    epShape.quadraticCurveTo(-0.02, 0.044, -0.02, 0.010);
     epShape.closePath();
 
     const geo = new THREE.ExtrudeGeometry(epShape, {
@@ -816,13 +818,13 @@ export function buildFia2026FrontWing() {
     geo.rotateY(Math.PI * 0.5);
     geo.translate(-0.0055, 0, 0);
 
-    // Sculpt smooth subtle inward camber so from Front view (Refs 3 & 7) endplates curve gracefully toward nose!
+    // Subtle graceful inward camber matching Ref 3 & Ref 7 Front views
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
       const ly = pos.getY(i);
-      const tH = smoothstep(0.06, 0.465, ly);
-      const camberIn = -s * tH * tH * 0.042;
+      const tH = smoothstep(0.05, 0.296, ly);
+      const camberIn = -s * tH * tH * 0.024;
       pos.setX(i, lx + camberIn);
     }
     pos.needsUpdate = true;
@@ -833,28 +835,21 @@ export function buildFia2026FrontWing() {
   };
 
   // ICONIC FIA 2026 LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE (Refs 3, 4, 7, 8, 9!)
-  // +45% longer fore-to-aft (0.76m chord reaching right near front tire face in Ref 4 & Ref 8 Top!)
-  // ZERO sky-pointing "elf-shoe" curl: dips low outside endplate -> arches gently over outwash tunnel -> rolls smoothly flat/down at outer edge!
+  // Raised outer bottom edge +1.4cm so it stays cleanly above ground contact line with razor-crisp outer aero curl!
   const makeLowArchFootplate = (s) => {
     const nU = 26;
     const nV = 20;
-    const thick = 0.012;
+    const thick = 0.011;
     const pos = [], uvs = [], idx = [];
 
     const evalSurf = (u, v) => {
-      // Sleek rectangular-trapezoidal top planform matching Ref 4 & Ref 8 Top view!
       const widthScale = 0.86 + 0.14 * smoothstep(0.0, 0.25, v);
-      const xLocal = s * u * 0.262 * widthScale; // |x| = 0.752 + 0.262 = 1.014m (flush with outer front tire edge!)
+      const xLocal = s * u * 0.262 * widthScale;
       const rearT = smoothstep(0.05, 0.85, v);
-      // Ref 3 Front view cross-section:
-      // u=0.00: meets endplate base cleanly (y = +0.010)
-      // u=0.28: dips low near tarmac (y = -0.022)
-      // u=0.72: arches smoothly UP over low outwash tunnel (y = +0.032 + 0.018*rearT)
-      // u=1.00: rolls gently outward & slightly DOWN (y = +0.018 + 0.014*rearT — crisp horizontal aero vane, NO elf shoe!)
-      const lowDip = -0.026 * Math.exp(-Math.pow((u - 0.26) / 0.22, 2));
+      const lowDip = -0.016 * Math.exp(-Math.pow((u - 0.26) / 0.22, 2));
       const tunnelArch = Math.exp(-Math.pow((u - 0.74) / 0.28, 2)) * (0.028 + 0.022 * rearT);
-      const outerRoll = -0.012 * Math.pow(Math.max(0, (u - 0.78) / 0.22), 1.8);
-      const yLocal = 0.004 + lowDip + tunnelArch + outerRoll;
+      const outerRoll = -0.008 * Math.pow(Math.max(0, (u - 0.80) / 0.20), 1.8);
+      const yLocal = 0.012 + lowDip + tunnelArch + outerRoll;
       const zFront = 0.02 - u * 0.08;
       const zBack = -0.74 + u * 0.02;
       const zLocal = zFront + (zBack - zFront) * v;
@@ -987,12 +982,12 @@ export function buildFia2026RearWing() {
     sh.quadraticCurveTo(0.32, 0.222, 0.335, 0.135);
     sh.lineTo( 0.340, -0.380);
     sh.quadraticCurveTo(0.335, -0.495, 0.215, -0.495);
-    // Broad rounded lower skirt curving cleanly forward right behind rear tire!
-    sh.lineTo( 0.045, -0.495);
-    sh.quadraticCurveTo(-0.040, -0.490, -0.055, -0.350);
+    // Broad rounded lower skirt sweeping +9cm further forward in a smooth tire-hugging arc (Refs 2 & 6!)
+    sh.lineTo(-0.045, -0.495);
+    sh.quadraticCurveTo(-0.115, -0.485, -0.125, -0.340);
     // Smooth continuous tire-hugging concave-to-convex leading arc up to rounded upper corner!
-    sh.bezierCurveTo(-0.075, -0.190, -0.145, -0.040, -0.175,  0.105);
-    sh.quadraticCurveTo(-0.180,  0.224, -0.13,  0.232);
+    sh.bezierCurveTo(-0.135, -0.185, -0.165, -0.040, -0.178,  0.105);
+    sh.quadraticCurveTo(-0.182,  0.224, -0.13,  0.232);
     sh.closePath();
 
     const geo = new THREE.ExtrudeGeometry(sh, {
@@ -1223,28 +1218,42 @@ export function buildFia2026MirrorShell() {
  */
 export function buildFia2026Helmet() {
   // Proportions taken from the reference photo: ~11% taller than wide, widest at visor height,
-  // dome 12.5 cm above that line and a 15 cm wall below it.
+  // an 11 cm dome over a long 16.5 cm near-vertical wall, squarish face, tight bottom corner.
   const R = 0.130;       // base radius
   const SX = 0.95;       // width factor  (helmet is ~0.247 m wide)
   const SZ = 1.06;       // length factor (helmet is ~0.276 m long)
-  const Y0 = 0.020;      // height of the widest line (visor mid-height)
-  const RT = 0.125;      // dome height above Y0
-  const BASE_D = -0.150; // wall depth below Y0 (flat underside at y = -0.130)
+  const Y0 = 0.035;      // height where the dome reaches full width (40% down from the crown, as in the photo)
+  const RT = 0.110;      // dome height above Y0
+  const BASE_D = -0.165; // wall depth below Y0 (flat underside at y = -0.130)
+  const CORNER = 0.016;  // radius of the rounded bottom corner
   // NOTE: getHelmetCrownTexture() in carModel.js repeats Y0 / RT / BASE_D to place the paint bands.
 
   // Point on the outer shell for latitude ny (1 = crown, 0 = widest line, -1 = centre of the underside)
   // and horizontal unit direction (ux, uz).
   const surface = (ny, ux, uz) => {
+    // Plan shape: a plain ellipse at the back, squarer across the face (broad flat-ish front like the reference)
+    const front = smoothstep(-0.2, 0.4, uz);
+    const n = 2 + 0.45 * front * (ny >= 0 ? 1 - ny : 1);
+    const sum = Math.pow(Math.abs(ux), n) + Math.pow(Math.abs(uz), n);
+    const k = sum > 1e-9 ? Math.pow(sum, -1 / n) : 0; // exactly on the vertical axis (the two poles)
+    const ax = ux * k * R * SX, az = uz * k * R * SZ;
     if (ny >= 0) {
       const h = Math.sqrt(Math.max(0, 1 - ny * ny));
-      return [ux * h * R * SX, Y0 + ny * RT, uz * h * R * SZ];
+      return [ax * h, Y0 + ny * RT, az * h];
     }
     const t = -ny;
     const wallT = Math.min(1, t / 0.80);
-    // The wall drops almost straight down, tucks in ~7% and rounds into a flat underside
-    const wallR = 1 - 0.045 * wallT * wallT - 0.050 * smoothstep(0.86, 1.0, wallT);
+    // Long, almost vertical wall (only ~3% tuck-in) ending in a tight rounded bottom corner
+    const q = Math.max(0, (wallT - (1 - CORNER / -BASE_D)) / (CORNER / -BASE_D));
+    let inset = 0.03 * wallT * wallT * R + CORNER * (1 - Math.sqrt(Math.max(0, 1 - q * q)));
+    // Shallow scallop low on each cheek, its upper edge rising towards the side
+    const side = Math.abs(Math.atan2(ux, uz));
+    const thr = 0.86 - 0.14 * smoothstep(0.5, 1.3, side);
+    inset += 0.003 * smoothstep(thr, thr + 0.05, wallT) * smoothstep(0.45, 0.75, side) * (1 - smoothstep(1.35, 1.7, side));
+    const hr = Math.hypot(ax, az) || 1;
+    const wallR = Math.max(0, 1 - inset / hr);
     const under = t > 0.80 ? 1 - smoothstep(0.80, 1.0, t) : 1;
-    return [ux * R * SX * wallR * under, Y0 + BASE_D * wallT - (1 - under) * 0.003, uz * R * SZ * wallR * under];
+    return [ax * wallR * under, Y0 + BASE_D * wallT - (1 - under) * 0.003, az * wallR * under];
   };
   const nyOfY = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
 

@@ -130,15 +130,15 @@ wrap.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(BG_HEX);
 
-// Crisp automotive studio lighting matching FIA 2026 press renders!
+// Crisp automotive studio lighting matching FIA 2026 press renders (controlled envMap so curved flanks stay rich navy!)
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.035).texture;
-scene.environmentIntensity = 1.05;
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.045).texture;
+scene.environmentIntensity = 0.62;
 
-const hemi = new THREE.HemisphereLight(0xdbeafe, 0x041236, 0.95);
+const hemi = new THREE.HemisphereLight(0xdbeafe, 0x041236, 0.88);
 scene.add(hemi);
 
-const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.25);
 keyLight.position.set(6, 12, 7);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
@@ -348,7 +348,7 @@ function updateBoundsReadout() {
 }
 updateBoundsReadout();
 
-const packTag = params.get('tag') || 'v5';
+const packTag = params.get('tag') || 'v6';
 const btnSaveOne = document.getElementById('btn-save-one');
 if (btnSaveOne) {
   btnSaveOne.addEventListener('click', () => {

@@ -157,17 +157,17 @@ export const LIVERIES = {
   },
   fia2026: {
     name: 'FIA 2026 Concept',
-    primary: 0x06235e,
+    primary: 0x052058,
     secondary: 0xfacc15,
     accent: 0xea580c,
-    hexPrimary: '#06235e',
-    hexPrimaryDark: '#031338',
+    hexPrimary: '#052058',
+    hexPrimaryDark: '#021030',
     hexSecondary: '#facc15',
     hexAccent: '#ea580c',
     gloveHex: 0xfacc15,
     number: '26',
-    metalness: 0.24,
-    roughness: 0.16,
+    metalness: 0.25,
+    roughness: 0.25,
   },
 };
 
@@ -522,7 +522,7 @@ function getHelmetCrownTexture() {
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d');
-  const Y0 = 0.020, RT = 0.125, BASE_D = -0.150;
+  const Y0 = 0.035, RT = 0.110, BASE_D = -0.165;
   const nyOf = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
   // NOTE: with the default flipped canvas texture, larger canvas y = higher on the helmet.
   const Y = (y) => (1 - Math.acos(Math.max(-1, Math.min(1, nyOf(y)))) / Math.PI) * H;
@@ -1758,11 +1758,11 @@ export class F1CarModel {
         normalScale: flakeScale,
         metalness: liv.metalness,
         roughness: liv.roughness,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.028,
-        ior: 1.54,
-        reflectivity: 1.0,
-        envMapIntensity: 1.12,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.085,
+        ior: 1.50,
+        reflectivity: 0.85,
+        envMapIntensity: 0.78,
       });
       this.solidPaintMat = new THREE.MeshPhysicalMaterial({
         color: liv.primary,
@@ -1770,10 +1770,10 @@ export class F1CarModel {
         normalScale: flakeScale,
         metalness: liv.metalness,
         roughness: liv.roughness,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.028,
-        ior: 1.54,
-        envMapIntensity: 1.12,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.085,
+        ior: 1.50,
+        envMapIntensity: 0.78,
       });
       this.podMatL = new THREE.MeshPhysicalMaterial({
         map: getSidepodTexture(this.liveryKey, liv, 1),
@@ -2823,14 +2823,14 @@ export class F1CarModel {
       for (const s of [-1, 1]) {
         const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.005, 16), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
-        pivotBolt.position.set(s * 0.1185, 0.020, 0.040);
+        pivotBolt.position.set(s * 0.1210, 0.020, 0.040);
         helmetTilt.add(pivotBolt);
 
         // Low rounded vent bump sitting on the front of the dome, just above the green band
         const topVent = new THREE.Group();
-        topVent.position.set(s * 0.0327, 0.1150, 0.0820);
+        topVent.position.set(s * 0.0350, 0.1150, 0.0870);
         topVent.rotation.order = 'ZXY';
-        topVent.rotation.x = 0.62;
+        topVent.rotation.x = 0.68;
         topVent.rotation.z = -s * 0.22;
         const ventBump = new THREE.Mesh(new THREE.SphereGeometry(0.011, 16, 10), helmetVentMat);
         ventBump.scale.set(1.0, 0.42, 1.25);
@@ -2842,9 +2842,9 @@ export class F1CarModel {
       }
 
       // Thin black rubber lip around the flat underside of the classic shell
-      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.005, 8, 40), alcantaraMat);
+      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.005, 8, 40), alcantaraMat);
       neckGasket.rotation.x = Math.PI * 0.5;
-      neckGasket.scale.set(1.0, 1.12, 1.0);
+      neckGasket.scale.set(1.0, 1.14, 1.0);
       neckGasket.position.set(0, -0.131, 0.0);
       helmetTilt.add(neckGasket);
 
