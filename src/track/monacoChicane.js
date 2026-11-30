@@ -65,7 +65,8 @@ export function getMonacoChicaneData(track) {
   // straight ahead exiting Tunnel Louis II before tapering smoothly back to Tribune K1-K3 (s=2215).
   const R0 = [sp0.x + sp0.rx * off0, sp0.z + sp0.rz * off0];
   const R3 = [sp1.x + sp1.rx * off1, sp1.z + sp1.rz * off1];
-  const R1 = [R0[0] + sp0.fx * 98, R0[1] + sp0.fz * 98];
+  // Control point nudged 2.2 m outward so the straight-on wall keeps the full street margin through the tunnel-exit kink
+  const R1 = [R0[0] + sp0.fx * 98 + sp0.rx * 2.2, R0[1] + sp0.fz * 98 + sp0.rz * 2.2];
   const R2 = [R3[0] - sp1.fx * 72 + 18, R3[1] - sp1.fz * 72 - 34];
 
   const N = 120;

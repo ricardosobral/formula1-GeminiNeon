@@ -672,7 +672,8 @@ export class AIRivalManager {
       let cornerV = denom > 0.05 ? Math.sqrt((muLat * AI_MASS * AI_G) / denom) : cfg.vCap;
       const bankBonus = 1 + Math.abs(this.track.points[i].bank) * 0.65;
       cornerV *= bankBonus;
-      vTable[i] = Math.min(cfg.vCap, Math.max(19.5, cornerV));
+      // Floor of ~41 km/h (was 70): lets the AI slow properly for genuine hairpins such as Monaco's Grand Hotel
+      vTable[i] = Math.min(cfg.vCap, Math.max(11.5, cornerV));
     }
 
     // 2. Forward power-, Kamm friction-circle-, aero-drag-, rolling-, DRS-, AND hill-slope-limited acceleration pass
