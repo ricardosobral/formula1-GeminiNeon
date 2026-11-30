@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  buildFia2026Fuselage,
-  buildFia2026AirboxAndCover,
-  buildFia2026Sidepod,
+  buildFia2026UnifiedBody,
+  buildFia2026CockpitRim,
+  buildFia2026AirboxIntake,
+  buildFia2026SidepodIntake,
   buildFia2026FloorAndBargeboard,
   buildFia2026FrontWing,
   buildFia2026RearWing,
@@ -156,16 +157,16 @@ export const LIVERIES = {
   },
   fia2026: {
     name: 'FIA 2026 Concept',
-    primary: 0x09347a,
+    primary: 0x06235e,
     secondary: 0xfacc15,
     accent: 0xea580c,
-    hexPrimary: '#09347a',
-    hexPrimaryDark: '#041c47',
+    hexPrimary: '#06235e',
+    hexPrimaryDark: '#031338',
     hexSecondary: '#facc15',
     hexAccent: '#ea580c',
     gloveHex: 0xfacc15,
     number: '26',
-    metalness: 0.38,
+    metalness: 0.24,
     roughness: 0.16,
   },
 };
@@ -351,27 +352,28 @@ function createAirfoilWingGeo(
   return geo;
 }
 
-/** High-resolution 18-inch Pirelli P Zero F1 slick tire with plump rounded shoulders */
+/** High-resolution 18-inch Pirelli P Zero F1 slick tire with softly crowned tread & bulging rounded sidewalls! */
 function createTireProfileGeometry(radius, width) {
   const hw = width * 0.5;
-  const rRim = radius * 0.615;
+  const rRim = radius * 0.625;
   const pts = [
-    new THREE.Vector2(rRim, -hw * 0.88),
-    new THREE.Vector2(radius * 0.69, -hw * 0.96),
-    new THREE.Vector2(radius * 0.79, -hw * 1.012),
-    new THREE.Vector2(radius * 0.885, -hw * 1.022),
-    new THREE.Vector2(radius * 0.958, -hw * 0.962),
-    new THREE.Vector2(radius * 0.993, -hw * 0.84),
-    new THREE.Vector2(radius, -hw * 0.62),
-    new THREE.Vector2(radius, hw * 0.62),
-    new THREE.Vector2(radius * 0.993, hw * 0.84),
-    new THREE.Vector2(radius * 0.958, hw * 0.962),
-    new THREE.Vector2(radius * 0.885, hw * 1.022),
-    new THREE.Vector2(radius * 0.79, hw * 1.012),
-    new THREE.Vector2(radius * 0.69, hw * 0.96),
-    new THREE.Vector2(rRim, hw * 0.88),
+    new THREE.Vector2(rRim, -hw * 0.86),
+    new THREE.Vector2(radius * 0.70, -hw * 0.96),
+    new THREE.Vector2(radius * 0.80, -hw * 1.036),
+    new THREE.Vector2(radius * 0.880, -hw * 1.048),
+    new THREE.Vector2(radius * 0.938, -hw * 0.992),
+    new THREE.Vector2(radius * 0.976, -hw * 0.855),
+    new THREE.Vector2(radius * 0.994, -hw * 0.62),
+    new THREE.Vector2(radius * 1.005, 0),
+    new THREE.Vector2(radius * 0.994, hw * 0.62),
+    new THREE.Vector2(radius * 0.976, hw * 0.855),
+    new THREE.Vector2(radius * 0.938, hw * 0.992),
+    new THREE.Vector2(radius * 0.880, hw * 1.048),
+    new THREE.Vector2(radius * 0.80, hw * 1.036),
+    new THREE.Vector2(radius * 0.70, hw * 0.96),
+    new THREE.Vector2(rRim, hw * 0.86),
   ];
-  const geo = new THREE.LatheGeometry(pts, 48);
+  const geo = new THREE.LatheGeometry(pts, 52);
   geo.rotateZ(Math.PI * 0.5);
   return geo;
 }
@@ -512,77 +514,70 @@ function getHaloDecalTexture() {
 /** Modern metallic multi-tone Senna/Brasil GP helmet crown graphic texture (UV y=0..180 maps directly to the top crown seen in T-CAM!) */
 function getHelmetCrownTexture() {
   if (_sharedHelmetTopTex) return _sharedHelmetTopTex;
+  // Classic yellow helmet paint: green band over the visor, blue/white/green stripes under it, black chin panel.
+  // (No sponsor logos.) The shell's texture coordinate runs by latitude, so each stripe is a horizontal band:
+  // canvas y for a given latitude ny (1 = top of the dome, -1 = underside), front of the helmet at canvas x = 3/4 width.
+  const W = 1024, H = 512;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = W;
+  c.height = H;
   const ctx = c.getContext('2d');
+  const Y = (ny) => (1 - Math.acos(Math.max(-1, Math.min(1, ny))) / Math.PI) * H;
+  const band = (nyTop, nyBot, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, Y(nyBot), W, Math.max(1, Y(nyTop) - Y(nyBot)));
+  };
+  // NOTE: with the default flipped canvas texture, larger canvas y = higher on the helmet.
 
-  // Rich metallic pearl-gold base gradient
-  const baseG = ctx.createLinearGradient(0, 0, 0, 512);
-  baseG.addColorStop(0.0, '#10243d'); // deep metallic sapphire pole core
-  baseG.addColorStop(0.16, '#008749'); // emerald racing halo around crown
-  baseG.addColorStop(0.24, '#f5c400'); // warm metallic Senna gold
-  baseG.addColorStop(1.0, '#eab308');
-  ctx.fillStyle = baseG;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = '#f7c600'; // warm yellow base
+  ctx.fillRect(0, 0, W, H);
 
-  // Crisp white & gold concentric crown accent rings (immediately visible from T-CAM above!)
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 52, 512, 8);
-  ctx.fillStyle = '#ffd000';
-  ctx.fillRect(0, 62, 512, 10);
-  ctx.fillStyle = '#071320';
-  ctx.fillRect(0, 114, 512, 10);
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 124, 512, 6);
+  // Above the visor: thin black + white pinstripes, then the broad green band
+  band(0.745, 0.730, '#101418');
+  band(0.730, 0.705, '#f8fafc');
+  band(0.705, 0.420, '#0a8f3c');
+  band(0.420, 0.405, '#101418');
 
-  // Twin sweeping carbon-black aero crown speed stripes & intake vents facing forward/up
-  ctx.fillStyle = '#0e141d';
-  ctx.fillRect(184, 72, 26, 52);
-  ctx.fillRect(302, 72, 26, 52);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(190, 78, 14, 6);
-  ctx.fillRect(308, 78, 14, 6);
+  // Below the visor: dark blue band, then white / green / white pinstripes
+  // (the blue band starts right at the visor's lower edge, as on the reference helmet)
+  band(-0.060, -0.200, '#0c2a8a');
+  band(-0.200, -0.218, '#f8fafc');
+  band(-0.218, -0.250, '#0a8f3c');
+  band(-0.250, -0.265, '#f8fafc');
 
-  // Upper crown crisp motorsport wordmark & shield accent (positioned right in T-CAM visible latitude!)
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'italic 900 26px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BRASIL GP', 256, 94);
-
-  // Subtle geometric chevron stripe across brow (y=155..205)
-  ctx.fillStyle = '#007a3d';
+  // Black chin panel across the front with two bright vent slots and a fine mesh strip
+  const cx = W * 0.75;
+  const halfW = W * 0.092;
+  const yTop = Y(-0.360), yBot = Y(-0.545); // yTop is the upper edge on the helmet (larger canvas y)
+  ctx.fillStyle = '#0d1014';
   ctx.beginPath();
-  ctx.moveTo(0, 168);
-  ctx.lineTo(256, 148);
-  ctx.lineTo(512, 168);
-  ctx.lineTo(512, 186);
-  ctx.lineTo(256, 166);
-  ctx.lineTo(0, 186);
-  ctx.closePath();
+  if (ctx.roundRect) ctx.roundRect(cx - halfW, yBot, halfW * 2, yTop - yBot, 6);
+  else ctx.rect(cx - halfW, yBot, halfW * 2, yTop - yBot);
   ctx.fill();
+  ctx.fillStyle = '#c9ced6';
+  const slotY = Y(-0.425);
+  ctx.fillRect(cx - halfW * 0.86, slotY - 2, halfW * 0.50, 5);
+  ctx.fillRect(cx + halfW * 0.36, slotY - 2, halfW * 0.50, 5);
+  ctx.fillStyle = '#3a4048';
+  const meshY = Y(-0.500);
+  ctx.fillRect(cx - halfW * 0.86, meshY - 2, halfW * 0.50, 4);
+  ctx.fillRect(cx + halfW * 0.36, meshY - 2, halfW * 0.50, 4);
 
-  ctx.fillStyle = '#0b3b9c';
+  // Small dark-blue badge on the front of the crown (text is drawn mirrored vertically because the canvas is flipped)
+  const bY = Y(0.86), bH = 26, bW = 132;
+  ctx.fillStyle = '#0c2a8a';
   ctx.beginPath();
-  ctx.moveTo(0, 188);
-  ctx.lineTo(256, 168);
-  ctx.lineTo(512, 188);
-  ctx.lineTo(512, 200);
-  ctx.lineTo(256, 180);
-  ctx.lineTo(0, 200);
-  ctx.closePath();
+  if (ctx.roundRect) ctx.roundRect(cx - bW / 2, bY - bH / 2, bW, bH, 5);
+  else ctx.rect(cx - bW / 2, bY - bH / 2, bW, bH);
   ctx.fill();
-
-  // Classic lower Senna side stripes
-  ctx.fillStyle = '#008749';
-  ctx.fillRect(0, 266, 512, 34);
-  ctx.fillStyle = '#0b3b9c';
-  ctx.fillRect(0, 312, 512, 26);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
+  t.wrapS = THREE.RepeatWrapping;
   _sharedHelmetTopTex = t;
   return t;
 }
@@ -1022,50 +1017,82 @@ function getLiveryBodyTexture(liveryKey, liv) {
   ctx.fillRect(620, 0, 296, 2048);
 
   if (liveryKey === 'fia2026') {
-    // FIA 2026 Concept contour stripes: sweeping Yellow -> Orange -> Red tri-band along nose flanks & engine cover shoulder!
-    // u=0/1 is LEFT (+X), u=0.5 is RIGHT (-X), u=0.25 is TOP SPINE!
-    const drawTriBand = (xCenter, dir) => {
-      // Runs smoothly from nose tip (y=40) along upper-mid flank to rear tail (y=1920)
-      const bands = [
-        [0, 14, '#facc15'],      // upper bright yellow contour line
-        [dir * 18, 11, '#fb923c'], // mid warm orange stripe
-        [dir * 32, 9, '#dc2626'],  // lower crimson accent stripe
-      ];
-      for (const [xOff, w, col] of bands) {
-        ctx.fillStyle = col;
-        ctx.fillRect(xCenter + xOff - w * 0.5, 48, w, 1860);
-      }
+    // FIA 2026 Unified Body Contour Stripes: sweeping Yellow shoulder line + Orange & Crimson lower sidepod curves!
+    // u=0/1 is LEFT outer flank (+X), u=0.25 is TOP SPINE, u=0.5 is RIGHT outer flank (-X), u=0.75 is belly.
+    // v=0 (y=0) is nose tip z=+2.905, v=0.45 (y=920) is sidepod front, v=0.65 (y=1330) is engine cover mid, v=1 (y=2048) is tail!
+    const drawCurve = (pts, width, color) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.stroke();
     };
-    drawTriBand(88, -1);   // Left upper flank (u ≈ 0.086)
-    drawTriBand(424, 1);   // Right upper flank (u ≈ 0.414)
+    // Left (+X, near u=0..0.18) and Right (-X, near u=0.32..0.50) symmetrical sweeping ribbons!
+    const drawSideRibbons = (isLeft) => {
+      const mx = (u) => (isLeft ? u * 1024 : (0.5 - u) * 1024);
+      // 1. Upper bright yellow contour: along nose side -> smoothly rides sidepod shoulder ridge -> rear tail!
+      drawCurve([
+        [mx(0.082), 55], [mx(0.088), 520], [mx(0.105), 880],
+        [mx(0.118), 1180], [mx(0.112), 1480], [mx(0.088), 1820], [mx(0.070), 1960],
+      ], 14, '#fef08a');
+      // 2. Sweeping warm orange stripe: nose lower flank -> dips down along mid-sidepod belly -> rises aft!
+      drawCurve([
+        [mx(0.058), 80], [mx(0.062), 560], [mx(0.045), 920],
+        [mx(0.024), 1240], [mx(0.032), 1540], [mx(0.056), 1840],
+      ], 14, '#fb923c');
+      // 3. Lower crimson accent stripe tracing the deep sidepod flank crease!
+      drawCurve([
+        [mx(0.038), 120], [mx(0.042), 580], [mx(0.026), 940],
+        [mx(0.008), 1260], [mx(0.014), 1560], [mx(0.036), 1840],
+      ], 10, '#dc2626');
+    };
+    drawSideRibbons(true);
+    drawSideRibbons(false);
 
-    // Crisp yellow leading nose-tip arc wrapping cleanly around the spoon nose!
+    // Crisp yellow leading nose-tip arc wrapping cleanly around the broad spoon nose!
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(85, 8, 342, 22);
+    ctx.fillRect(72, 6, 368, 22);
     ctx.fillStyle = '#ea580c';
-    ctx.fillRect(92, 30, 328, 12);
+    ctx.fillRect(82, 28, 348, 11);
 
-    // Subtle crisp white circular FIA-inspired roundel on nose tip (y ≈ 115) & "26" racing badge (y ≈ 390)!
+    // Crisp white circular FIA roundel on nose tip (y ≈ 115) & "26" racing badge (y ≈ 385)!
     ctx.save();
-    ctx.translate(256, 122);
+    ctx.translate(256, 118);
     ctx.rotate(Math.PI);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 22px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '900 20px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('FIA', 0, 1);
     ctx.restore();
 
     ctx.save();
-    ctx.translate(256, 388);
+    ctx.translate(256, 382);
     ctx.rotate(Math.PI);
     ctx.fillStyle = '#facc15';
     ctx.font = 'italic 900 84px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('26', 0, 0);
     ctx.restore();
+
+    // Clean white circular FIA crests on the flat-sided engine cover flanks (u≈0.19 left, u≈0.31 right, y≈1460!)
+    for (const [cx, rot] of [[192, Math.PI * 0.5], [320, -Math.PI * 0.5]]) {
+      ctx.save();
+      ctx.translate(cx, 1450);
+      ctx.rotate(rot);
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.94)';
+      ctx.font = '900 24px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('FIA', 0, 1);
+      ctx.restore();
+    }
   } else {
     // Sleek cobalt blue lower nosecone flank wedges + razor-sharp gold pinstripe (exact Nano Banana 3/4 hero!)
     ctx.fillStyle = liv.hexAccent;
@@ -1534,36 +1561,40 @@ function createThickKinkedPanelGeo(stations, flipWinding = false) {
   return crisp;
 }
 
-// Shared static high-res geometries across all F1 cars (Exact FIA 2026 Concept Spec!)
+// Shared static high-res geometries across all F1 cars (v4 Unified Class-A FIA 2026 Spec!)
 let _sharedGeos = null;
 function getSharedGeos() {
   if (_sharedGeos) return _sharedGeos;
 
-  // 1. Unified FIA 2026 Monocoque (Drooping Spoon Nose -> Recessed U-Cockpit -> Dolphin Engine Cover)
-  const fuselage = buildFia2026Fuselage();
+  // 1. SINGLE CONTINUOUS UNIFIED BODYWORK: Thin Flush Wide Nose -> Smooth U-Cockpit -> Lush Elliptical-Teardrop
+  //    Sidepods w/ Full Convex Belly -> Generous Shoulder Fillet -> Slim Extended Dorsal Spine -> Blunt Tail!
+  const fuselage = buildFia2026UnifiedBody();
 
-  // 1b. Rounded Horseshoe/Oval Airbox Hood + Continuous Dolphin-Back Engine Cover (NO boxy hexagon, NO shark fin!)
-  const { airboxOuter, airboxLip, airboxDuct, airboxNeck } = buildFia2026AirboxAndCover();
+  // 1a. Clean Spline-Lofted Body-Colored Cockpit Coaming Bezel + Integrated Flush Alcantara Headrest Surround!
+  const { cockpitRim, headrest } = buildFia2026CockpitRim();
 
-  // 2. Seamless Teardrop Downwash Sidepods + Integrated Overbite Crescent Radiator Inlets!
-  const sideL = buildFia2026Sidepod(1);
-  const sideR = buildFia2026Sidepod(-1);
+  // 1b. Flush Thin-Walled Narrow Horseshoe/Inverted-U Hollow Airbox Intake (NO stovepipe overhang!)
+  const { airboxOuter, airboxLip, airboxDuct } = buildFia2026AirboxIntake();
 
-  // 3. Flat Carbon Floor + Single Sculpted Sweeping In-Wash Bargeboard & Floor-Edge Scroll!
+  // 2. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (+30% wider, -5.5cm lower, ZERO sawtooth!)
+  const podInletL = buildFia2026SidepodIntake(1);
+  const podInletR = buildFia2026SidepodIntake(-1);
+
+  // 3. Trimmed Rear-Set Carbon Floor + Tall (~40% Tire Height) Curving 3D In-Wash Bargeboard & Floor-Edge Scroll!
   const { floor, bargeboardL, bargeboardR } = buildFia2026FloorAndBargeboard();
 
-  // 4. Sculpted 3-Element Gull-Wing Front Wing + Curved Endplates + S-Curved Outwash Footplates!
-  const { fwMain, fwFlap2, fwFlap3, fwEndplate, fwFootplateL, fwFootplateR } = buildFia2026FrontWing();
+  // 4. True FIA 2026 Front Wing: Tall Inward-Cambered Endplates + Low Inverted-Arch Longer Footplates + 3D Cambered Blades!
+  const { fwMain, fwFlap2, fwFlap3, fwEndplateL, fwEndplateR, fwFootplateL, fwFootplateR } = buildFia2026FrontWing();
 
-  // 5. Sculpted 3-Element FIA 2026 Rear Wing + Curved Full-Skirted Endplates!
+  // 5. Full-Depth Curved FIA 2026 Rear Wing + Deeper Tightly-Nested 3-Element Assembly!
   const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildFia2026RearWing();
 
-  // 6. Sculpted Painted Body-Color FIA 2026 Halo (Elliptical Airfoil Hoop + Flared Front Pillar!)
+  // 6. Lowered Flat-Blade Aero FIA 2026 Halo w/ Sculpted Y-Fillet!
   const halo = buildFia2026Halo();
 
-  // 7. Tires (18-inch 720mm outer diameter — preserved exactly so physics ride height stays untouched!)
-  const frontTire = createTireProfileGeometry(0.36, 0.32);
-  const rearTire = createTireProfileGeometry(0.36, 0.415);
+  // 7. Muscular FIA 2026 Pirelli Slick Tires (r=0.376m -> ~4.79:1 WB/TD ratio, wider 0.375m F / 0.475m R!)
+  const frontTire = createTireProfileGeometry(0.376, 0.375);
+  const rearTire  = createTireProfileGeometry(0.376, 0.475);
 
   // 8. Butterfly carbon F1 steering wheel
   const swShape = new THREE.Shape();
@@ -1590,26 +1621,26 @@ function getSharedGeos() {
     uv.needsUpdate = true;
   }
 
-  // 9. FIA 2026 Smooth Domed Aerodynamic Wheel Covers!
-  const wheelCoverFL = buildFia2026WheelCover(0.320, 1);
-  const wheelCoverFR = buildFia2026WheelCover(0.320, -1);
-  const wheelCoverRL = buildFia2026WheelCover(0.415, 1);
-  const wheelCoverRR = buildFia2026WheelCover(0.415, -1);
+  // 9. FIA 2026 Smooth Domed Aerodynamic Wheel Covers matched to wider muscular slicks!
+  const wheelCoverFL = buildFia2026WheelCover(0.375, 1);
+  const wheelCoverFR = buildFia2026WheelCover(0.375, -1);
+  const wheelCoverRL = buildFia2026WheelCover(0.475, 1);
+  const wheelCoverRR = buildFia2026WheelCover(0.475, -1);
 
   // 10. Rear Venturi diffuser strakes
   const strakeParts = [];
   for (const sx of [-0.42, -0.26, -0.12, 0.12, 0.26, 0.42]) {
     const b = new THREE.BoxGeometry(0.014, 0.145, 0.46);
-    b.translate(sx, 0.112, -2.08);
+    b.translate(sx, 0.112, -2.02);
     strakeParts.push(b);
   }
   const diffStrakes = mergeSimpleGeos(strakeParts);
   for (const p of strakeParts) p.dispose();
 
-  // 11. Sleek FIA 2026 rounded-trapezoid F1 wing mirror housing + normalized-UV glass lens!
+  // 11. Sleek Low-Profile FIA 2026 wing mirror housing + glass lens
   const { mirrorShell, mirrorGlass } = buildFia2026MirrorShell();
 
-  // 12. Sculpted Aerodynamic Modern F1 Helmet (angular chinbar, recessed eyeport, curved visor, Zylon brow, rear spoiler!)
+  // 12. Sculpted Angular Modern FIA 8860 F1 Helmet
   const helmetGeos = buildFia2026Helmet();
 
   // Vertical octagonal FIA rear crash-structure rain-light lens
@@ -1627,21 +1658,21 @@ function getSharedGeos() {
 
   _sharedGeos = {
     fuselage,
+    cockpitRim,
+    headrest,
     airboxOuter,
     airboxLip,
     airboxDuct,
-    airboxNeck,
-    podL: sideL.podGeo,
-    podR: sideR.podGeo,
-    podInletL: sideL.inlet,
-    podInletR: sideR.inlet,
+    podInletL,
+    podInletR,
     floor,
     bargeboardL,
     bargeboardR,
     fwMain,
     fwFlap2,
     fwFlap3,
-    fwEndplate,
+    fwEndplateL,
+    fwEndplateR,
     fwFootplateL,
     fwFootplateR,
     rwMain,
@@ -1667,10 +1698,10 @@ function getSharedGeos() {
 }
 
 // Purely visual F1 ground-effect stance constants (zero physics impact!):
-// Crisp static clearances with FULL round unclipped tires sitting cleanly on y=0!
-const VISUAL_RIDE_LIFT = 0.042;  // +42mm sprung chassis lift above asphalt (~1.2cm higher than v1!)
-const VISUAL_RAKE_RAD = 0.0085;  // +0.49° positive forward rake (rear diffuser higher than nose)
-const VISUAL_HUB_SHIFT = 0.015;  // matches loadedDrop = 0.000 (full round tire profile!)
+// Crisp low-slung FIA 2026 stance with full round unclipped tires kissing y=0!
+const VISUAL_RIDE_LIFT = 0.036;
+const VISUAL_RAKE_RAD = 0.0075;
+const VISUAL_HUB_SHIFT = 0.031; // matches r=0.376m tire center vs 0.345m legacy nominal hub!
 
 export class F1CarModel {
   constructor(carbonMap, options = {}) {
@@ -1829,12 +1860,12 @@ export class F1CarModel {
         map: carbonMap,
         normalMap: this.carbonNormal,
         normalScale: new THREE.Vector2(0.75, 0.75),
-        color: 0x0e1118,
-        metalness: 0.22,
-        roughness: 0.44,
-        clearcoat: 0.24,
-        clearcoatRoughness: 0.34,
-        envMapIntensity: 0.55,
+        color: 0x0a0d13,
+        metalness: 0.16,
+        roughness: 0.50,
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.40,
+        envMapIntensity: 0.30,
       });
       this.finNumMat = new THREE.MeshBasicMaterial({
         map: getFinNumberTexture(this.liveryKey, liv),
@@ -1934,7 +1965,7 @@ export class F1CarModel {
     this.tCamPod = null;
     this.airboxRimGroup = null;
     this.helmetGrp = null;
-    this._hBasePos = new THREE.Vector3(0, 0.692, 0.16);
+    this._hBasePos = new THREE.Vector3(0, 0.668, 0.14);
     this.driverGloves = [];
     this._hRoll = 0;
     this._hYaw = 0;
@@ -2017,7 +2048,8 @@ export class F1CarModel {
       const curLen = this._tmpDir.length() || link.restLen;
       link.mesh.position.copy(link.inner).addScaledVector(this._tmpDir, 0.5);
       link.mesh.quaternion.setFromUnitVectors(this._tmpUp, this._tmpDir.multiplyScalar(1 / curLen));
-      link.mesh.scale.set(0.60, curLen / link.restLen, 1.90);
+      // Beefier wide-chord flat carbon aerodynamic F1 wishbone fairing (matches Refs 4 & 8 Top view!)
+      link.mesh.scale.set(0.34, curLen / link.restLen, 4.10);
     }
   }
 
@@ -2045,50 +2077,47 @@ export class F1CarModel {
     // 3. Central monocoque & cockpit waist (+0.66 -> -0.24)
     addPart(new THREE.BoxGeometry(0.56, 0.36, 0.92), 0, 0.36, 0.21);
 
-    // 4. Tapered engine cover & overhead airbox cowling (-0.22 -> -2.20)
-    const coverGeo = new THREE.CylinderGeometry(0.14, 0.33, 2.00, 8, 1);
+    // 4. Tapered dolphin engine cover & overhead airbox cowling (-0.22 -> -2.14, NO sharkfin!)
+    const coverGeo = new THREE.CylinderGeometry(0.12, 0.28, 1.92, 8, 1);
     coverGeo.rotateX(-Math.PI * 0.5);
-    addPart(coverGeo, 0, 0.49, -1.20, -0.155, 0, 0, 0.92, 1.04, 1.0);
+    addPart(coverGeo, 0, 0.52, -1.16, -0.16, 0, 0, 0.90, 1.02, 1.0);
 
-    // 5. Sleek dorsal sharkfin
-    addPart(new THREE.BoxGeometry(0.022, 0.26, 1.48), 0, 0.72, -1.08, -0.09, 0, 0);
-
-    // 6. Twin tapered undercut sidepods (left +X, right -X, tucked inward toward coke-bottle rear)
+    // 5. Twin wide teardrop sidepods (left +X, right -X, tucked inward toward coke-bottle rear)
     for (const s of [-1, 1]) {
-      const podGeo = new THREE.CylinderGeometry(0.14, 0.27, 2.18, 8, 1);
+      const podGeo = new THREE.CylinderGeometry(0.16, 0.31, 2.15, 8, 1);
       podGeo.rotateX(-Math.PI * 0.5);
-      addPart(podGeo, s * 0.54, 0.31, -0.44, -0.075, s * 0.07, 0, 1.06, 0.78, 1.0);
+      addPart(podGeo, s * 0.54, 0.31, -0.44, -0.075, s * 0.07, 0, 1.12, 0.78, 1.0);
     }
 
-    // 7. Single-element swept Front Wing & endplates (exact z = 2.60, span = 2.00 m)
-    addPart(new THREE.BoxGeometry(2.00, 0.036, 0.36), 0, 0.095, 2.60, 0.16, 0, 0);
+    // 6. Single-element swept Front Wing & inboard endplates (exact z = 2.62, span = 2.00 m)
+    addPart(new THREE.BoxGeometry(2.00, 0.036, 0.42), 0, 0.095, 2.62, 0.12, 0, 0);
     for (const s of [-1, 1]) {
-      addPart(new THREE.BoxGeometry(0.024, 0.21, 0.44), s * 1.00, 0.14, 2.58, 0.08, 0, s * -0.14);
+      addPart(new THREE.BoxGeometry(0.024, 0.26, 0.56), s * 0.74, 0.17, 2.48, 0.06, 0, s * -0.06);
     }
 
-    // 8. Rear Wing mainplane & endplates (exact z = -2.24, y = 0.80)
-    addPart(new THREE.BoxGeometry(0.97, 0.044, 0.32), 0, 0.80, -2.24, 0.22, 0, 0);
+    // 7. Rear Wing mainplane & curved full-depth endplates (exact z = -2.38, y = 0.76)
+    addPart(new THREE.BoxGeometry(1.26, 0.048, 0.34), 0, 0.76, -2.38, 0.18, 0, 0);
     for (const s of [-1, 1]) {
-      addPart(new THREE.BoxGeometry(0.026, 0.48, 0.36), s * 0.485, 0.62, -2.18, 0.05, 0, s * -0.10);
+      addPart(new THREE.BoxGeometry(0.026, 0.64, 0.48), s * 0.63, 0.64, -2.42, 0.04, 0, s * -0.05);
     }
 
-    // 9. Simple Halo hoop wrapping around driver helmet dome (no visor, straps, arms, or steering wheel!)
-    const haloGeo = new THREE.TorusGeometry(0.32, 0.026, 5, 12, Math.PI);
+    // 8. Lowered Aero Halo hoop wrapping around driver helmet dome
+    const haloGeo = new THREE.TorusGeometry(0.28, 0.022, 5, 12, Math.PI);
     haloGeo.rotateX(Math.PI * 0.5);
-    addPart(haloGeo, 0, 0.685, 0.06, 0.10, 0, 0, 0.90, 1.0, 1.32);
-    addPart(new THREE.SphereGeometry(0.142, 10, 7), 0, 0.688, 0.18);
+    addPart(haloGeo, 0, 0.78, 0.26, 0.12, 0, 0, 0.96, 0.75, 1.48);
+    addPart(new THREE.SphereGeometry(0.135, 10, 7), 0, 0.668, 0.14);
 
-    // 10. Four clean low-poly outer slick tires (16 radial segments, no spokes/rotors/calipers!)
+    // 9. Four muscular FIA 2026 outer slick tires (r=0.376m, 0.375m F / 0.475m R, kissing y=0!)
     const wheelSpecs = [
-      { x:  0.84, z:  1.68, w: 0.320 },
-      { x: -0.84, z:  1.68, w: 0.320 },
-      { x:  0.83, z: -1.92, w: 0.415 },
-      { x: -0.83, z: -1.92, w: 0.415 },
+      { x:  0.835, z:  1.68, w: 0.375 },
+      { x: -0.835, z:  1.68, w: 0.375 },
+      { x:  0.825, z: -1.92, w: 0.475 },
+      { x: -0.825, z: -1.92, w: 0.475 },
     ];
     for (const ws of wheelSpecs) {
-      const tGeo = new THREE.CylinderGeometry(0.36, 0.36, ws.w, 16, 1);
+      const tGeo = new THREE.CylinderGeometry(0.376, 0.376, ws.w, 16, 1);
       tGeo.rotateZ(Math.PI * 0.5);
-      addPart(tGeo, ws.x, 0.345, ws.z);
+      addPart(tGeo, ws.x, 0.376, ws.z);
     }
   }
 
@@ -2364,44 +2393,41 @@ export class F1CarModel {
 
     this.chassis.add(this._shadow(new THREE.Mesh(this.geos.diffStrakes, this.carbonMat)));
 
-    // 2. Sculpted FIA 2026 Monocoque (Slender Drooping Spoon Nose -> Recessed U-Cockpit -> Integrated Engine Cover Base)
+    // 2. SINGLE CONTINUOUS UNIFIED FIA 2026 BODY SHELL!
+    // Wide Flat-Deck Nose -> Smooth U-Cockpit -> 38° Rear-Swept Teardrop Sidepods -> Flat-Sided Engine Cover -> Blunt Tail!
     const fuselage = this._shadow(new THREE.Mesh(this.geos.fuselage, this.paintMat));
     this.chassis.add(fuselage);
 
-    // FIA 2026 Twin Horizontal Flat Carbon Nose Camera Pods (matches 59e4e79d.jpg, ee9668ad.jpg, 9468cdde.jpg!)
+    // FIA 2026 Wide Rectangular Carbon Nose Camera Winglets (Refs 3, 4, 7, 8!)
     for (const s of [-1, 1]) {
-      const camBlade = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.018, 0.088), this.carbonMat));
-      camBlade.position.set(s * 0.215, 0.355, 2.06);
+      const camBlade = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.020, 0.155), this.carbonMat));
+      camBlade.position.set(s * 0.255, 0.362, 2.02);
       this.chassis.add(camBlade);
 
-      const camTip = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.030, 0.096), this.carbonMat));
-      camTip.position.set(s * 0.275, 0.355, 2.06);
+      const camTip = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.036, 0.168), this.carbonMat));
+      camTip.position.set(s * 0.335, 0.362, 2.02);
       this.chassis.add(camTip);
     }
 
-    // Slim metallic vertical Pitot T-mast sensor atop nose spine (matches aaf642c6.jpg, ef067827.jpg, 3a200ef4.jpg!)
+    // Crisp metallic vertical Pitot T-mast sensor atop nose spine (Refs 2, 3, 5, 7, 9!)
     if (!this.isGhost) {
-      const pitotStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0055, 0.165, 8), this.rimMat);
-      pitotStem.position.set(0, 0.725, 1.44);
+      const pitotStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0046, 0.0072, 0.185, 8), this.rimMat);
+      pitotStem.position.set(0, 0.742, 1.42);
       this.chassis.add(pitotStem);
-      const pitotCross = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0026, 0.056, 8), this.rimMat);
+      const pitotCross = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.072, 8), this.rimMat);
       pitotCross.rotation.z = Math.PI * 0.5;
-      pitotCross.position.set(0, 0.805, 1.44);
+      pitotCross.position.set(0, 0.832, 1.42);
       this.chassis.add(pitotCross);
-      const pitotFwd = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.050, 8), this.rimMat);
+      const pitotFwd = new THREE.Mesh(new THREE.CylinderGeometry(0.0030, 0.0030, 0.062, 8), this.rimMat);
       pitotFwd.rotation.x = Math.PI * 0.5;
-      pitotFwd.position.set(0, 0.790, 1.465);
+      pitotFwd.position.set(0, 0.815, 1.452);
       this.chassis.add(pitotFwd);
     }
 
-    // 2b. Rounded Horseshoe/Oval FIA 2026 Roll-Hoop Airbox + Smooth Continuous Dolphin-Back Engine Cover (NO shark fin!)
+    // 2b. FLUSH Narrow Thin-Walled Horseshoe/Inverted-U Hollow Airbox Intake (pulled cleanly onto roll hoop!)
     const airboxOuter = this._shadow(new THREE.Mesh(this.geos.airboxOuter, this.solidPaintMat));
     this.chassis.add(airboxOuter);
 
-    const airboxNeck = this._shadow(new THREE.Mesh(this.geos.airboxNeck, this.solidPaintMat));
-    this.chassis.add(airboxNeck);
-
-    // Smooth painted rounded outer intake lip rolling into dark recessed oval throat!
     const airboxLip = this._shadow(new THREE.Mesh(this.geos.airboxLip, this.solidPaintMat));
     this.chassis.add(airboxLip);
 
@@ -2410,224 +2436,220 @@ export class F1CarModel {
       this.chassis.add(airboxDuct);
     }
 
-    // Subtle internal 3-channel carbon splitters recessed cleanly inside the open oval airbox mouth!
+    // Delicate slim inverted-V internal carbon roll-hoop divider vanes recessed cleanly inside pitch-black intake mouth!
     for (const s of [-1, 1]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.195, 0.24), this.carbonMat);
-      divider.position.set(s * 0.052, 0.892, -0.36);
-      divider.rotation.z = s * -0.10;
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.185, 0.18), this.carbonMat);
+      divider.position.set(s * 0.032, 0.872, -0.395);
+      divider.rotation.z = s * -0.14;
       this.chassis.add(divider);
-
-      // Small dark rectangular roll-hoop shoulder camera/sensor pod tucked below airbox chin (matches aaf642c6.jpg, a7c81eff.jpg!)
-      const shCam = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.054, 0.102), this.carbonMat));
-      shCam.position.set(s * 0.172, 0.760, -0.295);
-      this.chassis.add(shCam);
     }
-    // Horizontal lower splitter vane inside the hollow intake mouth (classic F1 roll-hoop intake detail!)
-    const intakeBridge = new THREE.Mesh(new THREE.BoxGeometry(0.215, 0.010, 0.18), this.carbonMat);
-    intakeBridge.position.set(0, 0.835, -0.34);
-    this.chassis.add(intakeBridge);
+
+    // Single asymmetric left-side (+X) roll-hoop broadcast camera/sensor pod tucked at lower-left corner of airbox (Refs 1, 2, 3, 8!)
+    const shCamGeo = new THREE.BoxGeometry(0.095, 0.038, 0.095);
+    const shCam = this._shadow(new THREE.Mesh(shCamGeo, this.carbonMat));
+    shCam.position.set(0.128, 0.788, -0.355);
+    this.chassis.add(shCam);
 
     const airboxRimGroup = new THREE.Group();
     this.chassis.add(airboxRimGroup);
     this.airboxRimGroup = airboxRimGroup;
 
-    // 3. Seamless FIA 2026 Teardrop Downwash Sidepods + Integrated Overbite Crescent Radiator Inlets!
+    // 3. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (+30% wider, -5.5cm lower, ZERO sawtooth!)
     const radMat = this.isGhost
       ? this.paintMat
-      : new THREE.MeshStandardMaterial({ map: getRadiatorCoreTexture(), roughness: 0.65, metalness: 0.45 });
+      : new THREE.MeshStandardMaterial({ map: getRadiatorCoreTexture(), roughness: 0.76, metalness: 0.25 });
 
     for (const s of [-1, 1]) {
-      const podMesh = this._shadow(new THREE.Mesh(s > 0 ? this.geos.podL : this.geos.podR, s > 0 ? this.podMatL : this.podMatR));
-      this.chassis.add(podMesh);
-
-      // Integrated sculpted crescent overbite inlet shroud + painted rounded lip + deep hollow dark throat!
       const inlet = s > 0 ? this.geos.podInletL : this.geos.podInletR;
-      this.chassis.add(this._shadow(new THREE.Mesh(inlet.shroud, this.solidPaintMat)));
       this.chassis.add(this._shadow(new THREE.Mesh(inlet.lip, this.solidPaintMat)));
       if (!this.isGhost) {
         this.chassis.add(new THREE.Mesh(inlet.throat, deepDuctMat));
-        const radCore = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.095), radMat);
-        radCore.position.set(s * 0.50, 0.505, 0.485);
-        radCore.rotation.x = -0.15;
-        radCore.rotation.y = s * 0.14;
+        this.chassis.add(new THREE.Mesh(inlet.mouthFace, deepDuctMat));
+        const radCore = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.100), radMat);
+        radCore.position.set(s * 0.455, 0.445, 0.215);
+        radCore.rotation.x = -0.10;
+        radCore.rotation.y = s * 0.28;
         this.chassis.add(radCore);
       }
     }
 
-    // 4. Refined FIA 2026 Broadcast T-Cam Pod (wide charcoal asymmetric twin camera bar + tiny top finlet!)
+    // 4. Crisp Rectangular-Box Dual-Pod FIA 2026 Broadcast T-Cam Housing on Slim Airfoil Stalk (Refs 1, 2, 3, 6, 8!)
     const tCamGrp = new THREE.Group();
-    const tStem = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.115, 0.095), this.carbonMat));
-    tStem.position.set(0, 1.095, -0.355);
-    tStem.rotation.x = 0.14;
+    const tStemGeo = new THREE.CylinderGeometry(0.015, 0.022, 0.068, 12);
+    const tStem = this._shadow(new THREE.Mesh(tStemGeo, this.carbonMat));
+    tStem.scale.set(0.60, 1.0, 2.35);
+    tStem.position.set(0, 1.036, -0.365);
+    tStem.rotation.x = 0.08;
     tCamGrp.add(tStem);
 
-    // Wide dark graphite twin-housing T-Cam wing bar (matches ee9668ad.jpg, a7c81eff.jpg, aaf642c6.jpg!)
     const tBarMat = this.isGhost
       ? this.paintMat
-      : new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.42, metalness: 0.35 });
-    const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.335, 0.032, 0.092), tBarMat));
-    tBarMain.position.set(0, 1.158, -0.345);
+      : new THREE.MeshStandardMaterial({ color: 0x2c323c, roughness: 0.40, metalness: 0.34 });
+    const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.365, 0.032, 0.098), tBarMat));
+    tBarMain.position.set(0, 1.084, -0.360);
     tCamGrp.add(tBarMain);
 
-    const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.044, 0.128), this.carbonMat));
-    tPodRight.position.set(-0.088, 1.158, -0.340);
+    const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.042, 0.118), this.carbonMat));
+    tPodRight.position.set(-0.098, 1.084, -0.356);
     tCamGrp.add(tPodRight);
 
-    const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.046, 0.042), tBarMat);
-    tFin.position.set(0, 1.192, -0.350);
-    tFin.rotation.x = -0.12;
+    const tPodLeft = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.038, 0.110), this.carbonMat));
+    tPodLeft.position.set(0.145, 1.084, -0.358);
+    tCamGrp.add(tPodLeft);
+
+    const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.038, 0.036), tBarMat);
+    tFin.position.set(0, 1.116, -0.362);
+    tFin.rotation.x = -0.10;
     tCamGrp.add(tFin);
     this.chassis.add(tCamGrp);
     this.tCamPod = tCamGrp;
 
-    // 5. Single Central FIA 2026 Warm Copper/Titanium Exhaust Pipe + Projecting Rear Crash Structure!
+    // 5. Single Central FIA 2026 Warm Copper/Bronze Exhaust Pipe + Projecting Rear Crash Structure!
     const copperExhMat = this.isGhost
       ? this.paintMat
       : new THREE.MeshPhysicalMaterial({
-          color: 0xc4957a,
+          color: 0xc89578,
           metalness: 0.92,
           roughness: 0.20,
-          iridescence: 0.45,
+          iridescence: 0.42,
           iridescenceIOR: 1.6,
           envMapIntensity: 1.55,
         });
     const exhGeo = new THREE.CylinderGeometry(0.056, 0.062, 0.34, 22, 1, true);
     exhGeo.rotateX(Math.PI * 0.5);
     const exhaust = new THREE.Mesh(exhGeo, copperExhMat);
-    exhaust.position.set(0, 0.445, -2.18);
+    exhaust.position.set(0, 0.425, -2.18);
     this.chassis.add(exhaust);
     const exhRim = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.005, 8, 24), copperExhMat);
-    exhRim.position.set(0, 0.445, -2.350);
+    exhRim.position.set(0, 0.425, -2.350);
     this.chassis.add(exhRim);
     if (!this.isGhost) {
       const exhInner = new THREE.Mesh(new THREE.CircleGeometry(0.053, 18), deepDuctMat);
       exhInner.rotation.y = Math.PI;
-      exhInner.position.set(0, 0.445, -2.12);
+      exhInner.position.set(0, 0.425, -2.12);
       this.chassis.add(exhInner);
     }
 
-    // Rectangular carbon rear FIA crash structure protruding beneath rear wing (matches aaf642c6.jpg & ad437cff.jpg!)
-    const crashBox = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.115, 0.56), this.carbonMat));
-    crashBox.position.set(0, 0.315, -2.38);
+    // Rectangular carbon rear FIA crash structure protruding beneath rear wing (Refs 2 & 6!)
+    const crashBox = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.112, 0.52), this.carbonMat));
+    crashBox.position.set(0, 0.285, -2.38);
     this.chassis.add(crashBox);
 
-    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.120, 0.102, 0.020), deepDuctMat);
-    crashBezel.position.set(0, 0.315, -2.662);
+    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.120, 0.098, 0.020), deepDuctMat);
+    crashBezel.position.set(0, 0.285, -2.642);
     this.chassis.add(crashBezel);
 
     const rainLight = new THREE.Mesh(this.geos.rainLightOct, this.rainLightMat);
     rainLight.rotation.y = Math.PI;
-    rainLight.position.set(0, 0.315, -2.668);
+    rainLight.position.set(0, 0.285, -2.648);
     this.chassis.add(rainLight);
   }
 
   _buildSweptWings() {
-    // 1. Sculpted 3-Element FIA 2026 Gull-Wing Front Wing + Curved Endplates + S-Curved Outwash Footplates!
+    // 1. True FIA 2026 Front Wing: Inboard Curved Endplates + Wide S-Curved Outwash Footplates + Cohesive Deep-Chord 3 Elements!
     const fwGroup = new THREE.Group();
-    fwGroup.position.set(0, 0.068, 2.79);
+    fwGroup.position.set(0, 0.068, 2.78);
 
-    // Element 1: Sweeping Gull-Wing Mainplane (nestled directly beneath drooping spoon nose tip!)
+    // Element 1: Sweeping C2-Smooth Gull-Wing Mainplane (nestled tightly beneath wide spoon nose tip!)
     const mainPlane = this._shadow(new THREE.Mesh(this.geos.fwMain, this.fwMainMat));
-    mainPlane.rotation.x = 0.04;
+    mainPlane.rotation.x = 0.03;
     fwGroup.add(mainPlane);
 
     // Subtle sculpted central nose-to-mainplane fairing neck tucked cleanly behind the spoon nose tip!
-    const noseBridge = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.068, 0.18), this.carbonMat));
-    noseBridge.position.set(0, 0.052, -0.135);
+    const noseBridge = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.064, 0.18), this.carbonMat));
+    noseBridge.position.set(0, 0.048, -0.145);
     fwGroup.add(noseBridge);
 
-    // Element 2: Middle Active-Aero Flap (orange leading edge in FIA 2026!)
+    // Element 2: Deeper Middle Active-Aero Flap (tightly nested — zero venetian-blind gaps!)
     const flap2 = this._shadow(new THREE.Mesh(this.geos.fwFlap2, this.fwFlap2Mat));
-    flap2.position.set(0, 0.036, -0.155);
-    flap2.rotation.x = 0.18;
+    flap2.position.set(0, 0.024, -0.165);
+    flap2.rotation.x = 0.14;
     fwGroup.add(flap2);
     this.frontFlap2 = flap2;
 
-    // Element 3: Upper/Rear Active-Aero Flap (red leading edge in FIA 2026!)
+    // Element 3: Deeper Upper/Rear Active-Aero Flap (tightly nested!)
     const flap3 = this._shadow(new THREE.Mesh(this.geos.fwFlap3, this.fwFlap3Mat));
-    flap3.position.set(0, 0.076, -0.275);
-    flap3.rotation.x = 0.29;
+    flap3.position.set(0, 0.056, -0.295);
+    flap3.rotation.x = 0.22;
     fwGroup.add(flap3);
     this.frontFlap3 = flap3;
 
     // Sleek slot-gap separator brackets
     if (!this.isGhost) {
-      for (const bx of [-0.54, -0.30, 0.30, 0.54]) {
-        const br = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.055, 0.24), this.carbonMat);
-        br.position.set(bx, 0.068, -0.19 - Math.abs(bx) * 0.25);
-        br.rotation.x = 0.20;
+      for (const bx of [-0.50, -0.28, 0.28, 0.50]) {
+        const br = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.048, 0.25), this.carbonMat);
+        br.position.set(bx, 0.054, -0.19 - Math.abs(bx) * 0.22);
+        br.rotation.x = 0.16;
         fwGroup.add(br);
       }
     }
 
     for (const s of [-1, 1]) {
-      // Curved dolphin-fin FIA 2026 front endplate tucked neatly inboard of front tire centerline!
-      const ep = this._shadow(new THREE.Mesh(this.geos.fwEndplate, this.solidPaintMat));
-      ep.position.set(s * 0.795, -0.010, -0.22);
-      ep.rotation.z = s * -0.09;
+      // TALL (~65% tire OD!), THIN, INWARD-CAMBERED curved front endplate seated inboard at |x|=0.752m (Refs 2, 3, 5, 7!)
+      const ep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwEndplateL : this.geos.fwEndplateR, this.solidPaintMat));
+      ep.position.set(s * 0.752, -0.010, 0.01);
       fwGroup.add(ep);
 
-      // Iconic S-Curved Painted FIA 2026 Outwash Footplate Skirt curving cleanly around the front tire base!
+      // LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE (+45% longer fore-to-aft, ZERO elf-shoe curl! Refs 3, 4, 7, 8!)
       const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.solidPaintMat));
-      foot.position.set(s * 0.795, -0.010, -0.22);
+      foot.position.set(s * 0.752, -0.010, 0.01);
       fwGroup.add(foot);
     }
     this.chassis.add(fwGroup);
 
-    // 2. Sculpted 3-Element FIA 2026 Rear Wing + Curved Full-Skirted Endplates + Twin Curved Swan-Neck Pylons!
-    //    Positioned cleanly BEHIND the rear tires (z = -2.12 .. -2.65, matching aaf642c6.jpg & 162b0131.jpg!)
+    // 2. Organically Rolled FIA 2026 Rear Wing (raised +5cm for Ref 3 presence!) + Compact Thick Swan-Neck Pylons!
     const rwGroup = new THREE.Group();
-    rwGroup.position.set(0, 0.725, -2.38);
+    rwGroup.position.set(0, 0.805, -2.35);
 
-    // Twin thick curved matte-carbon swan-neck pylons arching out of rear engine cover over the exhaust pipe!
+    // Twin COMPACT, THICK flat-bladed matte-carbon swan-neck pylons hugging tightly (~3.5cm) over mainplane leading edge!
     for (const s of [-1, 1]) {
       const swanCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.072, -0.34, 0.36),
-        new THREE.Vector3(s * 0.078, -0.16, 0.33),
-        new THREE.Vector3(s * 0.082,  0.04, 0.27),
-        new THREE.Vector3(s * 0.082,  0.095, 0.16),
-        new THREE.Vector3(s * 0.082,  0.025, 0.06),
+        new THREE.Vector3(s * 0.064, -0.35, 0.26),
+        new THREE.Vector3(s * 0.070, -0.14, 0.22),
+        new THREE.Vector3(s * 0.074,  0.01, 0.18),
+        new THREE.Vector3(s * 0.074,  0.062, 0.13),
+        new THREE.Vector3(s * 0.074,  0.005, 0.04),
       ]);
-      const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 18, 0.016, 8, false), this.carbonMat));
-      swan.scale.set(0.65, 1.0, 1.85);
+      const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 18, 0.022, 8, false), this.carbonMat));
+      swan.scale.set(0.50, 1.0, 2.75);
       rwGroup.add(swan);
     }
 
-    // Sleek lower rear cross-beam / diffuser lip tucked between the rounded lower endplate ears
-    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.026, 0.115), this.carbonMat));
-    lowerCrossbar.position.set(0, -0.405, -0.04);
-    lowerCrossbar.rotation.x = 0.14;
+    // Sleek lower rear cross-beam / diffuser tie tucked cleanly between rounded lower endplates
+    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.026, 0.125), this.carbonMat));
+    lowerCrossbar.position.set(0, -0.455, -0.14);
+    lowerCrossbar.rotation.x = 0.12;
     rwGroup.add(lowerCrossbar);
 
-    // Curved full-skirted painted FIA 2026 Rear Wing Endplates
+    // Organically rolled painted FIA 2026 Rear Wing Endplates (smooth quarter-roll upper shoulder + tire-hugging lower arc!)
     for (const s of [-1, 1]) {
       const rep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.rwEndplateL : this.geos.rwEndplateR, this.solidPaintMat));
       rwGroup.add(rep);
 
       // Flush vertical red FIA rear safety LED strip embedded cleanly inside rear trailing edge
-      const edgeLed = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.22, 0.012), this.rainLightMat);
-      edgeLed.position.set(s * 0.628, 0.055, -0.264);
+      const edgeLed = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.24, 0.012), this.rainLightMat);
+      edgeLed.position.set(s * 0.635, -0.045, -0.340);
       rwGroup.add(edgeLed);
     }
 
-    // Element 1: Painted curved Rear Wing Mainplane
+    // Element 1: Deeper Solid Painted Curved Rear Wing Mainplane w/ rolled outer wingtips!
     const rwMain = this._shadow(new THREE.Mesh(this.geos.rwMain, this.solidPaintMat));
-    rwMain.position.set(0, -0.005, 0.015);
-    rwMain.rotation.x = 0.14;
+    rwMain.position.set(0, -0.012, 0.045);
+    rwMain.rotation.x = 0.10;
     rwGroup.add(rwMain);
 
-    // Elements 2 & 3: Hinged 2-Flap Active-Aero Assembly (Middle Flap + Upper Wordmark Flap!)
+    // Elements 2 & 3: Tightly-Nested Solid Hinged 2-Flap Active-Aero Assembly (ZERO venetian-blind slits!)
     const drsPivot = new THREE.Group();
-    drsPivot.position.set(0, 0.215, -0.175);
+    drsPivot.position.set(0, 0.178, -0.165);
 
     const midFlapMesh = this._shadow(new THREE.Mesh(this.geos.rwMidFlap, this.solidPaintMat));
-    midFlapMesh.position.set(0, -0.115, 0.105);
-    midFlapMesh.rotation.x = 0.42;
+    midFlapMesh.position.set(0, -0.102, 0.110);
+    midFlapMesh.rotation.x = 0.24;
     drsPivot.add(midFlapMesh);
 
     const topFlapMesh = this._shadow(new THREE.Mesh(this.geos.rwTopFlap, this.rwFlapMat));
-    topFlapMesh.position.set(0, -0.025, 0.055);
-    topFlapMesh.rotation.x = 0.56;
+    topFlapMesh.position.set(0, -0.022, 0.055);
+    topFlapMesh.rotation.x = 0.36;
     drsPivot.add(topFlapMesh);
 
     rwGroup.add(drsPivot);
@@ -2654,47 +2676,21 @@ export class F1CarModel {
       ? this.paintMat
       : new THREE.MeshStandardMaterial({ color: 0x090c11, roughness: 0.96, metalness: 0.04, envMapIntensity: 0.08 });
 
-    // Deep recessed cockpit floor well (top at y = 0.435m — well below hands & wheel even at full ±56° lock!)
-    const tubWell = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.82), tubDeepMat);
-    tubWell.position.set(0, 0.405, 0.44);
+    // Deep recessed dark cockpit floor well (ZERO boxy dark-gray bathtub walls poking above painted coaming!)
+    const tubWell = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.68), tubDeepMat);
+    tubWell.position.set(0, 0.345, 0.34);
     this.chassis.add(tubWell);
 
-    // Sculpted left & right inner matte-carbon monocoque tub side walls enclosing the driver compartment
-    for (const s of [-1, 1]) {
-      const innerWall = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.19, 0.78), tubCarbonMat);
-      innerWall.position.set(s * 0.258, 0.495, 0.44);
-      innerWall.rotation.z = s * -0.09;
-      this.chassis.add(innerWall);
-    }
-
-    // Rear lower cockpit bulkhead wall behind driver shoulders
-    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.22, 0.04), tubDeepMat);
-    rearWall.position.set(0, 0.49, 0.07);
-    this.chassis.add(rearWall);
-
-    // Deep vertical front footwell bulkhead right under the dash (z = 0.81m, behind the green nose lip)
-    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.22, 0.04), tubDeepMat);
-    frontWall.position.set(0, 0.48, 0.81);
-    this.chassis.add(frontWall);
-
-    // Sleek arched matte-carbon front cockpit dashboard cowl & coaming lip framing the green nose cutout cleanly!
-    const cowlGeo = new THREE.CylinderGeometry(0.252, 0.278, 0.13, 22, 1, false, -Math.PI * 0.46, Math.PI * 0.92);
-    cowlGeo.rotateX(Math.PI * 0.5);
-    const cowlMesh = new THREE.Mesh(cowlGeo, tubCarbonMat);
-    cowlMesh.scale.set(1.04, 0.42, 1);
-    cowlMesh.position.set(0, 0.525, 0.815);
-    this.chassis.add(cowlMesh);
-
-    // Subtle matte-black curved FIA cockpit front rim lip + sculpted tinted aero mini-windscreen deflector!
-    const frontLipGeo = new THREE.TorusGeometry(0.255, 0.011, 8, 22, Math.PI * 0.92);
-    frontLipGeo.rotateZ(Math.PI * 0.04);
+    // Subtle curved matte-Alcantara front rim trim + sleek low tinted windscreen nestled flush inside U-cutout!
+    const frontLipGeo = new THREE.TorusGeometry(0.185, 0.008, 8, 22, Math.PI * 0.86);
+    frontLipGeo.rotateZ(Math.PI * 0.07);
     const frontLip = new THREE.Mesh(frontLipGeo, alcantaraMat);
-    frontLip.scale.set(1.03, 0.40, 1.0);
-    frontLip.position.set(0, 0.530, 0.758);
+    frontLip.scale.set(1.00, 0.36, 1.0);
+    frontLip.position.set(0, 0.562, 0.675);
     this.chassis.add(frontLip);
 
     if (!this.isGhost) {
-      const screenGeo = new THREE.CylinderGeometry(0.242, 0.256, 0.068, 22, 1, true, -Math.PI * 0.42, Math.PI * 0.84);
+      const screenGeo = new THREE.CylinderGeometry(0.180, 0.190, 0.048, 22, 1, true, -Math.PI * 0.38, Math.PI * 0.76);
       screenGeo.rotateX(-Math.PI * 0.5);
       const screenMat = new THREE.MeshPhysicalMaterial({
         color: 0x0c1118,
@@ -2702,33 +2698,23 @@ export class F1CarModel {
         metalness: 0.15,
         clearcoat: 1.0,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.68,
         side: THREE.DoubleSide,
       });
       const windscreen = new THREE.Mesh(screenGeo, screenMat);
-      windscreen.scale.set(1.02, 0.46, 1.0);
-      windscreen.position.set(0, 0.532, 0.790);
-      windscreen.rotation.x = 0.28;
+      windscreen.scale.set(1.00, 0.42, 1.0);
+      windscreen.position.set(0, 0.565, 0.695);
+      windscreen.rotation.x = 0.24;
       this.chassis.add(windscreen);
     }
 
-    // Sculpted low-profile cockpit side rim & padded inner headrest foam hugging the FIA 2026 survival cell
-    for (const s of [-1, 1]) {
-      if (!this.isGhost) {
-        const foamPad = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.082, 0.56), alcantaraMat);
-        foamPad.position.set(s * 0.232, 0.595, 0.30);
-        foamPad.rotation.z = s * -0.10;
-        this.chassis.add(foamPad);
-      }
-    }
+    // Clean spline-lofted body-colored cockpit coaming bezel + flush integrated high-density FIA Alcantara headrest!
+    // (100% eliminates sawtooth cutout edges & floating tubular black donut!)
+    const cockpitRim = this._shadow(new THREE.Mesh(this.geos.cockpitRim, this.solidPaintMat));
+    this.chassis.add(cockpitRim);
 
-    // Centered symmetric padded Alcantara FIA rear headrest collar hugging the helmet back cleanly!
-    const collarGeo = new THREE.TorusGeometry(0.172, 0.028, 10, 22, Math.PI * 1.0);
-    collarGeo.rotateX(Math.PI * 0.5);
-    const collar = new THREE.Mesh(collarGeo, alcantaraMat);
-    collar.position.set(0, 0.618, 0.05);
-    collar.rotation.y = Math.PI; // centered behind helmet (-Z arc!)
-    this.chassis.add(collar);
+    const headrest = this._shadow(new THREE.Mesh(this.geos.headrest, alcantaraMat));
+    this.chassis.add(headrest);
 
     // Driver torso, deltoid shoulders, HANS collar & FIA harness inside toggleable driverVisGroup (always visible in-game!)
     const driverVisGroup = new THREE.Group();
@@ -2777,6 +2763,11 @@ export class F1CarModel {
       helmetGrp.position.copy(this._hBasePos);
       helmetGrp.rotation.order = 'YXZ';
 
+      // Inner natural ~11.5° reclined F1 driver head posture (preserved cleanly under spring-damper G-force rotations!)
+      const helmetTilt = new THREE.Group();
+      helmetTilt.rotation.x = -0.20;
+      helmetGrp.add(helmetTilt);
+
       const hMat = new THREE.MeshPhysicalMaterial({
         map: getHelmetCrownTexture(),
         color: 0xffffff,
@@ -2786,9 +2777,9 @@ export class F1CarModel {
         clearcoatRoughness: 0.04,
         envMapIntensity: 1.45,
       });
-      // Sculpted aerodynamic F1 helmet shell (angular chinbar, tapered jaw, recessed eyeport, rear aero profile!)
+      // Sculpted angular Bell HP77-style FIA 8860 F1 helmet (bold chinbar, faceted cheeks, recessed eyeport, rear spoiler!)
       const helmet = this._shadow(new THREE.Mesh(this.geos.helmetGeos.shell, hMat));
-      helmetGrp.add(helmet);
+      helmetTilt.add(helmet);
 
       // Recessed wrap-around iridescent mirror polycarbonate visor
       const visorMat = new THREE.MeshPhysicalMaterial({
@@ -2801,10 +2792,10 @@ export class F1CarModel {
         envMapIntensity: 1.9,
         side: THREE.DoubleSide,
       });
-      helmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.visor, visorMat));
+      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.visor, visorMat));
 
       // Mandatory FIA Zylon protective carbon brow strip above visor
-      helmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.zylonStrip, this.carbonMat));
+      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.zylonStrip, this.carbonMat));
 
       // Clear/tinted rear aero spoiler winglet wrapping around rear crown
       const spoilerMat = new THREE.MeshPhysicalMaterial({
@@ -2816,42 +2807,45 @@ export class F1CarModel {
         opacity: 0.72,
         side: THREE.DoubleSide,
       });
-      helmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
+      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
 
-      // Chinbar air intake vent grille + side aluminum visor pivot bolts + lower rubber neck trim gasket
-      const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.018, 0.016), alcantaraMat);
-      chinVent.position.set(0, -0.058, 0.168);
-      chinVent.rotation.x = 0.22;
-      helmetGrp.add(chinVent);
+      // Crisp wide horizontal carbon chinbar intake vent slot (clean angular Bell HP77 jaw — zero center notch!)
+      const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.013, 0.012), alcantaraMat);
+      chinVent.position.set(0, -0.060, 0.100); // tucked inside the shell: the classic chin shows only the painted vent slots
+      chinVent.rotation.x = 0.18;
+      helmetTilt.add(chinVent);
 
+      // Small body-coloured (yellow) crown vents, as on the classic helmet
+      const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf7c600, roughness: 0.22, metalness: 0.1, clearcoat: 1.0 });
       for (const s of [-1, 1]) {
         const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 12), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
-        pivotBolt.position.set(s * 0.124, 0.016, 0.042);
-        helmetGrp.add(pivotBolt);
+        pivotBolt.position.set(s * 0.120, 0.016, 0.046);
+        helmetTilt.add(pivotBolt);
 
         // Twin top-crown aero intake scoops
-        const topVent = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.009, 0.032), alcantaraMat);
-        topVent.position.set(s * 0.042, 0.128, 0.036);
-        topVent.rotation.x = 0.25;
-        helmetGrp.add(topVent);
+        const topVent = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.026), helmetVentMat);
+        topVent.position.set(s * 0.046, 0.1075, 0.062); // seated on the front of the round dome
+        topVent.rotation.x = 0.50;
+        helmetTilt.add(topVent);
       }
 
-      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.010, 8, 24), alcantaraMat);
+      // Black rubber base rim around the flat underside of the classic shell
+      const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.110, 0.009, 8, 32), alcantaraMat);
       neckGasket.rotation.x = Math.PI * 0.5;
-      neckGasket.scale.set(0.92, 1.18, 1.0);
-      neckGasket.position.set(0, -0.106, 0.010);
-      helmetGrp.add(neckGasket);
+      neckGasket.scale.set(0.98, 1.10, 1.0);
+      neckGasket.position.set(0, -0.113, 0.001);
+      helmetTilt.add(neckGasket);
 
       this.chassis.add(helmetGrp);
       this.helmetGrp = helmetGrp;
     }
 
-    // Sculpted Body-Colored Painted FIA 2026 Halo Hoop + Integrated Flared Front Pillar!
+    // Sculpted Lowered Flat-Blade Aero FIA 2026 Halo Hoop + Wide Y-Fillet Pillar!
     const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, this.solidPaintMat));
     this.chassis.add(haloMesh);
 
-    // Sculpted FIA 2026 Wing Mirrors with Sleek Horizontal Inboard Blade Stay + Outer Sidepod Stay!
+    // Sleek Low-Profile FIA 2026 Wing Mirrors with Crisp Thin L-Stay (horizontal upper blade + vertical lower stay!)
     const mirrorGlassMat = this.mirrorTex
       ? new THREE.MeshBasicMaterial({
           map: this.mirrorTex,
@@ -2865,46 +2859,40 @@ export class F1CarModel {
         });
     const mirrorBezelMat = new THREE.MeshStandardMaterial({ color: 0x0c1016, roughness: 0.55, metalness: 0.35 });
     for (const s of [-1, 1]) {
-      // Thin horizontal painted inboard blade stalk (matches ee9668ad.jpg & 59e4e79d.jpg!)
-      const stalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.009, 0.036), this.solidPaintMat));
-      stalk.position.set(s * 0.455, 0.688, 0.595);
-      stalk.rotation.z = s * 0.03;
+      // Razor-thin straight horizontal aero blade stalk from cockpit coaming (Refs 3, 4, 7!)
+      const stalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.006, 0.022), this.solidPaintMat));
+      stalk.position.set(s * 0.460, 0.694, 0.500);
       this.chassis.add(stalk);
 
-      // Sculpted vertical/swept outer aero stay dropping cleanly onto the sidepod leading brow
-      const vStalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.135, 0.042), this.solidPaintMat));
-      vStalk.position.set(s * 0.635, 0.635, 0.590);
-      vStalk.rotation.x = -0.14;
-      vStalk.rotation.z = s * -0.10;
+      // Razor-thin straight vertical outer stay dropping cleanly DOWN into smooth sidepod top brow!
+      const vStalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.125, 0.024), this.solidPaintMat));
+      vStalk.position.set(s * 0.625, 0.632, 0.495);
       this.chassis.add(vStalk);
 
-      // Wide rounded-trapezoid painted FIA 2026 mirror housing
+      // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
-      mShell.position.set(s * 0.635, 0.708, 0.592);
-      mShell.rotation.z = s * -0.02;
+      mShell.position.set(s * 0.632, 0.706, 0.500);
       this.chassis.add(mShell);
 
       if (!this.isGhost) {
         const mBezel = new THREE.Mesh(this.geos.mirrorGlass, mirrorBezelMat);
         mBezel.scale.set(1.06, 1.12, 1);
         mBezel.rotation.y = Math.PI;
-        mBezel.rotation.z = s * -0.02;
-        mBezel.position.set(s * 0.635, 0.708, 0.555);
+        mBezel.position.set(s * 0.632, 0.706, 0.472);
         this.chassis.add(mBezel);
 
         const mGlass = new THREE.Mesh(this.geos.mirrorGlass, mirrorGlassMat);
         mGlass.rotation.y = Math.PI;
-        mGlass.rotation.z = s * -0.02;
-        mGlass.position.set(s * 0.635, 0.708, 0.552);
+        mGlass.position.set(s * 0.632, 0.706, 0.469);
         this.chassis.add(mGlass);
       }
     }
 
     // Recessed Fine-Weave Carbon F1 Steering Wheel tucked cleanly INSIDE cockpit survival cell + downward-sloped steering column!
     const swTiltPivot = new THREE.Group();
-    swTiltPivot.position.set(0, 0.562, 0.612);
+    swTiltPivot.position.set(0, 0.578, 0.595);
     // +X rotation tilts +Z forward column DOWNWARD into the footwell bulkhead & faces LCD upward toward driver eyes!
-    swTiltPivot.rotation.x = 0.26;
+    swTiltPivot.rotation.x = 0.25;
 
     const colGeo = new THREE.CylinderGeometry(0.017, 0.022, 0.26, 12);
     colGeo.rotateX(Math.PI * 0.5);
@@ -3345,8 +3333,8 @@ export class F1CarModel {
   }
 
   _buildSuspension() {
-    // Store inner chassis & outer wheel-upright anchors so wishbones physically pump up/down over bumps & kerbs!
-    const addArm = (p1, p2, wheelIdx, rad = 0.014) => {
+    // Wide-chord flat carbon aero wishbones matched cleanly to widened FIA 2026 nose & blunt rear tail (Refs 3, 4, 7, 8!)
+    const addArm = (p1, p2, wheelIdx, rad = 0.019) => {
       const inner = new THREE.Vector3(...p1);
       const outerBase = new THREE.Vector3(...p2);
       const dir = new THREE.Vector3().subVectors(outerBase, inner);
@@ -3354,7 +3342,7 @@ export class F1CarModel {
       const mesh = this._shadow(new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, restLen, 8), this.carbonMat));
       mesh.position.copy(inner).addScaledVector(dir, 0.5);
       mesh.quaternion.setFromUnitVectors(this._tmpUp, dir.normalize());
-      mesh.scale.set(0.60, 1, 1.90);
+      mesh.scale.set(0.34, 1, 4.10);
       this.chassis.add(mesh);
       this.suspLinks.push({ mesh, wheelIdx, inner, outerBase, restLen });
     };
@@ -3362,33 +3350,42 @@ export class F1CarModel {
     for (const s of [-1, 1]) {
       const fIdx = s > 0 ? 0 : 1; // FL = 0 (+X), FR = 1 (-X)
       const rIdx = s > 0 ? 2 : 3; // RL = 2 (+X), RR = 3 (-X)
-      // Front double wishbones + pullrod/pushrod matched to slender FIA 2026 nose & ee9668ad.jpg geometry!
-      addArm([s * 0.16, 0.45, 1.94], [s * 0.74, 0.43, 1.68], fIdx, 0.015);
-      addArm([s * 0.21, 0.45, 1.38], [s * 0.74, 0.43, 1.68], fIdx, 0.015);
-      addArm([s * 0.14, 0.24, 1.88], [s * 0.74, 0.25, 1.68], fIdx, 0.015);
-      addArm([s * 0.18, 0.24, 1.40], [s * 0.74, 0.25, 1.68], fIdx, 0.015);
-      addArm([s * 0.16, 0.44, 1.72], [s * 0.72, 0.26, 1.68], fIdx, 0.011);
+      // Beefier wide-chord front double wishbones + pullrod/pushrod (Refs 3, 4, 7, 8!)
+      addArm([s * 0.20, 0.45, 1.94], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
+      addArm([s * 0.24, 0.45, 1.38], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
+      addArm([s * 0.17, 0.24, 1.88], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
+      addArm([s * 0.21, 0.24, 1.40], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
+      addArm([s * 0.20, 0.44, 1.72], [s * 0.70, 0.26, 1.68], fIdx, 0.014);
 
-      // Rear double wishbones matched cleanly to narrow FIA 2026 tapered gearbox tail!
-      addArm([s * 0.14, 0.41, -1.62], [s * 0.72, 0.41, -1.92], rIdx, 0.015);
-      addArm([s * 0.10, 0.40, -2.14], [s * 0.72, 0.41, -1.92], rIdx, 0.015);
-      addArm([s * 0.13, 0.21, -1.62], [s * 0.72, 0.24, -1.92], rIdx, 0.015);
-      addArm([s * 0.09, 0.21, -2.14], [s * 0.72, 0.24, -1.92], rIdx, 0.015);
+      // Beefier wide-chord rear double wishbones matched to blunt FIA 2026 gearbox tail!
+      addArm([s * 0.16, 0.42, -1.60], [s * 0.70, 0.43, -1.92], rIdx, 0.020);
+      addArm([s * 0.12, 0.41, -2.12], [s * 0.70, 0.43, -1.92], rIdx, 0.020);
+      addArm([s * 0.15, 0.22, -1.60], [s * 0.70, 0.25, -1.92], rIdx, 0.020);
+      addArm([s * 0.11, 0.22, -2.12], [s * 0.70, 0.25, -1.92], rIdx, 0.020);
+
+      // Sleek triangular carbon outer A-arm fairing webs right at front & rear upright junctions (Refs 4 & 8!)
+      if (!this.isGhost) {
+        const fWeb = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.020, 0.18), this.carbonMat));
+        fWeb.position.set(s * 0.64, 0.435, 1.68);
+        this.chassis.add(fWeb);
+        const rWeb = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.020, 0.18), this.carbonMat));
+        rWeb.position.set(s * 0.62, 0.425, -1.92);
+        this.chassis.add(rWeb);
+      }
     }
   }
 
   _buildWheels() {
-    // 3600mm wheelbase (1.68 -> -1.92), 2000mm overall track width!
+    // Muscular FIA 2026 slicks: r=0.376m (~4.79:1 WB/TD ratio), wider 0.375m F / 0.475m R!
     // loadedDrop = 0.000 keeps all 4 tires 100% full round kissing y=0 with ZERO flat-bottom clipping!
     const loadedDrop = 0.000;
     const specs = [
-      { name: 'FL', x:  0.84, z:  1.68, w: 0.320, r: 0.36, isFront: true },
-      { name: 'FR', x: -0.84, z:  1.68, w: 0.320, r: 0.36, isFront: true },
-      { name: 'RL', x:  0.83, z: -1.92, w: 0.415, r: 0.36, isFront: false },
-      { name: 'RR', x: -0.83, z: -1.92, w: 0.415, r: 0.36, isFront: false },
+      { name: 'FL', x:  0.835, z:  1.68, w: 0.375, r: 0.376, isFront: true },
+      { name: 'FR', x: -0.835, z:  1.68, w: 0.375, r: 0.376, isFront: true },
+      { name: 'RL', x:  0.825, z: -1.92, w: 0.475, r: 0.376, isFront: false },
+      { name: 'RR', x: -0.825, z: -1.92, w: 0.475, r: 0.376, isFront: false },
     ];
 
-    const spokeMat = new THREE.MeshStandardMaterial({ color: 0x677282, metalness: 0.90, roughness: 0.20, envMapIntensity: 1.65 });
     const caliperMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.58, roughness: 0.24 });
     const rotorTex = this.isGhost ? null : getBrakeRotorTexture();
 
@@ -3396,9 +3393,9 @@ export class F1CarModel {
       const steerPivot = new THREE.Group();
       steerPivot.rotation.order = 'YXZ';
       steerPivot.position.set(sp.x, sp.r - loadedDrop, sp.z);
-      // Static authentic F1 negative camber (-2.1° front, -1.6° rear; top tilts subtly inward toward tub!)
+      // Subtle authentic F1 negative camber (-1.9° front, -1.5° rear)
       const sideSign = sp.x > 0 ? 1 : -1;
-      const baseCamber = sp.isFront ? 0.036 : 0.028;
+      const baseCamber = sp.isFront ? 0.032 : 0.025;
       steerPivot.rotation.z = sideSign * baseCamber;
       this.root.add(steerPivot);
 
@@ -3411,14 +3408,14 @@ export class F1CarModel {
       const outSide = sp.x > 0 ? 1 : -1;
 
       // Deep concave machined metallic 18-inch BBS-style rim barrel (DoubleSide + solid inner hub drum = ZERO see-through!)
-      const barrelGeo = new THREE.CylinderGeometry(0.226, 0.226, sp.w * 0.92, 36, 1, true);
+      const barrelGeo = new THREE.CylinderGeometry(0.236, 0.236, sp.w * 0.90, 36, 1, true);
       barrelGeo.rotateZ(Math.PI * 0.5);
       spinPivot.add(new THREE.Mesh(barrelGeo, this.rimMat));
 
       // Solid opaque dark anodized wheel-center bulkhead sealing the entire rim interior from any T-CAM/Cockpit angle!
       if (!this.isGhost) {
         const innerCoreMat = new THREE.MeshStandardMaterial({ color: 0x10141b, roughness: 0.72, metalness: 0.35 });
-        const innerCoreGeo = new THREE.CylinderGeometry(0.222, 0.222, sp.w * 0.16, 32);
+        const innerCoreGeo = new THREE.CylinderGeometry(0.232, 0.232, sp.w * 0.16, 32);
         innerCoreGeo.rotateZ(Math.PI * 0.5);
         const innerCore = new THREE.Mesh(innerCoreGeo, innerCoreMat);
         innerCore.position.x = -outSide * (sp.w * 0.06);
@@ -3426,32 +3423,32 @@ export class F1CarModel {
       }
 
       if (!this.isGhost) {
-        // FIA 2026 Smooth Domed Aerodynamic Wheel Cover with subtle vent slots + prominent compound center ring!
+        // FIA 2026 Smooth Domed Aerodynamic Wheel Cover with subtle vent slots + bold compound center ring!
         const coverGeo = sp.isFront
           ? (outSide > 0 ? this.geos.wheelCoverFL : this.geos.wheelCoverFR)
           : (outSide > 0 ? this.geos.wheelCoverRL : this.geos.wheelCoverRR);
         spinPivot.add(new THREE.Mesh(coverGeo, this.wheelCoverMat));
 
-        // Signature bright yellow / compound-colored recessed hub center ring (matches all 10 FIA 2026 images!)
-        const ringGeo = new THREE.TorusGeometry(0.068, 0.012, 10, 32);
+        // Signature prominent yellow / compound-colored recessed hub center ring (matches all 10 FIA 2026 images!)
+        const ringGeo = new THREE.TorusGeometry(0.074, 0.015, 12, 32);
         ringGeo.rotateY(Math.PI * 0.5);
         const hubRing = new THREE.Mesh(ringGeo, this.wheelRingMat);
-        hubRing.position.x = outSide * (sp.w * 0.440);
+        hubRing.position.x = outSide * (sp.w * 0.445);
         spinPivot.add(hubRing);
       }
 
       // Recessed metallic center-lock wheel nut
-      const nutGeo = new THREE.CylinderGeometry(0.032, 0.042, 0.048, 8);
+      const nutGeo = new THREE.CylinderGeometry(0.034, 0.044, 0.048, 8);
       nutGeo.rotateZ(Math.PI * 0.5);
       const nut = new THREE.Mesh(
         nutGeo,
         this.isGhost ? this.paintMat : new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.88, roughness: 0.22, envMapIntensity: 1.4 })
       );
-      nut.position.x = outSide * (sp.w * 0.430);
+      nut.position.x = outSide * (sp.w * 0.435);
       spinPivot.add(nut);
 
-      // 512px Pirelli P Zero sidewall decal strictly on rubber shoulder OUTSIDE rim lip + high-speed blur overlay!
-      const swGeo = new THREE.PlaneGeometry(0.688, 0.688);
+      // 512px Pirelli P Zero sidewall decal sized cleanly to r=0.376m rubber shoulder + high-speed blur overlay!
+      const swGeo = new THREE.PlaneGeometry(0.720, 0.720);
       const swOuter = new THREE.Mesh(swGeo, this.sidewallMat);
       swOuter.rotation.y = outSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       swOuter.position.x = outSide * (sp.w * 0.506);
@@ -3474,7 +3471,7 @@ export class F1CarModel {
         spinPivot.add(bInner);
       }
 
-      // Cross-drilled Carbon-Ceramic Brake Rotor tucked cleanly on inboard side (glows visibly from inside/rear, never pokes wheel cover!)
+      // Cross-drilled Carbon-Ceramic Brake Rotor tucked cleanly on inboard side (never pokes wheel cover!)
       const discMat = new THREE.MeshStandardMaterial({
         map: rotorTex,
         color: 0x454a54,
@@ -3483,23 +3480,23 @@ export class F1CarModel {
         metalness: 0.5,
         roughness: 0.38,
       });
-      const discGeo = new THREE.CylinderGeometry(0.195, 0.195, sp.w * 0.16, 30);
+      const discGeo = new THREE.CylinderGeometry(0.200, 0.200, sp.w * 0.15, 30);
       discGeo.rotateZ(Math.PI * 0.5);
       const disc = new THREE.Mesh(discGeo, discMat);
-      disc.position.x = -outSide * (sp.w * 0.22);
+      disc.position.x = -outSide * (sp.w * 0.23);
       steerPivot.add(disc);
       this.brakeDiscMats.push(discMat);
 
       if (!this.isGhost) {
         const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.132, 0.088), caliperMat);
-        caliper.position.set(-outSide * (sp.w * 0.24), -0.015, -0.148);
+        caliper.position.set(-outSide * (sp.w * 0.25), -0.015, -0.148);
         steerPivot.add(caliper);
 
-        // Sleek recessed rounded carbon brake-duct drum tucked neatly inside inner rim (removed protruding floating brow flap & square box!)
-        const scoopGeo = new THREE.CylinderGeometry(0.135, 0.148, 0.036, 18);
+        // Tight sculpted matte-black carbon inner brake-duct housing hugging inner wheel face
+        const scoopGeo = new THREE.CylinderGeometry(0.148, 0.162, 0.040, 18);
         scoopGeo.rotateZ(Math.PI * 0.5);
         const scoop = new THREE.Mesh(scoopGeo, this.carbonMat);
-        scoop.position.set(-outSide * (sp.w * 0.34), 0.0, 0.0);
+        scoop.position.set(-outSide * (sp.w * 0.35), 0.0, 0.0);
         steerPivot.add(scoop);
       }
 
@@ -3509,7 +3506,7 @@ export class F1CarModel {
         baseY: sp.r - loadedDrop,
         sideSign: outSide,
         isFront: sp.isFront,
-        baseCamber: sp.isFront ? 0.036 : 0.028,
+        baseCamber: sp.isFront ? 0.032 : 0.025,
       });
     }
   }
@@ -3713,8 +3710,8 @@ export class F1CarModel {
       this.drsFlap.rotation.x += (targetRear - this.drsFlap.rotation.x) * 0.35;
     }
     if (this.frontFlap2 && this.frontFlap3) {
-      const targetF2 = phys.drsActive ? 0.09 : 0.26;
-      const targetF3 = phys.drsActive ? 0.11 : 0.36;
+      const targetF2 = phys.drsActive ? 0.05 : 0.14;
+      const targetF3 = phys.drsActive ? 0.07 : 0.22;
       this.frontFlap2.rotation.x += (targetF2 - this.frontFlap2.rotation.x) * 0.35;
       this.frontFlap3.rotation.x += (targetF3 - this.frontFlap3.rotation.x) * 0.35;
     }
