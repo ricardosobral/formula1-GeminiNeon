@@ -104,6 +104,8 @@ import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
+import { MainMenu } from './ui/mainMenu.js';
+import { isInMonzaOpenChicane } from './track/monzaChicane.js';
 import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
 import { PitCrewRig } from './scene/pitCrewRig.js';
 import {
@@ -423,6 +425,7 @@ class InterlagosSim {
     this._bindUI();
     this._initKeybindingsUI();
     this._initMultiplayer();
+    this.mainMenu = new MainMenu(this);
     this._applyTrackChrome();
     this._exposeDebugAPI();
 
@@ -447,7 +450,7 @@ class InterlagosSim {
     if (metaEl) metaEl.textContent = `LOADING ${entry.shortName} CHUNK…`;
     if (driveBtn && !this.started) {
       driveBtn.disabled = true;
-      driveBtn.textContent = `LOADING ${entry.shortName}…`;
+      driveBtn.textContent = 'LOADING CIRCUIT';
     }
     try {
       const def = await loadTrackDefinition(entry.id);
@@ -541,13 +544,14 @@ class InterlagosSim {
     if (f3) f3.style.background = colors[2];
 
     const titleMain = document.getElementById('title-main');
-    if (titleMain) titleMain.innerHTML = `${this._escapeHtml(tr.shortName)} <span class="accent">F1</span>`;
+    if (titleMain) titleMain.textContent = tr.shortName;
     const titleSub = document.getElementById('title-sub');
     if (titleSub) {
-      titleSub.innerHTML = `${km} km • ${tr.turns} Turns • ${dirWord} • ${tr.elevationDeltaM}m Elevation Drop<br />240 Hz 4-Wheel Pacejka Combined-Slip Tire &amp; Load-Transfer Physics`;
+      titleSub.textContent = `${getTrackCatalogEntry(tr.id).lengthKm} • ${tr.turns} turns • ${tr.direction === 'CW' ? 'Clockwise' : 'Anticlockwise'} • ${tr.elevationDeltaM} m elevation`;
     }
     const metaEl = document.getElementById('start-track-meta');
-    if (metaEl) metaEl.textContent = `SEPARATE TRACK MODULE • ${km} KM • ${tr.turns} TURNS`;
+    if (metaEl) metaEl.textContent = `${km} KM • ${tr.turns} TURNS • ${tr.direction || 'CCW'}`;
+    this.mainMenu?.onTrackChanged(tr.id);
 
     const isPausedMenu = Boolean(this.started && this.menuOpen);
     this._setMenuPausedChrome(isPausedMenu);
@@ -842,6 +846,8 @@ class InterlagosSim {
           this.started = false;
           this.paused = false;
           this.hud.setVisible(false);
+          this.menuOpen = false;
+          this._setMenuPausedChrome(false);
           document.getElementById('title-overlay')?.classList.remove('hidden');
         }
       },
@@ -2395,6 +2401,8 @@ class InterlagosSim {
             if (!this.started) document.getElementById('title-overlay')?.classList.remove('hidden');
           } else if (isSetupOpen) {
             this._setSetupDrawerOpen(false);
+          } else if (this.mainMenu?.handleEscape()) {
+            // menu consumed Esc (closed controls popover / stepped back from session setup)
           } else if (this.started) {
             if (this.menuOpen) {
               this.resumeFromMenu();
@@ -2493,6 +2501,7 @@ class InterlagosSim {
       document.querySelectorAll('.race-only-group').forEach((g) => g.classList.toggle('hidden', !isRace));
       document.querySelectorAll('.rivals-only-group').forEach((g) => g.classList.toggle('hidden', !hasRivals));
       this.ai.setVisible(hasRivals);
+      this.mainMenu?.onSessionChanged(val);
       this._scheduleCloudSettings();
     };
     this._setSessionUI = setSessionMode;
@@ -2835,6 +2844,16 @@ class InterlagosSim {
       this._leaveMultiplayerToSinglePlayer();
       this.startDrive();
     });
+    document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+      this._leaveMultiplayerToSinglePlayer();
+      this.startDrive();
+    });
+    document.getElementById('btn-pause-setup')?.addEventListener('click', () => this._toggleSetupDrawer());
+    document.getElementById('btn-pause-mp')?.addEventListener('click', () => {
+      document.getElementById('title-overlay')?.classList.add('hidden');
+      this.mpOverlay?.open();
+    });
+    document.getElementById('btn-pause-exit')?.addEventListener('click', () => this.exitToMainMenu());
     document.getElementById('btn-cam').addEventListener('click', () => this.cycleCamera());
     document.getElementById('btn-tower')?.addEventListener('click', () => {
       const shown = this.hud.toggleStandingsTower();
@@ -2903,19 +2922,16 @@ class InterlagosSim {
       replayBtn.disabled = !hasRec;
       replayBtn.style.opacity = hasRec ? '' : '0.45';
       const durTxt = hasRec ? ` (${this._formatReplayClock(this._getReplayDuration())})` : '';
-      replayBtn.textContent = `📺 REPLAY${durTxt}`;
+      replayBtn.textContent = `REPLAY${durTxt}`;
     }
-    if (driveBtn) {
-      driveBtn.className = isPauseMenu ? 'btn-secondary-action' : 'btn-primary';
-      driveBtn.textContent = isPauseMenu ? 'RESTART / NEW SESSION' : `DRIVE ${this.track?.shortName || 'INTERLAGOS'}`;
-    }
+    if (driveBtn) driveBtn.className = 'btn-primary';
     if (eyebrow) {
       const loc = this.track?.location || 'SÃO PAULO, BRAZIL';
       const fullName = (this.track?.name || 'AUTÓDROMO JOSÉ CARLOS PACE').toUpperCase();
-      eyebrow.textContent = isPauseMenu
-        ? '⏸ SESSION PAUSED • PRESS ESC TO RESUME'
-        : `${fullName} • ${loc}`;
+      eyebrow.textContent = `${fullName} • ${loc}`;
     }
+    // Dedicated views: main menu (home / session setup) vs in-session pause menu
+    this.mainMenu?.setPaused(isPauseMenu);
   }
 
   /** Pause the active simulation & open the main menu overlay (bound to Esc) */
@@ -2932,6 +2948,80 @@ class InterlagosSim {
     // Preserve setup drawer if it was already open; keep side-by-side layout synced!
     const drawerOpen = !document.getElementById('setup-drawer')?.classList.contains('hidden');
     this._setSetupDrawerOpen(drawerOpen);
+  }
+
+  /** Time an AI car of the given level needs to cover `ds` metres of the real track from `s0`. */
+  _refSectionTime(s0, ds, level = 'pro') {
+    const tbl = this.ai?.speedTables?.[level];
+    if (!tbl || !tbl.length) return 0;
+    const total = this.track.totalLength;
+    const n = tbl.length;
+    const step = total / n;
+    let t = 0;
+    for (let d = 0; d < ds; d += step) {
+      const i = Math.floor((((s0 + d) % total) / total) * n) % n;
+      t += Math.min(step, ds - d) / Math.max(10, tbl[i]);
+    }
+    return t;
+  }
+
+  /** How much slower than a Pro AI lap this driver's own best lap is (1.0 = Pro pace). Unknown pace assumes 1.10. */
+  _playerPaceFactor() {
+    const best = Math.min(this.timing?.bestLap ?? Infinity, this.timing?.sessionBestLap ?? Infinity);
+    const proLap = this.ai?.estimateLapTimeSec?.('pro') || 0;
+    if (!Number.isFinite(best) || proLap <= 0) return 1.10;
+    return Math.max(1.0, Math.min(1.4, best / proLap));
+  }
+
+  /** Apply a track-limits call: race = 3 warnings then +5 s each; any other session = current lap deleted. */
+  _issueTrackLimits(corner, isCornerCut) {
+    const r = this.race;
+    const cName = corner?.short || (corner?.dir && corner.dir !== 'S' ? corner.id : '');
+    const cTag = cName ? ` ${cName}` : '';
+    const what = isCornerCut ? 'CORNER CUT' : 'TRACK LIMITS';
+    if (r.isRace && r.phase === 'racing') {
+      r.trackLimitWarnings = (r.trackLimitWarnings || 0) + 1;
+      r.curLapWarnings = (r.curLapWarnings || 0) + 1;
+      if (r.trackLimitWarnings <= 2) {
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what} ${r.trackLimitWarnings}/3${cTag}` });
+        this.hud.showToast(`⚠ ${what} WARNING (${r.trackLimitWarnings}/3)`, 2.2);
+      } else if (r.trackLimitWarnings === 3) {
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
+        this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)`, 2.8);
+      } else {
+        r.penaltySec = (r.penaltySec || 0) + 5;
+        r.curLapPenalty = (r.curLapPenalty || 0) + 5;
+        r.events.push({ lap: r.displayLap, kind: 'penalty', text: `🟥 +5.0s ${what}${cTag}` });
+        this.hud.showToast(`🟥 +5.0s TIME PENALTY — ${what} (TOTAL +${r.penaltySec}s)`, 3.0);
+      }
+    } else if (!r.isRace && this.timing.lapValid) {
+      // Track Day and Time Trial: the lap no longer counts as a personal best
+      this.timing.lapValid = false;
+      this.hud.showToast(`⚠ ${what}${cTag} — LAP TIME DELETED`, 2.4);
+    }
+  }
+
+  /** Leave the current session from the pause menu and return to the main menu (circuit carousel + session cards). */
+  exitToMainMenu() {
+    if (!this.started) return;
+    this._leaveMultiplayerToSinglePlayer();
+    this.started = false;
+    this.paused = false;
+    this._pausedBySetup = false;
+    this.menuOpen = false;
+    this.race.isRace = false;
+    this.race.phase = 'free';
+    this.keys.clear();
+    this.audio.setPaused(true);
+    this.hud.setVisible(false);
+    this._setSetupDrawerOpen(false);
+    document.getElementById('race-results')?.classList.add('hidden');
+    document.getElementById('race-lights')?.classList.add('hidden');
+    // Park the car back on the grid so the title camera orbits it cleanly
+    this.physics.resetAtS(this.track.defaultTeleportS ?? 0);
+    this.carModel.syncFromPhysics(this.physics, this.simTime);
+    this._setMenuPausedChrome(false);
+    document.getElementById('title-overlay')?.classList.remove('hidden');
   }
 
   /** Resume the exact paused race/lap from the menu overlay (bound to Esc / Resume button) */
@@ -3063,6 +3153,7 @@ class InterlagosSim {
     this.race.penaltySec = 0;
     this.race.offTrackCooldown = 0;
     this.race.offTrackTime = 0;
+    this.race.excursion = null;
     this.race.offTrackEntrySpeed = 0;
     this.race.recentContactGrace = 0;
     this.race.contactGraceAnnounced = false;
@@ -3746,8 +3837,11 @@ class InterlagosSim {
     // - Forgives running wide to the outside when braking, lifting, sliding, or losing speed (no lasting advantage!)
     r.recentContactGrace = Math.max(0, (r.recentContactGrace || 0) - dt);
     const TRACK_LIMIT_MARGIN_M = 0.46;
+    // Geometric test on ALL surfaces: paved run-off, escape roads and chevron aprons are outside track limits too
+    // (the old gate only counted wheels on grass/gravel, so straight-lining a chicane over tarmac was never seen).
     let allFourClearlyOff = false;
-    if (p.offWheelCount >= 4 && !r.inPitLane && !this._isInPitCorridor(p.trackS, p.trackLat)) {
+    const nearEdge = Math.abs(p.trackLat) > (this.track.sampleSmoothAtS(p.trackS).hw - 1.2);
+    if (nearEdge && !r.inPitLane && !this._isInPitCorridor(p.trackS, p.trackLat)) {
       allFourClearlyOff = true;
       for (let wi = 0; wi < 4; wi++) {
         const w = p.wheels[wi];
@@ -3758,6 +3852,63 @@ class InterlagosSim {
         if (Math.abs(wp.lat) <= legalEdge) {
           allFourClearlyOff = false;
           break;
+        }
+      }
+    }
+
+    // --- Excursion tracking: from leaving the track with all four wheels until rejoining ---
+    // Lets the stewards judge the WHOLE off-track moment (distance saved vs the real track), so going
+    // straight on through a corner or chicane is caught even when braking or coasting across it.
+    const totalLenTL = this.track.totalLength;
+    if (allFourClearlyOff && p.speed > 6 && !r.excursion) {
+      r.excursion = {
+        s0: p.trackS,
+        side: p.trackLat < 0 ? -1 : 1,
+        path: 0,
+        time: 0,
+        onTimer: 0,
+        minSpeed: p.speed,
+        spun: false,
+        contact: false,
+        flagged: false,
+      };
+    }
+    if (r.excursion) {
+      const ex = r.excursion;
+      ex.path += p.speed * dt;
+      ex.time += dt;
+      ex.minSpeed = Math.min(ex.minSpeed, p.speed);
+      if (Math.abs(p.beta) > 0.5 || (p.headingAlign ?? 1) < 0.2) ex.spun = true;
+      if (r.recentContactGrace > 0) ex.contact = true;
+      ex.onTimer = allFourClearlyOff ? 0 : ex.onTimer + dt;
+      const ds = (p.trackS - ex.s0 + totalLenTL) % totalLenTL;
+      if (ex.time > 14 || (ds > 500 && ds < totalLenTL - 60)) {
+        r.excursion = null; // reset / teleport / long recovery drive -> nothing to judge
+      } else if (ex.onTimer >= 0.45) {
+        // Back on track for good. Two ways to gain from leaving the track:
+        //  (a) a shorter route (inside of a bend), or
+        //  (b) a faster route (straight across a chicane without slowing for it) — judged against the time
+        //      this driver could realistically have done on the real track for the same stretch.
+        r.excursion = null;
+        const judgeable = ds > 15 && ds < 500 && ex.time >= 0.3 && !ex.contact && !ex.flagged;
+        const lostIt = ex.spun || ex.minSpeed < 8;
+        if (judgeable && !lostIt) {
+          const saved = ds - ex.path;
+          const shorter = saved >= Math.max(3.0, ds * 0.06);
+          const refT = this._refSectionTime(ex.s0, ds, 'pro') * this._playerPaceFactor();
+          const faster = refT > 0 && ex.time < refT * 0.97;
+          // Designated escape road (Monza T1 slalom boards): legal to use, only an offence if it was
+          // quicker than a front-running car going through the chicane properly.
+          const onEscapeRoad = isInMonzaOpenChicane(this.track, ex.s0) && ex.side < 0;
+          const punish = onEscapeRoad ? ex.time < this._refSectionTime(ex.s0, ds, 'legend') : (shorter || faster);
+          const corner = this.track.getCornerAtS(ex.s0 + ds * 0.5);
+          if (punish && r.offTrackCooldown <= 0) {
+            r.offTrackCooldown = 4.2;
+            this._issueTrackLimits(corner, shorter || corner?.dir !== 'S');
+          } else if (!punish && ds > 25 && ex.time >= 0.6) {
+            // Seen by the stewards, but it cost time rather than gained it
+            this.hud.showToast('🟢 OFF TRACK — NO ADVANTAGE GAINED, NO ACTION', 1.8);
+          }
         }
       }
     }
@@ -3789,26 +3940,8 @@ class InterlagosSim {
 
         if (gainedOrCut) {
           r.offTrackCooldown = 4.2;
-          if (r.isRace && r.phase === 'racing') {
-            r.trackLimitWarnings = (r.trackLimitWarnings || 0) + 1;
-            r.curLapWarnings = (r.curLapWarnings || 0) + 1;
-            const cTag = corner?.short ? ` ${corner.short}` : '';
-            if (r.trackLimitWarnings <= 2) {
-              r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ TRACK LIMITS ${r.trackLimitWarnings}/3${cTag}` });
-              this.hud.showToast(`⚠ TRACK LIMITS WARNING (${r.trackLimitWarnings}/3)`, 2.2);
-            } else if (r.trackLimitWarnings === 3) {
-              r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
-              this.hud.showToast('⬛⬜ BLACK & WHITE FLAG — FINAL TRACK LIMITS WARNING (3/3)', 2.8);
-            } else {
-              r.penaltySec = (r.penaltySec || 0) + 5;
-              r.curLapPenalty = (r.curLapPenalty || 0) + 5;
-              r.events.push({ lap: r.displayLap, kind: 'penalty', text: `🟥 +5.0s TRACK LIMITS${cTag}` });
-              this.hud.showToast(`🟥 +5.0s TIME PENALTY — TRACK LIMITS (TOTAL +${r.penaltySec}s)`, 3.0);
-            }
-          } else if (this.sessionMode === 'timetrial' && this.timing.lapValid) {
-            this.timing.lapValid = false;
-            this.hud.showToast('⚠ TRACK LIMITS — TIME TRIAL LAP INVALIDATED', 2.4);
-          }
+          if (r.excursion) r.excursion.flagged = true; // already dealt with, no second call at rejoin
+          this._issueTrackLimits(corner, false);
         }
       }
     } else {
@@ -4235,6 +4368,7 @@ class InterlagosSim {
 
   _syncTimingAfterJump(newS) {
     const t = this.timing;
+    if (this.race) this.race.excursion = null;
     t.lastTrackS = newS;
     t.lapTime = 0;
     t.sectorStartTime = 0;
@@ -4297,7 +4431,7 @@ class InterlagosSim {
     if (overlay) overlay.classList.toggle('drawer-open', isOpen);
     if (menuBtn) {
       menuBtn.classList.toggle('active', isOpen);
-      menuBtn.textContent = isOpen ? '✕ HIDE SETUP' : '⚙ FULL SETUP';
+      menuBtn.textContent = isOpen ? 'CLOSE GARAGE' : 'GARAGE';
     }
     const rpBtn = document.getElementById('btn-garage-replay');
     if (rpBtn) rpBtn.classList.toggle('hidden', !this.started);
