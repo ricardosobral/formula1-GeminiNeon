@@ -552,27 +552,27 @@ function getHelmetCrownTexture() {
   band(0.0965, 0.0580, '#0a8a3a');
 
   // Below the visor: thin navy band, then white / green / white pinstripes
-  band(-0.0260, -0.0380, '#0a1c66');
-  band(-0.0380, -0.0412, '#f8fafc');
-  band(-0.0412, -0.0462, '#0a8a3a');
-  band(-0.0462, -0.0492, '#f8fafc');
+  band(-0.0260, -0.0460, '#0a1c66'); // its top few millimetres sit under the black visor seal
+  band(-0.0460, -0.0492, '#f8fafc');
+  band(-0.0492, -0.0542, '#0a8a3a');
+  band(-0.0542, -0.0572, '#f8fafc');
 
   // Wide black chin panel with white block lettering and mesh strips under it
   const cx = W * 0.75;
   const halfW = W * 0.106;
-  panel(cx, halfW, -0.0555, -0.0850, 4, '#0d1014');
+  panel(cx, halfW, -0.0625, -0.0920, 4, '#0d1014');
   ctx.save();
-  ctx.translate(cx, (Y(-0.0555) + Y(-0.0850)) / 2);
+  ctx.translate(cx, (Y(-0.0625) + Y(-0.0920)) / 2);
   ctx.scale(1.35, -1); // canvas is flipped vertically; stretch sideways to offset the tighter vertical mapping
   ctx.fillStyle = '#f4f6f8';
-  ctx.font = '900 ' + Math.round((Y(-0.0555) - Y(-0.0850)) * 0.78) + 'px Arial, Helvetica, sans-serif';
+  ctx.font = '900 ' + Math.round((Y(-0.0625) - Y(-0.0920)) * 0.78) + 'px Arial, Helvetica, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('BRASIL', 0, 2);
   ctx.restore();
   ctx.fillStyle = '#2a2f36';
   for (const sx of [-0.58, 0.58]) {
-    ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0895) - 3, halfW * 0.44, 6);
+    ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0965) - 3, halfW * 0.44, 6);
   }
 
   // Plain white tags low on each cheek
@@ -2466,10 +2466,10 @@ export class F1CarModel {
     this.chassis.add(airboxRimGroup);
     this.airboxRimGroup = airboxRimGroup;
 
-    // 3. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (+30% wider, -5.5cm lower, ZERO sawtooth!)
+    // 3. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (deep pitch-black hollow cavity + subtle deep core!)
     const radMat = this.isGhost
       ? this.paintMat
-      : new THREE.MeshStandardMaterial({ map: getRadiatorCoreTexture(), roughness: 0.76, metalness: 0.25 });
+      : new THREE.MeshStandardMaterial({ map: getRadiatorCoreTexture(), color: 0x3b424c, roughness: 0.85, metalness: 0.20, envMapIntensity: 0.12 });
 
     for (const s of [-1, 1]) {
       const inlet = s > 0 ? this.geos.podInletL : this.geos.podInletR;
@@ -2477,10 +2477,10 @@ export class F1CarModel {
       if (!this.isGhost) {
         this.chassis.add(new THREE.Mesh(inlet.throat, deepDuctMat));
         this.chassis.add(new THREE.Mesh(inlet.mouthFace, deepDuctMat));
-        const radCore = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.100), radMat);
-        radCore.position.set(s * 0.455, 0.445, 0.215);
-        radCore.rotation.x = -0.10;
-        radCore.rotation.y = s * 0.28;
+        const radCore = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.115), radMat);
+        radCore.position.set(s * 0.455, 0.445, 0.205);
+        radCore.rotation.x = -0.08;
+        radCore.rotation.y = s * 0.46;
         this.chassis.add(radCore);
       }
     }
@@ -2745,7 +2745,7 @@ export class F1CarModel {
         [0.00, 0.060, 0.048],
         [0.06, 0.120, 0.056],
         [0.12, 0.168, 0.062],
-        [0.30, 0.160, 0.084],
+        [0.30, 0.160, 0.076],
         [0.55, 0.138, 0.080],
         [0.80, 0.125, 0.076],
         [1.00, 0.118, 0.072],
@@ -2873,6 +2873,8 @@ export class F1CarModel {
 
       // Mandatory FIA Zylon protective carbon brow strip above visor
       helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.zylonStrip, this.carbonMat));
+      if (this.geos.helmetGeos.visorSeal) helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.visorSeal, alcantaraMat));
+      const hAnch = this.geos.helmetGeos.anchors || { vent: [0.035, 0.115, 0.087], pivot: [0.121, 0.02, 0.04], baseFront: 0.12, baseRear: -0.12 };
 
       // Clear/tinted rear aero spoiler winglet wrapping around rear crown
       const spoilerMat = new THREE.MeshPhysicalMaterial({
@@ -2891,14 +2893,14 @@ export class F1CarModel {
       // Small body-coloured (yellow) crown vents and visor pivots, as on the classic helmet
       const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf6c400, roughness: 0.2, metalness: 0.1, clearcoat: 1.0 });
       for (const s of [-1, 1]) {
-        const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.005, 16), this.rimMat);
+        const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.005, 20), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
-        pivotBolt.position.set(s * 0.1210, 0.020, 0.040);
+        pivotBolt.position.set(s * hAnch.pivot[0], hAnch.pivot[1], hAnch.pivot[2]);
         helmetTilt.add(pivotBolt);
 
         // Low rounded vent bump sitting on the front of the dome, just above the green band
         const topVent = new THREE.Group();
-        topVent.position.set(s * 0.0350, 0.1150, 0.0870);
+        topVent.position.set(s * hAnch.vent[0], hAnch.vent[1], hAnch.vent[2]);
         topVent.rotation.order = 'ZXY';
         topVent.rotation.x = 0.68;
         topVent.rotation.z = -s * 0.22;
@@ -2914,8 +2916,8 @@ export class F1CarModel {
       // Thin black rubber lip around the flat underside of the classic shell
       const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.005, 8, 40), alcantaraMat);
       neckGasket.rotation.x = Math.PI * 0.5;
-      neckGasket.scale.set(1.0, 1.14, 1.0);
-      neckGasket.position.set(0, -0.131, 0.0);
+      neckGasket.scale.set(1.0, (hAnch.baseFront - hAnch.baseRear) / 2 / 0.104, 1.0);
+      neckGasket.position.set(0, -0.131, (hAnch.baseFront + hAnch.baseRear) / 2);
       helmetTilt.add(neckGasket);
 
       this.chassis.add(helmetGrp);

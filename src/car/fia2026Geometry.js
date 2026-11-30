@@ -239,11 +239,23 @@ export function buildFia2026UnifiedBody() {
         px *= 1 - uc * bottomOnly * axFrac;
       }
 
-      // C. SUBTLE FORWARD CHIN UNDERCUT STRICTLY BELOW BARGEBOARD HEIGHT (ZERO mid-height crease!)
-      if (frontChinMask > 0.001 && Math.abs(px) > 0.34 && py < 0.28) {
-        const outM = smoothstep(0.34, 0.56, Math.abs(px));
-        const lowM = smoothstep(0.28, 0.08, py);
-        px *= 1 - frontChinMask * outM * lowM * 0.16;
+      // C. SUBTLE FORWARD CHIN UNDERCUT + HIDDEN INTAKE CAVITY RECESS (so unifiedBody NEVER plugs the dark sidepod air intake!)
+      // Strictly tucked behind the smooth 32-seg rolled inlet.lip bezel -> 100% open 26cm-deep pitch-black throat, ZERO sawtooth!
+      if (z > 0.16 && z < 0.64 && Math.abs(px) > 0.285) {
+        const outM = smoothstep(0.285, 0.40, Math.abs(px));
+        // 1. Open hollow recess strictly inside the intake mouth footprint (py in 0.34..0.54, z in 0.20..0.60)
+        const mouthZ = smoothstep(0.18, 0.30, z) * (1 - smoothstep(0.55, 0.63, z));
+        const mouthY = smoothstep(0.32, 0.38, py) * (1 - smoothstep(0.50, 0.555, py));
+        const cavityPull = mouthZ * mouthY * outM;
+        if (cavityPull > 0.001) {
+          const targetX = Math.sign(px) * 0.275;
+          px = px * (1 - cavityPull * 0.96) + targetX * (cavityPull * 0.96);
+        }
+        // 2. Subtle forward chin undercut strictly below bargeboard height (keeps lower convex sidepod belly unbroken!)
+        if (frontChinMask > 0.001 && Math.abs(px) > 0.34 && py < 0.28) {
+          const lowM = smoothstep(0.28, 0.08, py);
+          px *= 1 - frontChinMask * outM * lowM * 0.14;
+        }
       }
 
       // D. SMOOTH ROUNDED U-SHAPED COCKPIT OPENING (covered cleanly by dedicated spline-lofted coaming rim bezel!)
@@ -556,13 +568,14 @@ export function buildFia2026SidepodIntake(s) {
     return g;
   };
 
-  // Flush seamlessly-blended wide horizontal-D intake hugging the EXACT 38° swept leading shoulder wMax(z)!
-  // At x=0.29 -> z=0.58; at x=0.64 -> z=0.25 (DEAD FLUSH on sidepod shoulder — ZERO protruding box collar under mirror!)
-  const rBlend = makeD(0.270, 0.655, 0.320, 0.585, 0.380, 0.060, 0.025);
-  const rLip   = makeD(0.285, 0.635, 0.345, 0.556, 0.575, 0.245, 0.055);
-  const rIn    = makeD(0.298, 0.618, 0.358, 0.542, 0.568, 0.240, 0.048);
-  const rMid   = makeD(0.306, 0.595, 0.365, 0.534, 0.485, 0.195, 0.032);
-  const rDeep  = makeD(0.315, 0.560, 0.375, 0.520, 0.280, 0.110, 0.015);
+  // Sculpted FIA 2026 Overbite Horizontal-D Sidepod Air Intake (Refs 3, 4, 5, 7, 9!):
+  // Wide 38cm x 19cm unmistakable hollow pitch-black cavity framed by a smooth rolled painted overbite brow lip
+  // extending ~8.5cm further forward at top than bottom, blending seamlessly flush into the 38° swept sidepod shoulder!
+  const rBlend = makeD(0.272, 0.690, 0.325, 0.578, 0.410, 0.085, 0.030);
+  const rLip   = makeD(0.282, 0.672, 0.348, 0.556, 0.595, 0.285, 0.085);
+  const rIn    = makeD(0.296, 0.654, 0.362, 0.540, 0.584, 0.276, 0.078);
+  const rMid   = makeD(0.305, 0.625, 0.370, 0.530, 0.475, 0.205, 0.045);
+  const rDeep  = makeD(0.312, 0.575, 0.378, 0.515, 0.245, 0.065, 0.015);
 
   return {
     lip: loft([rMid, rIn, rLip, rBlend], false, false),
@@ -1322,7 +1335,7 @@ export function buildFia2026Helmet() {
   // an 11 cm dome over a long 16.5 cm near-vertical wall, squarish face, tight bottom corner.
   const R = 0.130;       // base radius
   const SX = 0.95;       // width factor  (helmet is ~0.247 m wide)
-  const SZ = 1.06;       // length factor (helmet is ~0.276 m long)
+  const SZ_REAR = 1.12;  // length factor of the back half (the front runs 1.24 at the brow to 1.31 at the chin, see lengthAt)
   const Y0 = 0.035;      // height where the dome reaches full width (40% down from the crown, as in the photo)
   const RT = 0.110;      // dome height above Y0
   const BASE_D = -0.165; // wall depth below Y0 (flat underside at y = -0.130)
@@ -1331,30 +1344,41 @@ export function buildFia2026Helmet() {
 
   // Point on the outer shell for latitude ny (1 = crown, 0 = widest line, -1 = centre of the underside)
   // and horizontal unit direction (ux, uz).
+  // Front-to-back stretch. A real helmet is clearly longer than it is wide (egg-shaped from above), the chin bar
+  // is its most forward point and the visor/forehead lean back from it; the back is shorter and rounder.
+  const lengthAt = (y, uz) => {
+    const lean = Math.min(1, Math.max(0, (0.06 - y) / 0.11));
+    const front = 1.24 + 0.07 * lean * lean * (3 - 2 * lean); // 1.24 at the brow -> 1.31 at the chin bar
+    return SZ_REAR + (front - SZ_REAR) * smoothstep(-0.3, 0.3, uz);
+  };
   const surface = (ny, ux, uz) => {
     // Plan shape: a plain ellipse at the back, squarer across the face (broad flat-ish front like the reference)
     const front = smoothstep(-0.2, 0.4, uz);
-    const n = 2 + 0.45 * front * (ny >= 0 ? 1 - ny : 1);
+    const n = 2 + 0.35 * front * (ny >= 0 ? 1 - ny : 1);
     const sum = Math.pow(Math.abs(ux), n) + Math.pow(Math.abs(uz), n);
     const k = sum > 1e-9 ? Math.pow(sum, -1 / n) : 0; // exactly on the vertical axis (the two poles)
-    const ax = ux * k * R * SX, az = uz * k * R * SZ;
     if (ny >= 0) {
+      const y = Y0 + ny * RT;
       const h = Math.sqrt(Math.max(0, 1 - ny * ny));
-      return [ax * h, Y0 + ny * RT, az * h];
+      return [ux * k * R * SX * h, y, uz * k * R * lengthAt(y, uz) * h];
     }
     const t = -ny;
     const wallT = Math.min(1, t / 0.80);
+    const y = Y0 + BASE_D * wallT;
+    const ax = ux * k * R * SX, az = uz * k * R * lengthAt(y, uz);
     // Long, almost vertical wall (only ~3% tuck-in) ending in a tight rounded bottom corner
     const q = Math.max(0, (wallT - (1 - CORNER / -BASE_D)) / (CORNER / -BASE_D));
     let inset = 0.03 * wallT * wallT * R + CORNER * (1 - Math.sqrt(Math.max(0, 1 - q * q)));
-    // Shallow scallop low on each cheek, its upper edge rising towards the side
+    // The back of the shell curves in towards the neck over its lower half
+    inset += 0.024 * smoothstep(0.45, 1.0, wallT) * (1 - smoothstep(-0.6, 0.2, uz));
+    // Sculpted scallop low on each cheek, its upper edge rising towards the side
     const side = Math.abs(Math.atan2(ux, uz));
-    const thr = 0.86 - 0.14 * smoothstep(0.5, 1.3, side);
-    inset += 0.003 * smoothstep(thr, thr + 0.05, wallT) * smoothstep(0.45, 0.75, side) * (1 - smoothstep(1.35, 1.7, side));
+    const thr = 0.84 - 0.16 * smoothstep(0.5, 1.3, side);
+    inset += 0.006 * smoothstep(thr, thr + 0.05, wallT) * smoothstep(0.45, 0.75, side) * (1 - smoothstep(1.35, 1.7, side));
     const hr = Math.hypot(ax, az) || 1;
     const wallR = Math.max(0, 1 - inset / hr);
     const under = t > 0.80 ? 1 - smoothstep(0.80, 1.0, t) : 1;
-    return [ax * wallR * under, Y0 + BASE_D * wallT - (1 - under) * 0.003, az * wallR * under];
+    return [ax * wallR * under, y - (1 - under) * 0.003, az * wallR * under];
   };
   const nyOfY = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
 
@@ -1407,11 +1431,20 @@ export function buildFia2026Helmet() {
 
   // Tall visor (about a third of the helmet's height) with the dark sun strip across its top
   const visor      = makeVisorArc(0.068, -0.028, 1.010, 1.42);
-  const zylonStrip = makeVisorArc(0.069, 0.040, 1.016, 1.42);
+  const zylonStrip = makeVisorArc(0.069, 0.040, 1.0125, 1.42);
+  // Thin black rubber seal along the lower edge of the visor opening
+  const visorSeal = makeVisorArc(-0.0265, -0.0335, 1.012, 1.43);
+  // Mounting points the car model uses for the crown vents and visor pivots (right-hand side; mirror x for the left)
+  const anchors = {
+    vent: surface(0.727, Math.sin(0.40), Math.cos(0.40)),
+    pivot: surface(nyOfY(0.020), Math.sin(1.30), Math.cos(1.30)),
+    baseFront: surface(-0.80, 0, 1)[2],
+    baseRear: surface(-0.80, 0, -1)[2],
+  };
   // A classic helmet has no rear aero spoiler: keep the part (the car model still asks for it) but leave it empty.
   const spoiler = new THREE.BufferGeometry();
   spoiler.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
   spoiler.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
 
-  return { shell, visor, zylonStrip, spoiler };
+  return { shell, visor, zylonStrip, visorSeal, spoiler, anchors };
 }
