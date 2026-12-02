@@ -18,6 +18,7 @@ import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxInta
 export const LIVERIES = {
   brasil: {
     name: 'Brasil Emerald',
+    design: 'sweep',
     primary: 0x006633,
     secondary: 0xffd000,
     accent: 0x0a399e,
@@ -32,6 +33,7 @@ export const LIVERIES = {
   },
   crimson: {
     name: 'Scuderia Red',
+    design: 'split',
     primary: 0xc80815,
     secondary: 0xffd000,
     accent: 0x12141a,
@@ -46,6 +48,7 @@ export const LIVERIES = {
   },
   papaya: {
     name: 'Papaya Gold',
+    design: 'fade',
     primary: 0xf96800,
     secondary: 0x11151d,
     accent: 0x22d3ee,
@@ -60,6 +63,7 @@ export const LIVERIES = {
   },
   silver: {
     name: 'Silver Arrow',
+    design: 'sweep',
     primary: 0xcbd5e1,
     secondary: 0x00d2be,
     accent: 0x0f131a,
@@ -74,6 +78,7 @@ export const LIVERIES = {
   },
   cobalt: {
     name: 'Midnight Bull',
+    design: 'split',
     primary: 0x0e183b,
     secondary: 0xfacc15,
     accent: 0xdc2626,
@@ -88,6 +93,7 @@ export const LIVERIES = {
   },
   aston: {
     name: 'British Racing Green',
+    design: 'spine',
     primary: 0x004d43,
     secondary: 0xcedc00,
     accent: 0x0b171a,
@@ -102,6 +108,7 @@ export const LIVERIES = {
   },
   alpine: {
     name: 'Azure Pink',
+    design: 'sweep',
     primary: 0x006cc2,
     secondary: 0xf472b6,
     accent: 0x111827,
@@ -116,6 +123,7 @@ export const LIVERIES = {
   },
   williams: {
     name: 'Royal Blue',
+    design: 'fade',
     primary: 0x004ee0,
     secondary: 0x38bdf8,
     accent: 0x0c1426,
@@ -130,6 +138,7 @@ export const LIVERIES = {
   },
   haas: {
     name: 'Apex White',
+    design: 'split',
     primary: 0xeef2f6,
     secondary: 0xef4444,
     accent: 0x111318,
@@ -144,6 +153,7 @@ export const LIVERIES = {
   },
   sauber: {
     name: 'Volt Carbon',
+    design: 'spine',
     primary: 0x161a20,
     secondary: 0x4ae54a,
     accent: 0x4ae54a,
@@ -176,6 +186,27 @@ export const LIVERIES = {
     specular: 0.45,
   },
 };
+
+/**
+ * Paint layouts for the team liveries (the FIA 2026 concept car has its own fixed layout).
+ * Every layout uses the same three team colours; only where the colour goes on the car changes.
+ */
+export const LIVERY_DESIGNS = {
+  classic: 'Current (nose wedge)',
+  sweep: 'A - Sweep band',
+  split: 'B - Two-tone',
+  fade: 'C - Carbon tail',
+  spine: 'D - Racing stripe',
+};
+let _designPreview = null;
+/** Car studio only: show every team livery in one chosen layout (null = each livery's own). */
+export function setLiveryDesignPreview(design) {
+  _designPreview = LIVERY_DESIGNS[design] ? design : null;
+}
+function liveryDesignOf(liveryKey, liv) {
+  if (liveryKey === 'fia2026') return 'fia';
+  return _designPreview || liv.design || 'classic';
+}
 
 const COMPOUND_HEX = {
   soft: '#ff2e3a',
@@ -1013,7 +1044,9 @@ function getWheelCoverTexture() {
  * and u = 0.25 (TOP SPINE, x = 256) reads upright & left-to-right from above/front!
  */
 function getLiveryBodyTexture(liveryKey, liv) {
-  if (_liveryTexCache.has(liveryKey)) return _liveryTexCache.get(liveryKey);
+  const design = liveryDesignOf(liveryKey, liv);
+  const cacheKey = `${liveryKey}|${design}`;
+  if (_liveryTexCache.has(cacheKey)) return _liveryTexCache.get(cacheKey);
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 2048;
@@ -1133,6 +1166,95 @@ function getLiveryBodyTexture(liveryKey, liv) {
       ctx.fillText('2026', 0, 0);
       ctx.restore();
     }
+  } else if (design !== 'classic') {
+    // ---- Team layouts drawn for the rebuilt body ------------------------------------------------------------
+    // Positions are given as [u, y]: u = how far round the body (0.25 top centre, 0 the side / sidepod edge,
+    // about -0.10 where the dark belly starts), y = along the car (0 nose tip, ~920 sidepod front, 2048 tail).
+    // Everything is drawn on both sides, and on the wrapped copies of the canvas.
+    const each = (fn) => { for (const side of [1, -1]) for (const wrap of [-1024, 0, 1024]) fn(side, wrap); };
+    const trace = (pts, side, wrap) => {
+      ctx.beginPath();
+      pts.forEach(([u, y], idx) => {
+        const x = (side > 0 ? u : 0.5 - u) * 1024 + wrap;
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+    };
+    const stripe = (pts, width, color) => each((side, wrap) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+      trace(pts, side, wrap); ctx.stroke();
+    });
+    const fill = (pts, color) => each((side, wrap) => {
+      ctx.fillStyle = color; trace(pts, side, wrap); ctx.closePath(); ctx.fill();
+    });
+    const lum = (hex) => {
+      const n = parseInt(hex.slice(1), 16);
+      return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    };
+    const inkOn = (hex) => (lum(hex) > 0.6 ? '#12151b' : '#ffffff');
+    const CARBON = '#0d1015';
+    // One flowing line from the nose, up past the cockpit, over the sidepod's front edge and back along the pod.
+    const lineHi = [[0.082, 55], [0.088, 520], [0.100, 800], [0.118, 880], [0.132, 920], [0.122, 958], [0.085, 974],
+      [0.052, 986], [0.035, 1012], [0.028, 1065], [0.028, 1420], [0.028, 1640], [0.036, 1700], [0.060, 1748]];
+    const lineLo = [[0.050, 70], [0.054, 560], [0.072, 800], [0.092, 880], [0.108, 920], [0.088, 950], [0.046, 962],
+      [0.012, 988], [0.000, 1045], [-0.008, 1180], [-0.024, 1420], [-0.032, 1640], [-0.026, 1712]];
+    let coverInk = inkOn(liv.hexPrimary);
+
+    if (design === 'sweep') {
+      // A: one bold band in the team's second colour sweeping the whole length, with a fine pinstripe above it.
+      stripe(lineLo, 34, liv.hexAccent);
+      stripe(lineHi, 8, liv.hexSecondary);
+    } else if (design === 'split') {
+      // B: two-tone. Everything below a line running nose-to-tail is the second colour, edged with a pinstripe.
+      const edge = [[0.020, 40], [0.030, 560], [0.046, 800], [0.070, 880], [0.090, 916], [0.100, 926], [0.060, 942],
+        [0.020, 956], [-0.002, 978], [-0.010, 1045], [-0.016, 1180], [-0.028, 1420], [-0.028, 2048]];
+      fill([...edge, [-0.125, 2048], [-0.125, 40]], liv.hexAccent);
+      stripe(edge, 9, liv.hexSecondary);
+    } else if (design === 'fade') {
+      // C: painted front, bare-carbon tail, divided by a forward-leaning slash in the team colours.
+      const slash = [[0.262, 1300], [0.170, 1360], [0.100, 1430], [0.030, 1540], [-0.030, 1640], [-0.125, 1730]];
+      fill([...slash, [-0.125, 2048], [0.262, 2048]], CARBON);
+      stripe(slash.map(([u, y]) => [u, y - 6]), 16, liv.hexSecondary);
+      stripe(slash.map(([u, y]) => [u, y - 30]), 7, liv.hexAccent);
+      stripe(lineHi.filter(([, y]) => y < 930), 8, liv.hexSecondary);
+      coverInk = '#ffffff';
+    } else if (design === 'spine') {
+      // D: a racing stripe down the centre line from nose to tail, with a fine line each side.
+      fill([[0.224, 44], [0.224, 2048], [0.262, 2048], [0.262, 44]], liv.hexSecondary);
+      stripe([[0.214, 44], [0.214, 2048]], 4, liv.hexAccent);
+      stripe(lineLo, 10, liv.hexAccent);
+    }
+
+    // Dark belly again (the fills above may have run over its edge)
+    ctx.fillStyle = '#10141b';
+    ctx.fillRect(620, 0, 296, 2048);
+
+    // Nose tip in the second colours
+    ctx.fillStyle = liv.hexAccent;
+    ctx.fillRect(150, 0, 212, 30);
+    ctx.fillStyle = liv.hexSecondary;
+    ctx.fillRect(140, 30, 232, 9);
+
+    // Race number on the nose (reads upright from the front) and on each flank of the engine cover
+    const noseInk = design === 'spine' ? inkOn(liv.hexSecondary) : inkOn(liv.hexPrimary);
+    ctx.save();
+    ctx.translate(256, 470);
+    ctx.rotate(Math.PI);
+    ctx.fillStyle = noseInk;
+    ctx.font = 'italic 900 ' + (design === 'spine' ? 40 : 92) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(liv.number, 0, 0);
+    ctx.restore();
+    for (const [cx, rot] of [[160, Math.PI * 0.5], [352, -Math.PI * 0.5]]) {
+      ctx.save();
+      ctx.translate(cx, 1570);
+      ctx.rotate(rot);
+      ctx.scale(1, 0.82);
+      ctx.fillStyle = coverInk;
+      ctx.font = 'italic 900 120px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(liv.number, 0, 0);
+      ctx.restore();
+    }
   } else {
     // Sleek cobalt blue lower nosecone flank wedges + razor-sharp gold pinstripe (exact Nano Banana 3/4 hero!)
     // (these nose-flank wedges and pinstripes stop where the sidepods begin, at y ~ 915)
@@ -1189,7 +1311,7 @@ function getLiveryBodyTexture(liveryKey, liv) {
   tex.wrapS = THREE.RepeatWrapping; // the body's texture coordinate round the section runs from -0.25 to 0.75
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  _liveryTexCache.set(liveryKey, tex);
+  _liveryTexCache.set(cacheKey, tex);
   return tex;
 }
 

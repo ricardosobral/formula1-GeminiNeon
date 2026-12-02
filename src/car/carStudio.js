@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { F1CarModel, LIVERIES } from './carModel.js';
+import { F1CarModel, LIVERIES, LIVERY_DESIGNS, setLiveryDesignPreview } from './carModel.js';
 import { createTrackTextures } from '../scene/textures.js';
 
 const BG_HEX = 0x011947; // Exact FIA 2026 reference navy backdrop
@@ -186,6 +186,8 @@ const VIEW_PRESETS = {
 const params = new URLSearchParams(window.location.search);
 const initView = params.get('view') || 'side';
 const initLivery = params.get('livery') || (LIVERIES.fia2026 ? 'fia2026' : 'cobalt');
+const initDesign = params.get('design') || '';
+setLiveryDesignPreview(initDesign); // must be chosen before the car paints itself
 const initCompound = params.get('compound') || 'medium';
 const hideHud = params.get('hud') === '0';
 const showDriverInit = params.get('driver') === '1';
@@ -401,6 +403,26 @@ selLiv.addEventListener('change', () => {
   car.setLivery(selLiv.value);
   renderNow();
 });
+// Paint layout picker: shows the chosen team colours in each of the candidate layouts
+const selDesign = document.getElementById('sel-design');
+if (selDesign) {
+  const own = document.createElement('option');
+  own.value = '';
+  own.textContent = "Layout: livery's own";
+  selDesign.appendChild(own);
+  for (const [k, label] of Object.entries(LIVERY_DESIGNS)) {
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = 'Layout: ' + label;
+    if (k === initDesign) opt.selected = true;
+    selDesign.appendChild(opt);
+  }
+  selDesign.addEventListener('change', () => {
+    setLiveryDesignPreview(selDesign.value);
+    car.setLivery(selLiv.value);
+    renderNow();
+  });
+}
 document.getElementById('btn-drs').addEventListener('click', (e) => {
   drsActive = !drsActive;
   e.target.classList.toggle('active', drsActive);
