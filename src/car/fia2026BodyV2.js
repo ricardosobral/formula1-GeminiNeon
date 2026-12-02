@@ -138,13 +138,13 @@ const ST_POD = [POD_START_Z, ...ST];
 const TABLE = {
   // Top centre height. Stays low behind the head until z = -0.20, then stands up inside the airbox snout to become
   // the engine cover (the snout is only the front 30 cm; from there back the cover itself is the body).
-  Ty:  [0.650, 0.660, 0.680, 0.705, 0.995, 1.000, 0.985, 0.930, 0.880, 0.822, 0.765, 0.680],
-  C1x: [0.145, 0.150, 0.150, 0.140, 0.076, 0.082, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
-  C1y: [0.650, 0.660, 0.680, 0.705, 0.955, 0.962, 0.950, 0.895, 0.845, 0.790, 0.735, 0.652],
-  C2x: [0.235, 0.245, 0.250, 0.245, 0.172, 0.192, 0.198, 0.202, 0.188, 0.162, 0.125, 0.100],
+  Ty:  [0.650, 0.660, 0.680, 0.705, 1.000, 1.000, 0.985, 0.930, 0.880, 0.822, 0.765, 0.680],
+  C1x: [0.145, 0.150, 0.150, 0.140, 0.088, 0.086, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
+  C1y: [0.650, 0.660, 0.680, 0.705, 0.962, 0.962, 0.950, 0.895, 0.845, 0.790, 0.735, 0.652],
+  C2x: [0.235, 0.245, 0.250, 0.245, 0.200, 0.202, 0.200, 0.202, 0.188, 0.162, 0.125, 0.100],
   C2y: [0.640, 0.655, 0.678, 0.700, 0.800, 0.805, 0.800, 0.770, 0.725, 0.675, 0.630, 0.575],
-  Wx:  [0.300, 0.310, 0.315, 0.320, 0.320, 0.315, 0.310, 0.300, 0.270, 0.215, 0.165, 0.125],
-  Wy:  [0.600, 0.615, 0.635, 0.655, 0.650, 0.640, 0.625, 0.590, 0.545, 0.500, 0.470, 0.455],
+  Wx:  [0.300, 0.310, 0.315, 0.320, 0.326, 0.322, 0.312, 0.300, 0.270, 0.215, 0.165, 0.125],
+  Wy:  [0.600, 0.615, 0.635, 0.655, 0.670, 0.658, 0.630, 0.590, 0.545, 0.500, 0.470, 0.455],
   U2x: [0.260, 0.330, 0.420, 0.500, 0.520, 0.510, 0.490, 0.430, 0.340, 0.215, 0.160, 0.135],
   U2y: [0.140, 0.115, 0.100, 0.090, 0.085, 0.085, 0.085, 0.090, 0.100, 0.125, 0.150, 0.200],
   Fx:  [0.200, 0.260, 0.330, 0.400, 0.420, 0.410, 0.400, 0.350, 0.280, 0.180, 0.135, 0.115],
@@ -592,8 +592,8 @@ export function buildFia2026SidepodIntakeV2(s) {
 
 /**
  * Roll-hoop air intake above and behind the driver's head, rebuilt for the new engine cover.
- * The mouth now reaches forward over the back of the helmet (z = -0.09), as in the reference side view, and the
- * intake grows out of the deck behind the head and runs back into the engine cover.
+ * The mouth reaches forward over the back of the helmet (z = -0.09), as in the reference side view; the trunk grows
+ * out of the deck behind the head and runs into the front face of the engine cover.
  * Returns the painted outer shell, the painted front lip and the dark duct inside.
  */
 export function buildFia2026AirboxIntakeV2() {
@@ -606,7 +606,7 @@ export function buildFia2026AirboxIntakeV2() {
       const a = (j / SEG) * Math.PI * 2;
       const c = Math.cos(a), sn = Math.sin(a);
       const p = sn >= 0 ? 2.15 : 3.0; // round arch on top, flatter underneath
-      const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / p) * rx * (sn >= 0 ? 1 - 0.30 * sn : 1 + 0.10 * -sn); // rounded-triangle: narrower at the top
+      const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / p) * rx * (sn >= 0 ? 1 - 0.30 * sn : 1); // rounded-triangle: narrower at the top
       const sy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / p);
       const tY = 0.5 * (sy + 1);
       pts.push([x, cy + sy * ry, zBot + (zTop - zBot) * tY]);
@@ -651,16 +651,19 @@ export function buildFia2026AirboxIntakeV2() {
   };
 
   // Only the snout is a separate part: from z = -0.36 back, the engine cover itself carries the shape on.
+  // The snout is a straight trunk that runs into the steep front face of the engine cover. The cover is a little
+  // larger than the trunk all round (2.5 cm taller, wider at every height), so the two meet in one crisp ring,
+  // like a pipe entering a wall, with no sliver where two nearly-parallel surfaces cross.
   const outer = [
-    section({ rx: 0.108, yBot: 0.800, yTop: 1.000, zTop: -0.090, zBot: -0.130 }), // mouth
-    section({ rx: 0.114, yBot: 0.745, yTop: 1.005, zTop: -0.190, zBot: -0.230 }),
-    section({ rx: 0.118, yBot: 0.700, yTop: 1.006, zTop: -0.300, zBot: -0.330 }), // base sunk into the deck
-    section({ rx: 0.092, yBot: 0.740, yTop: 0.984, zTop: -0.430, zBot: -0.430 }), // ends just inside the engine cover
+    section({ rx: 0.106, yBot: 0.795, yTop: 0.972, zTop: -0.090, zBot: -0.130 }), // mouth
+    section({ rx: 0.111, yBot: 0.775, yTop: 0.976, zTop: -0.190, zBot: -0.230 }),
+    section({ rx: 0.114, yBot: 0.715, yTop: 0.977, zTop: -0.300, zBot: -0.330 }), // base sunk into the deck
+    section({ rx: 0.114, yBot: 0.715, yTop: 0.977, zTop: -0.450, zBot: -0.450 }), // ends inside the engine cover
   ];
   const inner = [
-    section({ rx: 0.097, yBot: 0.811, yTop: 0.989, zTop: -0.091, zBot: -0.131 }),
-    section({ rx: 0.093, yBot: 0.810, yTop: 0.984, zTop: -0.160, zBot: -0.200 }),
-    section({ rx: 0.080, yBot: 0.812, yTop: 0.960, zTop: -0.250, zBot: -0.250 }),
+    section({ rx: 0.095, yBot: 0.806, yTop: 0.961, zTop: -0.091, zBot: -0.131 }),
+    section({ rx: 0.091, yBot: 0.806, yTop: 0.957, zTop: -0.160, zBot: -0.200 }),
+    section({ rx: 0.078, yBot: 0.810, yTop: 0.935, zTop: -0.250, zBot: -0.250 }),
   ];
   const airboxOuter = loft(outer, { outward: true, capBack: true });
   const airboxLip = loft([outer[0], inner[0]], { outward: false });

@@ -2490,8 +2490,8 @@ export class F1CarModel {
 
     // Delicate slim inverted-V internal carbon roll-hoop divider vanes tucked strictly INSIDE the pitch-black airbox mouth!
     for (const s of [-1, 1]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.175, 0.036), this.carbonMat);
-      divider.position.set(s * 0.032, 0.868, -0.126); // inside the mouth of the forward-set airbox
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.135, 0.036), this.carbonMat);
+      divider.position.set(s * 0.032, 0.882, -0.185); // fully inside the airbox mouth (they used to stick out below it)
       divider.rotation.z = s * -0.14;
       this.chassis.add(divider);
     }

@@ -102,12 +102,34 @@ const VIEW_PRESETS = {
     pos: [0, 0.80, -10.5],
     target: [0, 0.55, -1.6],
   },
+  rear_wing_front: {
+    label: '12b REAR WING FROM THE FRONT, ABOVE',
+    ortho: false,
+    fov: 24,
+    pos: [0.5, 1.75, 0.2],
+    target: [0, 0.92, -2.4],
+  },
   rear_wing: {
     label: '12 REAR WING CLOSE-UP',
     ortho: false,
     fov: 30,
     pos: [1.9, 1.45, -4.3],
     target: [0.25, 0.62, -2.25],
+  },
+  // Close-ups of the roll-hoop air intake where it meets the engine cover, and of the halo's rear mounts
+  airbox: {
+    label: '13 AIRBOX / HALO REAR MOUNT CLOSE-UP',
+    ortho: false,
+    fov: 30,
+    pos: [0.95, 1.12, 0.45],
+    target: [0.12, 0.84, -0.40],
+  },
+  airbox_rear: {
+    label: '14 AIRBOX FROM BEHIND',
+    ortho: false,
+    fov: 30,
+    pos: [1.05, 1.35, -1.35],
+    target: [0.08, 0.82, -0.30],
   },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',

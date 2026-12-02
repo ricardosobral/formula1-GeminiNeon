@@ -1213,11 +1213,13 @@ export function buildFia2026RearWing() {
     for (let ix = 0; ix <= segsX; ix++) {
       const ux = (ix / segsX) * 2 - 1;
       const ax = Math.abs(ux);
-      // Smooth curved downturned outer wingtip roll (blends seamlessly into rolled top of endplates per Ref 6!)
-      const rollT = smoothstep(0.76, 1.0, ax);
-      const rollAng = rollT * (Math.PI * 0.38);
-      const x = Math.sign(ux) * (halfS * (0.76 + 0.24 * Math.sin(rollAng) / Math.sin(Math.PI * 0.38)) || 0);
-      const tipDropY = -(1 - Math.cos(rollAng)) * tipRollDown;
+      // Stations are spread evenly across the span. (The old tip-roll formula put every station of the middle 76% at
+      // the same x, which stacked the centre's dipped profile on itself and left a visible step where each end
+      // section began, so the ends looked like separate, misaligned pieces.)
+      const x = ux * halfS;
+      // A gentle droop over the last 12% of the span only, easing in smoothly, so each end meets the endplate cleanly
+      const tipT = smoothstep(0.76, 1.0, ax);
+      const tipDropY = -tipT * tipT * tipRollDown;
       const spoon = spoonDrop * Math.pow(Math.cos(ux * Math.PI * 0.5), 1.6);
 
       for (let ic = 0; ic <= segsC * 2; ic++) {
@@ -1526,7 +1528,11 @@ export function buildFia2026Halo() {
 
   const bossL = makeRearMountingBoss(1);
   const bossR = makeRearMountingBoss(-1);
-  const merged = mergeUvGeos([hoopGeo, pillarGeo, bossL, bossR]);
+  // The rear legs now run straight into the raised cockpit shoulders of the rebuilt body (fia2026BodyV2.js);
+  // the separate mounting bosses stood proud of it as loose carbon stubs, so they are left out.
+  const merged = mergeUvGeos([hoopGeo, pillarGeo]);
+  bossL.dispose();
+  bossR.dispose();
   hoopGeo.dispose();
   pillarGeo.dispose();
   bossL.dispose();
