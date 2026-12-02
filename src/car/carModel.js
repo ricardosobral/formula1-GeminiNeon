@@ -528,7 +528,7 @@ function getHelmetCrownTexture() {
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d');
-  const Y0 = 0.035, RT = 0.110, BASE_D = -0.165;
+  const Y0 = 0.035, RT = 0.110, BASE_D = -0.145;
   const nyOf = (y) => (y >= Y0 ? (y - Y0) / RT : (-0.8 * (y - Y0)) / BASE_D);
   // NOTE: with the default flipped canvas texture, larger canvas y = higher on the helmet.
   const Y = (y) => (1 - Math.acos(Math.max(-1, Math.min(1, nyOf(y)))) / Math.PI) * H;
@@ -566,24 +566,24 @@ function getHelmetCrownTexture() {
   // Wide black chin panel with white block lettering and mesh strips under it
   const cx = W * 0.75;
   const halfW = W * 0.106;
-  panel(cx, halfW, -0.0625, -0.0920, 4, '#0d1014');
+  panel(cx, halfW, -0.0600, -0.0870, 4, '#0d1014');
   ctx.save();
-  ctx.translate(cx, (Y(-0.0625) + Y(-0.0920)) / 2);
+  ctx.translate(cx, (Y(-0.0600) + Y(-0.0870)) / 2);
   ctx.scale(1.35, -1); // canvas is flipped vertically; stretch sideways to offset the tighter vertical mapping
   ctx.fillStyle = '#f4f6f8';
-  ctx.font = '900 ' + Math.round((Y(-0.0625) - Y(-0.0920)) * 0.78) + 'px Arial, Helvetica, sans-serif';
+  ctx.font = '900 ' + Math.round((Y(-0.0600) - Y(-0.0870)) * 0.78) + 'px Arial, Helvetica, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('BRASIL', 0, 2);
   ctx.restore();
   ctx.fillStyle = '#2a2f36';
   for (const sx of [-0.58, 0.58]) {
-    ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0965) - 3, halfW * 0.44, 6);
+    ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0915) - 3, halfW * 0.44, 5);
   }
 
   // Plain white tags low on each cheek
   for (const sx of [-1, 1]) {
-    panel(cx + sx * W * 0.150, W * 0.013, -0.0900, -0.1160, 4, '#f4f6f8', '#c81e2a', 3);
+    panel(cx + sx * W * 0.150, W * 0.013, -0.0740, -0.0960, 4, '#f4f6f8', '#c81e2a', 3);
   }
 
   // Navy badge with a white outline across the front of the crown
@@ -2770,7 +2770,7 @@ export class F1CarModel {
     if (!this.isGhost) {
       // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
       // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
-      const T_NECK = [0, 0.545, 0.150], T_WAIST = [0, 0.300, 0.500]; // back leans ~35 degrees from horizontal (was a near-flat 18)
+      const T_NECK = [0, 0.567, 0.150], T_WAIST = [0, 0.300, 0.500]; // back leans ~35 degrees from horizontal (was a near-flat 18)
       const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
       const tLen = Math.hypot(tDy, tDz);
       const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
@@ -2951,7 +2951,7 @@ export class F1CarModel {
       const neckGasket = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.005, 8, 40), alcantaraMat);
       neckGasket.rotation.x = Math.PI * 0.5;
       neckGasket.scale.set(1.0, (hAnch.baseFront - hAnch.baseRear) / 2 / 0.104, 1.0);
-      neckGasket.position.set(0, -0.131, (hAnch.baseFront + hAnch.baseRear) / 2);
+      neckGasket.position.set(0, -0.111, (hAnch.baseFront + hAnch.baseRear) / 2);
       helmetTilt.add(neckGasket);
 
       this.chassis.add(helmetGrp);

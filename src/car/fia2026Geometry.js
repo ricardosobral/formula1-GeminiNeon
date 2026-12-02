@@ -1611,7 +1611,7 @@ export function buildFia2026Helmet() {
   const SZ_REAR = 1.12;  // length factor of the back half (the front runs 1.24 at the brow to 1.31 at the chin, see lengthAt)
   const Y0 = 0.035;      // height where the dome reaches full width (40% down from the crown, as in the photo)
   const RT = 0.110;      // dome height above Y0
-  const BASE_D = -0.165; // wall depth below Y0 (flat underside at y = -0.130)
+  const BASE_D = -0.145; // wall depth below Y0 (flat underside at y = -0.110; 2 cm shorter below the chin than before)
   const CORNER = 0.016;  // radius of the rounded bottom corner
   // NOTE: getHelmetCrownTexture() in carModel.js repeats Y0 / RT / BASE_D to place the paint bands.
 
