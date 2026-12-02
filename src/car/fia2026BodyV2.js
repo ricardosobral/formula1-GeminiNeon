@@ -81,9 +81,14 @@ const NOSE = [
   [0.620, 0.295, 0.095, 0.656],
   [0.420, 0.300, 0.072, 0.642],
 ];
+// The tail keeps narrowing and falling all the way to the end. (It used to widen again behind the waist at z = -1.8,
+// from 0.16 to 0.17 m half-width, which left a bulb on the end of the engine cover.)
+// Measured from the reference side views, the cover's top runs in one straight, gently falling line from the airbox to
+// the tail (about 21 cm of fall per metre) and ends high, level with the top of the rear tyres, where the exhaust exits.
+// (It used to sag sharply behind z = -1.8, which made the end of the cover look like a separate lump.)
 const TAIL = [
-  [-1.96, 0.170, 0.240, 0.540],
-  [-2.14, 0.116, 0.328, 0.502],
+  [-1.96, 0.112, 0.270, 0.676],
+  [-2.14, 0.078, 0.360, 0.610],
 ];
 const noseZ = NOSE.map((r) => r[0]).reverse();
 const fNoseW = pchip(noseZ, NOSE.map((r) => r[1]).reverse());
@@ -178,11 +183,11 @@ const TOP_FORE = {
 // and fills out behind it.
 const TOP_AFT = {
   z:   [COVER_START_Z, -0.36, -0.50, -0.68, -0.90, -1.10, -1.30, -1.55, -1.80],
-  Ty:  [0.985, 1.000, 1.000, 0.985, 0.930, 0.880, 0.822, 0.765, 0.680],
+  Ty:  [0.985, 1.000, 1.000, 0.975, 0.918, 0.868, 0.818, 0.765, 0.712],
   C1x: [0.108, 0.098, 0.090, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
-  C1y: [0.940, 0.958, 0.962, 0.950, 0.895, 0.845, 0.790, 0.735, 0.652],
+  C1y: [0.940, 0.958, 0.962, 0.942, 0.885, 0.835, 0.786, 0.735, 0.686],
   C2x: [0.145, 0.175, 0.200, 0.200, 0.202, 0.188, 0.162, 0.125, 0.100],
-  C2y: [0.820, 0.805, 0.805, 0.800, 0.770, 0.725, 0.675, 0.630, 0.575],
+  C2y: [0.820, 0.805, 0.805, 0.800, 0.770, 0.725, 0.678, 0.640, 0.606],
 };
 
 // Fore stations (plain tub, taken from the nose sections) so each curve arrives at the pod zone without a kink.

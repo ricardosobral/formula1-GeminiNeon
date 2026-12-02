@@ -2565,16 +2565,26 @@ export class F1CarModel {
     const exhGeo = new THREE.CylinderGeometry(0.056, 0.062, 0.34, 22, 1, true);
     exhGeo.rotateX(Math.PI * 0.5);
     const exhaust = new THREE.Mesh(exhGeo, copperExhMat);
-    exhaust.position.set(0, 0.425, -2.18);
+    exhaust.position.set(0, 0.500, -2.18); // exits from the middle of the engine cover's (now taller) end
     this.chassis.add(exhaust);
     const exhRim = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.005, 8, 24), copperExhMat);
-    exhRim.position.set(0, 0.425, -2.350);
+    exhRim.position.set(0, 0.500, -2.350);
     this.chassis.add(exhRim);
     if (!this.isGhost) {
       const exhInner = new THREE.Mesh(new THREE.CircleGeometry(0.053, 18), deepDuctMat);
       exhInner.rotation.y = Math.PI;
-      exhInner.position.set(0, 0.425, -2.12);
+      exhInner.position.set(0, 0.500, -2.12);
       this.chassis.add(exhInner);
+      // Dark, soot-coloured lining inside the pipe. The copper pipe is a one-sided open tube, so without this its
+      // inside was not drawn at all and you could see straight through its wall.
+      const exhLiningGeo = new THREE.CylinderGeometry(0.0535, 0.0590, 0.336, 22, 1, true);
+      exhLiningGeo.rotateX(Math.PI * 0.5);
+      const exhLining = new THREE.Mesh(
+        exhLiningGeo,
+        new THREE.MeshStandardMaterial({ color: 0x0b0907, roughness: 0.92, metalness: 0.1, side: THREE.DoubleSide })
+      );
+      exhLining.position.set(0, 0.500, -2.18);
+      this.chassis.add(exhLining);
     }
 
     // Rectangular carbon rear FIA crash structure protruding beneath rear wing (Refs 2 & 6!)
@@ -2674,9 +2684,24 @@ export class F1CarModel {
       rwGroup.add(rep);
 
       // Flush vertical red FIA rear safety LED strip embedded cleanly inside rear trailing edge
-      const edgeLed = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.24, 0.012), this.rainLightMat);
-      edgeLed.position.set(s * 0.559, -0.045, -0.340);
-      rwGroup.add(edgeLed);
+      // The strip follows the endplate's own rear edge: built from short pieces, each centred on the plate at its
+      // height and leaning with it (the plate leans inwards towards the top and the bottom).
+      // endplateX repeats the plate's centre-line formula from buildFia2026RearWing().
+      const sstep = (e0, e1, x) => { const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return u * u * (3 - 2 * u); };
+      const endplateX = (y) => 0.566 - 0.060 * sstep(-0.06, -0.495, y) ** 2 - 0.022 * sstep(0.07, 0.232, y) ** 2;
+      const LED_BOTTOM = -0.250, LED_TOP = 0.130, LED_PIECES = 10;
+      const pieceH = (LED_TOP - LED_BOTTOM) / LED_PIECES;
+      for (let k = 0; k < LED_PIECES; k++) {
+        const y0 = LED_BOTTOM + k * pieceH, y1 = y0 + pieceH;
+        const x0 = endplateX(y0), x1 = endplateX(y1);
+        const piece = new THREE.Mesh(
+          new THREE.BoxGeometry(0.010, Math.hypot(pieceH, x1 - x0) * 1.02, 0.012),
+          this.rainLightMat
+        );
+        piece.position.set(s * 0.5 * (x0 + x1), 0.5 * (y0 + y1), -0.344);
+        piece.rotation.z = -s * Math.atan2(x1 - x0, pieceH);
+        rwGroup.add(piece);
+      }
     }
 
     // Element 1: Deeper Solid Painted Curved Rear Wing Mainplane w/ rolled outer wingtips!
