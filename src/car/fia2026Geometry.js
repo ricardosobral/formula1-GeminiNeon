@@ -112,49 +112,100 @@ export function mergeUvGeos(geos) {
  *   - FULL DEEP CONVEX LOWER SIDEPOD BELLY dropping cleanly down to ~1.5cm above floor (ZERO caved-in void/crease!)
  *   - Generous smooth roll-hoop shoulder fillet -> SLIM dorsal spine extended cleanly to z=-1.86 -> compact step -> blunt tail!
  */
-export function buildFia2026UnifiedBody() {
-  const ctrl = [
-    // Thin sleek flat-deck spoon nose tip resting flush onto central gull-wing valley (Refs 2, 3, 7, 8!)
-    { z:  2.905, wMax: 0.028, yBot: 0.096, yDeck: 0.114, dorsalH: 0.000, dorsalW: 0.020, uc: 0.00, podMix: 0.00 },
-    { z:  2.878, wMax: 0.114, yBot: 0.090, yDeck: 0.138, dorsalH: 0.000, dorsalW: 0.080, uc: 0.00, podMix: 0.00 },
-    { z:  2.785, wMax: 0.146, yBot: 0.098, yDeck: 0.200, dorsalH: 0.000, dorsalW: 0.100, uc: 0.00, podMix: 0.00 },
-    { z:  2.590, wMax: 0.168, yBot: 0.130, yDeck: 0.315, dorsalH: 0.000, dorsalW: 0.115, uc: 0.00, podMix: 0.00 },
-    { z:  2.280, wMax: 0.188, yBot: 0.178, yDeck: 0.440, dorsalH: 0.000, dorsalW: 0.125, uc: 0.00, podMix: 0.00 },
-    { z:  1.920, wMax: 0.206, yBot: 0.214, yDeck: 0.542, dorsalH: 0.000, dorsalW: 0.135, uc: 0.00, podMix: 0.00 },
-    // Front axle (z=+1.68): taut single convex arch from nose tip to cockpit bulkhead (Ref 2!)
-    { z:  1.680, wMax: 0.220, yBot: 0.222, yDeck: 0.598, dorsalH: 0.000, dorsalW: 0.145, uc: 0.00, podMix: 0.00 },
-    { z:  1.280, wMax: 0.252, yBot: 0.205, yDeck: 0.650, dorsalH: 0.000, dorsalW: 0.165, uc: 0.00, podMix: 0.00 },
-    { z:  0.900, wMax: 0.290, yBot: 0.150, yDeck: 0.668, dorsalH: 0.000, dorsalW: 0.190, uc: 0.00, podMix: 0.00 },
-    // Front cockpit rim (z=+0.72) -> lush sweeping sidepod shoulders starting behind mirrors (Ref 8 Top!)
-    { z:  0.620, wMax: 0.320, yBot: 0.095, yDeck: 0.656, dorsalH: 0.000, dorsalW: 0.190, uc: 0.02, podMix: 0.06 },
-    { z:  0.440, wMax: 0.485, yBot: 0.072, yDeck: 0.642, dorsalH: 0.000, dorsalW: 0.185, uc: 0.10, podMix: 0.45 },
-    { z:  0.200, wMax: 0.695, yBot: 0.060, yDeck: 0.626, dorsalH: 0.000, dorsalW: 0.175, uc: 0.14, podMix: 0.85 },
-    { z: -0.080, wMax: 0.818, yBot: 0.056, yDeck: 0.608, dorsalH: 0.000, dorsalW: 0.155, uc: 0.13, podMix: 0.98 },
-    // Peak lush teardrop width (0.842m) shifted smoothly behind cockpit (z=-0.35), FULL deep convex belly down to floor!
-    // Keep dorsalH low ahead of z=-0.46 so the flush hollow horseshoe airbox throat is 100% open pitch black!
-    { z: -0.350, wMax: 0.842, yBot: 0.055, yDeck: 0.592, dorsalH: 0.030, dorsalW: 0.115, uc: 0.12, podMix: 1.00 },
-    { z: -0.490, wMax: 0.834, yBot: 0.055, yDeck: 0.580, dorsalH: 0.180, dorsalW: 0.112, uc: 0.12, podMix: 1.00 },
-    // Smooth generous shoulder fillet rising seamlessly behind airbox into SLIM flat-sided dolphin engine cover spine!
-    { z: -0.620, wMax: 0.816, yBot: 0.056, yDeck: 0.566, dorsalH: 0.436, dorsalW: 0.114, uc: 0.12, podMix: 1.00 },
-    { z: -0.920, wMax: 0.745, yBot: 0.058, yDeck: 0.534, dorsalH: 0.412, dorsalW: 0.110, uc: 0.13, podMix: 1.00 },
-    { z: -1.260, wMax: 0.618, yBot: 0.064, yDeck: 0.492, dorsalH: 0.368, dorsalW: 0.098, uc: 0.14, podMix: 0.98 },
-    { z: -1.580, wMax: 0.440, yBot: 0.078, yDeck: 0.446, dorsalH: 0.312, dorsalW: 0.082, uc: 0.11, podMix: 0.84 },
-    // Extended sleek dorsal spine reaching cleanly to just ahead of rear axle (z=-1.84) before compact Ref 2 dorsal step!
-    { z: -1.800, wMax: 0.285, yBot: 0.122, yDeck: 0.425, dorsalH: 0.252, dorsalW: 0.068, uc: 0.05, podMix: 0.54 },
-    { z: -1.910, wMax: 0.210, yBot: 0.195, yDeck: 0.455, dorsalH: 0.092, dorsalW: 0.068, uc: 0.00, podMix: 0.22 },
-    // Compact blunt rectangular-oval gearbox/exhaust tail between rear wishbones (Refs 6 & 8!)
-    { z: -2.040, wMax: 0.148, yBot: 0.285, yDeck: 0.495, dorsalH: 0.025, dorsalW: 0.072, uc: 0.00, podMix: 0.04 },
-    { z: -2.140, wMax: 0.116, yBot: 0.328, yDeck: 0.502, dorsalH: 0.004, dorsalW: 0.074, uc: 0.00, podMix: 0.00 },
-  ];
+/**
+ * Raised cockpit sides ("shoulders"): the bodywork either side of the driver climbs steadily from the front of the
+ * cockpit to head height behind the helmet, where it meets the base of the air intake, then falls away into the
+ * engine cover. Highest next to the opening, sloping down and outwards towards the sidepods.
+ * Used by the body, the cockpit rim and the headrest so all three stay on the same surface.
+ */
+// Gentler, broader FIA 2026 cockpit shoulder bolster: eliminates the steep angled cliff dropping down to the sidepods!
+const COCKPIT_RISE_Z = [-0.75, -0.55, -0.35, -0.18, 0.05, 0.32, 0.62, 0.82];
+const COCKPIT_RISE_H = [0.000, 0.028, 0.058, 0.064, 0.052, 0.018, 0.003, 0.000];
+const fCockpitRise = buildPchip(COCKPIT_RISE_Z, COCKPIT_RISE_H);
+export function cockpitShoulderRise(x, z) {
+  if (z <= -0.75 || z >= 0.82) return 0;
+  return Math.max(0, fCockpitRise(z)) * (1 - smoothstep(0.18, 0.66, Math.abs(x)));
+}
 
-  const zs = ctrl.map((c) => c.z);
-  const fWMax  = buildPchip(zs, ctrl.map((c) => c.wMax));
-  const fYBot  = buildPchip(zs, ctrl.map((c) => c.yBot));
-  const fYDeck = buildPchip(zs, ctrl.map((c) => c.yDeck));
-  const fDH    = buildPchip(zs, ctrl.map((c) => c.dorsalH));
-  const fDW    = buildPchip(zs, ctrl.map((c) => c.dorsalW));
-  const fUc    = buildPchip(zs, ctrl.map((c) => c.uc));
-  const fPM    = buildPchip(zs, ctrl.map((c) => c.podMix));
+// Shared unified-body control stations & PCHIP evaluators so buildFia2026UnifiedBody() and
+// buildFia2026SidepodIntake() share the EXACT same analytical sidepod surface (zero glued-on seam/blister!)
+const UNIFIED_BODY_CTRL = [
+  // Thin sleek flat-deck spoon nose tip resting flush onto central gull-wing valley (Refs 2, 3, 7, 8!)
+  { z:  2.905, wMax: 0.028, yBot: 0.096, yDeck: 0.114, dorsalH: 0.000, dorsalW: 0.020, uc: 0.00, podMix: 0.00 },
+  { z:  2.878, wMax: 0.114, yBot: 0.090, yDeck: 0.138, dorsalH: 0.000, dorsalW: 0.080, uc: 0.00, podMix: 0.00 },
+  { z:  2.785, wMax: 0.146, yBot: 0.098, yDeck: 0.200, dorsalH: 0.000, dorsalW: 0.100, uc: 0.00, podMix: 0.00 },
+  { z:  2.590, wMax: 0.168, yBot: 0.130, yDeck: 0.315, dorsalH: 0.000, dorsalW: 0.115, uc: 0.00, podMix: 0.00 },
+  { z:  2.280, wMax: 0.188, yBot: 0.178, yDeck: 0.440, dorsalH: 0.000, dorsalW: 0.125, uc: 0.00, podMix: 0.00 },
+  { z:  1.920, wMax: 0.206, yBot: 0.214, yDeck: 0.542, dorsalH: 0.000, dorsalW: 0.135, uc: 0.00, podMix: 0.00 },
+  // Front axle (z=+1.68): taut single convex arch from nose tip to cockpit bulkhead (Ref 2!)
+  { z:  1.680, wMax: 0.220, yBot: 0.222, yDeck: 0.598, dorsalH: 0.000, dorsalW: 0.145, uc: 0.00, podMix: 0.00 },
+  { z:  1.280, wMax: 0.252, yBot: 0.205, yDeck: 0.650, dorsalH: 0.000, dorsalW: 0.165, uc: 0.00, podMix: 0.00 },
+  { z:  0.900, wMax: 0.290, yBot: 0.150, yDeck: 0.668, dorsalH: 0.000, dorsalW: 0.190, uc: 0.00, podMix: 0.00 },
+  // Front cockpit rim (z=+0.72) -> slim unbroken monocoque alongside intake mouth (z=0.62..0.38), then smooth lush flank!
+  { z:  0.620, wMax: 0.295, yBot: 0.095, yDeck: 0.656, dorsalH: 0.000, dorsalW: 0.190, uc: 0.00, podMix: 0.00 },
+  { z:  0.420, wMax: 0.305, yBot: 0.072, yDeck: 0.642, dorsalH: 0.000, dorsalW: 0.185, uc: 0.02, podMix: 0.05 },
+  { z:  0.220, wMax: 0.560, yBot: 0.062, yDeck: 0.628, dorsalH: 0.000, dorsalW: 0.178, uc: 0.11, podMix: 0.68 },
+  { z:  0.040, wMax: 0.765, yBot: 0.057, yDeck: 0.614, dorsalH: 0.000, dorsalW: 0.162, uc: 0.13, podMix: 0.94 },
+  { z: -0.160, wMax: 0.834, yBot: 0.055, yDeck: 0.602, dorsalH: 0.000, dorsalW: 0.145, uc: 0.13, podMix: 0.99 },
+  // Peak lush teardrop width (0.842m) shifted smoothly behind cockpit (z=-0.35), FULL deep convex belly down to floor!
+  // Matches the rounded horseshoe air intake arch (dorsalW=0.106 @ z=-0.365) then smoothly narrows down toward tail!
+  { z: -0.180, wMax: 0.836, yBot: 0.055, yDeck: 0.600, dorsalH: 0.000, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
+  { z: -0.295, wMax: 0.841, yBot: 0.055, yDeck: 0.594, dorsalH: 0.025, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
+  { z: -0.365, wMax: 0.842, yBot: 0.055, yDeck: 0.590, dorsalH: 0.409, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
+  { z: -0.620, wMax: 0.816, yBot: 0.056, yDeck: 0.566, dorsalH: 0.405, dorsalW: 0.150, uc: 0.12, podMix: 1.00 },
+  { z: -0.920, wMax: 0.745, yBot: 0.058, yDeck: 0.534, dorsalH: 0.398, dorsalW: 0.175, uc: 0.13, podMix: 1.00 },
+  { z: -1.260, wMax: 0.618, yBot: 0.064, yDeck: 0.492, dorsalH: 0.368, dorsalW: 0.150, uc: 0.14, podMix: 0.98 },
+  { z: -1.580, wMax: 0.440, yBot: 0.078, yDeck: 0.446, dorsalH: 0.312, dorsalW: 0.105, uc: 0.11, podMix: 0.84 },
+  // Extended sleek dorsal spine reaching cleanly to just ahead of rear axle (z=-1.84) before compact Ref 2 dorsal step!
+  { z: -1.800, wMax: 0.285, yBot: 0.122, yDeck: 0.425, dorsalH: 0.252, dorsalW: 0.068, uc: 0.05, podMix: 0.54 },
+  { z: -1.910, wMax: 0.210, yBot: 0.195, yDeck: 0.455, dorsalH: 0.092, dorsalW: 0.068, uc: 0.00, podMix: 0.22 },
+  // Compact blunt rectangular-oval gearbox/exhaust tail between rear wishbones (Refs 6 & 8!)
+  { z: -2.040, wMax: 0.148, yBot: 0.285, yDeck: 0.495, dorsalH: 0.025, dorsalW: 0.072, uc: 0.00, podMix: 0.04 },
+  { z: -2.140, wMax: 0.116, yBot: 0.328, yDeck: 0.502, dorsalH: 0.004, dorsalW: 0.074, uc: 0.00, podMix: 0.00 },
+];
+const _ubZs     = UNIFIED_BODY_CTRL.map((c) => c.z);
+const _fWMax    = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.wMax));
+const _fYBot    = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.yBot));
+const _fYDeck   = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.yDeck));
+const _fDH      = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.dorsalH));
+const _fDW      = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.dorsalW));
+const _fUc      = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.uc));
+const _fPM      = buildPchip(_ubZs, UNIFIED_BODY_CTRL.map((c) => c.podMix));
+
+/** Exact analytical sidepod cross-section point on unifiedBody at (z, polarAngle a) for seamless C1 cowl welding! */
+function evalUnifiedSidepodPoint(z, a) {
+  const wMax = Math.max(0.012, _fWMax(z));
+  const yBot = _fYBot(z);
+  const yDeck = _fYDeck(z);
+  const uc = Math.max(0, _fUc(z));
+  const pm = Math.max(0, Math.min(1, _fPM(z)));
+  const cy = 0.5 * (yBot + yDeck);
+  const ry = Math.max(0.008, 0.5 * (yDeck - yBot));
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const isTop = sa >= 0;
+  const p = isTop ? (3.2 - pm * 0.62) : (3.1 - pm * 0.55);
+  const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / p);
+  const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / p);
+  let px = sx * wMax;
+  let py = cy + sy * ry;
+  if (isTop && pm > 0.01) {
+    const ax = Math.abs(px);
+    const outerT = smoothstep(0.28, Math.max(0.34, wMax), ax);
+    py -= Math.pow(Math.max(0, sy), 0.75) * outerT * outerT * 0.024 * pm;
+  }
+  if (!isTop && uc > 0.001) {
+    const bottomOnly = Math.pow(Math.max(0, -sa), 1.95) * Math.sin(Math.min(1, -sa) * Math.PI);
+    px *= 1 - uc * bottomOnly * Math.abs(sx);
+  }
+  if (isTop && z > -0.75 && z < 0.82) {
+    py += Math.pow(Math.max(0, sy), 0.75) * cockpitShoulderRise(px, z);
+  }
+  return { x: px, y: py };
+}
+
+export function buildFia2026UnifiedBody() {
+  const ctrl = UNIFIED_BODY_CTRL;
+  const fWMax = _fWMax, fYBot = _fYBot, fYDeck = _fYDeck, fDH = _fDH, fDW = _fDW, fUc = _fUc, fPM = _fPM;
 
   // Extra-dense longitudinal sampling across nose tip, cockpit cutout, roll-hoop fillet, and rear dorsal step!
   const sampleZs = [];
@@ -164,19 +215,22 @@ export function buildFia2026UnifiedBody() {
   pushSpan(2.905, 2.78, 8);
   pushSpan(2.78, 2.15, 10);
   pushSpan(2.15, 0.86, 16);
-  pushSpan(0.86, -0.18, 34); // ultra-dense around cockpit & sidepod sweep!
-  pushSpan(-0.18, -0.68, 18); // silky roll-hoop shoulder transition!
-  pushSpan(-0.68, -1.72, 24);
+  pushSpan(0.86, 0.64, 8);
+  pushSpan(0.64, 0.12, 34); // ultra-dense across the sidepod overbite brow & forward-facing intake rim!
+  pushSpan(0.12, -0.18, 14);
+  pushSpan(-0.18, -0.36, 16); // crisp high-density roll-hoop front face
+  pushSpan(-0.36, -1.72, 68); // 100% UNIFORM 2cm ring spacing across entire engine cover (ZERO z=-0.68 normal jump!)
   pushSpan(-1.72, -1.96, 12); // crisp compact Ref 2 rear dorsal step!
   pushSpan(-1.96, -2.14, 6);
   sampleZs.push(-2.14);
 
   const nS = sampleZs.length;
-  const radialSegs = 96; // 96 radial segments -> silky Class-A reflections & smooth cockpit/shoulder transitions!
+  const radialSegs = 128; // 128 radial segments + dense top-arch clustering -> silky rounded horseshoe roll-hoop arch!
   const ring = radialSegs + 1;
   const positions = [];
   const uvs = [];
   const indices = [];
+  const holeFlags = [];
 
   for (let i = 0; i < nS; i++) {
     const z = sampleZs[i];
@@ -197,7 +251,11 @@ export function buildFia2026UnifiedBody() {
 
     for (let j = 0; j <= radialSegs; j++) {
       const uCoord = j / radialSegs;
-      const a = uCoord * Math.PI * 2; // 0=+X left, PI/2=+Y top spine, PI=-X right, 3PI/2=-Y belly
+      const a0 = uCoord * Math.PI * 2; // 0=+X left, PI/2=+Y top spine, PI=-X right, 3PI/2=-Y belly
+      // Smoothly cluster ~2.5x denser angular samples across the top dorsal spine (a ≈ PI/2) so the roll-hoop arch
+      // has ~9 vertices across x=[-0.10..+0.10] (silky rounded horseshoe dome matching airbox, ZERO sharp tent peak!)
+      const dTop = a0 - Math.PI * 0.5;
+      const a = a0 - 0.24 * Math.sin(2 * dTop) * Math.exp(-Math.pow(dTop / 0.55, 2));
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       const isTop = sa >= 0;
@@ -217,19 +275,26 @@ export function buildFia2026UnifiedBody() {
       // Completely eliminates ANY horizontal mid-flank ledge, step, or shadow void along the sidepods!
       if (isTop && dorsalH > 0.001) {
         const ax = Math.abs(px);
-        const uSpine = ax / Math.max(0.055, dorsalW * 1.48);
-        const coreSpine = Math.exp(-Math.pow(uSpine, 2.25));
-        const softFillet = Math.exp(-Math.pow(ax / Math.max(0.14, dorsalW * 3.10), 2.0)) * 0.16;
-        const spineShape = Math.min(1.0, coreSpine * 0.88 + softFillet);
-        const outerDrop = Math.pow(Math.min(1, ax / Math.max(0.28, wMax)), 2.2) * 0.065 * pm;
+        // Rounded horseshoe-arch roll hoop right behind airbox (z=-0.35..-0.65), narrowing smoothly into sleek rear fin!
+        const archMix = smoothstep(-0.95, -0.45, z); // 1.0 right behind airbox -> 0.0 toward rear fin
+        const uSpine = ax / Math.max(0.055, dorsalW * (1.06 + 0.06 * archMix));
+        const domeArch = uSpine < 1.0 ? Math.pow(1 - uSpine * uSpine, 0.42) : 0; // true rounded horseshoe arch!
+        const superGauss = Math.exp(-Math.pow(uSpine, 3.2));
+        const coreSpine = domeArch * (0.65 * archMix) + superGauss * (1 - 0.65 * archMix);
+        // Behind the airbox the cover is a full volume with a broad concave waist running down into the sidepod tops
+        // (it used to be a thin fin standing on a flat deck)
+        const full = 1 - archMix;
+        const softFillet = Math.exp(-Math.pow(ax / Math.max(0.11, dorsalW * (1.85 + 0.75 * full)), 2.2)) * (0.10 + 0.18 * full);
+        const spineShape = Math.min(1.0, coreSpine * 0.92 + softFillet);
+        const outerDrop = Math.pow(Math.min(1, ax / Math.max(0.28, wMax)), 2.2) * 0.036 * pm;
         const topBlend = Math.pow(Math.max(0, sy), 0.75); // 0 cleanly at equator -> 1 on top deck!
         py = cy + sy * ry + topBlend * (dorsalH * spineShape - outerDrop);
       } else if (isTop && pm > 0.01) {
-        // Gentle downward sweep across outer sidepod upper shoulder beside cockpit (0 at equator -> smooth C1!)
+        // Gentle, nearly level FIA 2026 sidepod upper shoulder (no steep angled cliff from cockpit to sidepod!)
         const ax = Math.abs(px);
         const outerT = smoothstep(0.28, Math.max(0.34, wMax), ax);
         const topBlend = Math.pow(Math.max(0, sy), 0.75);
-        py -= topBlend * outerT * outerT * 0.052 * pm;
+        py -= topBlend * outerT * outerT * 0.024 * pm;
       }
 
       // B. TAUT, SUBTLE LOWER SIDEPOD UNDERCUT ONLY NEAR FLOOR (ONE UNBROKEN CONVEX C-CURVE DOWN TO FLOOR!)
@@ -239,38 +304,34 @@ export function buildFia2026UnifiedBody() {
         px *= 1 - uc * bottomOnly * axFrac;
       }
 
-      // C. SUBTLE FORWARD CHIN UNDERCUT + HIDDEN INTAKE CAVITY RECESS (so unifiedBody NEVER plugs the dark sidepod air intake!)
-      // Strictly tucked behind the smooth 32-seg rolled inlet.lip bezel -> 100% open 26cm-deep pitch-black throat, ZERO sawtooth!
-      if (z > 0.16 && z < 0.64 && Math.abs(px) > 0.285) {
-        const outM = smoothstep(0.285, 0.40, Math.abs(px));
-        // 1. Open hollow recess strictly inside the intake mouth footprint (py in 0.34..0.54, z in 0.20..0.60)
-        const mouthZ = smoothstep(0.18, 0.30, z) * (1 - smoothstep(0.55, 0.63, z));
-        const mouthY = smoothstep(0.32, 0.38, py) * (1 - smoothstep(0.50, 0.555, py));
-        const cavityPull = mouthZ * mouthY * outM;
-        if (cavityPull > 0.001) {
-          const targetX = Math.sign(px) * 0.275;
-          px = px * (1 - cavityPull * 0.96) + targetX * (cavityPull * 0.96);
-        }
-        // 2. Subtle forward chin undercut strictly below bargeboard height (keeps lower convex sidepod belly unbroken!)
-        if (frontChinMask > 0.001 && Math.abs(px) > 0.34 && py < 0.28) {
-          const lowM = smoothstep(0.28, 0.08, py);
-          px *= 1 - frontChinMask * outM * lowM * 0.14;
-        }
+      // C. PURE WRINKLE-FREE UNIFIED SHELL (pz = z ALWAYS — ZERO ring bunching, ZERO top-deck warp!)
+      const pz = z;
+
+      // C2. RAISED COCKPIT SIDES climbing smoothly (C1 PCHIP) — masked OFF the dorsal spine so it NEVER creates a double-hump!
+      if (isTop && z > -0.75 && z < 0.82) {
+        const spineMask = 1 - smoothstep(0.06, 0.22, dorsalH) * (1 - smoothstep(0.08, 0.22, Math.abs(px)));
+        // (no height cut-off here: it made a hard ledge where the cockpit side meets the sidepod top)
+        py += Math.pow(Math.max(0, sy), 0.75) * cockpitShoulderRise(px, z) * spineMask;
       }
+
+      // Keep unifiedBody 100% solid (ZERO holeFlags -> ZERO ragged carbon gap around the airbox collar!)
+      const inIntakeHole = false;
 
       // D. SMOOTH ROUNDED U-SHAPED COCKPIT OPENING (covered cleanly by dedicated spline-lofted coaming rim bezel!)
       if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
         const zIn = smoothstep(-0.16, 0.04, z) * (1 - smoothstep(0.62, 0.80, z));
         const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
-        const xIn = 1 - smoothstep(wellHW - 0.065, wellHW + 0.065, Math.abs(px));
+        // Tight edge: the deck runs right up to the opening instead of sinking into a wide moat around it
+        const xIn = 1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(px));
         const mask = zIn * xIn;
         if (mask > 0.001) {
           py = py * (1 - mask) + 0.28 * mask;
         }
       }
 
-      positions.push(px, py, z);
+      positions.push(px, py, pz);
       uvs.push(uCoord, vCoord);
+      holeFlags.push(inIntakeHole ? 1 : 0);
     }
   }
 
@@ -280,6 +341,8 @@ export function buildFia2026UnifiedBody() {
       const b = a + 1;
       const c = (i + 1) * ring + j;
       const d = c + 1;
+      // Omit blue bodywork faces inside the open top airbox horseshoe aperture so ZERO blue wall plugs the cavity!
+      if ((holeFlags[a] + holeFlags[b] + holeFlags[c] + holeFlags[d]) >= 2) continue;
       indices.push(a, c, b, b, c, d);
     }
   }
@@ -311,7 +374,38 @@ export function buildFia2026UnifiedBody() {
  * 1b. CLEAN SPLINE-LOFTED COCKPIT COAMING BEZEL + INTEGRATED FLUSH HIGH-DENSITY HEADREST SURROUND!
  * Completely eliminates jagged quad-cut edges around the cockpit opening & replaces the floating black donut!
  */
-export function buildFia2026CockpitRim() {
+/** Returns f(x, z) = height of the top of a mesh at that point (null where there is no surface). */
+function makeTopHeightSampler(geo, xMax, zMin, zMax) {
+  const pos = geo.attributes.position, idx = geo.index.array;
+  const tris = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+    const az = pos.getZ(a), bz = pos.getZ(b), cz = pos.getZ(c);
+    if (Math.min(az, bz, cz) > zMax || Math.max(az, bz, cz) < zMin) continue;
+    const ax = pos.getX(a), bx = pos.getX(b), cx = pos.getX(c);
+    if (Math.min(Math.abs(ax), Math.abs(bx), Math.abs(cx)) > xMax) continue;
+    const ay = pos.getY(a), by = pos.getY(b), cy = pos.getY(c);
+    if (Math.max(ay, by, cy) < 0.40) continue;
+    tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  }
+  return (x, z) => {
+    let top = null;
+    for (let k = 0; k < tris.length; k += 9) {
+      const ax = tris[k], az = tris[k + 2], bx = tris[k + 3], bz = tris[k + 5], cx = tris[k + 6], cz = tris[k + 8];
+      const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(d) < 1e-12) continue;
+      const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d;
+      const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+      const w = 1 - u - v;
+      if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
+      const y = u * tris[k + 1] + v * tris[k + 4] + w * tris[k + 7];
+      if (top === null || y > top) top = y;
+    }
+    return top;
+  };
+}
+
+export function buildFia2026CockpitRim(bodyGeo = null) {
   // Smooth closed U-loop tracing exact FIA 2026 cockpit aperture edge!
   const rimCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3( 0.000, 0.646,  0.765),
@@ -327,8 +421,9 @@ export function buildFia2026CockpitRim() {
     new THREE.Vector3(-0.218, 0.624,  0.480),
     new THREE.Vector3(-0.148, 0.644,  0.700),
   ], true);
+  for (const pt of rimCurve.points) pt.y += cockpitShoulderRise(pt.x, pt.z); // rim rides on the raised cockpit sides
 
-  const loftStrip = (curve, closed, nS, profPts) => {
+  const loftStrip = (curve, closed, nS, profPts, taper = null) => {
     const nR = profPts.length;
     const stride = nR + 1;
     const pos = [], uvs = [], idx = [];
@@ -340,8 +435,11 @@ export function buildFia2026CockpitRim() {
 
     for (let i = 0; i <= nS; i++) {
       const t = i / nS;
-      curve.getPointAt(t % 1, p);
-      curve.getTangentAt(t % 1, tang);
+      // Only a closed loop wraps round to its start. An open strip (the headrest) must stop at its far end:
+      // wrapping it drew a wall straight across the cockpit in front of the driver's chin.
+      const tc = closed ? t % 1 : Math.min(t, 1);
+      curve.getPointAt(tc, p);
+      curve.getTangentAt(tc, tang);
       // Outward normal away from cockpit center (0, 0.55, 0.28)
       out.set(p.x, 0, p.z - 0.28);
       if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
@@ -349,8 +447,11 @@ export function buildFia2026CockpitRim() {
       out.addScaledVector(tang, -out.dot(tang)).normalize();
       up.copy(upVec).addScaledVector(tang, -upVec.dot(tang)).normalize();
 
+      // Optional taper for open strips: [size factor, drop in metres, outward shift in metres] at this point along the strip
+      const tp = taper ? taper(t) : [1, 0];
       for (let j = 0; j <= nR; j++) {
-        const [ro, ry] = profPts[j % nR];
+        const ro = profPts[j % nR][0] * tp[0] + (tp[2] || 0);
+        const ry = profPts[j % nR][1] * tp[0] - tp[1];
         pos.push(
           p.x + out.x * ro + up.x * ry,
           p.y + out.y * ro + up.y * ry,
@@ -365,6 +466,23 @@ export function buildFia2026CockpitRim() {
         idx.push(a, c, b, b, c, d);
       }
     }
+    if (!closed) {
+      // Close both ends of an open strip so it is never seen as a hollow shell
+      for (const ring of [0, nS]) {
+        let cx = 0, cy = 0, cz = 0;
+        for (let j = 0; j < nR; j++) {
+          const k = (ring * stride + j) * 3;
+          cx += pos[k]; cy += pos[k + 1]; cz += pos[k + 2];
+        }
+        const ci = pos.length / 3;
+        pos.push(cx / nR, cy / nR, cz / nR);
+        uvs.push(ring ? 1 : 0, 0.5);
+        for (let j = 0; j < nR; j++) {
+          const a = ring * stride + j, b = a + 1;
+          idx.push(ci, a, b, ci, b, a); // both windings: visible from either side
+        }
+      }
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -375,19 +493,102 @@ export function buildFia2026CockpitRim() {
 
   // Smooth automotive rolled body-colored outer lip blending seamlessly into unified body + turning down inside tub!
   const outerProf = [
-    [ 0.068, -0.024],
-    [ 0.048, -0.002],
-    [ 0.020,  0.012],
-    [-0.006,  0.010],
+    [ 0.056, -0.034],
+    [ 0.044, -0.004],
+    [ 0.018,  0.007],
+    [-0.006,  0.006],
     [-0.022, -0.010],
     [-0.026, -0.055],
     [ 0.025, -0.060],
   ];
-  const cockpitRim = loftStrip(rimCurve, true, 72, outerProf);
+  // Cockpit edge designed as part of the body: a low rolled lip (7 mm proud) whose outer edge lies exactly ON the body
+  // surface all the way round, so there is no tube sitting on top of the car and no ragged line where two shapes cross.
+  const conformingRim = (geo) => {
+    const topY = makeTopHeightSampler(geo, 0.45, -0.45, 1.0);
+    const nS = 132, PROF = 7, stride = PROF + 1;
+    const pos = [], uvs = [], idx = [];
+    const p = new THREE.Vector3(), tang = new THREE.Vector3(), out = new THREE.Vector3();
+    const frame = (i) => {
+      const t = (i / nS) % 1;
+      rimCurve.getPointAt(t, p);
+      rimCurve.getTangentAt(t, tang);
+      out.set(p.x, 0, p.z - 0.28);
+      if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
+      out.addScaledVector(tang, -out.dot(tang));
+      out.y = 0;
+      out.normalize();
+    };
+    // Find the real edge of the opening in the body at every station: walk outwards from the guide curve until the
+    // surface has climbed out of the cockpit well and levelled off. (The guide curve alone cuts the front corners.)
+    const edge = [];
+    for (let i = 0; i < nS; i++) {
+      frame(i);
+      let e = 0;
+      for (; e < 0.16; e += 0.004) {
+        const h = topY(p.x + out.x * e, p.z + out.z * e);
+        const h2 = topY(p.x + out.x * (e + 0.012), p.z + out.z * (e + 0.012));
+        if (h !== null && h > 0.50 && (h2 === null || h2 - h < 0.006)) break;
+      }
+      edge.push(e);
+    }
+    const avg = (arr, i, n) => {
+      let sum = 0;
+      for (let k = -n; k <= n; k++) sum += arr[(i + k + nS * 2) % nS];
+      return sum / (2 * n + 1);
+    };
+    // Measure the body under the lip at every station first...
+    const h58 = [], h40 = [], h22 = [], crownRaw = [];
+    for (let i = 0; i < nS; i++) {
+      frame(i);
+      const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the lip runs in a smooth line
+      const at = (ro) => topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo));
+      const a58 = at(0.058) ?? p.y, a40 = at(0.040) ?? a58, a22 = at(0.022) ?? a40;
+      h58.push(a58); h40.push(a40); h22.push(a22);
+      crownRaw.push(Math.max(a22, a40) + 0.007);
+    }
+    // ...then build it with the crown height averaged along the edge: the body mesh is slightly stepped right at the
+    // opening, and following it point by point made the lip look rippled.
+    for (let i = 0; i <= nS; i++) {
+      frame(i);
+      const k = i % nS;
+      const eo = avg(edge, k, 4);
+      const cS = avg(crownRaw, k, 5);
+      const h58S = avg(h58, k, 4);
+      const h40S = avg(h40, k, 4);
+      const h22S = avg(h22, k, 4);
+      // Tuck outer rim skirt cleanly -6mm INTO the body surface (eliminates the bright jagged "glued-on" edge!)
+      const prof = [
+        [0.060, h58S - 0.006],
+        [0.042, Math.min(h40S + 0.001, cS - 0.002)],
+        [0.022, Math.max(h22S + 0.002, cS - 0.001)],
+        [0.004, cS],
+        [-0.016, cS - 0.008],
+        [-0.026, cS - 0.065],
+        [0.020, cS - 0.075],
+      ];
+      for (let j = 0; j <= PROF; j++) {
+        const [ro, y] = prof[j % PROF];
+        pos.push(p.x + out.x * (ro + eo), y, p.z + out.z * (ro + eo));
+        uvs.push(i / nS, j / PROF);
+      }
+    }
+    for (let i = 0; i < nS; i++) {
+      for (let j = 0; j < PROF; j++) {
+        const a = i * stride + j, b = a + 1, c = (i + 1) * stride + j, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  const cockpitRim = bodyGeo ? conformingRim(bodyGeo) : loftStrip(rimCurve, true, 72, outerProf);
 
   // Flush sculpted U-shaped high-density FIA Alcantara headrest bolster nested cleanly INSIDE rear cockpit arc!
   const hrCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3( 0.198, 0.592,  0.340),
     new THREE.Vector3( 0.206, 0.596,  0.160),
     new THREE.Vector3( 0.184, 0.606, -0.030),
     new THREE.Vector3( 0.110, 0.620, -0.155),
@@ -395,8 +596,9 @@ export function buildFia2026CockpitRim() {
     new THREE.Vector3(-0.110, 0.620, -0.155),
     new THREE.Vector3(-0.184, 0.606, -0.030),
     new THREE.Vector3(-0.206, 0.596,  0.160),
-    new THREE.Vector3(-0.198, 0.592,  0.340),
   ], false);
+  // The headrest pad climbs only part of the way, and hardly at all ahead of the helmet, so it never hides the chin
+  for (const pt of hrCurve.points) pt.y += cockpitShoulderRise(pt.x, pt.z) * (0.5 - 0.4 * smoothstep(0.0, 0.3, pt.z));
   const hrProf = [
     [ 0.016,  0.014],
     [-0.008,  0.022],
@@ -405,7 +607,13 @@ export function buildFia2026CockpitRim() {
     [-0.038, -0.068],
     [ 0.016, -0.068],
   ];
-  const headrest = loftStrip(hrCurve, false, 44, hrProf);
+  // The pad wraps the back and sides of the helmet only (it stops level with the middle of the helmet). Towards its
+  // two front ends it slims down and runs outwards into the cockpit wall, so no loose black strip is left sticking forward.
+  const hrTaper = (t) => {
+    const e = smoothstep(0, 0.30, t) * smoothstep(0, 0.30, 1 - t);
+    return [0.30 + 0.70 * e, (1 - e) * 0.020, (1 - e) * 0.040];
+  };
+  const headrest = loftStrip(hrCurve, false, 44, hrProf, hrTaper);
 
   return { cockpitRim, headrest };
 }
@@ -476,68 +684,119 @@ export function buildFia2026AirboxIntake() {
     return g;
   };
 
-  // FLUSH thin-walled narrow horseshoe mouth (pulled ~13cm aft to z=-0.295..-0.320 — only 2.5cm brow rake, ZERO stovepipe!)
-  const rOutFront = makeHorseshoe({ rxTop: 0.088, rxBot: 0.108, yBot: 0.745, yTop: 1.002, zTop: -0.292, zBot: -0.320 });
-  const rOutMid   = makeHorseshoe({ rxTop: 0.098, rxBot: 0.122, yBot: 0.695, yTop: 1.008, zTop: -0.450, zBot: -0.460 });
-  const rOutBlend = makeHorseshoe({ rxTop: 0.112, rxBot: 0.138, yBot: 0.585, yTop: 0.996, zTop: -0.680, zBot: -0.680 });
-  const rInLip    = makeHorseshoe({ rxTop: 0.078, rxBot: 0.097, yBot: 0.757, yTop: 0.990, zTop: -0.293, zBot: -0.321 });
-  const rInMid    = makeHorseshoe({ rxTop: 0.074, rxBot: 0.092, yBot: 0.755, yTop: 0.982, zTop: -0.360, zBot: -0.380 });
-  const rInDeep   = makeHorseshoe({ rxTop: 0.064, rxBot: 0.080, yBot: 0.748, yTop: 0.955, zTop: -0.545, zBot: -0.545 });
+  // ULTRA-CLEAN FLUSH HORSESHOE FRONT BEZEL + 100% PITCH-BLACK HOLLOW THROAT (v33!)
+  // 5-ring smooth monotonic fairing matching unifiedBody's exact horseshoe arch (zero melted bead step under T-cam!)
+  const rOutFront = makeHorseshoe({ rxTop: 0.088, rxBot: 0.104, yBot: 0.745, yTop: 1.000, zTop: -0.285, zBot: -0.305 });
+  const rOut1     = makeHorseshoe({ rxTop: 0.089, rxBot: 0.105, yBot: 0.743, yTop: 0.999, zTop: -0.312, zBot: -0.324 });
+  const rOut2     = makeHorseshoe({ rxTop: 0.089, rxBot: 0.105, yBot: 0.740, yTop: 0.997, zTop: -0.342, zBot: -0.350 });
+  const rOutTuck  = makeHorseshoe({ rxTop: 0.078, rxBot: 0.092, yBot: 0.735, yTop: 0.982, zTop: -0.382, zBot: -0.388 });
 
-  // Flush vertical-raked roll-hoop pedestal blending smoothly down from the airbox chin into the rear headrest bulkhead!
-  const pTop  = makeHorseshoe({ rxTop: 0.096, rxBot: 0.112, yBot: 0.715, yTop: 0.768, zTop: -0.318, zBot: -0.312 });
-  const pMid  = makeHorseshoe({ rxTop: 0.114, rxBot: 0.140, yBot: 0.610, yTop: 0.745, zTop: -0.335, zBot: -0.290 });
-  const pBack = makeHorseshoe({ rxTop: 0.128, rxBot: 0.165, yBot: 0.560, yTop: 0.765, zTop: -0.640, zBot: -0.640 });
+  const rInLip    = makeHorseshoe({ rxTop: 0.078, rxBot: 0.094, yBot: 0.757, yTop: 0.988, zTop: -0.289, zBot: -0.309 });
+  const rInMid    = makeHorseshoe({ rxTop: 0.072, rxBot: 0.088, yBot: 0.756, yTop: 0.975, zTop: -0.308, zBot: -0.318 });
+  const rInDeep   = makeHorseshoe({ rxTop: 0.060, rxBot: 0.074, yBot: 0.752, yTop: 0.942, zTop: -0.326, zBot: -0.326 });
 
-  const airboxOuterRaw = loft([rOutFront, rOutMid, rOutBlend], { capBack: true });
-  const airboxPedestal = loft([pTop, pMid, pBack], { capBack: true });
-  const airboxOuter = mergeUvGeos([airboxOuterRaw, airboxPedestal]);
-  airboxOuterRaw.dispose();
-  airboxPedestal.dispose();
+  const airboxOuter = loft([rOutFront, rOut1, rOut2, rOutTuck], { capBack: false });
 
   return {
     airboxOuter,
-    airboxLip: loft([rInMid, rInLip, rOutFront], { flip: false }),
-    airboxDuct: loft([rInMid, rInDeep], { flip: true, capBack: true }),
+    // Crisp 1.2cm rolled front rim ONLY (NO 7cm blue inner sleeve inside the mouth!)
+    airboxLip: loft([rInLip, rOutFront], { flip: false }),
+    // 100% pure pitch-black hollow throat starting immediately at rInLip!
+    airboxDuct: loft([rInLip, rInMid, rInDeep], { flip: true, capBack: true }),
   };
 }
 
 /**
- * 3. CLEAN ROLLED-IN WIDE HORIZONTAL-D SIDEPOD RADIATOR INTAKE (v5 — +30% wider, -5.5cm lower, ZERO sawtooth!)
- * Sculpted smooth rolled body-colored overbite intake lip seamlessly resting on the swept unified sidepod brow,
- * framing a deep unobstructed pitch-black horizontal-D cavity (Refs 3, 4, 7, 9)!
+ * 3. SEAMLESS HOLLOW FIA 2026 SIDEPOD COWL + TRUE OVERBITE PITCH-BLACK ENGINE INTAKE (v16!)
+ * - True dramatic FIA 2026 overbite: sleek upper brow extends ~11-14cm ahead of recessed, thinned lower chin lip
+ * - Wider (+18%) horizontal-D pitch-black engine mouth framed by a taut ~45mm solid painted blue outer C-cheek
+ * - Exact super-ellipse inverse UV projection (zero bloated yellow brow blotch, zero stretched lower-lip logo)
+ * - C1-flush rear tangent merge matching unifiedBody's exact cross-section at z=-0.10..-0.35 (zero transverse seam!)
  */
 export function buildFia2026SidepodIntake(s) {
-  const nV = 32;
-  const makeD = (xIn, xOut, yBot, yTop, zIn, zOut, zBotBack) => {
+  const nV = 56;
+  const makeRing = ({ xIn, xOut, yBot, yTop, zTopIn, zTopOut, zBotIn, zBotOut, pX = 0.68, pY = 0.74, arch = 0.020, inLift = 0.0, bodyWeld = 0.0, tuck = 0.0 }) => {
     const cx = 0.5 * (xIn + xOut), rx = 0.5 * (xOut - xIn);
     const cy = 0.5 * (yBot + yTop), ry = 0.5 * (yTop - yBot);
     const pts = [];
     for (let k = 0; k < nV; k++) {
-      const a = (k / nV) * Math.PI * 2;
+      const a = (k / nV) * Math.PI * 2; // 0 = outer cheek, PI/2 = top brow, PI = monocoque, 3PI/2 = lower chin
       const ca = Math.cos(a), sa = Math.sin(a);
-      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.64);
-      const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.78);
-      const xAbs = cx + sx * rx;
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), pX);
+      const sy = Math.sign(sa) * Math.pow(Math.abs(sa), pY);
+      let xAbs = cx + sx * rx;
       const uOut = Math.max(0, Math.min(1, (xAbs - xIn) / Math.max(1e-4, xOut - xIn)));
-      // Sleek downward outer sweep matching Ref 3 & Ref 7 overbite sidepod brow!
-      const arch = Math.sin(uOut * Math.PI) * 0.020 - uOut * 0.028;
-      const y = cy + sy * ry + arch;
-      const z = zIn + (zOut - zIn) * Math.pow(uOut, 1.08) - (sa < 0 ? (-sa) * zBotBack : 0);
-      pts.push([s * xAbs, y, z]);
+      const topMix = smoothstep(-0.55, 0.55, sa);
+      const zTop = zTopIn + (zTopOut - zTopIn) * Math.pow(uOut, 1.06);
+      const zBot = zBotIn + (zBotOut - zBotIn) * Math.pow(uOut, 1.06);
+      const z = zBot + (zTop - zBot) * topMix;
+      const yArch = Math.sin(uOut * Math.PI) * arch - uOut * 0.016 + Math.pow(1 - uOut, 2.0) * inLift;
+      let y = cy + sy * ry + yArch * topMix;
+      let x = s * xAbs;
+
+      // TRUE ONE-PIECE ANALYTICAL WELD: smoothly morph rear cowl rings onto unifiedBody's EXACT (x, y) surface!
+      // Eliminates the competing-ellipse blister, grey lower belly lobe, and vertical stripe step 100%!
+      if (bodyWeld > 0.001) {
+        // Map local cowl angle a in [0..2PI] -> unifiedBody polar angle spanning outer flank [-0.46PI..+0.42PI]
+        // Outer cheek (a=0) -> 0, top (a=PI/2) -> +0.34PI (shoulder), bottom (a=3PI/2) -> -0.34PI (lower belly)
+        let aLocal = a <= Math.PI ? a : a - Math.PI * 2; // [-PI..+PI]
+        const outerWeight = smoothstep(-0.85, 0.15, ca); // 1 on outer/top/bottom flank, 0 on hidden inboard wall
+        const w = bodyWeld * outerWeight;
+        if (w > 0.001) {
+          // Map aLocal in [-0.65PI..+0.65PI] cleanly into unifiedBody's outer sidepod arc [-0.42PI..+0.36PI]
+          const tAng = Math.max(-1, Math.min(1, aLocal / (Math.PI * 0.65)));
+          const aBodyRel = tAng >= 0 ? tAng * (Math.PI * 0.36) : tAng * (Math.PI * 0.42);
+          const aBody = s > 0 ? (aBodyRel < 0 ? aBodyRel + Math.PI * 2 : aBodyRel) : (Math.PI - aBodyRel);
+          const bp = evalUnifiedSidepodPoint(z, aBody);
+          // Micro-tuck on final ring prevents z-fighting while keeping exact C1 tangent alignment!
+          const bx = bp.x - s * tuck * Math.max(0, Math.cos(aBodyRel));
+          const by = bp.y - tuck * Math.max(0, Math.sin(aBodyRel));
+          x = x * (1 - w) + bx * w;
+          y = y * (1 - w) + by * w;
+        }
+      }
+      pts.push([x, y, z]);
     }
     if (s < 0) pts.reverse();
     return pts;
   };
-  const loft = (rings, flip = false, capBack = false) => {
+
+  // Loft helper with EXACT super-ellipse inverse UV projection matching unifiedBody (zero bloated stripe, zero decals on lip!)
+  const loft = (rings, { flip = false, capBack = false, bodyUV = false } = {}) => {
     const nR = rings.length, st = nV + 1;
     const pos = [], uvs = [], idx = [];
     for (let i = 0; i < nR; i++) {
-      const v = nR > 1 ? i / (nR - 1) : 0;
+      const vLin = nR > 1 ? i / (nR - 1) : 0;
       for (let j = 0; j <= nV; j++) {
         const pt = rings[i][j % nV];
         pos.push(pt[0], pt[1], pt[2]);
-        uvs.push(j / nV, v);
+        if (bodyUV) {
+          const vCoord = Math.max(0, Math.min(1, (2.905 - pt[2]) / (2.905 - (-2.14))));
+          // Use true outer cowl envelope width wRef (>= 0.71) so nx NEVER clamps to 1.0 across the brow top!
+          // That eliminates the 3x-wide bloated yellow blotch and keeps all 3 stripes razor-thin & uniform!
+          const tPod = smoothstep(0.62, -0.38, pt[2]);
+          const wRef = 0.715 + 0.132 * tPod;
+          const cyRef = 0.345 - 0.024 * tPod;
+          const ryRef = 0.275 - 0.014 * tPod;
+          const nx = Math.max(-1, Math.min(1, pt[0] / wRef));
+          const ny = Math.max(-1, Math.min(1, (pt[1] - cyRef) / ryRef));
+          const pHalf = ny >= 0 ? 1.32 : 1.30;
+          const ca = Math.sign(nx) * Math.pow(Math.abs(nx), pHalf);
+          const sa = Math.sign(ny) * Math.pow(Math.abs(ny), pHalf);
+          let ang = Math.atan2(sa, ca);
+          if (ang < 0) ang += Math.PI * 2;
+          let uCoord = ang / (Math.PI * 2);
+          // Keep inner rolled lip & lower chin underside in pure solid FIA navy (zero decal bleeding!)
+          if (i <= 1 || ny < -0.25) {
+            uCoord = s > 0 ? 0.86 : 0.64;
+          } else {
+            if (s > 0 && j === nV && uCoord < 0.15) uCoord = 1.0;
+            if (s > 0 && j === 0 && uCoord > 0.85) uCoord = 0.0;
+          }
+          uvs.push(uCoord, vCoord);
+        } else {
+          uvs.push(j / nV, vLin);
+        }
       }
     }
     for (let i = 0; i < nR - 1; i++) {
@@ -568,19 +827,26 @@ export function buildFia2026SidepodIntake(s) {
     return g;
   };
 
-  // Sculpted FIA 2026 Overbite Horizontal-D Sidepod Air Intake (Refs 3, 4, 5, 7, 9!):
-  // Wide 38cm x 19cm unmistakable hollow pitch-black cavity framed by a smooth rolled painted overbite brow lip
-  // extending ~8.5cm further forward at top than bottom, blending seamlessly flush into the 38° swept sidepod shoulder!
-  const rBlend = makeD(0.272, 0.690, 0.325, 0.578, 0.410, 0.085, 0.030);
-  const rLip   = makeD(0.282, 0.672, 0.348, 0.556, 0.595, 0.285, 0.085);
-  const rIn    = makeD(0.296, 0.654, 0.362, 0.540, 0.584, 0.276, 0.078);
-  const rMid   = makeD(0.305, 0.625, 0.370, 0.530, 0.475, 0.205, 0.045);
-  const rDeep  = makeD(0.312, 0.575, 0.378, 0.515, 0.245, 0.065, 0.015);
+  // True One-Piece Welded FIA 2026 Overbite Cowl (v33):
+  // Front rings (cInner..cLipOut) sculpt the overbite mouth & solid rounded C-cheek;
+  // Rear rings (cCheek..cTuck) analytically weld onto evalUnifiedSidepodPoint(z, aBody) with bodyWeld 0.35 -> 1.00!
+  const cInner  = makeRing({ xIn: 0.252, xOut: 0.646, yBot: 0.314, yTop: 0.530, zTopIn: 0.522, zTopOut: 0.376, zBotIn: 0.368, zBotOut: 0.248, pX: 0.64, pY: 0.74, arch: 0.022, inLift: 0.018 });
+  const cLipIn  = makeRing({ xIn: 0.238, xOut: 0.668, yBot: 0.304, yTop: 0.546, zTopIn: 0.586, zTopOut: 0.418, zBotIn: 0.396, zBotOut: 0.268, pX: 0.64, pY: 0.74, arch: 0.022, inLift: 0.036 });
+  const cLipOut = makeRing({ xIn: 0.226, xOut: 0.692, yBot: 0.282, yTop: 0.562, zTopIn: 0.570, zTopOut: 0.378, zBotIn: 0.375, zBotOut: 0.248, pX: 0.68, pY: 0.75, arch: 0.018, inLift: 0.044 });
+  const cCheek  = makeRing({ xIn: 0.218, xOut: 0.734, yBot: 0.175, yTop: 0.584, zTopIn: 0.410, zTopOut: 0.240, zBotIn: 0.275, zBotOut: 0.185, pX: 0.74, pY: 0.76, arch: 0.010, inLift: 0.018, bodyWeld: 0.30, tuck: 0.000 });
+  const cMid1   = makeRing({ xIn: 0.212, xOut: 0.768, yBot: 0.080, yTop: 0.594, zTopIn: 0.220, zTopOut: 0.100, zBotIn: 0.145, zBotOut: 0.085, pX: 0.77, pY: 0.78, arch: 0.004, inLift: 0.006, bodyWeld: 0.68, tuck: 0.000 });
+  const cMid2   = makeRing({ xIn: 0.210, xOut: 0.796, yBot: 0.062, yTop: 0.596, zTopIn: 0.040, zTopOut: 0.000, zBotIn: 0.020, zBotOut: 0.000, pX: 0.78, pY: 0.78, arch: 0.000, inLift: 0.000, bodyWeld: 0.94, tuck: 0.0005 });
+  const cFlush  = makeRing({ xIn: 0.210, xOut: 0.822, yBot: 0.056, yTop: 0.592, zTopIn: -0.075, zTopOut: -0.085, zBotIn: -0.075, zBotOut: -0.085, pX: 0.78, pY: 0.78, arch: 0.000, inLift: 0.000, bodyWeld: 1.00, tuck: 0.0015 });
+  const cTuck   = makeRing({ xIn: 0.210, xOut: 0.834, yBot: 0.056, yTop: 0.586, zTopIn: -0.155, zTopOut: -0.165, zBotIn: -0.155, zBotOut: -0.165, pX: 0.78, pY: 0.78, arch: 0.000, inLift: 0.000, bodyWeld: 1.00, tuck: 0.0045 });
+
+  // Deep pure pitch-black hollow engine cavity starting flush at cInner and capping cleanly ahead of unifiedBody ramp!
+  const tMid    = makeRing({ xIn: 0.264, xOut: 0.618, yBot: 0.320, yTop: 0.518, zTopIn: 0.380, zTopOut: 0.260, zBotIn: 0.310, zBotOut: 0.210, pX: 0.66, pY: 0.74, arch: 0.016 });
+  const tDeep   = makeRing({ xIn: 0.274, xOut: 0.545, yBot: 0.332, yTop: 0.502, zTopIn: 0.285, zTopOut: 0.195, zBotIn: 0.245, zBotOut: 0.180, pX: 0.68, pY: 0.76, arch: 0.008 });
 
   return {
-    lip: loft([rMid, rIn, rLip, rBlend], false, false),
-    throat: loft([rIn, rMid, rDeep], true, true),
-    mouthFace: loft([rMid, rDeep], false, true),
+    lip: loft([cInner, cLipIn, cLipOut, cCheek, cMid1, cMid2, cFlush, cTuck], { flip: false, capBack: false, bodyUV: true }),
+    throat: loft([cInner, tMid, tDeep], { flip: true, capBack: true, bodyUV: false }),
+    mouthFace: loft([tMid, tDeep], { flip: false, capBack: true, bodyUV: false }),
   };
 }
 
@@ -813,10 +1079,11 @@ export function buildFia2026FrontWing() {
     epShape.quadraticCurveTo(0.02, -0.008, 0.14, -0.008);
     epShape.lineTo(0.61, -0.006);
     epShape.quadraticCurveTo(0.66, 0.006, 0.66, 0.068);
-    epShape.lineTo(0.64, 0.245);
-    epShape.quadraticCurveTo(0.61, 0.296, 0.48, 0.290);
+    epShape.lineTo(0.645, 0.300);
+    epShape.quadraticCurveTo(0.62, 0.362, 0.50, 0.356);
     // Smooth gentle convex dolphin-fin upper sweep staying strictly below nosecone profile (Ref 2 & Ref 5!)
-    epShape.bezierCurveTo(0.32, 0.272, 0.15, 0.185, 0.03, 0.090);
+    // taller plate with a straighter diagonal leading edge
+    epShape.bezierCurveTo(0.36, 0.340, 0.14, 0.170, 0.03, 0.090);
     epShape.quadraticCurveTo(-0.02, 0.044, -0.02, 0.010);
     epShape.closePath();
 
@@ -836,7 +1103,7 @@ export function buildFia2026FrontWing() {
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
       const ly = pos.getY(i);
-      const tH = smoothstep(0.05, 0.296, ly);
+      const tH = smoothstep(0.05, 0.362, ly);
       const camberIn = -s * tH * tH * 0.024;
       pos.setX(i, lx + camberIn);
     }
@@ -978,9 +1245,11 @@ export function buildFia2026RearWing() {
   };
 
   // Deeper solid cohesive 3-element wing (1.26m span!) w/ organically rolled wingtips!
-  const rwMain    = makeWingElement(1.26, 0.335, 0.030, 0.026, 0.020, 0.075);
-  const rwMidFlap = makeWingElement(1.25, 0.195, 0.024, 0.020, 0.008, 0.045);
-  const rwTopFlap = makeWingElement(1.24, 0.185, 0.022, 0.018, 0.004, 0.030);
+  // Span fits between the endplates, which now sit just inside the rear tyres' inner faces (they used to cut into the
+  // tyres). The tips are nearly straight so each element meets the endplate squarely instead of drooping into it.
+  const rwMain    = makeWingElement(1.135, 0.335, 0.030, 0.026, 0.020, 0.010);
+  const rwMidFlap = makeWingElement(1.130, 0.195, 0.024, 0.020, 0.008, 0.006);
+  const rwTopFlap = makeWingElement(1.110, 0.185, 0.022, 0.018, 0.004, 0.004);
 
   // Full-depth sculpted curved FIA 2026 rear endplate with generous rolled upper shoulder + tire-hugging front arc!
   // Local coords inside rwGroup (rwGroup sits at y = 0.805, z = -2.35):
@@ -1025,7 +1294,8 @@ export function buildFia2026RearWing() {
       const tLow = smoothstep(-0.06, -0.495, ly);
       const tTop = smoothstep(0.07, 0.232, ly);
       // Generous smooth quarter-roll inward at top (0.062m roll!) + graceful lower taper (0.072m!)
-      const xCenter = s * (0.642 - 0.072 * tLow * tLow - 0.062 * tTop * tTop);
+      // Rear tyre inner face is at |x| = 0.5875: keep the plate (9 mm half-thickness + bevel) clear of it
+      const xCenter = s * (0.566 - 0.060 * tLow * tLow - 0.022 * tTop * tTop);
       pos.setX(i, xCenter + lx);
       uv.setXY(i, (0.340 - lz) / 0.520, (ly + 0.495) / 0.727);
     }

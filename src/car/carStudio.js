@@ -94,6 +94,21 @@ const VIEW_PRESETS = {
     target: [0, 0.40, 0.20],
   },
   // 11. Dedicated close-up inspecting Airbox Intake, Sculpted Helmet & Recessed Steering Wheel/Column!
+  // Straight from behind, and a rear-wing close-up (for checking the wing against the rear tyres)
+  rear: {
+    label: '11 REAR VIEW',
+    ortho: false,
+    fov: 16,
+    pos: [0, 0.80, -10.5],
+    target: [0, 0.55, -1.6],
+  },
+  rear_wing: {
+    label: '12 REAR WING CLOSE-UP',
+    ortho: false,
+    fov: 30,
+    pos: [1.9, 1.45, -4.3],
+    target: [0.25, 0.62, -2.25],
+  },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
     ortho: false,

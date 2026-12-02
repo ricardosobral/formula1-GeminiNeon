@@ -13,6 +13,7 @@ import {
   buildFia2026MirrorShell,
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
+import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
 
 export const LIVERIES = {
   brasil: {
@@ -157,17 +158,22 @@ export const LIVERIES = {
   },
   fia2026: {
     name: 'FIA 2026 Concept',
-    primary: 0x052058,
+    primary: 0x03143c,
     secondary: 0xfacc15,
     accent: 0xea580c,
-    hexPrimary: '#052058',
-    hexPrimaryDark: '#021030',
+    hexPrimary: '#03143c',
+    hexPrimaryDark: '#020b24',
     hexSecondary: '#facc15',
     hexAccent: '#ea580c',
     gloveHex: 0xfacc15,
     number: '26',
-    metalness: 0.25,
-    roughness: 0.25,
+    // Deep solid glossy navy as in the FIA renders: almost no metallic flake, soft reflections
+    metalness: 0.0,
+    roughness: 0.20,
+    envMapIntensity: 0.22,
+    flake: 0.012,
+    clearcoat: 0.45, // softer lacquer highlights, so the navy stays dark under strong light
+    specular: 0.45,
   },
 };
 
@@ -1026,55 +1032,66 @@ function getLiveryBodyTexture(liveryKey, liv) {
   ctx.fillRect(620, 0, 296, 2048);
 
   if (liveryKey === 'fia2026') {
-    // FIA 2026 Unified Body Contour Stripes: sweeping Yellow shoulder line + Orange & Crimson lower sidepod curves!
-    // u=0/1 is LEFT outer flank (+X), u=0.25 is TOP SPINE, u=0.5 is RIGHT outer flank (-X), u=0.75 is belly.
-    // v=0 (y=0) is nose tip z=+2.905, v=0.45 (y=920) is sidepod front, v=0.65 (y=1330) is engine cover mid, v=1 (y=2048) is tail!
-    const drawCurve = (pts, width, color) => {
+    // FIA 2026 stripes and logos, laid out for the rebuilt body (fia2026BodyV2.js).
+    // Across the canvas (x = u * 1024): 0 = left sidepod edge, 26 = ridge, 102 = waist, 168..256 = engine cover / deck,
+    // 256 = top centre; negative u (wrapping to the right-hand end of the canvas) = left flank below the edge.
+    // The right side mirrors about x = 256. Down the canvas (y): nose tip 0, sidepod front ~920, tail 2048.
+    const drawStripe = (pts, width, color) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.stroke();
+      for (const side of [1, -1]) {
+        for (const wrap of [-1024, 0, 1024]) { // the canvas repeats sideways: draw the wrapped copies too
+          ctx.beginPath();
+          pts.forEach(([u, y], idx) => {
+            const x = (side > 0 ? u : 0.5 - u) * 1024 + wrap;
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+      }
     };
-    // Left (+X, near u=0..0.18) and Right (-X, near u=0.32..0.50) symmetrical sweeping ribbons!
-    const drawSideRibbons = (isLeft) => {
-      const mx = (u) => (isLeft ? u * 1024 : (0.5 - u) * 1024);
-      // 1. Upper bright yellow contour: along nose side -> smoothly rides sidepod shoulder ridge -> rear tail!
-      drawCurve([
-        [mx(0.082), 55], [mx(0.088), 520], [mx(0.105), 880],
-        [mx(0.118), 1180], [mx(0.112), 1480], [mx(0.088), 1820], [mx(0.070), 1960],
-      ], 14, '#fef08a');
-      // 2. Sweeping warm orange stripe: nose lower flank -> dips down along mid-sidepod belly -> rises aft!
-      drawCurve([
-        [mx(0.058), 80], [mx(0.062), 560], [mx(0.045), 920],
-        [mx(0.024), 1240], [mx(0.032), 1540], [mx(0.056), 1840],
-      ], 14, '#fb923c');
-      // 3. Lower crimson accent stripe tracing the deep sidepod flank crease!
-      drawCurve([
-        [mx(0.038), 120], [mx(0.042), 580], [mx(0.026), 940],
-        [mx(0.008), 1260], [mx(0.014), 1560], [mx(0.036), 1840],
-      ], 10, '#dc2626');
-    };
-    drawSideRibbons(true);
-    drawSideRibbons(false);
+    // Each stripe: along the nose side, up to the cockpit side, across the sidepod's swept front edge, then back along
+    // the pod (yellow on the ridge, orange on the upper flank, red lower down), fanning out towards the rear.
+    drawStripe([
+      [0.082, 55], [0.088, 520], [0.100, 800], [0.118, 880], [0.128, 916],
+    ], 12, '#facc15');
+    drawStripe([
+      [0.140, 924], [0.122, 958], [0.085, 974], [0.052, 986], [0.035, 1012], [0.028, 1065],
+      [0.028, 1420], [0.028, 1640], [0.036, 1700], [0.060, 1748],
+    ], 12, '#facc15');
+    drawStripe([
+      [0.058, 80], [0.062, 560], [0.080, 800], [0.100, 880], [0.112, 916],
+    ], 11, '#f97316');
+    drawStripe([
+      [0.122, 930], [0.088, 950], [0.046, 962], [0.014, 988], [0.004, 1045], [-0.004, 1180],
+      [-0.020, 1420], [-0.028, 1640], [-0.022, 1712],
+    ], 10, '#f97316');
+    drawStripe([
+      [0.038, 120], [0.042, 580], [0.060, 800], [0.082, 880], [0.096, 916],
+    ], 9, '#dc2626');
+    drawStripe([
+      [0.102, 922], [0.062, 932], [0.022, 942], [-0.004, 968], [-0.011, 1045], [-0.019, 1180],
+      [-0.042, 1420], [-0.052, 1640], [-0.046, 1708],
+    ], 8, '#dc2626');
 
-    // Crisp yellow leading nose-tip arc wrapping cleanly around the broad spoon nose!
+    // Yellow leading nose-tip arc
     ctx.fillStyle = '#facc15';
     ctx.fillRect(72, 6, 368, 22);
     ctx.fillStyle = '#ea580c';
     ctx.fillRect(82, 28, 348, 11);
 
-    // Crisp white circular FIA roundel on nose tip (y ≈ 115) & "26" racing badge (y ≈ 385)!
+    // White FIA roundel on the nose tip and "26" further back (rotated to read upright from the front)
     ctx.save();
     ctx.translate(256, 118);
     ctx.rotate(Math.PI);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 20px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '900 30px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('FIA', 0, 1);
     ctx.restore();
@@ -1088,32 +1105,47 @@ function getLiveryBodyTexture(liveryKey, liv) {
     ctx.fillText('26', 0, 0);
     ctx.restore();
 
-    // Clean white circular FIA crests on the flat-sided engine cover flanks (u≈0.19 left, u≈0.31 right, y≈1460!)
-    for (const [cx, rot] of [[192, Math.PI * 0.5], [320, -Math.PI * 0.5]]) {
+    // Large white roundel on each flank of the engine cover (about 28 cm across; pre-scaled so it shows round:
+    // the canvas has ~333 px per metre round the cover and ~406 px per metre along the car)
+    for (const [cx, rot] of [[160, Math.PI * 0.5], [352, -Math.PI * 0.5]]) {
       ctx.save();
-      ctx.translate(cx, 1450);
+      ctx.translate(cx, 1560);
       ctx.rotate(rot);
-      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-      ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.94)';
-      ctx.font = '900 24px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.scale(1, 0.82);
+      ctx.strokeStyle = 'rgba(255,255,255,0.96)';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.arc(0, 0, 64, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.97)';
+      ctx.font = '900 50px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('FIA', 0, 1);
+      ctx.fillText('FIA', 0, 2);
+      ctx.restore();
+    }
+    // "2026" low on the front of each sidepod flank, under the stripes
+    for (const [cx, rot] of [[976, Math.PI * 0.5], [560, -Math.PI * 0.5]]) {
+      ctx.save();
+      ctx.translate(cx, 1130);
+      ctx.rotate(rot);
+      ctx.scale(1, 0.72);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'italic 900 56px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('2026', 0, 0);
       ctx.restore();
     }
   } else {
     // Sleek cobalt blue lower nosecone flank wedges + razor-sharp gold pinstripe (exact Nano Banana 3/4 hero!)
+    // (these nose-flank wedges and pinstripes stop where the sidepods begin, at y ~ 915)
     ctx.fillStyle = liv.hexAccent;
-    ctx.fillRect(0, 160, 74, 880);
-    ctx.fillRect(946, 160, 78, 880);
-    ctx.fillRect(438, 160, 148, 880);
+    ctx.fillRect(0, 160, 74, 755);
+    ctx.fillRect(946, 160, 78, 755);
+    ctx.fillRect(438, 160, 148, 755);
 
     ctx.fillStyle = liv.hexSecondary;
-    ctx.fillRect(72, 95, 11, 1020);
-    ctx.fillRect(938, 95, 11, 1020);
-    ctx.fillRect(428, 95, 11, 1020);
-    ctx.fillRect(584, 95, 11, 1020);
+    ctx.fillRect(72, 95, 11, 820);
+    ctx.fillRect(938, 95, 11, 820);
+    ctx.fillRect(428, 95, 11, 820);
+    ctx.fillRect(584, 95, 11, 820);
 
     // Subtle gold leading nose-tip trim accent arc
     ctx.fillStyle = liv.hexAccent;
@@ -1147,12 +1179,14 @@ function getLiveryBodyTexture(liveryKey, liv) {
   // Subtle metallic highlight spine shading & authentic crisp F1 panel seam lines
   ctx.strokeStyle = 'rgba(0,0,0,0.18)';
   ctx.lineWidth = 2.0;
-  for (const sy of [220, 440, 720, 1120, 1540]) {
+  // (the FIA concept car is shown without panel lines)
+  for (const sy of liveryKey === 'fia2026' ? [] : [220, 440, 720, 1120, 1540]) {
     ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(1024, sy); ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.flipY = false; // v = 0 (NOSE!) stays at canvas y = 0!
+  tex.wrapS = THREE.RepeatWrapping; // the body's texture coordinate round the section runs from -0.25 to 0.75
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   _liveryTexCache.set(liveryKey, tex);
@@ -1191,12 +1225,12 @@ function getSidepodTexture(liveryKey, liv, sideSign) {
     };
     if (sideSign > 0) {
       // Upper yellow contour sweeping cleanly along the sidepod shoulder deck
-      drawCurvedStripe((t) => 115 + Math.sin(t * Math.PI) * 32, 18, '#fef08a');
+      drawCurvedStripe((t) => 115 + Math.sin(t * Math.PI) * 32, 18, '#facc15');
       // Lower sweeping orange & red contour band flowing down around sidepod belly and rising aft
       drawCurvedStripe((t) => 12 + Math.sin(t * Math.PI * 0.9) * 20, 22, '#fb923c');
       drawCurvedStripe((t) => 992 - Math.sin(t * Math.PI * 0.9) * 18, 12, '#dc2626');
     } else {
-      drawCurvedStripe((t) => 397 - Math.sin(t * Math.PI) * 32, 18, '#fef08a');
+      drawCurvedStripe((t) => 397 - Math.sin(t * Math.PI) * 32, 18, '#facc15');
       drawCurvedStripe((t) => 500 - Math.sin(t * Math.PI * 0.9) * 20, 22, '#fb923c');
       drawCurvedStripe((t) => 532 + Math.sin(t * Math.PI * 0.9) * 18, 12, '#dc2626');
     }
@@ -1278,8 +1312,8 @@ function getFrontWingMainTexture(liveryKey, liv) {
     ctx.fillRect(0, 0, 512, 128);
     // Bold bright yellow leading edge on both top (v≈0) and bottom (v≈1) wraps of the airfoil!
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(0, 0, 512, 18);
-    ctx.fillRect(0, 110, 512, 18);
+    ctx.fillRect(0, 0, 512, 3);
+    ctx.fillRect(0, 125, 512, 3);
   } else {
     ctx.fillStyle = '#151920';
     ctx.fillRect(0, 0, 512, 128);
@@ -1309,8 +1343,8 @@ function getFrontWingFlapTexture(liveryKey, liv, slotIdx) {
   if (liveryKey === 'fia2026') {
     const edgeCol = slotIdx === 2 ? '#fb923c' : '#dc2626';
     ctx.fillStyle = edgeCol;
-    ctx.fillRect(0, 0, 512, 16);
-    ctx.fillRect(0, 112, 512, 16);
+    ctx.fillRect(0, 0, 512, 3);
+    ctx.fillRect(0, 125, 512, 3);
   } else if (slotIdx === 3) {
     ctx.fillStyle = liv.hexSecondary;
     ctx.fillRect(0, 0, 512, 8);
@@ -1577,17 +1611,17 @@ function getSharedGeos() {
 
   // 1. SINGLE CONTINUOUS UNIFIED BODYWORK: Thin Flush Wide Nose -> Smooth U-Cockpit -> Lush Elliptical-Teardrop
   //    Sidepods w/ Full Convex Belly -> Generous Shoulder Fillet -> Slim Extended Dorsal Spine -> Blunt Tail!
-  const fuselage = buildFia2026UnifiedBody();
+  const fuselage = buildFia2026BodyV2(); // rebuilt cockpit sides, sidepods and engine cover (see fia2026BodyV2.js)
 
   // 1a. Clean Spline-Lofted Body-Colored Cockpit Coaming Bezel + Integrated Flush Alcantara Headrest Surround!
-  const { cockpitRim, headrest } = buildFia2026CockpitRim();
+  const { cockpitRim, headrest } = buildFia2026CockpitRim(fuselage); // rim is laid on the actual body surface
 
   // 1b. Flush Thin-Walled Narrow Horseshoe/Inverted-U Hollow Airbox Intake (NO stovepipe overhang!)
-  const { airboxOuter, airboxLip, airboxDuct } = buildFia2026AirboxIntake();
+  const { airboxOuter, airboxLip, airboxDuct } = buildFia2026AirboxIntakeV2();
 
   // 2. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (+30% wider, -5.5cm lower, ZERO sawtooth!)
-  const podInletL = buildFia2026SidepodIntake(1);
-  const podInletR = buildFia2026SidepodIntake(-1);
+  const podInletL = buildFia2026SidepodIntakeV2(1);
+  const podInletR = buildFia2026SidepodIntakeV2(-1);
 
   // 3. Trimmed Rear-Set Carbon Floor + Tall (~40% Tire Height) Curving 3D In-Wash Bargeboard & Floor-Edge Scroll!
   const { floor, bargeboardL, bargeboardR } = buildFia2026FloorAndBargeboard();
@@ -1751,7 +1785,8 @@ export class F1CarModel {
     this.geos = getSharedGeos();
     {
       // Deep saturated metallic pearl-flake paint under crisp liquid-gloss automotive clearcoat
-      const flakeScale = new THREE.Vector2(0.055, 0.055);
+      const flakeScale = new THREE.Vector2(liv.flake ?? 0.055, liv.flake ?? 0.055);
+      const paintEnv = liv.envMapIntensity ?? 0.78;
       this.paintMat = new THREE.MeshPhysicalMaterial({
         map: getLiveryBodyTexture(this.liveryKey, liv),
         normalMap: this.flakeNormal,
@@ -1762,7 +1797,7 @@ export class F1CarModel {
         clearcoatRoughness: 0.085,
         ior: 1.50,
         reflectivity: 0.85,
-        envMapIntensity: 0.78,
+        envMapIntensity: paintEnv,
       });
       this.solidPaintMat = new THREE.MeshPhysicalMaterial({
         color: liv.primary,
@@ -1773,7 +1808,7 @@ export class F1CarModel {
         clearcoat: 0.92,
         clearcoatRoughness: 0.085,
         ior: 1.50,
-        envMapIntensity: 0.78,
+        envMapIntensity: paintEnv,
       });
       this.podMatL = new THREE.MeshPhysicalMaterial({
         map: getSidepodTexture(this.liveryKey, liv, 1),
@@ -1784,7 +1819,7 @@ export class F1CarModel {
         clearcoat: 1.0,
         clearcoatRoughness: 0.028,
         ior: 1.54,
-        envMapIntensity: 1.12,
+        envMapIntensity: paintEnv * 1.4,
       });
       this.podMatR = new THREE.MeshPhysicalMaterial({
         map: getSidepodTexture(this.liveryKey, liv, -1),
@@ -1795,7 +1830,7 @@ export class F1CarModel {
         clearcoat: 1.0,
         clearcoatRoughness: 0.028,
         ior: 1.54,
-        envMapIntensity: 1.12,
+        envMapIntensity: paintEnv * 1.4,
       });
       this.secMat = new THREE.MeshPhysicalMaterial({
         color: liv.secondary,
@@ -1821,7 +1856,7 @@ export class F1CarModel {
         roughness: liv.roughness,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
-        envMapIntensity: 1.08,
+        envMapIntensity: paintEnv * 1.4,
       });
       this.fwFlap2Mat = new THREE.MeshPhysicalMaterial({
         map: getFrontWingFlapTexture(this.liveryKey, liv, 2),
@@ -1831,7 +1866,7 @@ export class F1CarModel {
         roughness: liv.roughness,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
-        envMapIntensity: 1.08,
+        envMapIntensity: paintEnv * 1.4,
       });
       this.fwFlap3Mat = new THREE.MeshPhysicalMaterial({
         map: getFrontWingFlapTexture(this.liveryKey, liv, 3),
@@ -1841,7 +1876,7 @@ export class F1CarModel {
         roughness: liv.roughness,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
-        envMapIntensity: 1.08,
+        envMapIntensity: paintEnv * 1.4,
       });
       this.wheelCoverMat = new THREE.MeshPhysicalMaterial({
         map: getWheelCoverTexture(),
@@ -1865,6 +1900,7 @@ export class F1CarModel {
         clearcoat: 0.95,
         envMapIntensity: 1.05,
       });
+      this._applyPaintCoat(liv);
       this.carbonMat = new THREE.MeshPhysicalMaterial({
         map: carbonMap,
         normalMap: this.carbonNormal,
@@ -2443,45 +2479,43 @@ export class F1CarModel {
     const airboxLip = this._shadow(new THREE.Mesh(this.geos.airboxLip, this.solidPaintMat));
     this.chassis.add(airboxLip);
 
+    const intakeVoidMat = this.isGhost
+      ? this.paintMat
+      : new THREE.MeshBasicMaterial({ color: 0x020306, side: THREE.DoubleSide });
+
     if (!this.isGhost) {
-      const airboxDuct = new THREE.Mesh(this.geos.airboxDuct, deepDuctMat);
+      const airboxDuct = new THREE.Mesh(this.geos.airboxDuct, intakeVoidMat);
       this.chassis.add(airboxDuct);
     }
 
-    // Delicate slim inverted-V internal carbon roll-hoop divider vanes recessed cleanly inside pitch-black intake mouth!
+    // Delicate slim inverted-V internal carbon roll-hoop divider vanes tucked strictly INSIDE the pitch-black airbox mouth!
     for (const s of [-1, 1]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.185, 0.18), this.carbonMat);
-      divider.position.set(s * 0.032, 0.872, -0.395);
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.175, 0.036), this.carbonMat);
+      divider.position.set(s * 0.032, 0.868, -0.126); // inside the mouth of the forward-set airbox
       divider.rotation.z = s * -0.14;
       this.chassis.add(divider);
     }
 
     // Single asymmetric left-side (+X) roll-hoop broadcast camera/sensor pod tucked at lower-left corner of airbox (Refs 1, 2, 3, 8!)
-    const shCamGeo = new THREE.BoxGeometry(0.095, 0.038, 0.095);
+    const shCamGeo = new THREE.BoxGeometry(0.050, 0.026, 0.070);
     const shCam = this._shadow(new THREE.Mesh(shCamGeo, this.carbonMat));
-    shCam.position.set(0.128, 0.788, -0.355);
+    shCam.position.set(0.118, 0.800, -0.370);
+    shCam.visible = false; // it read as a block stuck on the side of the airbox
     this.chassis.add(shCam);
 
     const airboxRimGroup = new THREE.Group();
     this.chassis.add(airboxRimGroup);
     this.airboxRimGroup = airboxRimGroup;
 
-    // 3. Clean Rolled-In Wide Horizontal-D Sidepod Radiator Intakes (deep pitch-black hollow cavity + subtle deep core!)
-    const radMat = this.isGhost
-      ? this.paintMat
-      : new THREE.MeshStandardMaterial({ map: getRadiatorCoreTexture(), color: 0x3b424c, roughness: 0.85, metalness: 0.20, envMapIntensity: 0.12 });
-
+    // 3. Seamless Integrated Pitch-Black Sidepod Engine Air Intakes (NO bolt-on cuff, pure dark hollow engine bay!)
     for (const s of [-1, 1]) {
       const inlet = s > 0 ? this.geos.podInletL : this.geos.podInletR;
-      this.chassis.add(this._shadow(new THREE.Mesh(inlet.lip, this.solidPaintMat)));
+      // Seamless livery-mapped outer sidepod cowl (exact unifiedBody UV + paintMat -> continuous stripes, zero bolt-on seam!)
+      this.chassis.add(this._shadow(new THREE.Mesh(inlet.lip, this.paintMat)));
       if (!this.isGhost) {
-        this.chassis.add(new THREE.Mesh(inlet.throat, deepDuctMat));
-        this.chassis.add(new THREE.Mesh(inlet.mouthFace, deepDuctMat));
-        const radCore = new THREE.Mesh(new THREE.PlaneGeometry(0.29, 0.115), radMat);
-        radCore.position.set(s * 0.455, 0.445, 0.205);
-        radCore.rotation.x = -0.08;
-        radCore.rotation.y = s * 0.46;
-        this.chassis.add(radCore);
+        // Pure zero-reflection pitch-black hollow throat going deep into the engine bay!
+        this.chassis.add(new THREE.Mesh(inlet.throat, intakeVoidMat));
+        this.chassis.add(new THREE.Mesh(inlet.mouthFace, intakeVoidMat));
       }
     }
 
@@ -2615,20 +2649,20 @@ export class F1CarModel {
 
     // Twin COMPACT, THICK flat-bladed matte-carbon swan-neck pylons hugging tightly (~3.5cm) over mainplane leading edge!
     for (const s of [-1, 1]) {
+      // Short, slim pylons rising from the gearbox to the UNDERSIDE of the mainplane (no tall arcs over the wing)
       const swanCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(s * 0.064, -0.35, 0.26),
-        new THREE.Vector3(s * 0.070, -0.14, 0.22),
-        new THREE.Vector3(s * 0.074,  0.01, 0.18),
-        new THREE.Vector3(s * 0.074,  0.062, 0.13),
-        new THREE.Vector3(s * 0.074,  0.005, 0.04),
+        new THREE.Vector3(s * 0.068, -0.20, 0.20),
+        new THREE.Vector3(s * 0.070, -0.09, 0.12),
+        new THREE.Vector3(s * 0.070, -0.03, 0.06),
       ]);
-      const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 18, 0.022, 8, false), this.carbonMat));
-      swan.scale.set(0.50, 1.0, 2.75);
+      const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 14, 0.016, 8, false), this.carbonMat));
+      swan.scale.set(0.50, 1.0, 2.2);
       rwGroup.add(swan);
     }
 
     // Sleek lower rear cross-beam / diffuser tie tucked cleanly between rounded lower endplates
-    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.026, 0.125), this.carbonMat));
+    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.00, 0.026, 0.125), this.carbonMat));
     lowerCrossbar.position.set(0, -0.455, -0.14);
     lowerCrossbar.rotation.x = 0.12;
     rwGroup.add(lowerCrossbar);
@@ -2640,7 +2674,7 @@ export class F1CarModel {
 
       // Flush vertical red FIA rear safety LED strip embedded cleanly inside rear trailing edge
       const edgeLed = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.24, 0.012), this.rainLightMat);
-      edgeLed.position.set(s * 0.635, -0.045, -0.340);
+      edgeLed.position.set(s * 0.559, -0.045, -0.340);
       rwGroup.add(edgeLed);
     }
 
@@ -2736,7 +2770,7 @@ export class F1CarModel {
     if (!this.isGhost) {
       // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
       // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
-      const T_NECK = [0, 0.545, 0.150], T_WAIST = [0, 0.392, 0.620];
+      const T_NECK = [0, 0.545, 0.150], T_WAIST = [0, 0.300, 0.500]; // back leans ~35 degrees from horizontal (was a near-flat 18)
       const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
       const tLen = Math.hypot(tDy, tDz);
       const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
@@ -2814,7 +2848,7 @@ export class F1CarModel {
           // Slim shoulder cap joining the chest to the arm
           const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.047, 16, 12), this.sleeveMat);
           shCap.scale.set(1.0, 0.86, 1.08);
-          shCap.position.set(s * 0.172, 0.535, 0.206);
+          shCap.position.set(s * 0.172, 0.530, 0.212);
           driverVisGroup.add(shCap);
 
           // A flat band laid on the chest between two spine positions (so it can never float or dig in)
@@ -2954,16 +2988,33 @@ export class F1CarModel {
           envMapIntensity: 1.9,
         });
     const mirrorBezelMat = new THREE.MeshStandardMaterial({ color: 0x0c1016, roughness: 0.55, metalness: 0.35 });
+    // Height of the top of the body at a given distance from the centreline (x) and position along the car (z)
+    const bodyPosAttr = this.geos.fuselage?.attributes?.position;
+    const mirrorDeckY = (x, z) => {
+      if (!bodyPosAttr) return null;
+      let top = null;
+      for (let k = 0; k < bodyPosAttr.count; k++) {
+        if (Math.abs(bodyPosAttr.getZ(k) - z) > 0.04 || Math.abs(bodyPosAttr.getX(k) - x) > 0.04) continue;
+        const y = bodyPosAttr.getY(k);
+        if (y > 0.30 && (top === null || y > top)) top = y;
+      }
+      return top;
+    };
     for (const s of [-1, 1]) {
-      // Razor-thin straight horizontal aero blade stalk from cockpit coaming (Refs 3, 4, 7!)
-      const stalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.006, 0.022), this.solidPaintMat));
-      stalk.position.set(s * 0.460, 0.694, 0.500);
-      this.chassis.add(stalk);
-
-      // Razor-thin straight vertical outer stay dropping cleanly DOWN into smooth sidepod top brow!
-      const vStalk = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.125, 0.024), this.solidPaintMat));
-      vStalk.position.set(s * 0.625, 0.632, 0.495);
-      this.chassis.add(vStalk);
+      // Two thin stays that really reach the bodywork: their feet are placed on the actual body surface (measured from
+      // the body mesh), so the mirror stays attached whenever the cockpit sides or sidepods are reshaped.
+      const addStay = (x0, y0, z0, x1, y1, z1) => {
+        const a = new THREE.Vector3(s * x0, y0, z0), b = new THREE.Vector3(s * x1, y1, z1);
+        const stay = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b), 0.006, 0.024), this.solidPaintMat));
+        stay.position.copy(a).add(b).multiplyScalar(0.5);
+        stay.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize());
+        this.chassis.add(stay);
+      };
+      // Inner stay: from the cockpit side up and out to the inner end of the housing
+      addStay(0.31, (mirrorDeckY(0.31, 0.50) ?? 0.63) - 0.015, 0.500, 0.535, 0.700, 0.500);
+      // Lower stay: from the top of the sidepod up to the underside of the housing
+      const footX = [0.56, 0.50, 0.44, 0.38].find((x) => mirrorDeckY(x, 0.497) !== null) ?? 0.38;
+      addStay(footX, (mirrorDeckY(footX, 0.497) ?? 0.58) - 0.015, 0.497, 0.610, 0.692, 0.497);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
@@ -3228,7 +3279,7 @@ export class F1CarModel {
             side: s,
             rings: RINGS,
             segs: SEGS,
-            shoulder: new THREE.Vector3(s * 0.172, 0.535, 0.206),
+            shoulder: new THREE.Vector3(s * 0.172, 0.530, 0.212),
             pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
             upperLen: 0.265,
             foreLen: 0.250,
@@ -3607,18 +3658,33 @@ export class F1CarModel {
     }
   }
 
+  /** Lacquer strength of every painted part: a livery may tone it down (liv.clearcoat), otherwise each keeps its own. */
+  _applyPaintCoat(liv) {
+    for (const m of [this.paintMat, this.solidPaintMat, this.podMatL, this.podMatR, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
+      if (!m || m.clearcoat === undefined) continue;
+      if (m.userData.baseClearcoat === undefined) m.userData.baseClearcoat = m.clearcoat;
+      m.clearcoat = liv.clearcoat !== undefined ? Math.min(liv.clearcoat, m.userData.baseClearcoat) : m.userData.baseClearcoat;
+      m.specularIntensity = liv.specular ?? 1;
+    }
+  }
+
   setLivery(key) {
     if (this.isGhost) return;
     const liv = LIVERIES[key] || LIVERIES.brasil;
+    this._applyPaintCoat(liv);
     this.liveryKey = key;
     this.paintMat.map = getLiveryBodyTexture(key, liv);
     this.paintMat.metalness = liv.metalness;
     this.paintMat.roughness = liv.roughness;
+    this.paintMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+    this.paintMat.normalScale.setScalar(liv.flake ?? 0.055);
     this.paintMat.needsUpdate = true;
 
     this.solidPaintMat.color.setHex(liv.primary);
     this.solidPaintMat.metalness = liv.metalness;
     this.solidPaintMat.roughness = liv.roughness;
+    this.solidPaintMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+    this.solidPaintMat.normalScale.setScalar(liv.flake ?? 0.055);
 
     this.podMatL.map = getSidepodTexture(key, liv, 1);
     this.podMatL.metalness = liv.metalness;
