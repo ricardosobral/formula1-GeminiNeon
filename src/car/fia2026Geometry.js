@@ -1550,16 +1550,17 @@ export function buildFia2026Halo() {
  */
 export function buildFia2026WheelCover(width, outSide) {
   const xRim = width * 0.452;
+  // Listed from the rim inwards so the faces look OUT of the wheel (the old order faced inwards and was culled).
+  // Near-flat disc filling the rim, shallow dish towards a recessed hub that holds the compound ring.
   const pts = [
-    new THREE.Vector2(0.038, xRim - 0.032),
-    new THREE.Vector2(0.058, xRim - 0.030),
-    new THREE.Vector2(0.074, xRim - 0.014),
-    new THREE.Vector2(0.098, xRim - 0.008),
-    new THREE.Vector2(0.155, xRim - 0.001),
-    new THREE.Vector2(0.206, xRim - 0.005),
-    new THREE.Vector2(0.224, xRim - 0.012),
-    new THREE.Vector2(0.236, xRim - 0.002),
-    new THREE.Vector2(0.236, xRim - 0.026),
+    new THREE.Vector2(0.2365, xRim - 0.034),
+    new THREE.Vector2(0.2365, xRim - 0.005),
+    new THREE.Vector2(0.2300, xRim + 0.000),
+    new THREE.Vector2(0.2000, xRim + 0.000),
+    new THREE.Vector2(0.1250, xRim - 0.004),
+    new THREE.Vector2(0.1030, xRim - 0.007),
+    new THREE.Vector2(0.0950, xRim - 0.022),
+    new THREE.Vector2(0.0000, xRim - 0.022),
   ];
   const geo = new THREE.LatheGeometry(pts, 44);
   geo.rotateZ(outSide > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);

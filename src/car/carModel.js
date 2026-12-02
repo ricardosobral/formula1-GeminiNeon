@@ -975,11 +975,11 @@ function getWheelCoverTexture() {
   const ctx = c.getContext('2d');
   // Radial satin charcoal-to-graphite metallic dish gradient
   const rg = ctx.createRadialGradient(256, 256, 48, 256, 256, 252);
-  rg.addColorStop(0.0, '#12151b');
-  rg.addColorStop(0.32, '#1c2028');
-  rg.addColorStop(0.68, '#282d38');
-  rg.addColorStop(0.88, '#171a22');
-  rg.addColorStop(1.0, '#10131a');
+  rg.addColorStop(0.0, '#0b0d11');
+  rg.addColorStop(0.32, '#101216');
+  rg.addColorStop(0.68, '#15181d');
+  rg.addColorStop(0.88, '#111318');
+  rg.addColorStop(1.0, '#0c0e12');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -992,10 +992,10 @@ function getWheelCoverTexture() {
   // 10 crisp small recessed brake-ventilation holes around r=154 (matches FIA 2026 wheel covers!)
   for (let k = 0; k < 10; k++) {
     const a = (k / 10) * Math.PI * 2;
-    const vx = 256 + Math.cos(a) * 154;
-    const vy = 256 + Math.sin(a) * 154;
+    const vx = 256 + Math.cos(a) * 142;
+    const vy = 256 + Math.sin(a) * 142;
     ctx.fillStyle = '#06080c';
-    ctx.beginPath(); ctx.arc(vx, vy, 8.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(vx, vy, 7, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
@@ -1885,7 +1885,7 @@ export class F1CarModel {
         roughness: 0.42,
         clearcoat: 0.25,
         clearcoatRoughness: 0.35,
-        envMapIntensity: 0.95,
+        envMapIntensity: 0.55,
       });
       this.wheelRingMat = new THREE.MeshStandardMaterial({
         color: COMPOUND_HEX.soft,
@@ -3606,7 +3606,7 @@ export class F1CarModel {
         const ringGeo = new THREE.TorusGeometry(0.074, 0.015, 12, 32);
         ringGeo.rotateY(Math.PI * 0.5);
         const hubRing = new THREE.Mesh(ringGeo, this.wheelRingMat);
-        hubRing.position.x = outSide * (sp.w * 0.445);
+        hubRing.position.x = outSide * (sp.w * 0.452 - 0.013);
         spinPivot.add(hubRing);
       }
 
@@ -3617,7 +3617,7 @@ export class F1CarModel {
         nutGeo,
         this.isGhost ? this.paintMat : new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.88, roughness: 0.22, envMapIntensity: 1.4 })
       );
-      nut.position.x = outSide * (sp.w * 0.435);
+      nut.position.x = outSide * (sp.w * 0.452 - 0.026);
       spinPivot.add(nut);
 
       // 512px Pirelli P Zero sidewall decal sized cleanly to r=0.376m rubber shoulder + high-speed blur overlay!
