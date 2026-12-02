@@ -136,13 +136,6 @@ const ST_POD = [POD_START_Z, ...ST];
 
 // Each row: one value per station in ST (points that exist ahead of the sidepod), or per station in ST_POD.
 const TABLE = {
-  // Top centre height. Stays low behind the head until z = -0.20, then stands up inside the airbox snout to become
-  // the engine cover (the snout is only the front 30 cm; from there back the cover itself is the body).
-  Ty:  [0.650, 0.660, 0.680, 0.705, 1.000, 1.000, 0.985, 0.930, 0.880, 0.822, 0.765, 0.680],
-  C1x: [0.145, 0.150, 0.150, 0.140, 0.088, 0.086, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
-  C1y: [0.650, 0.660, 0.680, 0.705, 0.962, 0.962, 0.950, 0.895, 0.845, 0.790, 0.735, 0.652],
-  C2x: [0.235, 0.245, 0.250, 0.245, 0.200, 0.202, 0.200, 0.202, 0.188, 0.162, 0.125, 0.100],
-  C2y: [0.640, 0.655, 0.678, 0.700, 0.800, 0.805, 0.800, 0.770, 0.725, 0.675, 0.630, 0.575],
   Wx:  [0.300, 0.310, 0.315, 0.320, 0.326, 0.322, 0.312, 0.300, 0.270, 0.215, 0.165, 0.125],
   Wy:  [0.600, 0.615, 0.635, 0.655, 0.670, 0.658, 0.630, 0.590, 0.545, 0.500, 0.470, 0.455],
   U2x: [0.260, 0.330, 0.420, 0.500, 0.520, 0.510, 0.490, 0.430, 0.340, 0.215, 0.160, 0.135],
@@ -161,6 +154,36 @@ const TABLE = {
   Vy:  [0.405, 0.300, 0.220, 0.190, 0.175, 0.165, 0.160, 0.155, 0.150, 0.150, 0.172, 0.192, 0.230],
 };
 const EDGE_DROP = 0.05; // the edge sits this far below the ridge
+
+/**
+ * Where the engine cover begins: its front face is the roll-hoop air intake. The cover and the intake are one
+ * shape - the cover simply starts here at full height, and the opening in its front is the mouth (the same way
+ * the sidepod's front is its intake). Ahead of this the deck behind the driver's head rises to the mouth's lower edge.
+ */
+export const COVER_START_Z = -0.27;
+const COVER_RAKE = 0.05;  // the top of the mouth sits this far ahead of its lower edge
+const COVER_EASE = 0.06;
+
+// Top of the section (top centre T, crown C1, flank middle C2) ahead of the cover: cockpit deck, then the rise
+// behind the head up to the mouth's lower edge ("chin").
+const TOP_FORE = {
+  z:   [0.42, 0.20, 0.00, -0.20, COVER_START_Z],
+  Ty:  [0.650, 0.660, 0.680, 0.715, 0.800],
+  C1x: [0.145, 0.150, 0.150, 0.140, 0.100],
+  C1y: [0.650, 0.660, 0.680, 0.712, 0.798],
+  C2x: [0.235, 0.245, 0.250, 0.245, 0.168],
+  C2y: [0.640, 0.655, 0.678, 0.700, 0.790],
+};
+// ...and from the cover's front face back to the tail. The cover starts as a fairly narrow "head" round the mouth
+// and fills out behind it.
+const TOP_AFT = {
+  z:   [COVER_START_Z, -0.36, -0.50, -0.68, -0.90, -1.10, -1.30, -1.55, -1.80],
+  Ty:  [0.985, 1.000, 1.000, 0.985, 0.930, 0.880, 0.822, 0.765, 0.680],
+  C1x: [0.108, 0.098, 0.090, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
+  C1y: [0.940, 0.958, 0.962, 0.950, 0.895, 0.845, 0.790, 0.735, 0.652],
+  C2x: [0.145, 0.175, 0.200, 0.200, 0.202, 0.188, 0.162, 0.125, 0.100],
+  C2y: [0.820, 0.805, 0.805, 0.800, 0.770, 0.725, 0.675, 0.630, 0.575],
+};
 
 // Fore stations (plain tub, taken from the nose sections) so each curve arrives at the pod zone without a kink.
 const FORE = [0.95, 0.78, POD_START_Z];
@@ -186,10 +209,27 @@ function buildCurves() {
     [0.95, 0.78, ...ST_POD, TAIL[0][0], TAIL[1][0]],
     [nosePoint(0.95, ang)[comp], nosePoint(0.78, ang)[comp], ...tableRow, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
   );
+  const fore = (ang, comp, row) => make(
+    [...FORE, ...TOP_FORE.z],
+    [...FORE.map((z) => nosePoint(z, ang)[comp]), ...row],
+  );
+  const aft = (ang, comp, row) => make(
+    [...TOP_AFT.z, TAIL[0][0], TAIL[1][0]],
+    [...row, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
+  );
+  const through = (ang, comp, rowF, rowA) => make(
+    [...FORE, ...TOP_FORE.z, ...TOP_AFT.z.slice(1), TAIL[0][0], TAIL[1][0]],
+    [...FORE.map((z) => nosePoint(z, ang)[comp]), ...rowF, ...rowA.slice(1), tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
+  );
+  const C2x = through(52, 0, TOP_FORE.C2x, TOP_AFT.C2x), C2y = through(52, 1, TOP_FORE.C2y, TOP_AFT.C2y);
   return {
-    Ty: whole(90, 1, TABLE.Ty),
-    C1x: whole(72, 0, TABLE.C1x), C1y: whole(72, 1, TABLE.C1y),
-    C2x: whole(52, 0, TABLE.C2x), C2y: whole(52, 1, TABLE.C2y),
+    // top of the section: one set of curves ahead of the engine cover, one from its front face back
+    TyF: fore(90, 1, TOP_FORE.Ty), TyA: aft(90, 1, TOP_AFT.Ty),
+    C1xF: fore(72, 0, TOP_FORE.C1x), C1xA: aft(72, 0, TOP_AFT.C1x),
+    C1yF: fore(72, 1, TOP_FORE.C1y), C1yA: aft(72, 1, TOP_AFT.C1y),
+    // (the flank middle C2 does not step: it marks the lower corners of the mouth, so it is one continuous curve)
+    C2xF: C2x, C2xA: C2x,
+    C2yF: C2y, C2yA: C2y,
     Wx: whole(36, 0, TABLE.Wx), Wy: whole(36, 1, TABLE.Wy),
     U2x: whole(-42, 0, TABLE.U2x), U2y: whole(-42, 1, TABLE.U2y),
     Fx: whole(-62, 0, TABLE.Fx), Fy: whole(-62, 1, TABLE.Fy),
@@ -203,10 +243,17 @@ function buildCurves() {
   };
 }
 
-/** The 15 named points of the left half-section at z. withPod = false gives the plain tub (ahead of the sidepod). */
-function namedPoints(C, z, withPod) {
+/**
+ * The 15 named points of the left half-section at z.
+ * withPod = false gives the plain tub (ahead of the sidepod); withCover = false gives the low deck (ahead of the
+ * engine cover's front face).
+ */
+function namedPoints(C, z, withPod, withCover) {
   const pts = new Array(KP.length);
-  const T = [0, C.Ty(z)], C1 = [C.C1x(z), C.C1y(z)], C2 = [C.C2x(z), C.C2y(z)], W = [C.Wx(z), C.Wy(z)];
+  const T = [0, withCover ? C.TyA(z) : C.TyF(z)];
+  const C1 = withCover ? [C.C1xA(z), C.C1yA(z)] : [C.C1xF(z), C.C1yF(z)];
+  const C2 = withCover ? [C.C2xA(z), C.C2yA(z)] : [C.C2xF(z), C.C2yF(z)];
+  const W = [C.Wx(z), C.Wy(z)];
   const U2 = [C.U2x(z), C.U2y(z)], F = [C.Fx(z), C.Fy(z)], By = C.By(z);
   pts[IDX.T] = T; pts[IDX.C1] = C1; pts[IDX.C2] = C2; pts[IDX.W] = W;
   pts[IDX.U2] = U2; pts[IDX.F] = F;
@@ -313,6 +360,14 @@ function podTexU(sIn) {
 
 let _cache = null;
 
+/** 0 outside the stepped part of the engine cover's front (the top, between the two flank-middle points), 1 inside it. */
+function coverAmount(sIn) {
+  let u = sIn - Math.floor(sIn);
+  if (u >= 0.75) u -= 1;
+  const lo = KP[IDX.C2].ang / 360;
+  return smoothstep(0, 0.012, Math.min(u - lo, 0.5 - lo - u));
+}
+
 function computeBody() {
   if (_cache) return _cache;
   const C = buildCurves();
@@ -331,18 +386,23 @@ function computeBody() {
   };
   const sOf = (j) => (j <= N / 2 ? sLeft(j / (N / 2)) : 0.5 - sLeft((N - j) / (N / 2)));
 
-  // Ring positions along the car. The sidepod front needs two rings at the same z: the tub, then the pod.
+  // Ring positions along the car. Two places need a pair of rings at the same z, because the shape steps there and
+  // the step is an air intake: the sidepod front (tub ring, then pod ring) and the engine cover's front face
+  // (deck ring, then cover ring).
   const zs = [];
   const span = (z0, z1, steps) => { for (let k = 0; k < steps; k++) zs.push(z0 + ((z1 - z0) * k) / steps); };
   span(2.905, 2.78, 8);
   span(2.78, 2.15, 10);
   span(2.15, 0.95, 16);
   span(0.95, POD_START_Z, 16);
-  const iTub = zs.length; zs.push(POD_START_Z);   // ring A: plain tub at the pod's front
-  const iPod = zs.length;                          // ring B: first sidepod ring (same z)
+  const iTub = zs.length; zs.push(POD_START_Z);
+  const iPod = zs.length;
   span(POD_START_Z, 0.0, 30);
   span(0.0, -0.18, 7);
-  span(-0.18, -0.40, 18); // the engine cover stands up here, inside the airbox snout
+  span(-0.18, COVER_START_Z, 6);
+  const iChin = zs.length; zs.push(COVER_START_Z);
+  const iTop = zs.length;
+  span(COVER_START_Z, -0.40, 9);
   span(-0.40, -0.75, 12);
   span(-0.75, -1.90, 32);
   span(-1.90, -2.14, 8);
@@ -351,17 +411,22 @@ function computeBody() {
 
   const pos = new Float32Array(nRings * ring * 3);
   const uvs = new Float32Array(nRings * ring * 2);
+  const sec = (z, pod, cover) => sectionCurve(namedPoints(C, z, pod, cover));
 
   for (let i = 0; i < nRings; i++) {
     const z = zs[i];
     const withPod = i >= iPod;
+    const withCover = i >= iTop;
     const v = (2.905 - z) / (2.905 + 2.14);
-    let curve = null, curveTub = null;
-    if (z <= 0.95) curve = sectionCurve(namedPoints(C, z, withPod));
+    const curve = z <= 0.95 ? sec(z, withPod, withCover) : null;
     const wNew = z <= 0.95 ? 1 - smoothstep(0.75, 0.95, z) : 0; // hand over from the old nose sections
-    // Just behind the pod's front, the parts of the section outside the pod ease from the plain tub into the pod section
-    const ease = withPod ? smoothstep(0, POD_EASE, POD_START_Z - z) : 1;
-    if (withPod && ease < 1) curveTub = sectionCurve(namedPoints(C, z, false));
+    // Just behind each step, the parts of the section outside the stepped region ease from the old outline to the new
+    const easeP = withPod ? smoothstep(0, POD_EASE, POD_START_Z - z) : 1;
+    const curveTub = withPod && easeP < 1 ? sec(z, false, withCover) : null;
+    const easeC = withCover ? smoothstep(0, COVER_EASE, COVER_START_Z - z) : 1;
+    const curveDeck = withCover && easeC < 1 ? sec(z, withPod, false) : null;
+    const rakeFade = withCover ? 1 - smoothstep(0, 0.22, COVER_START_Z - z) : 0;
+
     for (let j = 0; j <= N; j++) {
       const sj = sOf(j);
       let px, py;
@@ -376,9 +441,16 @@ function computeBody() {
         const q = curve(sj);
         px = q[0]; py = q[1];
         if (curveTub) {
-          const w = Math.max(podAmount(sj), ease);
+          const w = Math.max(podAmount(sj), easeP);
           if (w < 1) {
             const o = curveTub(sj);
+            px = o[0] + (px - o[0]) * w; py = o[1] + (py - o[1]) * w;
+          }
+        }
+        if (curveDeck) {
+          const w = Math.max(coverAmount(sj), easeC);
+          if (w < 1) {
+            const o = curveDeck(sj);
             px = o[0] + (px - o[0]) * w; py = o[1] + (py - o[1]) * w;
           }
         }
@@ -386,6 +458,10 @@ function computeBody() {
       if (j === 0 || j === N || j === N / 2) px = 0; // exactly on the centreline
       let pz = z;
       if (withPod) pz -= podSweep(px, z);
+      // The cover's front face leans forward towards the top (the mouth's upper edge leads its lower edge)
+      if (rakeFade > 0) {
+        pz += COVER_RAKE * rakeFade * Math.min(1, Math.max(0, (py - 0.80) / 0.18)) * (1 - smoothstep(0.16, 0.26, Math.abs(px)));
+      }
 
       // Cockpit opening: sink the deck inside the opening (the rolled lip is a separate part laid on this edge)
       if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
@@ -399,18 +475,17 @@ function computeBody() {
       pos[k] = px; pos[k + 1] = py; pos[k + 2] = pz;
       // Texture coordinate round the section. It runs from -0.25 (bottom centre, left) to 0.75 (bottom centre, right);
       // the body texture repeats, so values below 0 simply wrap round.
-      const sFull = sOf(j);
       const t = (i * ring + j) * 2;
-      uvs[t] = withPod ? (j === N ? 0.75 : podTexU(sFull)) : sFull;
+      uvs[t] = withPod ? (j === N ? 0.75 : podTexU(sj)) : sj;
       uvs[t + 1] = v;
     }
   }
 
-  // The intake opening: the run of first-pod-ring points that stand clear of the tub wall (per side).
-  const distToTubRing = (x, y) => {
+  // Distance from (x, y) to a ring's outline, and the nearest point index on that ring
+  const distToRing = (iRing, x, y) => {
     let best = Infinity, bestJ = 0;
     for (let jj = 0; jj < N; jj++) {
-      const a = (iTub * ring + jj) * 3, b = (iTub * ring + jj + 1) * 3;
+      const a = (iRing * ring + jj) * 3, b = (iRing * ring + jj + 1) * 3;
       const ax = pos[a], ay = pos[a + 1], dx = pos[b] - ax, dy = pos[b + 1] - ay;
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
       const d = Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
@@ -418,16 +493,21 @@ function computeBody() {
     }
     return [best, bestJ];
   };
+  const at = (i, jj, lipPt) => {
+    const k = (i * ring + jj) * 3;
+    return { p: [pos[k], pos[k + 1], pos[k + 2]], uv: [uvs[(i * ring + jj) * 2], uvs[(i * ring + jj) * 2 + 1]], podPt: lipPt };
+  };
+
+  // Sidepod intake openings: per side, the run of first-pod-ring points that stand clear of the tub wall.
   const inRun = new Array(ring).fill(false);
   const runs = {};
   for (const left of [true, false]) {
-    // this side's points ordered from the underside up to the top
-    const js = [];
+    const js = []; // this side's points ordered from the underside up to the top
     if (left) for (let jj = 1; jj < N / 2; jj++) js.push(jj);
     else for (let jj = N - 1; jj > N / 2; jj--) js.push(jj);
     const clear = js.map((jj) => {
       const b = (iPod * ring + jj) * 3;
-      return podAmount(sOf(jj)) > 0 && distToTubRing(pos[b], pos[b + 1])[0] > 0.006;
+      return podAmount(sOf(jj)) > 0 && distToRing(iTub, pos[b], pos[b + 1])[0] > 0.006;
     });
     let best = [0, -1], start = -1;
     for (let k = 0; k <= js.length; k++) {
@@ -440,10 +520,28 @@ function computeBody() {
     }
   }
 
+  // Roll-hoop intake opening: the run of first-cover-ring points, across the top, that stand clear of the deck.
+  const inRunC = new Array(ring).fill(false);
+  let runC = null;
+  {
+    const clearC = (jj) => {
+      const b = (iTop * ring + jj) * 3;
+      return coverAmount(sOf(jj)) > 0 && distToRing(iChin, pos[b], pos[b + 1])[0] > 0.006;
+    };
+    if (clearC(N / 2)) {
+      let j0 = N / 2, j1 = N / 2;
+      while (j0 > 2 && clearC(j0 - 1)) j0--;
+      while (j1 < N - 2 && clearC(j1 + 1)) j1++;
+      for (let jj = j0; jj <= j1; jj++) inRunC[jj] = true;
+      runC = { j0, j1 };
+    }
+  }
+
   const index = [];
   for (let i = 0; i < nRings - 1; i++) {
     for (let jj = 0; jj < N; jj++) {
-      if (i === iTub && (inRun[jj] || inRun[jj + 1])) continue; // the intake opening (built separately)
+      if (i === iTub && (inRun[jj] || inRun[jj + 1])) continue;   // sidepod intake openings (built separately)
+      if (i === iChin && (inRunC[jj] || inRunC[jj + 1])) continue; // roll-hoop intake opening (built separately)
       const a = i * ring + jj, b = a + 1, c = (i + 1) * ring + jj, d = c + 1;
       index.push(a, c, b, b, c, d);
     }
@@ -466,28 +564,36 @@ function computeBody() {
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
 
-  // Intake outline for each side: up over the pod from where it leaves the tub wall, then back down the tub wall.
+  // Sidepod intake outline: up over the pod from where it leaves the tub wall, then back down the tub wall.
   const outline = (side) => {
     const r = runs[side];
     if (!r) return null;
-    const at = (i, jj, podPt) => {
-      const k = (i * ring + jj) * 3;
-      return { p: [pos[k], pos[k + 1], pos[k + 2]], uv: [uvs[(i * ring + jj) * 2], uvs[(i * ring + jj) * 2 + 1]], podPt };
-    };
     const loop = [];
     const jLo = r.js[r.k0 - 1], jHi = r.js[r.k1 + 1];
     loop.push(at(iPod, jLo, false));
     for (let k = r.k0; k <= r.k1; k++) loop.push(at(iPod, r.js[k], true));
     loop.push(at(iPod, jHi, false));
-    // back along the tub wall between the two contact points
     const bLo = (iPod * ring + jLo) * 3, bHi = (iPod * ring + jHi) * 3;
-    const tLo = r.js.indexOf(distToTubRing(pos[bLo], pos[bLo + 1])[1]);
-    const tHi = r.js.indexOf(distToTubRing(pos[bHi], pos[bHi + 1])[1]);
+    const tLo = r.js.indexOf(distToRing(iTub, pos[bLo], pos[bLo + 1])[1]);
+    const tHi = r.js.indexOf(distToRing(iTub, pos[bHi], pos[bHi + 1])[1]);
     for (let k = tHi - 1; k > tLo; k--) loop.push(at(iTub, r.js[k], false));
     return loop;
   };
+  // Roll-hoop intake outline: over the top of the cover's front face, then back along the deck ("chin") underneath.
+  const outlineCover = () => {
+    if (!runC) return null;
+    const loop = [];
+    loop.push(at(iTop, runC.j0 - 1, false));
+    for (let jj = runC.j0; jj <= runC.j1; jj++) loop.push(at(iTop, jj, true));
+    loop.push(at(iTop, runC.j1 + 1, false));
+    const bLo = (iTop * ring + runC.j0 - 1) * 3, bHi = (iTop * ring + runC.j1 + 1) * 3;
+    const tLo = distToRing(iChin, pos[bLo], pos[bLo + 1])[1];
+    const tHi = distToRing(iChin, pos[bHi], pos[bHi + 1])[1];
+    for (let k = tHi - 1; k > tLo; k--) loop.push(at(iChin, k, false));
+    return loop;
+  };
 
-  _cache = { geo, outlineL: outline('L'), outlineR: outline('R'), zs, N };
+  _cache = { geo, outlineL: outline('L'), outlineR: outline('R'), outlineCover: outlineCover(), zs, N };
   return _cache;
 }
 
@@ -496,20 +602,21 @@ export function buildFia2026BodyV2() {
   return computeBody().geo;
 }
 
+function emptyGeometry() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+  return g;
+}
+
 /**
- * Sidepod air intake for one side (s = +1 left, -1 right): a rolled lip round the opening, a dark throat going back
- * into the pod and a dark end face. Built from the body's own outline, so it always fits the body exactly.
+ * Builds an air intake from an opening's outline: a rolled lip round the opening, a dark throat going back inside and
+ * a dark end face. The outline comes from the body itself, so the intake always fits the body exactly.
+ * Outline points flagged podPt get the rolled lip; the rest (where the opening runs along a surface that simply
+ * continues forwards, such as the tub wall or the deck under the roll-hoop mouth) get none.
  */
-export function buildFia2026SidepodIntakeV2(s) {
-  const body = computeBody();
-  const loop = s > 0 ? body.outlineL : body.outlineR;
-  const empty = () => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
-    return g;
-  };
-  if (!loop) return { lip: empty(), throat: empty(), mouthFace: empty() };
+function intakeFromOutline(loop, { throatDepth = 0.30, lipSize = 1, sill = false } = {}) {
+  if (!loop) return { lip: emptyGeometry(), throat: emptyGeometry(), mouthFace: emptyGeometry() };
 
   const n = loop.length;
   let cx = 0, cy = 0, cz = 0, area = 0;
@@ -532,7 +639,7 @@ export function buildFia2026SidepodIntakeV2(s) {
     inward.push([nx, ny]);
     weight.push(loop[i].podPt ? 1 : 0);
   }
-  // Fade the lip in over a few points next to the tub so it grows out of the tub wall instead of starting abruptly
+  // Fade the lip in over a few points at each end so it grows out of the surface instead of starting abruptly
   const wSm = weight.map((w, i) => {
     let sum = 0, cnt = 0;
     for (let k = -3; k <= 3; k++) { sum += weight[(i + k + n * 2) % n]; cnt++; }
@@ -540,17 +647,39 @@ export function buildFia2026SidepodIntakeV2(s) {
   });
 
   // Lip profile: [distance inwards, distance forwards] going from the body surface round the leading edge and inside
-  const PROFILE = [[0, 0], [0.003, 0.010], [0.009, 0.016], [0.017, 0.012], [0.022, 0.000], [0.025, -0.060]];
-  const THROAT = [[0.025, -0.060], [0.045, -0.300]];
+  // (the painted lip stops just inside the leading edge; everything behind it is dark, so the opening reads as a hole
+  // from any angle)
+  const L = lipSize; // 1 = the 2 cm rolled lip of the sidepod intakes
+  const PROFILE = [[0, 0], [0.003 * L, 0.010 * L], [0.009 * L, 0.016 * L], [0.017 * L, 0.012 * L], [0.022 * L, 0.003 * L]];
+  const THROAT = [[0.022 * L, 0.003 * L], [0.022 * L + 0.008, -0.025], [0.022 * L + 0.023, -throatDepth]];
+
+  // With "sill", the part of the outline that has no rolled lip (the deck forming the mouth's lower edge) gets a
+  // rounded sill instead: the painted deck rolls over and down into the duct, and the dark floor starts below it.
+  // [distance inwards (negative = down into the deck), distance forwards (negative = back)]
+  const SILL = [[0, 0], [-0.001, -0.007], [-0.004, -0.013], [-0.010, -0.018], [-0.018, -0.021]];
+  const SILL_THROAT = [[-0.018, -0.021], [-0.030, -0.045], [-0.032, -throatDepth]];
 
   const strip = (profile, useWeight) => {
     const pos = [], uvs = [], idx = [];
+    const alt = useWeight ? SILL : SILL_THROAT;
     for (let k = 0; k < profile.length; k++) {
       for (let i = 0; i < n; i++) {
         const w = useWeight ? wSm[i] : 1;
-        const d = profile[k][0] * (useWeight ? w : Math.max(w, 0.5));
-        const f = profile[k][1] > 0 ? profile[k][1] * w : profile[k][1];
-        pos.push(loop[i].p[0] + inward[i][0] * d, loop[i].p[1] + inward[i][1] * d, loop[i].p[2] + f);
+        let d, f, drop = 0;
+        if (sill) {
+          // lip part moves along the outline's inward direction; sill part moves straight down (never sideways, so it
+          // cannot poke out through the cover's shoulders at the mouth's lower corners)
+          const m = wSm[i];
+          d = m * profile[k][0];
+          drop = (1 - m) * alt[k][0];
+          f = m * profile[k][1] + (1 - m) * alt[k][1];
+        } else {
+          // Where the opening runs along a surface with no lip (the tub wall inside a sidepod intake) the dark throat
+          // starts right at that surface's edge, so no gap is left to see through.
+          d = profile[k][0] * (useWeight ? w : Math.max(wSm[i], 0.08));
+          f = profile[k][1] > 0 ? profile[k][1] * w : profile[k][1];
+        }
+        pos.push(loop[i].p[0] + inward[i][0] * d, loop[i].p[1] + inward[i][1] * d + drop, loop[i].p[2] + f);
         uvs.push(loop[i].uv[0], loop[i].uv[1]);
       }
     }
@@ -576,8 +705,9 @@ export function buildFia2026SidepodIntakeV2(s) {
   const fPos = [], fIdx = [];
   const back = THROAT[THROAT.length - 1];
   for (let i = 0; i < n; i++) {
-    const d = back[0] * Math.max(wSm[i], 0.35);
-    fPos.push(loop[i].p[0] + inward[i][0] * d, loop[i].p[1] + inward[i][1] * d, loop[i].p[2] + back[1]);
+    const d = sill ? wSm[i] * back[0] : back[0] * Math.max(wSm[i], 0.08);
+    const drop = sill ? (1 - wSm[i]) * SILL_THROAT[SILL_THROAT.length - 1][0] : 0;
+    fPos.push(loop[i].p[0] + inward[i][0] * d, loop[i].p[1] + inward[i][1] * d + drop, loop[i].p[2] + back[1]);
   }
   fPos.push(cx, cy, cz + back[1]);
   for (let i = 0; i < n; i++) fIdx.push(n, i, (i + 1) % n);
@@ -590,90 +720,41 @@ export function buildFia2026SidepodIntakeV2(s) {
   return { lip, throat, mouthFace };
 }
 
+/** Sidepod air intake for one side (s = +1 left, -1 right). */
+export function buildFia2026SidepodIntakeV2(s) {
+  const body = computeBody();
+  return intakeFromOutline(s > 0 ? body.outlineL : body.outlineR);
+}
+
 /**
- * Roll-hoop air intake above and behind the driver's head, rebuilt for the new engine cover.
- * The mouth reaches forward over the back of the helmet (z = -0.09), as in the reference side view; the trunk grows
- * out of the deck behind the head and runs into the front face of the engine cover.
- * Returns the painted outer shell, the painted front lip and the dark duct inside.
+ * Roll-hoop air intake: the opening in the front face of the engine cover, above and behind the driver's head.
+ * The cover and the intake are one shape (see COVER_START_Z); this only adds the rolled lip and the dark duct.
+ * Returns the keys the car model expects: airboxOuter (nothing: the body is the shell), airboxLip, airboxDuct.
  */
 export function buildFia2026AirboxIntakeV2() {
-  const SEG = 48;
-  // One rounded section: half-width rx, from yBot to yTop; raked so the top sits at zTop and the bottom at zBot
-  const section = ({ rx, yBot, yTop, zTop, zBot }) => {
-    const pts = [];
-    const cy = 0.5 * (yBot + yTop), ry = 0.5 * (yTop - yBot);
-    for (let j = 0; j < SEG; j++) {
-      const a = (j / SEG) * Math.PI * 2;
-      const c = Math.cos(a), sn = Math.sin(a);
-      const p = sn >= 0 ? 2.15 : 3.0; // round arch on top, flatter underneath
-      const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / p) * rx * (sn >= 0 ? 1 - 0.30 * sn : 1); // rounded-triangle: narrower at the top
-      const sy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / p);
-      const tY = 0.5 * (sy + 1);
-      pts.push([x, cy + sy * ry, zBot + (zTop - zBot) * tY]);
-    }
-    return pts;
-  };
-  const loft = (rings, { outward = true, capBack = false } = {}) => {
-    const pos = [], uvs = [], idx = [];
-    const st = SEG + 1;
-    rings.forEach((ringPts, i) => {
-      for (let j = 0; j <= SEG; j++) {
-        const pt = ringPts[j % SEG];
-        pos.push(pt[0], pt[1], pt[2]);
-        uvs.push(j / SEG, rings.length > 1 ? i / (rings.length - 1) : 0);
-      }
-    });
-    for (let i = 0; i < rings.length - 1; i++) {
-      for (let j = 0; j < SEG; j++) {
-        const a = i * st + j, b = a + 1, c = (i + 1) * st + j, d = c + 1;
-        if (outward) idx.push(a, c, b, b, c, d);
-        else idx.push(a, b, c, b, d, c);
-      }
-    }
-    if (capBack) {
-      const lastRing = rings[rings.length - 1];
-      let cx = 0, cy = 0, cz = 0;
-      for (const pt of lastRing) { cx += pt[0]; cy += pt[1]; cz += pt[2]; }
-      const ci = pos.length / 3;
-      pos.push(cx / SEG, cy / SEG, cz / SEG);
-      uvs.push(0.5, 1);
-      const base = (rings.length - 1) * st;
-      for (let j = 0; j < SEG; j++) idx.push(ci, base + j + 1, base + j);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    g.computeBoundingBox();
-    g.computeBoundingSphere();
-    return g;
-  };
-
-  // Only the snout is a separate part: from z = -0.36 back, the engine cover itself carries the shape on.
-  // The snout is a straight trunk that runs into the steep front face of the engine cover. The cover is a little
-  // larger than the trunk all round (2.5 cm taller, wider at every height), so the two meet in one crisp ring,
-  // like a pipe entering a wall, with no sliver where two nearly-parallel surfaces cross.
-  const outer = [
-    section({ rx: 0.106, yBot: 0.795, yTop: 0.972, zTop: -0.090, zBot: -0.130 }), // mouth
-    section({ rx: 0.111, yBot: 0.775, yTop: 0.976, zTop: -0.190, zBot: -0.230 }),
-    section({ rx: 0.114, yBot: 0.715, yTop: 0.977, zTop: -0.300, zBot: -0.330 }), // base sunk into the deck
-    section({ rx: 0.114, yBot: 0.715, yTop: 0.977, zTop: -0.450, zBot: -0.450 }), // ends inside the engine cover
-  ];
-  const inner = [
-    section({ rx: 0.095, yBot: 0.806, yTop: 0.961, zTop: -0.091, zBot: -0.131 }),
-    section({ rx: 0.091, yBot: 0.806, yTop: 0.957, zTop: -0.160, zBot: -0.200 }),
-    section({ rx: 0.078, yBot: 0.810, yTop: 0.935, zTop: -0.250, zBot: -0.250 }),
-  ];
-  const airboxOuter = loft(outer, { outward: true, capBack: true });
-  const airboxLip = loft([outer[0], inner[0]], { outward: false });
-  const airboxDuct = loft(inner, { outward: false, capBack: true });
-  return { airboxOuter, airboxLip, airboxDuct };
+  const { lip, throat, mouthFace } = intakeFromOutline(computeBody().outlineCover, { throatDepth: 0.24, lipSize: 0.5, sill: true });
+  // one dark part: throat walls + end face
+  const pos = [], idx = [];
+  let base = 0;
+  for (const g of [throat, mouthFace]) {
+    const p = g.attributes.position.array;
+    for (let i = 0; i < p.length; i++) pos.push(p[i]);
+    const ix = g.index ? g.index.array : [];
+    for (let i = 0; i < ix.length; i++) idx.push(ix[i] + base);
+    base += p.length / 3;
+  }
+  const airboxDuct = new THREE.BufferGeometry();
+  airboxDuct.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  airboxDuct.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((pos.length / 3) * 2).fill(0), 2));
+  airboxDuct.setIndex(idx);
+  airboxDuct.computeVertexNormals();
+  for (const g of [lip, airboxDuct]) { g.computeBoundingBox(); g.computeBoundingSphere(); }
+  return { airboxOuter: emptyGeometry(), airboxLip: lip, airboxDuct };
 }
 
 /** For checks and tools: the left half-section's named points at z (with the sidepod where it exists). */
 export function debugNamedPoints(z) {
   const C = buildCurves();
-  const pts = namedPoints(C, z, z <= POD_START_Z);
+  const pts = namedPoints(C, z, z <= POD_START_Z, z <= COVER_START_Z);
   return Object.fromEntries(KP.map((k, i) => [k.name, pts[i].map((v) => +v.toFixed(3))]));
 }

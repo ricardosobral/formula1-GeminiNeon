@@ -124,6 +124,13 @@ const VIEW_PRESETS = {
     pos: [0.95, 1.12, 0.45],
     target: [0.12, 0.84, -0.40],
   },
+  airbox_front: {
+    label: '13b AIRBOX MOUTH FROM THE FRONT, CLOSE',
+    ortho: false,
+    fov: 30,
+    pos: [-0.38, 1.22, 0.52],
+    target: [0.0, 0.88, -0.32],
+  },
   airbox_rear: {
     label: '14 AIRBOX FROM BEHIND',
     ortho: false,

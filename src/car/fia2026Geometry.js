@@ -541,7 +541,12 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
     for (let i = 0; i < nS; i++) {
       frame(i);
       const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the lip runs in a smooth line
-      const at = (ro) => topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo));
+      // Ignore anything standing well above the opening's edge (the engine cover's front face rises right behind the
+      // cockpit): the lip must lie on the deck round the opening, not climb the face of the air intake.
+      const at = (ro) => {
+        const h = topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo));
+        return h !== null && h < p.y + 0.10 ? h : null;
+      };
       const a58 = at(0.058) ?? p.y, a40 = at(0.040) ?? a58, a22 = at(0.022) ?? a40;
       h58.push(a58); h40.push(a40); h22.push(a22);
       crownRaw.push(Math.max(a22, a40) + 0.007);

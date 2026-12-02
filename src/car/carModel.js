@@ -2490,8 +2490,8 @@ export class F1CarModel {
 
     // Delicate slim inverted-V internal carbon roll-hoop divider vanes tucked strictly INSIDE the pitch-black airbox mouth!
     for (const s of [-1, 1]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.135, 0.036), this.carbonMat);
-      divider.position.set(s * 0.032, 0.882, -0.185); // fully inside the airbox mouth (they used to stick out below it)
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.150, 0.036), this.carbonMat);
+      divider.position.set(s * 0.034, 0.892, -0.330); // fully inside the airbox mouth (they used to stick out below it)
       divider.rotation.z = s * -0.14;
       this.chassis.add(divider);
     }
@@ -2500,8 +2500,9 @@ export class F1CarModel {
     const shCamGeo = new THREE.BoxGeometry(0.050, 0.026, 0.070);
     const shCam = this._shadow(new THREE.Mesh(shCamGeo, this.carbonMat));
     shCam.position.set(0.118, 0.800, -0.370);
-    shCam.visible = false; // it read as a block stuck on the side of the airbox
-    this.chassis.add(shCam);
+    // (not added to the car: it read as a block stuck on the side of the airbox, and merely hiding it was not
+    // enough because static parts are merged regardless of visibility - it ended up floating inside the intake mouth)
+    shCam.geometry.dispose();
 
     const airboxRimGroup = new THREE.Group();
     this.chassis.add(airboxRimGroup);
