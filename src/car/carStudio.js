@@ -138,6 +138,42 @@ const VIEW_PRESETS = {
     pos: [1.05, 1.35, -1.35],
     target: [0.08, 0.82, -0.30],
   },
+  halo_rear: {
+    label: '15 HALO JOIN FROM BEHIND',
+    ortho: false, fov: 30,
+    pos: [-0.62, 1.06, 0.02],
+    target: [0.02, 0.90, 0.68],
+  },
+  halo_front: {
+    label: '16 HALO JOIN FROM FRONT',
+    ortho: false, fov: 30,
+    pos: [0.62, 1.22, 1.55],
+    target: [0, 0.88, 0.68],
+  },
+  halo_top: {
+    label: '17 HALO JOIN FROM ABOVE',
+    ortho: false, fov: 30,
+    pos: [0.0, 1.95, 0.80],
+    target: [0, 0.88, 0.70],
+  },
+  halo_under: {
+    label: '18 HALO JOIN FROM BELOW',
+    ortho: false, fov: 34,
+    pos: [0.30, 0.82, 1.02],
+    target: [0, 0.90, 0.66],
+  },
+  driver_eye: {
+    label: '19 DRIVER EYE (COCKPIT RIM CENTRE)',
+    ortho: false, fov: 60,
+    pos: [0.0, 0.86, 0.30],
+    target: [0, 0.62, 0.95],
+  },
+  rim_front: {
+    label: '20 COCKPIT RIM FRONT CLOSE',
+    ortho: false, fov: 24,
+    pos: [0.0, 1.75, 0.95],
+    target: [0, 0.66, 0.80],
+  },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
     ortho: false,

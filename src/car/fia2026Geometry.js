@@ -588,6 +588,25 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
+    // The loop starts and ends at the front centre, right in the driver's eye line. The first and last ring are the
+    // same points stored twice, and each got its own shading direction - which showed as a break in the lip at the
+    // centre. Give both rings one shared direction so the lip is lit as a single continuous piece.
+    const nrm = g.attributes.normal;
+    for (let j = 0; j <= PROF; j++) {
+      const a = j, b = nS * stride + j;
+      const x = nrm.getX(a) + nrm.getX(b), y = nrm.getY(a) + nrm.getY(b), z = nrm.getZ(a) + nrm.getZ(b);
+      const l = Math.hypot(x, y, z) || 1;
+      nrm.setXYZ(a, x / l, y / l, z / l);
+      nrm.setXYZ(b, x / l, y / l, z / l);
+    }
+    // Same along the strip: profile point 0 and point PROF of every ring coincide (the lip is a closed section).
+    for (let i = 0; i <= nS; i++) {
+      const a = i * stride, b = i * stride + PROF;
+      const x = nrm.getX(a) + nrm.getX(b), y = nrm.getY(a) + nrm.getY(b), z = nrm.getZ(a) + nrm.getZ(b);
+      const l = Math.hypot(x, y, z) || 1;
+      nrm.setXYZ(a, x / l, y / l, z / l);
+      nrm.setXYZ(b, x / l, y / l, z / l);
+    }
     return g;
   };
   const cockpitRim = bodyGeo ? conformingRim(bodyGeo) : loftStrip(rimCurve, true, 72, outerProf);
@@ -1357,192 +1376,233 @@ export function buildFia2026Halo() {
     new THREE.Vector3( 0.272, 0.625, -0.515),
   ]);
 
-  const nS = 96, nR = 28, stride = nR + 1;
-  const pos = [], uvs = [], idx = [];
+  // ONE SKIN. The hoop and the front pillar are not two tubes pushed together any more: both are described as
+  // a "distance from the surface" field, the two fields are melted into each other (smooth union) and the skin is
+  // then wrapped around the result. The pillar therefore grows out of the hoop through a real fillet, with a single
+  // continuous surface and continuous shading across the join - like a one-piece moulding.
+  const pilCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.626, 1.055), // long nose foot buried in the chassis spine
+    new THREE.Vector3(0, 0.672, 0.960),
+    new THREE.Vector3(0, 0.748, 0.872),
+    new THREE.Vector3(0, 0.828, 0.782),
+    new THREE.Vector3(0, 0.878, 0.695),
+    new THREE.Vector3(0, 0.892, 0.625), // hoop apex
+  ]);
+
   const p = new THREE.Vector3();
   const tang = new THREE.Vector3();
   const upWorld = new THREE.Vector3(0, 1, 0);
   const outVec = new THREE.Vector3();
   const orthoUp = new THREE.Vector3();
+  const xAxis = new THREE.Vector3(1, 0, 0);
+  const R_T = 0.020; // length of each "bead" along the tube; beads sit ~3.5 mm apart so the tube is smooth
 
-  for (let i = 0; i <= nS; i++) {
-    const t = i / nS;
+  const hoopLen = hoopCurve.getLength();
+  const hoopS = [];
+  const HN = 680;
+  for (let i = 0; i <= HN; i++) {
+    const t = i / HN;
     hoopCurve.getPointAt(t, p);
     hoopCurve.getTangentAt(t, tang).normalize();
-
-    // Analytical twist-free outward horizontal & upward frame (ZERO Frenet flipping!)
     outVec.crossVectors(tang, upWorld);
     if (outVec.lengthSq() < 1e-5) outVec.set(0, 0, 1);
     outVec.normalize();
     orthoUp.crossVectors(outVec, tang).normalize();
-
     const frontPad = Math.exp(-Math.pow((t - 0.5) / 0.125, 2));
     const rearTaper = smoothstep(0.0, 0.10, t) * smoothstep(0.0, 0.10, 1 - t);
-    // Chunky muscular FIA 2026 flattened-top titanium aero fairing (53x66mm side arms -> 56x88mm broad flat brow pad!)
-    const rW = (0.0325 + frontPad * 0.0115) * (0.86 + 0.14 * rearTaper);
-    const rH = (0.0265 + frontPad * 0.0018) * (0.84 + 0.16 * rearTaper);
-
-    for (let j = 0; j <= nR; j++) {
-      const a = (j / nR) * Math.PI * 2;
-      const ca = Math.cos(a); // +1 outward (front on brow), -1 inward (cockpit side)
-      const sa = Math.sin(a); // +1 top, -1 bottom
-
-      // Crisp flattened-top machined aero-oval super-ellipse (p=2.85 on top for clean Ref 4/8 flat brow crown!)
-      const pExp = sa >= 0 ? 2.85 : 2.30;
-      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / pExp);
-      const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / pExp);
-
-      const lx = sx * rW;
-      const ly = sy * rH;
-      pos.push(
-        p.x + outVec.x * lx + orthoUp.x * ly,
-        p.y + outVec.y * lx + orthoUp.y * ly,
-        p.z + outVec.z * lx + orthoUp.z * ly
-      );
-      uvs.push(t, j / nR);
-    }
+    const rW = (0.0325 + frontPad * 0.0085) * (0.86 + 0.14 * rearTaper);
+    const rH = (0.0265 + frontPad * 0.0010) * (0.84 + 0.16 * rearTaper);
+    hoopS.push({
+      cx: p.x, cy: p.y, cz: p.z,
+      ax: outVec.x, ay: outVec.y, az: outVec.z,
+      bx: orthoUp.x, by: orthoUp.y, bz: orthoUp.z,
+      tx: tang.x, ty: tang.y, tz: tang.z,
+      ra: rW, rb: rH, s: t * hoopLen,
+    });
   }
-  for (let i = 0; i < nS; i++) {
-    for (let j = 0; j < nR; j++) {
-      const a = i * stride + j, b = a + 1, c = (i + 1) * stride + j, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const hoopGeo = new THREE.BufferGeometry();
-  hoopGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  hoopGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  hoopGeo.setIndex(idx);
-  hoopGeo.computeVertexNormals();
 
-  // SINGLE CONTINUOUS 155mm-RADIUS CURVED FRONT PILLAR + LONG 150mm NOSE FOOT + WIDE ±145mm PARABOLIC GOTHIC-Y FILLETS!
-  const pilCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.626, 1.055), // long tapered nose-spine aero foot buried flush forward (Refs 4 & 8!)
-    new THREE.Vector3(0, 0.672, 0.960), // sleek dorsal fin ramp launching off monocoque nose ridge
-    new THREE.Vector3(0, 0.748, 0.872), // steeper ~52° aerodynamic launch (ZERO straight ruler look!)
-    new THREE.Vector3(0, 0.828, 0.782), // continuous ~155mm smooth bend curving gracefully rearward
-    new THREE.Vector3(0, 0.878, 0.695), // approaching horizontal flush into broad front brow pad
-    new THREE.Vector3(0, 0.892, 0.625), // EXACT hoop apex — horizontal tangent merges 100% flush with ZERO crease!
-  ]);
-  const pS = 38, pR = 26, pStride = pR + 1;
-  const pPos = [], pUvs = [], pIdx = [];
-  const pTang = new THREE.Vector3();
-  const xAxis = new THREE.Vector3(1, 0, 0);
-  const perpYZ = new THREE.Vector3();
-
-  for (let i = 0; i <= pS; i++) {
-    const t = i / pS;
+  const pilLen = pilCurve.getLength();
+  const pilS = [];
+  const PN = 170;
+  for (let i = 0; i <= PN; i++) {
+    const t = (i / PN) * 0.95; // stops just short of the apex: the last bit is the hoop itself
     pilCurve.getPointAt(t, p);
-    pilCurve.getTangentAt(t, pTang).normalize();
-    perpYZ.crossVectors(xAxis, pTang).normalize();
-
-    // Long sleek nose-foot taper + wide sweeping concave parabolic Gothic-Y fillets (±142mm out along brow arms!)
+    pilCurve.getTangentAt(t, tang).normalize();
+    orthoUp.crossVectors(xAxis, tang).normalize(); // "top" of the blade (faces up and forward)
     const footBlend = Math.pow(Math.max(0, 1 - t / 0.28), 1.85);
-    const yFlare = Math.pow(smoothstep(0.42, 1.0, t), 2.25);
-    const arcBend = smoothstep(0.40, 1.0, t);
-
-    // Beefy 42mm-wide aero blade stem tapering into 150mm nose foot & flaring smoothly to ±142mm flush inside hoop!
-    // Slim waist through the middle of the stem (24 mm wide instead of 42 mm) so the driver can see past it;
-    // it keeps its full width at the nose foot and where it fans out into the hoop.
     const waist = smoothstep(0.08, 0.30, t) * (1 - smoothstep(0.55, 0.80, t));
-    const rx   = 0.0210 - 0.0090 * waist + footBlend * 0.012 + yFlare * 0.122;
-    // Perpendicular thickness transitions seamlessly to 27.2mm (1mm inside 28.3mm hoop brow -> ZERO top specular seam!)
-    const rTop = 0.0285 + footBlend * 0.014 - yFlare * 0.0014;
-    const rBot = 0.0440 + footBlend * 0.022 - yFlare * 0.0168;
-
-    for (let j = 0; j <= pR; j++) {
-      const a = (j / pR) * Math.PI * 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const isTop = sa >= 0;
-      const pExp = (isTop ? 2.15 : 2.0) + yFlare * (isTop ? 0.65 : 0.30);
-      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / pExp);
-      const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / pExp);
-      const tailPinch = isTop ? 1.0 : (1.0 - (1 - yFlare) * 0.40 * (-sa));
-
-      const lx = sx * rx * tailPinch;
-      const ly = sy * (isTop ? rTop : rBot);
-
-      // Bend wide Y-fillet wings along exact hoopCurve parabola (z -= 3.36*x^2, y -= 0.36*x^2) so 100% flush!
-      const bendZ = -arcBend * 3.36 * lx * lx;
-      const bendY = -arcBend * 0.36 * lx * lx;
-
-      pPos.push(
-        p.x + lx,
-        p.y + perpYZ.y * ly + bendY,
-        p.z + perpYZ.z * ly + bendZ
-      );
-      pUvs.push(t, j / pR);
-    }
+    const fan = smoothstep(0.50, 0.95, t);
+    // 24 mm wide blade through the driver's sight line, full width at the foot, opening out as it reaches the hoop.
+    const rx = 0.0210 - 0.0090 * waist + footBlend * 0.012 + fan * 0.030;
+    const rTop = 0.0285 + footBlend * 0.014 - fan * 0.0040;
+    const rBot = 0.0440 + footBlend * 0.022 - fan * 0.0190;
+    const shift = 0.5 * (rTop - rBot);
+    pilS.push({
+      cx: p.x, cy: p.y + orthoUp.y * shift, cz: p.z + orthoUp.z * shift,
+      ax: 1, ay: 0, az: 0,
+      bx: 0, by: orthoUp.y, bz: orthoUp.z,
+      tx: tang.x, ty: tang.y, tz: tang.z,
+      ra: rx, rb: 0.5 * (rTop + rBot), s: t * pilLen,
+    });
   }
-  for (let i = 0; i < pS; i++) {
-    for (let j = 0; j < pR; j++) {
-      const a = i * pStride + j, b = a + 1, c = (i + 1) * pStride + j, d = c + 1;
-      pIdx.push(a, c, b, b, c, d);
-    }
-  }
-  const pillarGeo = new THREE.BufferGeometry();
-  pillarGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
-  pillarGeo.setAttribute('uv', new THREE.Float32BufferAttribute(pUvs, 2));
-  pillarGeo.setIndex(pIdx);
-  pillarGeo.computeVertexNormals();
 
-  // SCULPTED LONGITUDINAL TEARDROP REAR MOUNTING FAIRINGS cradling both parallel rear Halo arms flush into outer cockpit shoulder!
-  const makeRearMountingBoss = (s) => {
-    const stations = [
-      { z: -0.220, cx: s * 0.278, yBot: 0.598, yTop: 0.648, rw: 0.022 },
-      { z: -0.295, cx: s * 0.279, yBot: 0.590, yTop: 0.725, rw: 0.032 },
-      { z: -0.385, cx: s * 0.278, yBot: 0.582, yTop: 0.706, rw: 0.033 },
-      { z: -0.475, cx: s * 0.274, yBot: 0.576, yTop: 0.658, rw: 0.029 },
-      { z: -0.565, cx: s * 0.268, yBot: 0.570, yTop: 0.600, rw: 0.018 },
-    ];
-    const sz = stations.map((st) => st.z);
-    const fCx = buildPchip(sz, stations.map((st) => st.cx));
-    const fYB = buildPchip(sz, stations.map((st) => st.yBot));
-    const fYT = buildPchip(sz, stations.map((st) => st.yTop));
-    const fRW = buildPchip(sz, stations.map((st) => st.rw));
-
-    const bS = 18, bR = 18, bStride = bR + 1;
-    const bPos = [], bUvs = [], bIdx = [];
-    for (let i = 0; i <= bS; i++) {
-      const v = i / bS;
-      const z = -0.220 + (-0.565 - (-0.220)) * v;
-      const cx = fCx(z), yB = fYB(z), yT = fYT(z), rw = fRW(z);
-      const cy = 0.5 * (yB + yT), ry = Math.max(0.008, 0.5 * (yT - yB));
-      for (let j = 0; j <= bR; j++) {
-        const a = (j / bR) * Math.PI * 2;
-        const ca = Math.cos(a), sa = Math.sin(a);
-        const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.78);
-        const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.78);
-        bPos.push(cx + sx * rw, cy + sy * ry, z);
-        bUvs.push(j / bR, v);
+  // --- distance fields on a 7 mm grid -------------------------------------------------------------------------
+  const H = 0.007, PAD = 0.055, BLEND = 0.036;
+  const X0 = -0.36, Y0 = 0.50, Z0 = -0.61;
+  const nx = Math.ceil(0.72 / H) + 1, ny = Math.ceil(0.48 / H) + 1, nz = Math.ceil(1.76 / H) + 1;
+  const nxy = nx * ny;
+  const fH = new Float32Array(nxy * nz).fill(1);
+  const fP = new Float32Array(nxy * nz).fill(1);
+  const splat = (list, f) => {
+    for (const q of list) {
+      const R = Math.max(q.ra, q.rb, R_T) + PAD;
+      const i0 = Math.max(0, Math.floor((q.cx - R - X0) / H)), i1 = Math.min(nx - 1, Math.ceil((q.cx + R - X0) / H));
+      const j0 = Math.max(0, Math.floor((q.cy - R - Y0) / H)), j1 = Math.min(ny - 1, Math.ceil((q.cy + R - Y0) / H));
+      const k0 = Math.max(0, Math.floor((q.cz - R - Z0) / H)), k1 = Math.min(nz - 1, Math.ceil((q.cz + R - Z0) / H));
+      const ia = 1 / q.ra, ib = 1 / q.rb, it = 1 / R_T;
+      for (let k = k0; k <= k1; k++) {
+        const dz = Z0 + k * H - q.cz;
+        for (let j = j0; j <= j1; j++) {
+          const dy = Y0 + j * H - q.cy;
+          let o = k * nxy + j * nx + i0;
+          for (let i = i0; i <= i1; i++, o++) {
+            const dx = X0 + i * H - q.cx;
+            const qa = (dx * q.ax + dy * q.ay + dz * q.az) * ia;
+            const qb = (dx * q.bx + dy * q.by + dz * q.bz) * ib;
+            const qt = (dx * q.tx + dy * q.ty + dz * q.tz) * it;
+            const kk = Math.sqrt(qa * qa + qb * qb + qt * qt);
+            const d = kk > 1e-6 ? (kk - 1) * Math.sqrt(dx * dx + dy * dy + dz * dz) / kk : -Math.min(q.ra, q.rb);
+            if (d < f[o]) f[o] = d;
+          }
+        }
       }
     }
-    for (let i = 0; i < bS; i++) {
-      for (let j = 0; j < bR; j++) {
-        const a = i * bStride + j, b = a + 1, c = (i + 1) * bStride + j, d = c + 1;
-        bIdx.push(a, c, b, b, c, d);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(bUvs, 2));
-    g.setIndex(bIdx);
-    g.computeVertexNormals();
-    return g;
+  };
+  splat(hoopS, fH);
+  splat(pilS, fP);
+  const F = new Float32Array(nxy * nz);
+  for (let o = 0; o < F.length; o++) {
+    const a = fH[o], b = fP[o];
+    const hh = Math.max(BLEND - Math.abs(a - b), 0) / BLEND;
+    F[o] = Math.min(a, b) - hh * hh * BLEND * 0.25;
+  }
+  const tri = (f, x, y, z) => {
+    const gx = Math.min(nx - 1.001, Math.max(0, (x - X0) / H));
+    const gy = Math.min(ny - 1.001, Math.max(0, (y - Y0) / H));
+    const gz = Math.min(nz - 1.001, Math.max(0, (z - Z0) / H));
+    const i = Math.floor(gx), j = Math.floor(gy), k = Math.floor(gz);
+    const u = gx - i, v = gy - j, w = gz - k;
+    const o = k * nxy + j * nx + i;
+    const c00 = f[o] * (1 - u) + f[o + 1] * u;
+    const c10 = f[o + nx] * (1 - u) + f[o + nx + 1] * u;
+    const c01 = f[o + nxy] * (1 - u) + f[o + nxy + 1] * u;
+    const c11 = f[o + nxy + nx] * (1 - u) + f[o + nxy + nx + 1] * u;
+    return (c00 * (1 - v) + c10 * v) * (1 - w) + (c01 * (1 - v) + c11 * v) * w;
   };
 
-  const bossL = makeRearMountingBoss(1);
-  const bossR = makeRearMountingBoss(-1);
-  // The rear legs now run straight into the raised cockpit shoulders of the rebuilt body (fia2026BodyV2.js);
-  // the separate mounting bosses stood proud of it as loose carbon stubs, so they are left out.
-  const merged = mergeUvGeos([hoopGeo, pillarGeo]);
-  bossL.dispose();
-  bossR.dispose();
-  hoopGeo.dispose();
-  pillarGeo.dispose();
-  bossL.dispose();
-  bossR.dispose();
-  return merged;
+  // --- wrap the skin (surface nets: one vertex per grid cell the surface passes through) ------------------------
+  const cellV = new Int32Array(nxy * nz).fill(-1);
+  const vp = [];
+  const CO = [0, 1, nx, nx + 1, nxy, nxy + 1, nxy + nx, nxy + nx + 1];
+  const CX = [0, 1, 0, 1, 0, 1, 0, 1], CY = [0, 0, 1, 1, 0, 0, 1, 1], CZ = [0, 0, 0, 0, 1, 1, 1, 1];
+  const ED = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const cv = new Float32Array(8);
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const o = k * nxy + j * nx + i;
+    let neg = 0;
+    for (let c = 0; c < 8; c++) { cv[c] = F[o + CO[c]]; if (cv[c] < 0) neg++; }
+    if (neg === 0 || neg === 8) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (const [a, b] of ED) {
+      if ((cv[a] < 0) === (cv[b] < 0)) continue;
+      const m = cv[a] / (cv[a] - cv[b]);
+      sx += CX[a] + (CX[b] - CX[a]) * m; sy += CY[a] + (CY[b] - CY[a]) * m; sz += CZ[a] + (CZ[b] - CZ[a]) * m; n++;
+    }
+    cellV[o] = vp.length / 3;
+    vp.push(X0 + (i + sx / n) * H, Y0 + (j + sy / n) * H, Z0 + (k + sz / n) * H);
+  }
+  const quads = [];
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const o = k * nxy + j * nx + i;
+    const s0 = F[o] < 0;
+    if (s0 !== (F[o + 1] < 0)) quads.push(cellV[o], cellV[o - nx], cellV[o - nx - nxy], cellV[o - nxy]);
+    if (s0 !== (F[o + nx] < 0)) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nxy], cellV[o - nxy]);
+    if (s0 !== (F[o + nxy] < 0)) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nx], cellV[o - nx]);
+  }
+
+  // --- per-vertex normal (slope of the field => perfectly smooth shading) and position along / around each tube --
+  const nv = vp.length / 3;
+  const vn = new Float32Array(nv * 3);
+  const vPart = new Uint8Array(nv);       // 0 = belongs to the hoop, 1 = to the pillar
+  const vUV = new Float32Array(nv * 4);   // hoop (along, around), pillar (along, around)
+  const nearest = (list, x, y, z, out, at) => {
+    let best = 1e9, bq = list[0];
+    for (let m = 0; m < list.length; m += 2) {
+      const q = list[m];
+      const dx = x - q.cx, dy = y - q.cy, dz = z - q.cz;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < best) { best = d; bq = q; }
+    }
+    const dx = x - bq.cx, dy = y - bq.cy, dz = z - bq.cz;
+    out[at] = (bq.s + dx * bq.tx + dy * bq.ty + dz * bq.tz) / 0.19;
+    out[at + 1] = Math.atan2(dx * bq.bx + dy * bq.by + dz * bq.bz, dx * bq.ax + dy * bq.ay + dz * bq.az) / (Math.PI * 2);
+  };
+  for (let v = 0; v < nv; v++) {
+    let x = vp[v * 3], y = vp[v * 3 + 1], z = vp[v * 3 + 2];
+    // slide the vertex exactly onto the surface (removes the faint grid ripple, most visible on the thin blade)
+    for (let it = 0; it < 3; it++) {
+      const d0 = tri(F, x, y, z);
+      const ex = (tri(F, x + H, y, z) - tri(F, x - H, y, z)) / (2 * H);
+      const ey = (tri(F, x, y + H, z) - tri(F, x, y - H, z)) / (2 * H);
+      const ez = (tri(F, x, y, z + H) - tri(F, x, y, z - H)) / (2 * H);
+      const e2 = ex * ex + ey * ey + ez * ez;
+      if (e2 < 1e-6) break;
+      const st = Math.max(-0.5 * H, Math.min(0.5 * H, d0 / Math.sqrt(e2)));
+      const el = Math.sqrt(e2);
+      x -= st * ex / el; y -= st * ey / el; z -= st * ez / el;
+    }
+    vp[v * 3] = x; vp[v * 3 + 1] = y; vp[v * 3 + 2] = z;
+    const gx = tri(F, x + H, y, z) - tri(F, x - H, y, z);
+    const gy = tri(F, x, y + H, z) - tri(F, x, y - H, z);
+    const gz = tri(F, x, y, z + H) - tri(F, x, y, z - H);
+    const gl = Math.hypot(gx, gy, gz) || 1;
+    vn[v * 3] = gx / gl; vn[v * 3 + 1] = gy / gl; vn[v * 3 + 2] = gz / gl;
+    vPart[v] = tri(fP, x, y, z) < tri(fH, x, y, z) ? 1 : 0;
+    nearest(hoopS, x, y, z, vUV, v * 4);
+    nearest(pilS, x, y, z, vUV, v * 4 + 2);
+  }
+
+  const pos = [], nor = [], uvs = [];
+  const emit = (a, b, c) => {
+    // face must look the same way as the field slope (outwards)
+    const ax = vp[a * 3], ay = vp[a * 3 + 1], az = vp[a * 3 + 2];
+    const e1x = vp[b * 3] - ax, e1y = vp[b * 3 + 1] - ay, e1z = vp[b * 3 + 2] - az;
+    const e2x = vp[c * 3] - ax, e2y = vp[c * 3 + 1] - ay, e2z = vp[c * 3 + 2] - az;
+    const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+    const dot = fx * (vn[a * 3] + vn[b * 3] + vn[c * 3]) + fy * (vn[a * 3 + 1] + vn[b * 3 + 1] + vn[c * 3 + 1]) + fz * (vn[a * 3 + 2] + vn[b * 3 + 2] + vn[c * 3 + 2]);
+    if (dot < 0) { const t2 = b; b = c; c = t2; }
+    const part = (vPart[a] + vPart[b] + vPart[c]) >= 2 ? 2 : 0;
+    const u0 = vUV[a * 4 + part], w0 = vUV[a * 4 + part + 1];
+    for (const v of [a, b, c]) {
+      pos.push(vp[v * 3], vp[v * 3 + 1], vp[v * 3 + 2]);
+      nor.push(vn[v * 3], vn[v * 3 + 1], vn[v * 3 + 2]);
+      let w = vUV[v * 4 + part + 1];
+      if (w - w0 > 0.5) w -= 1; else if (w0 - w > 0.5) w += 1;
+      uvs.push(vUV[v * 4 + part], w);
+    }
+    void u0;
+  };
+  for (let q = 0; q < quads.length; q += 4) {
+    const a = quads[q], b = quads[q + 1], c = quads[q + 2], d = quads[q + 3];
+    if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+    emit(a, b, c);
+    emit(a, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return geo;
 }
 
 /**
