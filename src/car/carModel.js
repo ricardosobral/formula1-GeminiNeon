@@ -21,37 +21,38 @@ function loadSennaHelmetTemplate() {
   if (_sennaHelmetPromise) return _sennaHelmetPromise;
   const base = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
   const url = `${base.replace(/\/$/, '')}/models/senna-helmet.glb`;
+  const gloss = (hex, metalness = 0.08, roughness = 0.12, envMapIntensity = 1.35) =>
+    new THREE.MeshPhysicalMaterial({
+      color: hex, roughness, metalness,
+      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity,
+    });
   const mats = {
-    helmet_yellow: new THREE.MeshPhysicalMaterial({
-      color: 0xffcf00, roughness: 0.12, metalness: 0.08,
-      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
+    helmet_senna_base: gloss(0xfcd116, 0.08, 0.12, 1.35),
+    helmet_senna_band1: gloss(0x00873e, 0.08, 0.12, 1.35),
+    helmet_senna_band2: gloss(0x0a3eaa, 0.10, 0.12, 1.35),
+    helmet_senna_accent: gloss(0xf5f5f5, 0.05, 0.10, 1.25),
+    helmet_senna_ink: gloss(0x141418, 0.10, 0.16, 1.15),
+    helmet_senna_strip: new THREE.MeshPhysicalMaterial({
+      color: 0x141418, roughness: 0.28, metalness: 0.12,
+      clearcoat: 0.55, clearcoatRoughness: 0.18, envMapIntensity: 1.05,
     }),
-    helmet_green: new THREE.MeshPhysicalMaterial({
-      color: 0x008c3b, roughness: 0.12, metalness: 0.08,
-      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
+    helmet_senna_hardware: new THREE.MeshPhysicalMaterial({
+      color: 0x141418, roughness: 0.44, metalness: 0.16,
+      clearcoat: 0.22, clearcoatRoughness: 0.28, envMapIntensity: 0.95,
     }),
-    helmet_blue: new THREE.MeshPhysicalMaterial({
-      color: 0x082a78, roughness: 0.12, metalness: 0.10,
-      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
-    }),
-    helmet_white: new THREE.MeshPhysicalMaterial({
-      color: 0xf6f7fa, roughness: 0.10, metalness: 0.05,
-      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.25,
-    }),
-    helmet_black: new THREE.MeshPhysicalMaterial({
-      color: 0x14161a, roughness: 0.42, metalness: 0.15,
-      clearcoat: 0.25, clearcoatRoughness: 0.25, envMapIntensity: 1.0,
-    }),
-    helmet_visor: new THREE.MeshPhysicalMaterial({
+    helmet_senna_visor: new THREE.MeshPhysicalMaterial({
       color: 0x1b232e, metalness: 0.88, roughness: 0.05,
       clearcoat: 1.0, iridescence: 0.65, iridescenceIOR: 1.5,
       envMapIntensity: 1.9, side: THREE.DoubleSide,
     }),
-    helmet_clear: new THREE.MeshPhysicalMaterial({
-      color: 0xdce8f8, roughness: 0.06, metalness: 0.05,
-      clearcoat: 1.0, transparent: true, opacity: 0.42,
+    helmet_senna_clear: new THREE.MeshPhysicalMaterial({
+      color: 0xd7e4ee, roughness: 0.06, metalness: 0.05,
+      clearcoat: 1.0, transparent: true, opacity: 0.40,
       depthWrite: false, side: THREE.DoubleSide,
     }),
+    helmet_senna_g_blue: gloss(0x4285f4, 0.12, 0.10, 1.4),
+    helmet_senna_g_purple: gloss(0x9169cd, 0.12, 0.10, 1.4),
+    helmet_senna_g_pink: gloss(0xd96570, 0.12, 0.10, 1.4),
   };
   _sennaHelmetPromise = new Promise((resolve, reject) => {
     const loader = new GLTFLoader();
@@ -64,7 +65,7 @@ function loadSennaHelmetTemplate() {
           if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
           const key = Object.keys(mats).find((k) => obj.name === k || obj.name.startsWith(k));
           if (key) obj.material = mats[key];
-          const isClear = key === 'helmet_clear';
+          const isClear = key === 'helmet_senna_clear';
           obj.castShadow = !isClear;
           obj.receiveShadow = true;
         });
