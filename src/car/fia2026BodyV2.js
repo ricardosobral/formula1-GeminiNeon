@@ -485,7 +485,9 @@ function computeBody() {
 
       // Cockpit opening: sink the deck inside the opening (the rolled lip is a separate part laid on this edge)
       if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
-        const zIn = smoothstep(-0.16, 0.04, z) * (1 - smoothstep(0.62, 0.80, z));
+        // The opening's rear wall stands right at the rolled edge (z about -0.21). It used to be a 20 cm ramp starting 6 cm
+        // further forward, which left the rear of the rolled edge lying on flat deck as two creases in front of the air intake.
+        const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(0.62, 0.80, z));
         const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
         const mask = zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(px)));
         if (mask > 0.001) py = py * (1 - mask) + 0.28 * mask;

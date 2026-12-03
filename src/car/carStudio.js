@@ -174,6 +174,18 @@ const VIEW_PRESETS = {
     pos: [0.0, 1.75, 0.95],
     target: [0, 0.66, 0.80],
   },
+  deck_mouth: {
+    label: '21 DECK IN FRONT OF AIR INTAKE',
+    ortho: false, fov: 26,
+    pos: [0.38, 1.30, 0.55],
+    target: [0, 0.74, -0.24],
+  },
+  fw_endplate: {
+    label: '22 FRONT WING ENDPLATE',
+    ortho: false, fov: 24,
+    pos: [2.3, 0.55, 2.9],
+    target: [0.78, 0.18, 2.35],
+  },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
     ortho: false,

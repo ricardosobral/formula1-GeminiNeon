@@ -1830,7 +1830,8 @@ function getSharedGeos() {
   const makeEndplateBadge = (plateGeo, side) => {
     const plate = new THREE.Mesh(plateGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const ray = new THREE.Raycaster();
-    const NX = 10, NY = 7, CZ = -0.175, CY = 0.150, LEN = 0.200, HGT = 0.125;
+    // Placed on the tall rear part of the plate (it slopes down to nothing towards the front, where a badge would hang off its edge)
+    const NX = 10, NY = 7, CZ = -0.450, CY = 0.185, LEN = 0.184, HGT = 0.115;
     const pos = [], uvs = [], idx = [];
     let lastX = side * 0.004;
     for (let j = 0; j <= NY; j++) {

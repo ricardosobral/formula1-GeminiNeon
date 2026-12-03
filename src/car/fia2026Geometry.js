@@ -388,7 +388,8 @@ function makeTopHeightSampler(geo, xMax, zMin, zMax) {
     if (Math.max(ay, by, cy) < 0.40) continue;
     tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
   }
-  return (x, z) => {
+  // ceiling: ignore any surface above this height (e.g. the air intake's brow, which overhangs the deck behind the cockpit)
+  return (x, z, ceiling = Infinity) => {
     let top = null;
     for (let k = 0; k < tris.length; k += 9) {
       const ax = tris[k], az = tris[k + 2], bx = tris[k + 3], bz = tris[k + 5], cx = tris[k + 6], cz = tris[k + 8];
@@ -399,6 +400,7 @@ function makeTopHeightSampler(geo, xMax, zMin, zMax) {
       const w = 1 - u - v;
       if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
       const y = u * tris[k + 1] + v * tris[k + 4] + w * tris[k + 7];
+      if (y > ceiling) continue;
       if (top === null || y > top) top = y;
     }
     return top;
@@ -525,8 +527,8 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       frame(i);
       let e = 0;
       for (; e < 0.16; e += 0.004) {
-        const h = topY(p.x + out.x * e, p.z + out.z * e);
-        const h2 = topY(p.x + out.x * (e + 0.012), p.z + out.z * (e + 0.012));
+        const h = topY(p.x + out.x * e, p.z + out.z * e, p.y + 0.15);
+        const h2 = topY(p.x + out.x * (e + 0.012), p.z + out.z * (e + 0.012), p.y + 0.15);
         if (h !== null && h > 0.50 && (h2 === null || h2 - h < 0.006)) break;
       }
       edge.push(e);
@@ -537,18 +539,21 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       return sum / (2 * n + 1);
     };
     // Measure the body round the opening at every station first...
-    const h86 = [], h66 = [], h48 = [], h30 = [];
+    const h86 = [], h66 = [], h48 = [], h30 = [], h12 = [];
     for (let i = 0; i < nS; i++) {
       frame(i);
       const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the edge runs in a smooth line
       // Ignore anything standing well above the opening's edge (the engine cover's front face rises right behind the
       // cockpit): the surround must lie on the deck round the opening, not climb the face of the air intake.
       const at = (ro) => {
-        const h = topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo));
-        return h !== null && h < p.y + 0.10 ? h : null;
+        // Look only at the deck: anything more than 15 cm above the guide line (the intake's overhanging brow) is ignored.
+        return topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo), p.y + 0.15);
       };
-      const a86 = at(0.086) ?? p.y, a66 = at(0.066) ?? a86, a48 = at(0.048) ?? a66, a30 = at(0.030) ?? a48;
+      // Where there is no deck further out (the air intake's mouth opens just behind the cockpit), carry on at the height
+      // of the last piece of deck found, so the edge stays level there instead of diving into a trough.
+      const a30 = at(0.030) ?? at(0.012) ?? p.y, a48 = at(0.048) ?? a30, a66 = at(0.066) ?? a48, a86 = at(0.086) ?? a66;
       h86.push(a86); h66.push(a66); h48.push(a48); h30.push(a30);
+      h12.push(at(0.012) ?? a30);
     }
     // ...then build the surround as a swelling of the body itself rather than a ring laid on top of it: it leaves the
     // body surface 9 cm out, rises in one soft sweep to the edge of the opening and only there rolls tightly down into
@@ -558,7 +563,12 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       const k = i % nS;
       const eo = avg(edge, k, 4);
       const b86 = avg(h86, k, 5), b66 = avg(h66, k, 5), b48 = avg(h48, k, 5), b30 = avg(h30, k, 5);
-      const ref = Math.max(b48, b30);
+      // Height the edge stands on: the deck a few centimetres out, but never above the deck right at the edge where that
+      // is sound (behind the head the deck climbs towards the air intake; standing the edge on the higher ground further
+      // back left it perched 2 cm up, with a trough behind it).
+      const b12 = avg(h12, k, 5);
+      const refOut = Math.max(b48, b30);
+      const ref = b12 > refOut - 0.025 ? Math.min(refOut, b12 + 0.003) : refOut;
       // The height now comes from the body itself (its collar round the opening); this part is only the slim
       // rolled edge that finishes it: 5 mm proud, 4.5 cm wide, turning tightly down into the tub.
       const crown = ref + 0.005;
@@ -572,8 +582,13 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
         [-0.016, crown - 0.075],
         [0.020, crown - 0.085],
       ];
+      // Behind the driver's head the opening is finished by the body's own edge: the 4 cm of deck between the cockpit
+      // and the air intake is too short to carry a rolled edge as well (it showed as ridges and dimples there). So the
+      // rolled edge sinks gradually into the deck round the two rear corners and is gone across the back.
+      const sink = 0.040 * smoothstep(-0.06, -0.19, p.z);
       for (let j = 0; j <= PROF; j++) {
-        const [ro, y] = prof[j % PROF];
+        const [ro, y0] = prof[j % PROF];
+        const y = y0 - sink;
         pos.push(p.x + out.x * (ro + eo), y, p.z + out.z * (ro + eo));
         uvs.push(i / nS, j / PROF);
       }
