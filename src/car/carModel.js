@@ -68,6 +68,8 @@ function loadSennaHelmetTemplate() {
 }
 
 const HELMET_PATTERN_ID = { bands: 1, stripe: 2, cap: 3 };
+/** Draws nothing in the picture; a mesh using it only casts a shadow. */
+const HELMET_SHADOW_ONLY_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 /** One material per car, so every car on the grid can wear its own design on the shared shell. */
 function makeHelmetShellMaterial(maps) {
@@ -2653,7 +2655,16 @@ export class F1CarModel {
         let ok = true;
         for (let i = 0; i < items.length; i++) {
           const m = items[i];
-          const cloned = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+          // Keep every part indexed (shared corners stored once). The parts used to be unrolled to three separate
+          // corners per triangle before merging, which made the graphics card process three to six times as many
+          // points for exactly the same picture.
+          const cloned = m.geometry.clone();
+          if (!cloned.index) {
+            const cnt = cloned.attributes.position.count;
+            const seq = cnt > 65535 ? new Uint32Array(cnt) : new Uint16Array(cnt);
+            for (let q = 0; q < cnt; q++) seq[q] = q;
+            cloned.setIndex(new THREE.BufferAttribute(seq, 1));
+          }
           cloned.morphAttributes = {};
           relMat.multiplyMatrices(invParent, m.matrixWorld);
           cloned.applyMatrix4(relMat);
@@ -3396,12 +3407,41 @@ export class F1CarModel {
           // Every other car on the grid wears the light copy and casts no helmet shadow: with the full shell on
           // every car, the grid alone added over a million triangles to each frame (and again to the shadow and
           // mirror passes), which cut the frame rate almost in half.
-          const part = this.isAI ? parts.lod : parts.full;
-          const shellMat = this.stlHelmetMat = makeHelmetShellMaterial(part.maps);
-          const shell = new THREE.Mesh(part.geometry, shellMat);
-          shell.castShadow = !this.isAI;
-          shell.receiveShadow = !this.isAI;
-          stlHelmetGrp.add(shell);
+          if (this.isAI) {
+            const shellMat = makeHelmetShellMaterial(parts.lod.maps);
+            this.stlHelmetMats = [shellMat];
+            stlHelmetGrp.add(new THREE.Mesh(parts.lod.geometry, shellMat));
+          } else {
+            // The player's helmet shows the full 100,000-triangle shell only while it is big on screen (onboard
+            // cameras, close-ups: taller than a tenth of the picture). Further away, where the difference cannot be
+            // seen, it shows the light copy. Its shadow always comes from the light copy.
+            const fullMat = makeHelmetShellMaterial(parts.full.maps);
+            const liteMat = makeHelmetShellMaterial(parts.lod.maps);
+            this.stlHelmetMats = [fullMat, liteMat];
+            const full = new THREE.Mesh(parts.full.geometry, fullMat);
+            const lite = new THREE.Mesh(parts.lod.geometry, liteMat);
+            full.receiveShadow = lite.receiveShadow = true;
+            lite.visible = false;
+            const detail = new THREE.LOD();
+            detail.add(full, lite);
+            const here = new THREE.Vector3(), eye = new THREE.Vector3();
+            detail.update = (camera) => {
+              here.setFromMatrixPosition(detail.matrixWorld);
+              eye.setFromMatrixPosition(camera.matrixWorld);
+              const zoom = camera.zoom || 1;
+              const viewH = camera.isOrthographicCamera
+                ? (camera.top - camera.bottom) / zoom
+                : 2 * here.distanceTo(eye) * Math.tan((camera.fov || 50) * Math.PI / 360) / zoom;
+              const share = 0.30 / Math.max(viewH, 1e-3); // helmet height as a share of the picture height
+              if (full.visible ? share < 0.085 : share > 0.10) {
+                full.visible = !full.visible;
+                lite.visible = !full.visible;
+              }
+            };
+            const shadowOnly = new THREE.Mesh(parts.lod.geometry, HELMET_SHADOW_ONLY_MAT);
+            shadowOnly.castShadow = true;
+            stlHelmetGrp.add(detail, shadowOnly);
+          }
           this._stlHelmetLoaded = true;
           this._syncHelmetVisibility();
         })
@@ -4137,7 +4177,7 @@ export class F1CarModel {
 
   _syncHelmetVisibility() {
     const useStl = !!this._stlHelmetLoaded;
-    if (useStl) applyHelmetShellDesign(this.stlHelmetMat, this.helmetKey);
+    if (useStl) for (const m of this.stlHelmetMats || []) applyHelmetShellDesign(m, this.helmetKey);
     if (this.stlHelmetGrp) this.stlHelmetGrp.visible = useStl;
     if (this.procHelmetGrp) this.procHelmetGrp.visible = !useStl;
   }

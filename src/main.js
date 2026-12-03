@@ -3,37 +3,18 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
-// Broadcast-grade sRGB post-processing lens & color pass (runs AFTER OutputPass so shadows never crush or shift purple!)
-// Adds speed-coupled peripheral radial motion blur (>165 km/h, center apex razor-sharp!), subtle corner CA, warm solar lens halation & anti-banding dither.
-// Sanitises the HDR scene before bloom. One invalid pixel (NaN, or a specular glint that overflows the
-// half-float buffer to Infinity) is otherwise smeared by the bloom blur chain across most of the screen and
-// comes out of tone mapping as a black frame. Invalid values become black and brightness is capped.
-const HdrGuardShader = {
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    varying vec2 vUv;
-    void main() {
-      vec4 t = texture2D(tDiffuse, vUv);
-      vec3 c = t.rgb;
-      if (isnan(c.r) || isnan(c.g) || isnan(c.b)) c = vec3(0.0);
-      gl_FragColor = vec4(clamp(c, 0.0, 48.0), 1.0);
-    }
-  `,
-};
-
+// The single finishing pass (tone mapping + sRGB + broadcast grade), run on the raw HDR picture.
+// Each picture sample is first sanitised (one invalid pixel - NaN, or a glint that overflows the half-float buffer -
+// becomes black, and brightness is capped), gets the bloom glow added, is tone-mapped and converted to screen colour;
+// the grade then works on that, in screen colour, so shadows never crush or shift purple.
+// Adds speed-coupled peripheral radial motion blur (>165 km/h, centre razor-sharp), subtle corner colour fringing,
+// warm solar lens halation and anti-banding dither.
 const BroadcastGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
+    tBloom: { value: null },
+    uBloomOn: { value: 1.0 },
     uSpeedNorm: { value: 0.0 },
     uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVis: { value: 0.0 },
@@ -52,7 +33,22 @@ const BroadcastGradeShader = {
     uniform vec2 uSunScreen;
     uniform float uSunVis;
     uniform float uTime;
+    uniform sampler2D tBloom;
+    uniform float uBloomOn;
     varying vec2 vUv;
+    // One finished picture sample: raw scene -> clean-up of invalid / runaway pixels -> bloom glow added ->
+    // tone mapping -> screen colour. (These used to be three separate full-screen passes before the grade.)
+    vec3 shot(vec2 uv) {
+      vec3 c = texture2D(tDiffuse, uv).rgb;
+      if (isnan(c.r) || isnan(c.g) || isnan(c.b)) c = vec3(0.0);
+      c = clamp(c, 0.0, 48.0);
+      vec4 glow = texture2D(tBloom, uv);
+      c += glow.rgb * glow.a * uBloomOn; // the glow is weighted by its own alpha, exactly as the old overlay step blended it
+      #ifdef TONE_MAPPING
+        c = toneMapping(c);
+      #endif
+      return linearToOutputTexel(vec4(c, 1.0)).rgb;
+    }
     void main() {
       vec2 d = vUv - 0.5;
       float r2 = dot(d, d);
@@ -68,20 +64,20 @@ const BroadcastGradeShader = {
         // 5-tap peripheral radial velocity blur leaving center apex, steering wheel & Halo razor sharp!
         vec2 stepDir = d * (blurMask * 0.0115);
         vec3 acc = vec3(
-          texture2D(tDiffuse, clamp(vUv + caOff, 0.001, 0.999)).r,
-          texture2D(tDiffuse, vUv).g,
-          texture2D(tDiffuse, clamp(vUv - caOff, 0.001, 0.999)).b
+          shot(clamp(vUv + caOff, 0.001, 0.999)).r,
+          shot(vUv).g,
+          shot(clamp(vUv - caOff, 0.001, 0.999)).b
         ) * 0.34;
-        acc += texture2D(tDiffuse, clamp(vUv - stepDir * 0.45, 0.001, 0.999)).rgb * 0.24;
-        acc += texture2D(tDiffuse, clamp(vUv - stepDir * 0.90, 0.001, 0.999)).rgb * 0.18;
-        acc += texture2D(tDiffuse, clamp(vUv - stepDir * 1.40, 0.001, 0.999)).rgb * 0.14;
-        acc += texture2D(tDiffuse, clamp(vUv - stepDir * 1.95, 0.001, 0.999)).rgb * 0.10;
+        acc += shot(clamp(vUv - stepDir * 0.45, 0.001, 0.999)).rgb * 0.24;
+        acc += shot(clamp(vUv - stepDir * 0.90, 0.001, 0.999)).rgb * 0.18;
+        acc += shot(clamp(vUv - stepDir * 1.40, 0.001, 0.999)).rgb * 0.14;
+        acc += shot(clamp(vUv - stepDir * 1.95, 0.001, 0.999)).rgb * 0.10;
         c = acc;
       } else {
         c = vec3(
-          texture2D(tDiffuse, clamp(vUv + caOff, 0.001, 0.999)).r,
-          texture2D(tDiffuse, vUv).g,
-          texture2D(tDiffuse, clamp(vUv - caOff, 0.001, 0.999)).b
+          shot(clamp(vUv + caOff, 0.001, 0.999)).r,
+          shot(vUv).g,
+          shot(clamp(vUv - caOff, 0.001, 0.999)).b
         );
       }
       c = clamp(c, 0.0, 1.0);
@@ -185,17 +181,30 @@ class InterlagosSim {
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.hdrGuardPass = new ShaderPass(HdrGuardShader);
-    this.composer.addPass(this.hdrGuardPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
       0.14,
       0.26,
       1.45
     );
+    // The finishing chain used to copy the whole full-resolution picture four times per frame (clean-up, bloom
+    // overlay, tone mapping, grade). On a large or Retina screen those copies cost as much as drawing the whole
+    // scene. They are now ONE pass: the grade reads the raw picture and does the clean-up, the bloom overlay and
+    // the tone mapping itself, with the same maths as before.
+    //  - bloom: its bright-pass does the clean-up for its own input, and its last step (laying the glow over the
+    //    full-size picture) is switched off; the grade adds the glow instead.
+    const hp = this.bloomPass.materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace(
+      'vec4 texel = texture2D( tDiffuse, vUv );',
+      `vec4 texel = texture2D( tDiffuse, vUv );
+       if ( isnan( texel.r ) || isnan( texel.g ) || isnan( texel.b ) ) texel = vec4( 0.0 );
+       texel = vec4( clamp( texel.rgb, 0.0, 48.0 ), 1.0 );`
+    );
+    hp.needsUpdate = true;
+    this.bloomPass.blendMaterial.visible = false;
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
     this.gradePass = new ShaderPass(BroadcastGradeShader);
+    this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
     this.composer.addPass(this.gradePass);
 
     // Live linear HDR rear-facing render target for player F1 wing mirrors (160x80 = ~2x supersampled on screen, refreshed every 3rd frame!)
@@ -458,6 +467,44 @@ class InterlagosSim {
     // Sync initial visual pose
     this.carModel.syncFromPhysics(this.physics, 0);
     this._applyUrlShotPreset();
+    // ?profile=1[&pcam=CHASE][&shot=...]: start a session, measure where the frame time goes and print it on the page
+    {
+      const q = new URLSearchParams(window.location.search);
+      if (q.get('profile') === '1') {
+        setTimeout(() => {
+          const api = window.__INTERLAGOS__;
+          if (!q.get('shot')) api.start();
+          if (q.get('pcam')) api.setCameraMode(q.get('pcam'));
+          const pdpr = Number(q.get('pdpr')); // pretend to be a bigger / sharper screen: render at this pixel ratio
+          if (pdpr > 0) {
+            this.renderer.setPixelRatio(pdpr);
+            this.composer?.setPixelRatio(pdpr);
+            window.dispatchEvent(new Event('resize'));
+          }
+          setTimeout(() => {
+            const pre = document.createElement('pre');
+            pre.id = 'perf-profile';
+            pre.style.cssText = 'position:fixed;inset:0;z-index:99999;margin:0;padding:8px;overflow:auto;background:#000c;color:#9f9;font:10px monospace;white-space:pre-wrap';
+            try {
+              const p = api.profile(20);
+              const row = (o) => `${o.ms} ms, ${o.calls} calls, ${o.tris} tris`;
+              const car = (c) => c ? `tris ${c.tris}, verts ${c.verts}, calls ${c.calls}, shadowTris ${c.shadowTris}, shadowCalls ${c.shadowCalls}\n` + c.top.map((t) => `   ${t.tris} ${t.shadow ? 'S' : '-'} ${t.mat} ${t.name} ${t.path}`).join('\n') : 'none';
+              pre.textContent = [
+                `PROFILE view=${p.view} size=${p.size} dpr=${p.pixelRatio} rivals=${p.rivals} shadowMap=${p.shadowMap} fpsNow=${this.fps.toFixed(1)}`,
+                ...['all', 'noPostFx', 'noPlayerCar', 'noRivals', 'noCars', 'carsOnly', 'noShadowPass', 'noShadowNoPostFx', 'mirrorPass'].map((k) => p[k] ? `${k}: ${row(p[k])}` : `${k}: n/a`),
+                `PLAYER ${car(p.playerCar)}`,
+                `RIVAL ${car(p.rivalCar)}`,
+                'REST ' + p.rest.map((x) => `${x.name}:${x.tris}/${x.calls}`).join('  '),
+                'END',
+              ].join('\n');
+            } catch (e) {
+              pre.textContent = 'PROFILE ERROR ' + (e && e.stack || e);
+            }
+            document.body.appendChild(pre);
+          }, 4000);
+        }, 3000);
+      }
+    }
     this._checkUrlInviteCode();
     this._loop(performance.now());
   }
@@ -7231,6 +7278,84 @@ class InterlagosSim {
     }
   }
 
+  /**
+   * Where the frame time goes. Renders the current view several times in different set-ups (waiting for the graphics
+   * card to finish each frame) and reports milliseconds per frame, draw calls and triangles for each, plus the
+   * triangle / draw-call make-up of the player's car and of one rival. For tuning only; nothing in the game calls it.
+   */
+  _profileRender(frames = 24) {
+    const r = this.renderer, gl = r.getContext();
+    const shadowAuto = r.shadowMap.autoUpdate;
+    const aiRoots = (this.ai?.cars || []).map((c) => c.model.root);
+    const others = this.scene.children.filter((o) => o !== this.carModel.root && !aiRoots.includes(o) && !o.isLight && !o.isCamera);
+    const time = (fn) => {
+      for (let i = 0; i < 4; i++) fn();
+      gl.finish();
+      const t0 = performance.now();
+      for (let i = 0; i < frames; i++) { fn(); gl.finish(); }
+      const ms = (performance.now() - t0) / frames;
+      r.info.reset();
+      fn();
+      return { ms: +ms.toFixed(2), calls: r.info.render.calls, tris: r.info.render.triangles };
+    };
+    const full = () => { if (this.composer) this.composer.render(); else r.render(this.scene, this.camera); };
+    const plain = () => r.render(this.scene, this.camera);
+    const withHidden = (objs, fn) => {
+      const was = objs.map((o) => o.visible);
+      objs.forEach((o) => { o.visible = false; });
+      const out = time(fn);
+      objs.forEach((o, i) => { o.visible = was[i]; });
+      return out;
+    };
+    const out = { view: CAMERA_MODES[this.camIndex], size: [r.domElement.width, r.domElement.height], pixelRatio: r.getPixelRatio(), rivals: aiRoots.length, shadowMap: this.sky?.shadowMapRes };
+    r.shadowMap.autoUpdate = true;
+    out.all = time(full);
+    out.noPostFx = time(plain);
+    out.noPlayerCar = withHidden([this.carModel.root], full);
+    out.noRivals = withHidden(aiRoots, full);
+    out.noCars = withHidden([this.carModel.root, ...aiRoots], full);
+    out.carsOnly = withHidden(others, full);
+    r.shadowMap.autoUpdate = false;
+    out.noShadowPass = time(full);
+    out.noShadowNoPostFx = time(plain);
+    r.shadowMap.autoUpdate = shadowAuto;
+    r.shadowMap.needsUpdate = true;
+    if (this.mirrorRT && this.mirrorCam) {
+      out.mirrorPass = time(() => { r.setRenderTarget(this.mirrorRT); r.render(this.scene, this.mirrorCam); r.setRenderTarget(null); });
+    }
+    const describe = (root) => {
+      const list = [];
+      let tris = 0, calls = 0, shadowTris = 0, shadowCalls = 0, verts = 0;
+      root.updateWorldMatrix(true, true);
+      root.traverseVisible((o) => {
+        if (!o.isMesh || !o.geometry) return;
+        const g = o.geometry;
+        const n = Math.round((g.index ? g.index.count : g.attributes.position?.count || 0) / 3) * (o.isInstancedMesh ? o.count : 1);
+        tris += n; calls++; verts += g.attributes.position?.count || 0;
+        if (o.castShadow) { shadowTris += n; shadowCalls++; }
+        const m = o.material;
+        let par = o.parent, path = '';
+        for (let k = 0; k < 3 && par && par !== root; k++, par = par.parent) path = (par.name || par.type) + '/' + path;
+        list.push({ tris: n, shadow: o.castShadow, mat: `${m.type.replace('Mesh', '').replace('Material', '')} #${m.color ? m.color.getHexString() : ''}${m.map ? ' map' : ''}${m.transparent ? ' transp' : ''}`, name: o.name || '', path, visibleParent: true });
+      });
+      list.sort((a, b) => b.tris - a.tris);
+      return { tris, verts, calls, shadowTris, shadowCalls, top: list.slice(0, 22) };
+    };
+    out.playerCar = describe(this.carModel.root);
+    if (aiRoots[0]) out.rivalCar = describe(aiRoots[0]);
+    out.rest = others.map((o) => {
+      let tris = 0, calls = 0;
+      o.traverseVisible((m) => {
+        if (!(m.isMesh || m.isPoints || m.isLine) || !m.geometry) return;
+        const g = m.geometry;
+        tris += Math.round((g.index ? g.index.count : g.attributes.position?.count || 0) / 3) * (m.isInstancedMesh ? m.count : 1);
+        calls++;
+      });
+      return { name: o.name || o.type, tris, calls };
+    }).filter((x) => x.tris > 0).sort((a, b) => b.tris - a.tris).slice(0, 14);
+    return out;
+  }
+
   _exposeDebugAPI() {
     // Inspection & visual-critic screenshot hook (keeps gameplay pure while allowing precise corner snapshots!)
     window.__INTERLAGOS__ = {
@@ -7238,6 +7363,7 @@ class InterlagosSim {
       selectTrack: (id, opts) => this.selectTrack(id, opts),
       getTrackId: () => this.trackId,
       setPaused: (v) => { this.paused = Boolean(v); },
+      profile: (frames) => this._profileRender(frames),
       setCameraMode: (nameOrIndex) => {
         this.customCamera = null;
         if (typeof nameOrIndex === 'string') {
@@ -7549,6 +7675,7 @@ class InterlagosSim {
         ? Math.max(0, Math.min(1, (this.physics.speedKmh - 165) / 165))
         : 0;
       u.uSpeedNorm.value = speedBlur;
+      if (u.uBloomOn) u.uBloomOn.value = this.bloomPass && this.bloomPass.enabled ? 1.0 : 0.0;
       u.uTime.value = this.simTime;
 
       const sunDir = this.sky.skyUniforms.uSunDir.value;

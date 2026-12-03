@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * FIA 2026 Concept Car — v5 Class-A Precision Parametric Geometry Module
@@ -1616,7 +1617,9 @@ export function buildFia2026Halo() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  return geo;
+  // Store each shared corner once (the skin was written out as three separate corners per triangle: 106,000 points
+  // for a surface that only has about 18,000). Same picture, far less work for the graphics card on every car.
+  return mergeVertices(geo, 1e-6);
 }
 
 /**
