@@ -289,6 +289,7 @@ const car = new F1CarModel(textures.carbonMap, {
   carbonNormal: textures.carbonNormal,
   flakeNormal: textures.flakeNormal,
   carAoMap: textures.carAoMap,
+  isAI: params.get('ai') === '1', // ?ai=1 shows the car as the game builds the other cars on the grid (lighter model)
 });
 car.setCompound(initCompound);
 scene.add(car.root);

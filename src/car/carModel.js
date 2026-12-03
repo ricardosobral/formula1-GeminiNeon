@@ -33,24 +33,29 @@ function loadSennaHelmetTemplate() {
     loader.load(
       url,
       (gltf) => {
-        const root = gltf.scene;
-        const maps = { map: null, shine: null, mask: null };
-        root.traverse((obj) => {
+        // Two copies of the same shell: "helmet_baked" (100,000 triangles, for the player's car and close-ups) and
+        // "helmet_lod" (5,000 triangles, for the other cars on the grid, which are only ever seen from a distance).
+        const parts = {};
+        gltf.scene.traverse((obj) => {
           if (!obj.isMesh) return;
           if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
           const src = obj.material;
-          maps.map = src.map || null;
-          maps.shine = src.roughnessMap || src.metalnessMap || null;
-          maps.mask = src.emissiveMap || null;
+          const maps = {
+            map: src.map || null,
+            shine: src.roughnessMap || src.metalnessMap || null,
+            mask: src.emissiveMap || null,
+          };
           if (maps.map) maps.map.anisotropy = 8;
           if (maps.mask) {
             maps.mask.colorSpace = THREE.NoColorSpace; // plain numbers, not a colour picture
             maps.mask.needsUpdate = true;
           }
-          obj.castShadow = true;
-          obj.receiveShadow = true;
+          parts[obj.name.startsWith('helmet_lod') ? 'lod' : 'full'] = { geometry: obj.geometry, maps };
         });
-        resolve({ root, maps });
+        if (!parts.full) parts.full = parts.lod;
+        if (!parts.lod) parts.lod = parts.full;
+        if (!parts.full) { reject(new Error('helmet model has no mesh')); return; }
+        resolve(parts);
       },
       undefined,
       (err) => {
@@ -2685,7 +2690,9 @@ export class F1CarModel {
 
     if (this.isAI) {
       // AI rivals only articulate Active Aero flaps (drsFlap, frontFlap2, frontFlap3) and wheel nodes!
-      batchContainer(this.chassis, [this.drsFlap, this.frontFlap2, this.frontFlap3], true);
+      // The helmet group stays out of the merge: once the sculpted shell has loaded, the simple stand-in helmet is
+      // hidden as one group (merged into the body it could not be hidden and would poke through the shell).
+      batchContainer(this.chassis, [this.drsFlap, this.frontFlap2, this.frontFlap3, this.helmetGrp], true);
       for (const wn of this.wheelNodes) {
         batchContainer(wn.spinPivot, [], true);
         batchContainer(wn.steerPivot, [wn.spinPivot], true);
@@ -3385,11 +3392,16 @@ export class F1CarModel {
 
       // The sculpted helmet shell, worn in every design (the simple helmet above shows until it has loaded)
       loadSennaHelmetTemplate()
-        .then(({ root, maps }) => {
-          const clone = root.clone(true);
-          const shellMat = this.stlHelmetMat = makeHelmetShellMaterial(maps);
-          clone.traverse((obj) => { if (obj.isMesh) obj.material = shellMat; });
-          stlHelmetGrp.add(clone);
+        .then((parts) => {
+          // Every other car on the grid wears the light copy and casts no helmet shadow: with the full shell on
+          // every car, the grid alone added over a million triangles to each frame (and again to the shadow and
+          // mirror passes), which cut the frame rate almost in half.
+          const part = this.isAI ? parts.lod : parts.full;
+          const shellMat = this.stlHelmetMat = makeHelmetShellMaterial(part.maps);
+          const shell = new THREE.Mesh(part.geometry, shellMat);
+          shell.castShadow = !this.isAI;
+          shell.receiveShadow = !this.isAI;
+          stlHelmetGrp.add(shell);
           this._stlHelmetLoaded = true;
           this._syncHelmetVisibility();
         })
