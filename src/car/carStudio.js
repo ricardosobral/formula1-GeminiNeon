@@ -208,7 +208,16 @@ const VIEW_PRESETS = {
 };
 
 const params = new URLSearchParams(window.location.search);
-const initView = params.get('view') || 'side';
+// Free camera for close inspection: ?cam=x,y,z&look=x,y,z[&fov=40][&nohelmet=1] (metres, car coordinates)
+const camParam = (params.get('cam') || '').split(',').map(Number);
+const lookParam = (params.get('look') || '').split(',').map(Number);
+if (camParam.length === 3 && lookParam.length === 3 && [...camParam, ...lookParam].every(Number.isFinite)) {
+  VIEW_PRESETS.custom = {
+    label: 'CUSTOM CAMERA', ortho: false, exact: true,
+    fov: Number(params.get('fov')) || 40, pos: camParam, target: lookParam,
+  };
+}
+const initView = VIEW_PRESETS.custom ? 'custom' : (params.get('view') || 'side');
 const initLivery = params.get('livery') || (LIVERIES.fia2026 ? 'fia2026' : 'cobalt');
 const initDesign = params.get('design') || '';
 setLiveryDesignPreview(initDesign); // must be chosen before the car paints itself
@@ -330,7 +339,7 @@ function configureCamForPreset(preset, aspect) {
     return orthoCam;
   }
   // Automatically back camera slightly in narrower/portrait grid cells so full car NEVER clips!
-  const aspectScale = aspect < 1.55 ? 1.58 / Math.max(0.55, aspect) : 1.0;
+  const aspectScale = preset.exact ? 1.0 : aspect < 1.55 ? 1.58 / Math.max(0.55, aspect) : 1.0;
   const tx = preset.target[0], ty = preset.target[1], tz = preset.target[2];
   const dx = preset.pos[0] - tx, dy = preset.pos[1] - ty, dz = preset.pos[2] - tz;
   perspCam.fov = preset.fov || 24;
@@ -559,6 +568,7 @@ window.__CAR_STUDIO__ = {
   },
 };
 
+if (params.get('nohelmet') === '1' && car.helmetGrp) car.helmetGrp.visible = false;
 setView(initView);
 
 function animate() {

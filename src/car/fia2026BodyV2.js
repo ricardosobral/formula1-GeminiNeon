@@ -547,6 +547,31 @@ function computeBody() {
     }
   }
 
+  // Just outside each end of an intake opening the pod's front edge stands a few millimetres off the tub wall
+  // (less than the 6 mm that counts as "clear"). That left a thin step between the two rings which, depending on
+  // which side it faced, showed as a dark slit running on from the corner of the opening - as if the body were cut
+  // through there. Put those pod-edge points exactly on the tub outline so the surface is closed.
+  for (const side of ['L', 'R']) {
+    const r = runs[side];
+    if (!r) continue;
+    const snap = (k) => {
+      if (k < 0 || k >= r.js.length) return;
+      const jj = r.js[k], b = (iPod * ring + jj) * 3;
+      const x = pos[b], y = pos[b + 1];
+      let best = Infinity, bx = x, by = y;
+      for (let q = 0; q < N; q++) {
+        const a0 = (iTub * ring + q) * 3, a1 = (iTub * ring + q + 1) * 3;
+        const ax = pos[a0], ay = pos[a0 + 1], dx = pos[a1] - ax, dy = pos[a1 + 1] - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
+        if (d < best) { best = d; bx = ax + dx * t; by = ay + dy * t; }
+      }
+      if (best < 0.012) { pos[b] = bx; pos[b + 1] = by; }
+    };
+    for (let k = r.k0 - 1; k >= r.k0 - 8; k--) snap(k);
+    for (let k = r.k1 + 1; k <= r.k1 + 8; k++) snap(k);
+  }
+
   // Roll-hoop intake opening: the run of first-cover-ring points, across the top, that stand clear of the deck.
   const inRunC = new Array(ring).fill(false);
   let runC = null;
@@ -567,7 +592,10 @@ function computeBody() {
   const index = [];
   for (let i = 0; i < nRings - 1; i++) {
     for (let jj = 0; jj < N; jj++) {
-      if (i === iTub && (inRun[jj] || inRun[jj + 1])) continue;   // sidepod intake openings (built separately)
+      // Sidepod intake openings (built separately). Only the panels with BOTH corners clear of the tub are opened: the
+      // panel at each end, where the pod's edge runs back into the tub wall at a shallow angle, stays closed. (It used
+      // to be open too, which left a long thin dark wedge running on from the corner of the opening.)
+      if (i === iTub && inRun[jj] && inRun[jj + 1]) continue;
       if (i === iChin && (inRunC[jj] || inRunC[jj + 1])) continue; // roll-hoop intake opening (built separately)
       const a = i * ring + jj, b = a + 1, c = (i + 1) * ring + jj, d = c + 1;
       index.push(a, c, b, b, c, d);
@@ -596,14 +624,8 @@ function computeBody() {
     const r = runs[side];
     if (!r) return null;
     const loop = [];
-    const jLo = r.js[r.k0 - 1], jHi = r.js[r.k1 + 1];
-    loop.push(at(iPod, jLo, false));
     for (let k = r.k0; k <= r.k1; k++) loop.push(at(iPod, r.js[k], true));
-    loop.push(at(iPod, jHi, false));
-    const bLo = (iPod * ring + jLo) * 3, bHi = (iPod * ring + jHi) * 3;
-    const tLo = r.js.indexOf(distToRing(iTub, pos[bLo], pos[bLo + 1])[1]);
-    const tHi = r.js.indexOf(distToRing(iTub, pos[bHi], pos[bHi + 1])[1]);
-    for (let k = tHi - 1; k > tLo; k--) loop.push(at(iTub, r.js[k], false));
+    for (let k = r.k1; k >= r.k0; k--) loop.push(at(iTub, r.js[k], false));
     return loop;
   };
   // Roll-hoop intake outline: over the top of the cover's front face, then back along the deck ("chin") underneath.
@@ -704,7 +726,10 @@ function intakeFromOutline(loop, { throatDepth = 0.30, lipSize = 1, sill = false
           // Where the opening runs along a surface with no lip (the tub wall inside a sidepod intake) the dark throat
           // starts right at that surface's edge, so no gap is left to see through.
           d = profile[k][0] * (useWeight ? w : Math.max(wSm[i], 0.08));
-          f = profile[k][1] > 0 ? profile[k][1] * w : profile[k][1];
+          // The throat's front edge follows the lip's own fade (wSm): where the lip dies away into the tub wall the
+          // throat must start flush with the surface too. (It used to start 3 mm proud there, which showed as a
+          // dark wedge - a "cut" - beside the inner end of the lower lip.)
+          f = profile[k][1] > 0 ? profile[k][1] * wSm[i] : profile[k][1];
         }
         pos.push(loop[i].p[0] + inward[i][0] * d, loop[i].p[1] + inward[i][1] * d + drop, loop[i].p[2] + f);
         uvs.push(loop[i].uv[0], loop[i].uv[1]);

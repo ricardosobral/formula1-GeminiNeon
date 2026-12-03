@@ -17,68 +17,138 @@ import {
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
 
 let _sennaHelmetPromise = null;
+/**
+ * The helmet shell: ONE smooth mesh shared by every helmet design. Three textures come with it:
+ *  - map: the Classic Yellow livery, painted;
+ *  - shine: how each spot shines (red = lacquer, green = roughness, blue = metalness): glossy paint, mirror visor, matt hardware;
+ *  - mask: what the other designs may repaint (red = shell paint, green = clear rear panel, blue = brightness of the parts
+ *    that keep their own colour: visor, sun strip, hardware).
+ */
 function loadSennaHelmetTemplate() {
   if (_sennaHelmetPromise) return _sennaHelmetPromise;
   const base = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
   const url = `${base.replace(/\/$/, '')}/models/senna-helmet.glb`;
-  const gloss = (hex, metalness = 0.08, roughness = 0.12, envMapIntensity = 1.35) =>
-    new THREE.MeshPhysicalMaterial({
-      color: hex, roughness, metalness,
-      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity,
-    });
-  const mats = {
-    helmet_senna_base: gloss(0xfcd116, 0.08, 0.12, 1.35),
-    helmet_senna_band1: gloss(0x00873e, 0.08, 0.12, 1.35),
-    helmet_senna_band2: gloss(0x0a3eaa, 0.10, 0.12, 1.35),
-    helmet_senna_accent: gloss(0xf5f5f5, 0.05, 0.10, 1.25),
-    helmet_senna_ink: gloss(0x141418, 0.10, 0.16, 1.15),
-    helmet_senna_strip: new THREE.MeshPhysicalMaterial({
-      color: 0x141418, roughness: 0.28, metalness: 0.12,
-      clearcoat: 0.55, clearcoatRoughness: 0.18, envMapIntensity: 1.05,
-    }),
-    helmet_senna_hardware: new THREE.MeshPhysicalMaterial({
-      color: 0x141418, roughness: 0.44, metalness: 0.16,
-      clearcoat: 0.22, clearcoatRoughness: 0.28, envMapIntensity: 0.95,
-    }),
-    helmet_senna_visor: new THREE.MeshPhysicalMaterial({
-      color: 0x1b232e, metalness: 0.88, roughness: 0.05,
-      clearcoat: 1.0, iridescence: 0.65, iridescenceIOR: 1.5,
-      envMapIntensity: 1.9, side: THREE.DoubleSide,
-    }),
-    helmet_senna_clear: new THREE.MeshPhysicalMaterial({
-      color: 0xd7e4ee, roughness: 0.06, metalness: 0.05,
-      clearcoat: 1.0, transparent: true, opacity: 0.40,
-      depthWrite: false, side: THREE.DoubleSide,
-    }),
-    helmet_senna_g_blue: gloss(0x4285f4, 0.12, 0.10, 1.4),
-    helmet_senna_g_purple: gloss(0x9169cd, 0.12, 0.10, 1.4),
-    helmet_senna_g_pink: gloss(0xd96570, 0.12, 0.10, 1.4),
-  };
   _sennaHelmetPromise = new Promise((resolve, reject) => {
     const loader = new GLTFLoader();
     loader.load(
       url,
       (gltf) => {
         const root = gltf.scene;
+        const maps = { map: null, shine: null, mask: null };
         root.traverse((obj) => {
           if (!obj.isMesh) return;
           if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
-          const key = Object.keys(mats).find((k) => obj.name === k || obj.name.startsWith(k));
-          if (key) obj.material = mats[key];
-          const isClear = key === 'helmet_senna_clear';
-          obj.castShadow = !isClear;
+          const src = obj.material;
+          maps.map = src.map || null;
+          maps.shine = src.roughnessMap || src.metalnessMap || null;
+          maps.mask = src.emissiveMap || null;
+          if (maps.map) maps.map.anisotropy = 8;
+          if (maps.mask) {
+            maps.mask.colorSpace = THREE.NoColorSpace; // plain numbers, not a colour picture
+            maps.mask.needsUpdate = true;
+          }
+          obj.castShadow = true;
           obj.receiveShadow = true;
         });
-        resolve(root);
+        resolve({ root, maps });
       },
       undefined,
       (err) => {
-        console.warn('[SennaHelmet] Failed to load GLB, keeping procedural helmet:', err);
+        console.warn('[Helmet] Failed to load the helmet model, keeping the simple helmet:', err);
         reject(err);
       },
     );
   });
   return _sennaHelmetPromise;
+}
+
+const HELMET_PATTERN_ID = { bands: 1, stripe: 2, cap: 3 };
+
+/** One material per car, so every car on the grid can wear its own design on the shared shell. */
+function makeHelmetShellMaterial(maps) {
+  const mat = new THREE.MeshPhysicalMaterial({
+    map: maps.map,
+    color: 0xf0f0f0, // a touch under white: the bright crown stops washing out under the overhead light
+    roughnessMap: maps.shine,
+    metalnessMap: maps.shine,
+    roughness: maps.shine ? 1.0 : 0.14,
+    metalness: maps.shine ? 1.0 : 0.05,
+    clearcoat: 1.0,
+    clearcoatMap: maps.shine,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 0.85,
+  });
+  const u = mat.userData.helmetUniforms = {
+    uHelmetMask: { value: maps.mask },
+    uHelmetPattern: { value: 0 }, // 0 = the painted Classic Yellow texture; 1 bands, 2 stripe, 3 cap
+    uHelmetBase: { value: new THREE.Color() },
+    uHelmetA: { value: new THREE.Color() },
+    uHelmetB: { value: new THREE.Color() },
+    uHelmetPin: { value: new THREE.Color() },
+  };
+  if (!maps.map || !maps.mask) return mat;
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHelmetPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHelmetPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uHelmetMask;
+        uniform float uHelmetPattern;
+        uniform vec3 uHelmetBase, uHelmetA, uHelmetB, uHelmetPin;
+        varying vec3 vHelmetPos;
+        float helmetBand(float v, float lo, float hi) {
+          float w = max(fwidth(v), 1e-4) * 0.75;
+          return smoothstep(lo - w, lo + w, v) - smoothstep(hi - w, hi + w, v);
+        }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        if (uHelmetPattern > 0.5) {
+          vec3 mk = texture2D(uHelmetMask, vMapUv).rgb;
+          float h = (vHelmetPos.y + 0.113) / 0.001007;   // height above the helmet base, mm
+          float lat = abs(vHelmetPos.x) / 0.001007;      // distance from the centre line, mm
+          vec3 ink = vec3(0.006, 0.007, 0.009);
+          vec3 pc = uHelmetBase;
+          if (uHelmetPattern < 1.5) {
+            // bands: the classic layout - a broad band over the visor, another under it, each edged light then dark
+            pc = mix(pc, ink, helmetBand(h, 137.55, 175.7));
+            pc = mix(pc, uHelmetPin, helmetBand(h, 139.35, 173.9));
+            pc = mix(pc, uHelmetA, helmetBand(h, 141.75, 171.5));
+            pc = mix(pc, ink, helmetBand(h, 60.55, 98.7));
+            pc = mix(pc, uHelmetPin, helmetBand(h, 62.35, 96.9));
+            pc = mix(pc, uHelmetB, helmetBand(h, 64.75, 94.5));
+          } else if (uHelmetPattern < 2.5) {
+            // stripe: a broad stripe from the chin over the crown to the nape, a fine line each side, one low ring
+            pc = mix(pc, uHelmetPin, helmetBand(h, 20.0, 25.0));
+            pc = mix(pc, uHelmetB, helmetBand(lat, 33.0, 38.0));
+            pc = mix(pc, uHelmetA, helmetBand(lat, -5.0, 26.0));
+          } else {
+            // cap: the top of the helmet in a second colour, edged with two fine rings; one ring low down
+            pc = mix(pc, uHelmetA, helmetBand(h, 176.0, 500.0));
+            pc = mix(pc, uHelmetPin, helmetBand(h, 172.0, 176.0));
+            pc = mix(pc, uHelmetB, helmetBand(h, 165.5, 169.0));
+            pc = mix(pc, uHelmetB, helmetBand(h, 56.0, 64.0));
+            pc = mix(pc, uHelmetPin, helmetBand(h, 52.5, 56.0));
+          }
+          vec3 clearPanel = vec3(0.68, 0.78, 0.86);
+          vec3 col = vec3(pow(mk.b, 2.2)) + pc * mk.r + mix(clearPanel, pc, 0.62) * mk.g;
+          diffuseColor.rgb = diffuse * col;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'helmet-shell-v1';
+  return mat;
+}
+
+/** Point a helmet shell material at one of HELMET_DESIGNS. */
+function applyHelmetShellDesign(mat, key) {
+  const u = mat?.userData?.helmetUniforms;
+  if (!u) return;
+  const d = HELMET_DESIGNS[key] || HELMET_DESIGNS.classic;
+  u.uHelmetPattern.value = key === 'classic' || !HELMET_DESIGNS[key] ? 0 : (HELMET_PATTERN_ID[d.pattern] || 1);
+  u.uHelmetBase.value.set(d.base);
+  u.uHelmetA.value.set(d.a);
+  u.uHelmetB.value.set(d.b);
+  u.uHelmetPin.value.set(d.pin);
 }
 
 export const LIVERIES = {
@@ -3313,10 +3383,12 @@ export class F1CarModel {
       neckGasket.position.set(0, -0.111, (hAnch.baseFront + hAnch.baseRear) / 2);
       procHelmetGrp.add(neckGasket);
 
-      // Load the multi-part Senna STL-derived GLB helmet for the classic design
+      // The sculpted helmet shell, worn in every design (the simple helmet above shows until it has loaded)
       loadSennaHelmetTemplate()
-        .then((template) => {
-          const clone = template.clone(true);
+        .then(({ root, maps }) => {
+          const clone = root.clone(true);
+          const shellMat = this.stlHelmetMat = makeHelmetShellMaterial(maps);
+          clone.traverse((obj) => { if (obj.isMesh) obj.material = shellMat; });
           stlHelmetGrp.add(clone);
           this._stlHelmetLoaded = true;
           this._syncHelmetVisibility();
@@ -3381,8 +3453,12 @@ export class F1CarModel {
       };
       // Inner stay: sleek horizontal aero blade from cockpit side straight out to inner end of mirror housing (Ref 3 & 4!)
       addStay(0.285, 0.682, 0.500, 0.558, 0.700, 0.500);
-      // Outer vertical stay: drops cleanly onto the solid painted sidepod brow deck (Ref 4!)
-      addStay(0.568, 0.548, 0.448, 0.605, 0.692, 0.492);
+      // Lower stay: from the top of the sidepod shoulder up and out to the underside of the housing. Its foot is
+      // placed on the measured body surface (and sunk 12 mm into it). It used to aim at x = 0.568, z = 0.448, where
+      // the sidepod is only 0.48 m wide, so it ended in mid-air beside the pod and the mirror looked like it floated.
+      const footX = 0.50, footZ = 0.42;
+      const footY = (mirrorDeckY(footX, footZ) ?? 0.572) - 0.012;
+      addStay(footX, footY, footZ, 0.588, 0.694, 0.490);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
@@ -3494,6 +3570,9 @@ export class F1CarModel {
         [0.0, 0.0355], [0.22, 0.0372], [0.55, 0.0360], [0.85, 0.0325], [1.0, 0.0295],
       ].map(([t, r]) => new THREE.Vector2(r, t - 0.5));
       const gauntletGeo = new THREE.LatheGeometry(gauntletPts, 18);
+      const cuffEndGeo = new THREE.CircleGeometry(0.0360, 18);
+      const gauntletMat = gloveDarkMat.clone();
+      gauntletMat.side = THREE.DoubleSide;
 
       // Build ONE continuous 20-ring x 16-radial organic deforming cloth sleeve mesh per arm (ZERO segmented robot sticks!)
       const RINGS = 20;
@@ -3620,7 +3699,13 @@ export class F1CarModel {
           handGrp.add(thumbTip);
 
           // 4. Seamless broad padded FIA Nomex gauntlet wrist cuff (no glowing neon toy rings!)
-          const gauntlet = new THREE.Mesh(gauntletGeo, gloveDarkMat);
+          // The cuff is an open tube and the driver looks straight into its open end: draw its inside too and close
+          // the end round the sleeve, otherwise you see straight through the wrist from the cockpit camera.
+          const gauntlet = new THREE.Mesh(gauntletGeo, gauntletMat);
+          const cuffEnd = new THREE.Mesh(cuffEndGeo, gauntletMat);
+          cuffEnd.rotation.x = Math.PI * 0.5;
+          cuffEnd.position.y = -0.46;
+          gauntlet.add(cuffEnd);
           gauntlet.scale.set(1.06, 0.082, 0.90);
           gauntlet.rotation.x = Math.PI * 0.44;
           gauntlet.rotation.z = s * 0.12;
@@ -4039,7 +4124,8 @@ export class F1CarModel {
   }
 
   _syncHelmetVisibility() {
-    const useStl = this.helmetKey === 'classic' && this._stlHelmetLoaded;
+    const useStl = !!this._stlHelmetLoaded;
+    if (useStl) applyHelmetShellDesign(this.stlHelmetMat, this.helmetKey);
     if (this.stlHelmetGrp) this.stlHelmetGrp.visible = useStl;
     if (this.procHelmetGrp) this.procHelmetGrp.visible = !useStl;
   }
