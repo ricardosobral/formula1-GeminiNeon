@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { F1CarModel, LIVERIES, LIVERY_DESIGNS, setLiveryDesignPreview } from './carModel.js';
+import { F1CarModel, LIVERIES, LIVERY_DESIGNS, HELMET_DESIGNS, setLiveryDesignPreview } from './carModel.js';
 import { createTrackTextures } from '../scene/textures.js';
 
 const BG_HEX = 0x011947; // Exact FIA 2026 reference navy backdrop
@@ -403,6 +403,27 @@ selLiv.addEventListener('change', () => {
   car.setLivery(selLiv.value);
   renderNow();
 });
+// Helmet picker
+const selHelmet = document.getElementById('sel-helmet');
+if (selHelmet) {
+  const initHelmet = params.get('helmet') || '';
+  const team = document.createElement('option');
+  team.value = '';
+  team.textContent = 'Helmet: team default';
+  selHelmet.appendChild(team);
+  for (const [k, d] of Object.entries(HELMET_DESIGNS)) {
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = 'Helmet: ' + d.name;
+    if (k === initHelmet) opt.selected = true;
+    selHelmet.appendChild(opt);
+  }
+  if (initHelmet) car.setHelmet(initHelmet);
+  selHelmet.addEventListener('change', () => {
+    car.setHelmet(selHelmet.value || null);
+    renderNow();
+  });
+}
 // Paint layout picker: shows the chosen team colours in each of the candidate layouts
 const selDesign = document.getElementById('sel-design');
 if (selDesign) {

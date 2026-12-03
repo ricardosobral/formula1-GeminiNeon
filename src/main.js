@@ -120,7 +120,7 @@ import { F1Physics, COMPOUNDS } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
-import { F1CarModel, LIVERIES } from './car/carModel.js';
+import { F1CarModel, LIVERIES, HELMET_DESIGNS } from './car/carModel.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
@@ -2518,6 +2518,40 @@ class InterlagosSim {
     this._bindPillGroup('setup-weather', setWeather);
     this._bindPillGroup('start-livery', setLivery);
     this._bindPillGroup('setup-livery', setLivery);
+
+    // Driver helmet: "Team" wears the helmet that goes with the chosen livery; the others are fixed paint schemes.
+    // The choice is remembered on this device.
+    for (const id of ['start-helmet', 'setup-helmet']) {
+      const row = document.getElementById(id);
+      if (!row) continue;
+      const opts = [['team', 'Team', null], ...Object.entries(HELMET_DESIGNS).map(([k, d]) => [k, d.name, d])];
+      for (const [val, label, d] of opts) {
+        const b = document.createElement('button');
+        b.className = 'pill';
+        b.type = 'button';
+        b.dataset.val = val;
+        if (d) {
+          const dot = document.createElement('span');
+          dot.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;background:${d.base};box-shadow:0 0 0 2px ${d.a};`;
+          b.appendChild(dot);
+        }
+        b.appendChild(document.createTextNode(label));
+        row.appendChild(b);
+      }
+    }
+    const setHelmet = (val) => {
+      const key = HELMET_DESIGNS[val] ? val : 'team';
+      this._currentHelmet = key;
+      this.carModel.setHelmet(key === 'team' ? null : key);
+      this._syncPillGroup('start-helmet', key);
+      this._syncPillGroup('setup-helmet', key);
+      try { localStorage.setItem('f1_gn_helmet_v1', key); } catch {}
+    };
+    this._bindPillGroup('start-helmet', setHelmet);
+    this._bindPillGroup('setup-helmet', setHelmet);
+    let savedHelmet = 'team';
+    try { savedHelmet = localStorage.getItem('f1_gn_helmet_v1') || 'team'; } catch {}
+    setHelmet(savedHelmet);
 
     const setSessionMode = (val) => {
       this.sessionMode = val;

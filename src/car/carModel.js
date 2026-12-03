@@ -168,11 +168,11 @@ export const LIVERIES = {
   },
   fia2026: {
     name: 'FIA 2026 Concept',
-    primary: 0x03143c,
+    primary: 0x061c58,
     secondary: 0xfacc15,
     accent: 0xea580c,
-    hexPrimary: '#03143c',
-    hexPrimaryDark: '#020b24',
+    hexPrimary: '#061c58',
+    hexPrimaryDark: '#04123c',
     hexSecondary: '#facc15',
     hexAccent: '#ea580c',
     gloveHex: 0xfacc15,
@@ -188,11 +188,30 @@ export const LIVERIES = {
 };
 
 /**
+ * Driver helmet paint schemes. base = main colour; a / b / pin = the colours of the pattern laid over it.
+ * pattern: 'bands' (rings above and below the visor), 'stripe' (chin-to-nape stripe over the crown), 'cap' (coloured top).
+ */
+export const HELMET_DESIGNS = {
+  classic: { name: 'Classic Yellow', base: '#f6c400', pattern: 'bands', a: '#0a8a3a', b: '#0a1c66', pin: '#f8fafc', text: 'BRASIL' },
+  rosso: { name: 'Rosso', base: '#c8102e', pattern: 'bands', a: '#f8fafc', b: '#111418', pin: '#f6c400' },
+  ice: { name: 'Ice White', base: '#f4f6f8', pattern: 'stripe', a: '#0b3fae', b: '#d81e2c', pin: '#0b3fae' },
+  stealth: { name: 'Stealth', base: '#15181d', pattern: 'stripe', a: '#4ae54a', b: '#8a9099', pin: '#4ae54a' },
+  sunset: { name: 'Sunset', base: '#ff7a00', pattern: 'cap', a: '#101a4a', b: '#22d3ee', pin: '#f8fafc' },
+  royal: { name: 'Royal Gold', base: '#0b1f6b', pattern: 'cap', a: '#e8b923', b: '#f8fafc', pin: '#e8b923' },
+  azure: { name: 'Azure', base: '#1677d2', pattern: 'bands', a: '#f472b6', b: '#0c1426', pin: '#f8fafc' },
+  lime: { name: 'Racing Lime', base: '#0a4d43', pattern: 'stripe', a: '#cedc00', b: '#f8fafc', pin: '#cedc00' },
+};
+/** The helmet a car wears when its driver has not picked one: one per team, so the grid is not ten identical helmets. */
+const LIVERY_HELMET = {
+  brasil: 'classic', crimson: 'rosso', papaya: 'sunset', silver: 'ice', cobalt: 'royal',
+  aston: 'lime', alpine: 'azure', williams: 'ice', haas: 'rosso', sauber: 'stealth', fia2026: 'classic',
+};
+
+/**
  * Paint layouts for the team liveries (the FIA 2026 concept car has its own fixed layout).
  * Every layout uses the same three team colours; only where the colour goes on the car changes.
  */
 export const LIVERY_DESIGNS = {
-  classic: 'Current (nose wedge)',
   sweep: 'A - Sweep band',
   split: 'B - Two-tone',
   fade: 'C - Carbon tail',
@@ -205,7 +224,7 @@ export function setLiveryDesignPreview(design) {
 }
 function liveryDesignOf(liveryKey, liv) {
   if (liveryKey === 'fia2026') return 'fia';
-  return _designPreview || liv.design || 'classic';
+  return _designPreview || liv.design || 'sweep';
 }
 
 const COMPOUND_HEX = {
@@ -422,7 +441,8 @@ let _sharedRadCoreTex = null;
 let _sharedWheelAoTex = null;
 let _sharedGloveTex = null;
 let _sharedHaloTex = null;
-let _sharedHelmetTopTex = null;
+const _helmetTexCache = new Map();
+let _cockpitWellUV = null; // filled in when the body is built
 let _sharedCoamingTex = null;
 let _sharedWheelCoverTex = null;
 const _sidewallCache = new Map();
@@ -549,11 +569,12 @@ function getHaloDecalTexture() {
 }
 
 /** Modern metallic multi-tone Senna/Brasil GP helmet crown graphic texture (UV y=0..180 maps directly to the top crown seen in T-CAM!) */
-function getHelmetCrownTexture() {
-  if (_sharedHelmetTopTex) return _sharedHelmetTopTex;
-  // Classic yellow helmet paint: green band over the visor, navy/white/green stripes under it, black chin panel.
-  // (No sponsor logos.) Bands are placed by real height on the helmet (metres, helmet-local y).
-  // Y0 / RT / BASE_D must match buildFia2026Helmet() in fia2026Geometry.js. Front of the helmet = canvas x at 3/4 width.
+function getHelmetCrownTexture(designKey = 'classic') {
+  const d = HELMET_DESIGNS[designKey] || HELMET_DESIGNS.classic;
+  if (_helmetTexCache.has(designKey)) return _helmetTexCache.get(designKey);
+  // Bands are placed by real height on the helmet (metres, helmet-local y). No sponsor logos.
+  // Y0 / RT / BASE_D must match buildFia2026Helmet() in fia2026Geometry.js. Front of the helmet = canvas x at 3/4 width,
+  // back of the helmet = 1/4 width.
   const W = 2048, H = 1024;
   const c = document.createElement('canvas');
   c.width = W;
@@ -579,52 +600,72 @@ function getHelmetCrownTexture() {
       ctx.stroke();
     }
   };
+  const cx = W * 0.75;
 
-  ctx.fillStyle = '#f6c400'; // warm yellow base
+  ctx.fillStyle = d.base;
   ctx.fillRect(0, 0, W, H);
 
-  // Above the visor: thin black + white pinstripes, then the green band (its lower edge runs under the visor)
-  band(0.1015, 0.0995, '#101418');
-  band(0.0995, 0.0965, '#f8fafc');
-  band(0.0965, 0.0580, '#0a8a3a');
+  if (d.pattern === 'bands') {
+    // Above the visor: thin black + light pinstripes, then a broad band (its lower edge runs under the visor)
+    band(0.1015, 0.0995, '#101418');
+    band(0.0995, 0.0965, d.pin);
+    band(0.0965, 0.0580, d.a);
+    // Below the visor: a thin band, then pinstripes
+    band(-0.0260, -0.0460, d.b); // its top few millimetres sit under the black visor seal
+    band(-0.0460, -0.0492, d.pin);
+    band(-0.0492, -0.0542, d.a);
+    band(-0.0542, -0.0572, d.pin);
+    // Badge with an outline across the front of the crown
+    panel(cx, W * 0.074, 0.1385, 0.1200, 8, d.b, d.pin, 4);
+  } else if (d.pattern === 'stripe') {
+    // A broad stripe from the chin, up over the crown and down the back, with a fine line each side
+    for (const x0 of [W * 0.75, W * 0.25]) {
+      ctx.fillStyle = d.a;
+      ctx.fillRect(x0 - W * 0.030, 0, W * 0.060, H);
+      ctx.fillStyle = d.b;
+      ctx.fillRect(x0 - W * 0.046, 0, W * 0.007, H);
+      ctx.fillRect(x0 + W * 0.039, 0, W * 0.007, H);
+    }
+    band(-0.0460, -0.0510, d.pin);
+  } else {
+    // 'cap': the whole top of the helmet in a second colour, edged with two fine rings; one ring low down
+    band(0.2000, 0.0900, d.a);
+    band(0.0900, 0.0860, d.pin);
+    band(0.0835, 0.0800, d.b);
+    band(-0.0400, -0.0480, d.b);
+    band(-0.0480, -0.0510, d.pin);
+  }
 
-  // Below the visor: thin navy band, then white / green / white pinstripes
-  band(-0.0260, -0.0460, '#0a1c66'); // its top few millimetres sit under the black visor seal
-  band(-0.0460, -0.0492, '#f8fafc');
-  band(-0.0492, -0.0542, '#0a8a3a');
-  band(-0.0542, -0.0572, '#f8fafc');
-
-  // Wide black chin panel with white block lettering and mesh strips under it
-  const cx = W * 0.75;
+  // Black chin panel (lettering only on the classic helmet) and mesh strips under it
   const halfW = W * 0.106;
   panel(cx, halfW, -0.0600, -0.0870, 4, '#0d1014');
-  ctx.save();
-  ctx.translate(cx, (Y(-0.0600) + Y(-0.0870)) / 2);
-  ctx.scale(1.35, -1); // canvas is flipped vertically; stretch sideways to offset the tighter vertical mapping
-  ctx.fillStyle = '#f4f6f8';
-  ctx.font = '900 ' + Math.round((Y(-0.0600) - Y(-0.0870)) * 0.78) + 'px Arial, Helvetica, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BRASIL', 0, 2);
-  ctx.restore();
+  if (d.text) {
+    ctx.save();
+    ctx.translate(cx, (Y(-0.0600) + Y(-0.0870)) / 2);
+    ctx.scale(1.35, -1); // canvas is flipped vertically; stretch sideways to offset the tighter vertical mapping
+    ctx.fillStyle = '#f4f6f8';
+    ctx.font = '900 ' + Math.round((Y(-0.0600) - Y(-0.0870)) * 0.78) + 'px Arial, Helvetica, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(d.text, 0, 2);
+    ctx.restore();
+  }
   ctx.fillStyle = '#2a2f36';
   for (const sx of [-0.58, 0.58]) {
     ctx.fillRect(cx + halfW * sx - halfW * 0.22, Y(-0.0915) - 3, halfW * 0.44, 5);
   }
-
-  // Plain white tags low on each cheek
-  for (const sx of [-1, 1]) {
-    panel(cx + sx * W * 0.150, W * 0.013, -0.0740, -0.0960, 4, '#f4f6f8', '#c81e2a', 3);
+  if (designKey === 'classic') {
+    // Plain white tags low on each cheek
+    for (const sx of [-1, 1]) {
+      panel(cx + sx * W * 0.150, W * 0.013, -0.0740, -0.0960, 4, '#f4f6f8', '#c81e2a', 3);
+    }
   }
-
-  // Navy badge with a white outline across the front of the crown
-  panel(cx, W * 0.074, 0.1385, 0.1200, 8, '#0a1c66', '#f8fafc', 4);
 
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   t.wrapS = THREE.RepeatWrapping;
-  _sharedHelmetTopTex = t;
+  _helmetTexCache.set(designKey, t);
   return t;
 }
 
@@ -1043,6 +1084,36 @@ function getWheelCoverTexture() {
  * Uses flipY = false so v = 0 (NOSE, z = +2.905) maps directly to canvas y = 0,
  * and u = 0.25 (TOP SPINE, x = 256) reads upright & left-to-right from above/front!
  */
+/**
+ * White roundel in the style of the reference renders: a ring with gear teeth round its right-hand half, globe
+ * lines on its left, and the three letters across the middle. Drawn centred on the current origin.
+ */
+function drawGlobeRoundel(ctx, r, color = '#ffffff') {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = r * 0.085;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+  // gear teeth round the right-hand half
+  for (let k = -4; k <= 4; k++) {
+    ctx.save();
+    ctx.rotate((k * 17 * Math.PI) / 180);
+    ctx.fillRect(r * 1.0, -r * 0.075, r * 0.17, r * 0.15);
+    ctx.restore();
+  }
+  // globe lines on the left-hand half
+  ctx.save();
+  ctx.beginPath(); ctx.rect(-r, -r, r * 0.62, r * 2); ctx.clip();
+  ctx.lineWidth = r * 0.045;
+  for (const rx of [0.40, 0.72]) { ctx.beginPath(); ctx.ellipse(0, 0, r * rx, r * 0.96, 0, 0, Math.PI * 2); ctx.stroke(); }
+  for (const yy of [-0.55, 0.55]) { ctx.beginPath(); ctx.moveTo(-r, r * yy); ctx.lineTo(0, r * yy); ctx.stroke(); }
+  ctx.restore();
+  ctx.font = `900 ${Math.round(r * 0.82)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('FIA', r * 0.10, r * 0.04);
+  ctx.restore();
+}
+
 function getLiveryBodyTexture(liveryKey, liv) {
   const design = liveryDesignOf(liveryKey, liv);
   const cacheKey = `${liveryKey}|${design}`;
@@ -1110,32 +1181,38 @@ function getLiveryBodyTexture(liveryKey, liv) {
       [-0.042, 1420], [-0.052, 1640], [-0.046, 1708],
     ], 8, '#dc2626');
 
-    // Yellow leading nose-tip arc
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(72, 6, 368, 22);
-    ctx.fillStyle = '#ea580c';
-    ctx.fillRect(82, 28, 348, 11);
+    // The three stripes run on round the underside of the nose tip and meet their twins from the other side,
+    // so the tip is outlined in the stripe colours (as in the reference) instead of wearing a solid coloured cap.
+    drawStripe([[0.082, 60], [0.070, 34], [0.020, 20], [-0.100, 13], [-0.250, 11]], 12, '#facc15');
+    drawStripe([[0.058, 86], [0.046, 58], [0.000, 44], [-0.110, 36], [-0.250, 34]], 11, '#f97316');
+    drawStripe([[0.038, 126], [0.026, 84], [-0.020, 68], [-0.120, 59], [-0.250, 57]], 9, '#dc2626');
 
     // White FIA roundel on the nose tip and "26" further back (rotated to read upright from the front)
     ctx.save();
     ctx.translate(256, 118);
     ctx.rotate(Math.PI);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.stroke();
+    drawGlobeRoundel(ctx, 40);
+    ctx.restore();
+    // small series wordmark between the roundel and the figures
+    ctx.save();
+    ctx.translate(256, 236);
+    ctx.rotate(Math.PI);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 30px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('FIA', 0, 1);
+    ctx.font = 'italic 900 30px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('F1', 0, -12);
+    ctx.font = '700 13px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('NEON CHAMPIONSHIP', 0, 12);
     ctx.restore();
 
     ctx.save();
     ctx.translate(256, 382);
     ctx.rotate(Math.PI);
-    ctx.fillStyle = '#facc15';
-    ctx.font = 'italic 900 84px -apple-system, BlinkMacSystemFont, sans-serif';
+    // "20" over "26", each figure in its own colour as on the reference car
+    ctx.font = 'italic 900 62px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('26', 0, 0);
+    const figs = [['2', -19, -30, '#ffffff'], ['0', 19, -30, '#facc15'], ['2', -19, 28, '#f97316'], ['6', 19, 28, '#22c55e']];
+    for (const [ch, dx, dy, col] of figs) { ctx.fillStyle = col; ctx.fillText(ch, dx, dy); }
     ctx.restore();
 
     // Large white roundel on each flank of the engine cover (about 28 cm across; pre-scaled so it shows round:
@@ -1145,13 +1222,14 @@ function getLiveryBodyTexture(liveryKey, liv) {
       ctx.translate(cx, 1560);
       ctx.rotate(rot);
       ctx.scale(1, 0.82);
-      ctx.strokeStyle = 'rgba(255,255,255,0.96)';
-      ctx.lineWidth = 7;
-      ctx.beginPath(); ctx.arc(0, 0, 64, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.97)';
-      ctx.font = '900 50px -apple-system, BlinkMacSystemFont, sans-serif';
+      drawGlobeRoundel(ctx, 66);
+      // small series wordmark under the roundel
+      ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('FIA', 0, 2);
+      ctx.font = 'italic 900 34px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('F1', -92, 104);
+      ctx.font = '700 17px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('NEON CHAMPIONSHIP', 22, 106);
       ctx.restore();
     }
     // "2026" low on the front of each sidepod flank, under the stripes
@@ -1166,7 +1244,7 @@ function getLiveryBodyTexture(liveryKey, liv) {
       ctx.fillText('2026', 0, 0);
       ctx.restore();
     }
-  } else if (design !== 'classic') {
+  } else {
     // ---- Team layouts drawn for the rebuilt body ------------------------------------------------------------
     // Positions are given as [u, y]: u = how far round the body (0.25 top centre, 0 the side / sidepod edge,
     // about -0.10 where the dark belly starts), y = along the car (0 nose tip, ~920 sidepod front, 2048 tail).
@@ -1228,11 +1306,10 @@ function getLiveryBodyTexture(liveryKey, liv) {
     ctx.fillStyle = '#10141b';
     ctx.fillRect(620, 0, 296, 2048);
 
-    // Nose tip in the second colours
-    ctx.fillStyle = liv.hexAccent;
-    ctx.fillRect(150, 0, 212, 30);
-    ctx.fillStyle = liv.hexSecondary;
-    ctx.fillRect(140, 30, 232, 9);
+    // The lines run on round the underside of the nose tip and meet their twins from the other side, so the tip is
+    // finished with fine lines in the team colours (no coloured cap or wedge on the nose).
+    stripe([[0.082, 60], [0.070, 34], [0.020, 20], [-0.100, 13], [-0.250, 11]], 8, liv.hexSecondary);
+    if (design !== 'fade') stripe([[0.050, 76], [0.040, 54], [0.000, 42], [-0.110, 35], [-0.250, 33]], 10, liv.hexAccent);
 
     // Race number on the nose (reads upright from the front) and on each flank of the engine cover
     const noseInk = design === 'spine' ? inkOn(liv.hexSecondary) : inkOn(liv.hexPrimary);
@@ -1255,47 +1332,16 @@ function getLiveryBodyTexture(liveryKey, liv) {
       ctx.fillText(liv.number, 0, 0);
       ctx.restore();
     }
-  } else {
-    // Sleek cobalt blue lower nosecone flank wedges + razor-sharp gold pinstripe (exact Nano Banana 3/4 hero!)
-    // (these nose-flank wedges and pinstripes stop where the sidepods begin, at y ~ 915)
-    ctx.fillStyle = liv.hexAccent;
-    ctx.fillRect(0, 160, 74, 755);
-    ctx.fillRect(946, 160, 78, 755);
-    ctx.fillRect(438, 160, 148, 755);
+  }
 
-    ctx.fillStyle = liv.hexSecondary;
-    ctx.fillRect(72, 95, 11, 820);
-    ctx.fillRect(938, 95, 11, 820);
-    ctx.fillRect(428, 95, 11, 820);
-    ctx.fillRect(584, 95, 11, 820);
-
-    // Subtle gold leading nose-tip trim accent arc
-    ctx.fillStyle = liv.hexAccent;
-    ctx.fillRect(150, 0, 212, 34);
-    ctx.fillStyle = liv.hexSecondary;
-    ctx.fillRect(140, 32, 232, 9);
-
-    // Forward nosecone crisp white "INTERLAGOS" badge — rotated 180 deg to read upright from front & 3/4 hero cameras!
-    ctx.save();
-    ctx.translate(256, 298);
-    ctx.rotate(Math.PI);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 26px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('INTERLAGOS', 0, 0);
-    ctx.restore();
-
-    // Bold iconic white racing number on the front nose ahead of the suspension
-    ctx.save();
-    ctx.translate(256, 520);
-    ctx.rotate(Math.PI);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic 900 96px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(liv.number, 0, 0);
-    ctx.restore();
+  // Inside of the cockpit: always dark, whatever the livery paints across the top of the car
+  if (_cockpitWellUV) {
+    ctx.fillStyle = '#0d0f13';
+    const hw = 10, hh = Math.ceil(_cockpitWellUV.dv * 2048 * 0.62) + 1;
+    for (const [u, v] of _cockpitWellUV.pts) {
+      const x = (((u % 1) + 1) % 1) * 1024, y = v * 2048;
+      ctx.fillRect(x - hw, y - hh, hw * 2, hh * 2);
+    }
   }
 
   // Subtle metallic highlight spine shading & authentic crisp F1 panel seam lines
@@ -1410,11 +1456,19 @@ function getFinNumberTexture(liveryKey, liv) {
   c.height = 160;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, 256, 160);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'italic 900 116px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(liv.number, 128, 84);
+  if (liveryKey === 'fia2026') {
+    ctx.translate(120, 80);
+    drawGlobeRoundel(ctx, 62, '#f4f6fa');
+  } else {
+    // dark figures on the pale cars, white on the rest
+    const n = parseInt(liv.hexPrimary.slice(1), 16);
+    const pale = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6;
+    ctx.fillStyle = pale ? '#12151b' : '#f4f6fa';
+    ctx.font = 'italic 900 116px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(liv.number, 128, 84);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
@@ -1437,13 +1491,12 @@ function getFrontWingMainTexture(liveryKey, liv) {
     ctx.fillRect(0, 0, 512, 3);
     ctx.fillRect(0, 125, 512, 3);
   } else {
-    ctx.fillStyle = '#151920';
+    // Painted in the car's colour like the rest of the wing, with one fine line along it (no coloured block at the nose)
+    ctx.fillStyle = liv.hexPrimary;
     ctx.fillRect(0, 0, 512, 128);
-    ctx.fillStyle = liv.hexAccent;
-    ctx.fillRect(190, 0, 132, 34);
     ctx.fillStyle = liv.hexSecondary;
-    ctx.fillRect(0, 108, 512, 10);
-    ctx.fillRect(0, 10, 512, 8);
+    ctx.fillRect(0, 0, 512, 4);
+    ctx.fillRect(0, 124, 512, 4);
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1528,7 +1581,9 @@ function getRearWingFlapTexture(liveryKey, liv) {
       ctx.font = 'italic 900 54px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('BRASIL GP', 0, 2);
+      const word = liveryKey === 'brasil' ? 'BRASIL GP' : liv.name.toUpperCase();
+      if (word.length > 10) ctx.font = 'italic 900 ' + Math.round(54 * 10 / word.length) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(word, 0, 2);
     }
     ctx.restore();
   };
@@ -1734,6 +1789,23 @@ function getSharedGeos() {
   // 1. SINGLE CONTINUOUS UNIFIED BODYWORK: Thin Flush Wide Nose -> Smooth U-Cockpit -> Lush Elliptical-Teardrop
   //    Sidepods w/ Full Convex Belly -> Generous Shoulder Fillet -> Slim Extended Dorsal Spine -> Blunt Tail!
   const fuselage = buildFia2026BodyV2(); // rebuilt cockpit sides, sidepods and engine cover (see fia2026BodyV2.js)
+  {
+    // Where the inside of the cockpit lies on the body texture: every body point that has been sunk into the opening.
+    // The livery painter blacks these out, so stripes and paint never run down inside the cockpit.
+    const bp = fuselage.attributes.position, buv = fuselage.attributes.uv;
+    const pts = [];
+    const vs = new Set();
+    for (let i = 0; i < bp.count; i++) {
+      const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+      if (Math.abs(x) < 0.26 && z > -0.22 && z < 0.86) vs.add(Math.round(buv.getY(i) * 1e5));
+      // (top of the body only: |u - 0.25| small. The tub's lower flanks are also this low and narrow, but must stay painted.)
+      if (Math.abs(x) < 0.24 && z > -0.20 && z < 0.84 && y > 0.20 && y < 0.585 && Math.abs(buv.getX(i) - 0.25) < 0.115) pts.push([buv.getX(i), buv.getY(i)]);
+    }
+    const rows = [...vs].sort((a, b) => a - b);
+    let gap = 0;
+    for (let i = 1; i < rows.length; i++) gap = Math.max(gap, (rows[i] - rows[i - 1]) / 1e5);
+    _cockpitWellUV = { pts, dv: gap || 0.01 };
+  }
 
   // 1a. Clean Spline-Lofted Body-Colored Cockpit Coaming Bezel + Integrated Flush Alcantara Headrest Surround!
   const { cockpitRim, headrest } = buildFia2026CockpitRim(fuselage); // rim is laid on the actual body surface
@@ -1753,6 +1825,38 @@ function getSharedGeos() {
 
   // 5. Full-Depth Curved FIA 2026 Rear Wing + Deeper Tightly-Nested 3-Element Assembly!
   const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildFia2026RearWing();
+  // Badge panels that follow the curve of the front endplates: a small grid of points, each pushed onto the plate's
+  // outer face (found by shooting a ray at the plate from outside).
+  const makeEndplateBadge = (plateGeo, side) => {
+    const plate = new THREE.Mesh(plateGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    const ray = new THREE.Raycaster();
+    const NX = 10, NY = 7, CZ = -0.175, CY = 0.150, LEN = 0.200, HGT = 0.125;
+    const pos = [], uvs = [], idx = [];
+    let lastX = side * 0.004;
+    for (let j = 0; j <= NY; j++) {
+      for (let i = 0; i <= NX; i++) {
+        const z = CZ + (i / NX - 0.5) * LEN, y = CY + (j / NY - 0.5) * HGT;
+        ray.set(new THREE.Vector3(side * 0.5, y, z), new THREE.Vector3(-side, 0, 0));
+        const hit = ray.intersectObject(plate, false)[0];
+        if (hit) lastX = hit.point.x;
+        pos.push(lastX + side * 0.0018, y, z);
+        // seen from outside, the car's nose is to the left on the car's left side and to the right on its right side
+        uvs.push(side > 0 ? 1 - i / NX : i / NX, j / NY);
+      }
+    }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g.toNonIndexed();
+  };
+  const fwBadgeL = makeEndplateBadge(fwEndplateL, 1);
+  const fwBadgeR = makeEndplateBadge(fwEndplateR, -1);
 
   // 6. Lowered Flat-Blade Aero FIA 2026 Halo w/ Sculpted Y-Fillet!
   const halo = buildFia2026Halo();
@@ -1838,6 +1942,8 @@ function getSharedGeos() {
     fwFlap3,
     fwEndplateL,
     fwEndplateR,
+    fwBadgeL,
+    fwBadgeR,
     fwFootplateL,
     fwFootplateR,
     rwMain,
@@ -2039,6 +2145,7 @@ export class F1CarModel {
         transparent: true,
         alphaTest: 0.15,
         depthWrite: false,
+        side: THREE.DoubleSide,
       });
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
@@ -2336,7 +2443,7 @@ export class F1CarModel {
       this.accentMat, this.wheelCoverMat, this.wheelRingMat,
       this.carbonMat, this.finNumMat, this.gloveMat, this.gloveAccentMat,
       this.sleeveMat, this.tireMat, this.rimMat, this.sidewallMat,
-      this.sidewallBlurMat, this.rainLightMat, ...(this.brakeDiscMats || []),
+      this.sidewallBlurMat, this.rainLightMat, this.helmetMat, this.helmetVentMat, ...(this.brakeDiscMats || []),
       ...(this.swLedMats || []),
     ].filter(Boolean));
 
@@ -2533,6 +2640,17 @@ export class F1CarModel {
     const floor = this._shadow(new THREE.Mesh(this.geos.floor, this.carbonMat));
     floor.position.set(0, 0.046, 0);
     this.chassis.add(floor);
+
+    // Floor fences: two upright carbon strakes each side at the floor's leading edge, ahead of the sidepod, angled
+    // outwards like the big outer vane (the reference shows a row of them; the floor edge used to be plain).
+    for (const s of [-1, 1]) {
+      for (const [x, z, len, h] of [[0.46, 0.80, 0.36, 0.150], [0.61, 0.87, 0.34, 0.115]]) {
+        const fence = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.007, h, len), this.carbonMat));
+        fence.position.set(s * x, 0.052 + h * 0.5, z);
+        fence.rotation.y = s * 0.26;
+        this.chassis.add(fence);
+      }
+    }
 
     // Dark carbon under-sidepod structural core tucked cleanly inside the sculpted waist
     const underCore = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.130, 2.55), this.carbonMat));
@@ -2772,7 +2890,16 @@ export class F1CarModel {
       // LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE (+45% longer fore-to-aft, ZERO elf-shoe curl! Refs 3, 4, 7, 8!)
       const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.solidPaintMat));
       foot.position.set(s * 0.752, -0.010, 0.01);
+      foot.scale.x = 0.55; // reaches 14 cm outboard of the endplate instead of 26 cm, as in the reference
       fwGroup.add(foot);
+
+      // Roundel (FIA car) / race number (team cars) wrapped onto the curved outer face of the endplate
+      const badgeGeo = s > 0 ? this.geos.fwBadgeL : this.geos.fwBadgeR;
+      if (badgeGeo && this.finNumMat) {
+        const fb = new THREE.Mesh(badgeGeo, this.finNumMat);
+        fb.position.set(s * 0.752, -0.010, 0.01);
+        fwGroup.add(fb);
+      }
     }
     this.chassis.add(fwGroup);
 
@@ -2804,6 +2931,14 @@ export class F1CarModel {
     for (const s of [-1, 1]) {
       const rep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.rwEndplateL : this.geos.rwEndplateR, this.solidPaintMat));
       rwGroup.add(rep);
+
+      // Roundel (FIA car) or race number (team cars) on the outer face of each rear wing endplate
+      if (this.finNumMat) {
+        const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.232, 0.145), this.finNumMat);
+        badge.position.set(s * 0.5768, -0.005, -0.085);
+        badge.rotation.y = s * Math.PI * 0.5;
+        rwGroup.add(badge);
+      }
 
       // Flush vertical red FIA rear safety LED strip embedded cleanly inside rear trailing edge
       // The strip follows the endplate's own rear edge: built from short pieces, each centred on the plate at its
@@ -3027,8 +3162,9 @@ export class F1CarModel {
       helmetTilt.scale.setScalar(1.10); // real helmet size: ~27 cm wide, 30 cm tall and long (it read as too small in the car)
       helmetGrp.add(helmetTilt);
 
-      const hMat = new THREE.MeshPhysicalMaterial({
-        map: getHelmetCrownTexture(),
+      this.helmetKey = LIVERY_HELMET[this.liveryKey] || 'classic';
+      const hMat = this.helmetMat = new THREE.MeshPhysicalMaterial({
+        map: getHelmetCrownTexture(this.helmetKey),
         color: 0xffffff,
         roughness: 0.10,
         metalness: 0.18,
@@ -3073,7 +3209,7 @@ export class F1CarModel {
       }
 
       // Small body-coloured (yellow) crown vents and visor pivots, as on the classic helmet
-      const helmetVentMat = new THREE.MeshPhysicalMaterial({ color: 0xf6c400, roughness: 0.2, metalness: 0.1, clearcoat: 1.0 });
+      const helmetVentMat = this.helmetVentMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(HELMET_DESIGNS[this.helmetKey].base), roughness: 0.2, metalness: 0.1, clearcoat: 1.0 });
       for (const s of [-1, 1]) {
         const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.005, 20), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
@@ -3159,7 +3295,7 @@ export class F1CarModel {
         this.chassis.add(stay);
       };
       // Inner stay: from the cockpit side up and out to the inner end of the housing
-      addStay(0.31, (mirrorDeckY(0.31, 0.50) ?? 0.63) - 0.015, 0.500, 0.535, 0.700, 0.500);
+      addStay(0.31, (mirrorDeckY(0.31, 0.50) ?? 0.63) - 0.015, 0.500, 0.556, 0.700, 0.500);
       // Lower stay: from the top of the sidepod up to the underside of the housing
       const footX = [0.56, 0.50, 0.44, 0.38].find((x) => mirrorDeckY(x, 0.497) !== null) ?? 0.38;
       addStay(footX, (mirrorDeckY(footX, 0.497) ?? 0.58) - 0.015, 0.497, 0.610, 0.692, 0.497);
@@ -3167,18 +3303,20 @@ export class F1CarModel {
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
       mShell.position.set(s * 0.632, 0.706, 0.500);
+      mShell.scale.set(0.72, 0.82, 0.86); // slimmer housing, closer to the reference (it read as a brick)
       this.chassis.add(mShell);
 
       if (!this.isGhost) {
         const mBezel = new THREE.Mesh(this.geos.mirrorGlass, mirrorBezelMat);
-        mBezel.scale.set(1.06, 1.12, 1);
+        mBezel.scale.set(1.06 * 0.72, 1.12 * 0.82, 1);
         mBezel.rotation.y = Math.PI;
-        mBezel.position.set(s * 0.632, 0.706, 0.472);
+        mBezel.position.set(s * 0.632, 0.706, 0.4755);
         this.chassis.add(mBezel);
 
         const mGlass = new THREE.Mesh(this.geos.mirrorGlass, mirrorGlassMat);
         mGlass.rotation.y = Math.PI;
-        mGlass.position.set(s * 0.632, 0.706, 0.469);
+        mGlass.scale.set(0.72, 0.82, 1);
+        mGlass.position.set(s * 0.632, 0.706, 0.4725);
         this.chassis.add(mGlass);
       }
     }
@@ -3816,11 +3954,24 @@ export class F1CarModel {
     }
   }
 
+  /** Paint the driver's helmet. key = one of HELMET_DESIGNS; null / unknown = the team's default helmet. */
+  setHelmet(key) {
+    if (this.isGhost || !this.helmetMat) return;
+    this._helmetChosen = HELMET_DESIGNS[key] ? key : null;
+    const use = this._helmetChosen || LIVERY_HELMET[this.liveryKey] || 'classic';
+    if (use === this.helmetKey) return;
+    this.helmetKey = use;
+    this.helmetMat.map = getHelmetCrownTexture(use);
+    this.helmetMat.needsUpdate = true;
+    if (this.helmetVentMat) this.helmetVentMat.color.set(HELMET_DESIGNS[use].base);
+  }
+
   setLivery(key) {
     if (this.isGhost) return;
     const liv = LIVERIES[key] || LIVERIES.brasil;
     this._applyPaintCoat(liv);
     this.liveryKey = key;
+    this.setHelmet(this._helmetChosen); // a driver without a chosen helmet wears the team's
     this.paintMat.map = getLiveryBodyTexture(key, liv);
     this.paintMat.metalness = liv.metalness;
     this.paintMat.roughness = liv.roughness;

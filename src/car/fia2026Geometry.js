@@ -505,7 +505,7 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
   // surface all the way round, so there is no tube sitting on top of the car and no ragged line where two shapes cross.
   const conformingRim = (geo) => {
     const topY = makeTopHeightSampler(geo, 0.45, -0.45, 1.0);
-    const nS = 132, PROF = 7, stride = PROF + 1;
+    const nS = 132, PROF = 8, stride = PROF + 1;
     const pos = [], uvs = [], idx = [];
     const p = new THREE.Vector3(), tang = new THREE.Vector3(), out = new THREE.Vector3();
     const frame = (i) => {
@@ -536,40 +536,41 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       for (let k = -n; k <= n; k++) sum += arr[(i + k + nS * 2) % nS];
       return sum / (2 * n + 1);
     };
-    // Measure the body under the lip at every station first...
-    const h58 = [], h40 = [], h22 = [], crownRaw = [];
+    // Measure the body round the opening at every station first...
+    const h86 = [], h66 = [], h48 = [], h30 = [];
     for (let i = 0; i < nS; i++) {
       frame(i);
-      const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the lip runs in a smooth line
+      const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the edge runs in a smooth line
       // Ignore anything standing well above the opening's edge (the engine cover's front face rises right behind the
-      // cockpit): the lip must lie on the deck round the opening, not climb the face of the air intake.
+      // cockpit): the surround must lie on the deck round the opening, not climb the face of the air intake.
       const at = (ro) => {
         const h = topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo));
         return h !== null && h < p.y + 0.10 ? h : null;
       };
-      const a58 = at(0.058) ?? p.y, a40 = at(0.040) ?? a58, a22 = at(0.022) ?? a40;
-      h58.push(a58); h40.push(a40); h22.push(a22);
-      crownRaw.push(Math.max(a22, a40) + 0.007);
+      const a86 = at(0.086) ?? p.y, a66 = at(0.066) ?? a86, a48 = at(0.048) ?? a66, a30 = at(0.030) ?? a48;
+      h86.push(a86); h66.push(a66); h48.push(a48); h30.push(a30);
     }
-    // ...then build it with the crown height averaged along the edge: the body mesh is slightly stepped right at the
-    // opening, and following it point by point made the lip look rippled.
+    // ...then build the surround as a swelling of the body itself rather than a ring laid on top of it: it leaves the
+    // body surface 9 cm out, rises in one soft sweep to the edge of the opening and only there rolls tightly down into
+    // the tub. It stands low at the front and clearly higher round the driver's shoulders and behind the head.
     for (let i = 0; i <= nS; i++) {
       frame(i);
       const k = i % nS;
       const eo = avg(edge, k, 4);
-      const cS = avg(crownRaw, k, 5);
-      const h58S = avg(h58, k, 4);
-      const h40S = avg(h40, k, 4);
-      const h22S = avg(h22, k, 4);
-      // Tuck outer rim skirt cleanly -6mm INTO the body surface (eliminates the bright jagged "glued-on" edge!)
+      const b86 = avg(h86, k, 5), b66 = avg(h66, k, 5), b48 = avg(h48, k, 5), b30 = avg(h30, k, 5);
+      const ref = Math.max(b48, b30);
+      // The height now comes from the body itself (its collar round the opening); this part is only the slim
+      // rolled edge that finishes it: 5 mm proud, 4.5 cm wide, turning tightly down into the tub.
+      const crown = ref + 0.005;
       const prof = [
-        [0.060, h58S - 0.006],
-        [0.042, Math.min(h40S + 0.001, cS - 0.002)],
-        [0.022, Math.max(h22S + 0.002, cS - 0.001)],
-        [0.004, cS],
-        [-0.016, cS - 0.008],
-        [-0.026, cS - 0.065],
-        [0.020, cS - 0.075],
+        [0.046, Math.min(b48, b66 + 0.02) - 0.006],
+        [0.030, Math.min(b30 + 0.002, crown - 0.002)],
+        [0.016, crown - 0.001],
+        [0.004, crown],
+        [-0.007, crown - 0.004],
+        [-0.014, crown - 0.016],
+        [-0.016, crown - 0.075],
+        [0.020, crown - 0.085],
       ];
       for (let j = 0; j <= PROF; j++) {
         const [ro, y] = prof[j % PROF];

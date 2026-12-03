@@ -468,6 +468,21 @@ function computeBody() {
         pz += COVER_RAKE * rakeFade * Math.min(1, Math.max(0, (py - 0.80) / 0.18)) * (1 - smoothstep(0.16, 0.26, Math.abs(px)));
       }
 
+      // Cockpit surround, shaped as part of the body: the deck swells up towards the edge of the opening - a little
+      // at the front, clearly more beside the driver's shoulders and behind the head - and falls away smoothly
+      // over ~13 cm, so the opening has a raised collar that belongs to the body instead of a ring laid on it.
+      if (py > 0.40 && py < 0.80 && z > -0.46 && z < 1.00 && Math.abs(px) < 0.44) {
+        const eW = 0.205 + 0.030 * smoothstep(0.76, 0.16, z);
+        const ax = Math.abs(px) / eW, az = Math.abs(z - 0.27) / 0.52;
+        const a3 = ax * ax * ax, z3 = az * az * az;
+        const rr = Math.cbrt(a3 + z3);
+        if (rr > 0.6) {
+          const dOut = Math.max(0, (rr - 1) * (eW * a3 + 0.52 * z3) / (a3 + z3)); // metres outside the edge
+          const collar = 0.007 + 0.036 * smoothstep(0.62, -0.10, z);
+          py += collar * (1 - smoothstep(0.0, 0.13, dOut)) * (1 - smoothstep(0.72, 0.80, py));
+        }
+      }
+
       // Cockpit opening: sink the deck inside the opening (the rolled lip is a separate part laid on this edge)
       if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
         const zIn = smoothstep(-0.16, 0.04, z) * (1 - smoothstep(0.62, 0.80, z));
