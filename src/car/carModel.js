@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   buildFia2026UnifiedBody,
   buildFia2026CockpitRim,
@@ -14,6 +15,70 @@ import {
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
+
+let _sennaHelmetPromise = null;
+function loadSennaHelmetTemplate() {
+  if (_sennaHelmetPromise) return _sennaHelmetPromise;
+  const base = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
+  const url = `${base.replace(/\/$/, '')}/models/senna-helmet.glb`;
+  const mats = {
+    helmet_yellow: new THREE.MeshPhysicalMaterial({
+      color: 0xffcf00, roughness: 0.12, metalness: 0.08,
+      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
+    }),
+    helmet_green: new THREE.MeshPhysicalMaterial({
+      color: 0x008c3b, roughness: 0.12, metalness: 0.08,
+      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
+    }),
+    helmet_blue: new THREE.MeshPhysicalMaterial({
+      color: 0x082a78, roughness: 0.12, metalness: 0.10,
+      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.35,
+    }),
+    helmet_white: new THREE.MeshPhysicalMaterial({
+      color: 0xf6f7fa, roughness: 0.10, metalness: 0.05,
+      clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.25,
+    }),
+    helmet_black: new THREE.MeshPhysicalMaterial({
+      color: 0x14161a, roughness: 0.42, metalness: 0.15,
+      clearcoat: 0.25, clearcoatRoughness: 0.25, envMapIntensity: 1.0,
+    }),
+    helmet_visor: new THREE.MeshPhysicalMaterial({
+      color: 0x1b232e, metalness: 0.88, roughness: 0.05,
+      clearcoat: 1.0, iridescence: 0.65, iridescenceIOR: 1.5,
+      envMapIntensity: 1.9, side: THREE.DoubleSide,
+    }),
+    helmet_clear: new THREE.MeshPhysicalMaterial({
+      color: 0xdce8f8, roughness: 0.06, metalness: 0.05,
+      clearcoat: 1.0, transparent: true, opacity: 0.42,
+      depthWrite: false, side: THREE.DoubleSide,
+    }),
+  };
+  _sennaHelmetPromise = new Promise((resolve, reject) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      url,
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          if (!obj.isMesh) return;
+          if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
+          const key = Object.keys(mats).find((k) => obj.name === k || obj.name.startsWith(k));
+          if (key) obj.material = mats[key];
+          const isClear = key === 'helmet_clear';
+          obj.castShadow = !isClear;
+          obj.receiveShadow = true;
+        });
+        resolve(root);
+      },
+      undefined,
+      (err) => {
+        console.warn('[SennaHelmet] Failed to load GLB, keeping procedural helmet:', err);
+        reject(err);
+      },
+    );
+  });
+  return _sennaHelmetPromise;
+}
 
 export const LIVERIES = {
   brasil: {
@@ -2071,11 +2136,11 @@ export class F1CarModel {
       });
       this.rwFlapMat = new THREE.MeshPhysicalMaterial({
         map: getRearWingFlapTexture(this.liveryKey, liv),
-        metalness: liv.metalness * 0.8,
-        roughness: 0.22,
-        clearcoat: 0.96,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.04,
+        metalness: liv.metalness * 0.65,
+        roughness: 0.30,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 0.65,
       });
       this.fwMainMat = new THREE.MeshPhysicalMaterial({
         map: getFrontWingMainTexture(this.liveryKey, liv),
@@ -2761,12 +2826,12 @@ export class F1CarModel {
       }
     }
 
-    // 4. Crisp Rectangular-Box Dual-Pod FIA 2026 Broadcast T-Cam Housing on Slim Airfoil Stalk (Refs 1, 2, 3, 6, 8!)
+    // 4. Crisp Dual-Pod FIA 2026 Broadcast T-Cam Housing on Clear Airfoil Stalk (Refs 1, 2, 3, 6, 8!)
     const tCamGrp = new THREE.Group();
-    const tStemGeo = new THREE.CylinderGeometry(0.015, 0.022, 0.068, 12);
+    const tStemGeo = new THREE.CylinderGeometry(0.015, 0.022, 0.078, 12);
     const tStem = this._shadow(new THREE.Mesh(tStemGeo, this.carbonMat));
     tStem.scale.set(0.60, 1.0, 2.35);
-    tStem.position.set(0, 1.036, -0.365);
+    tStem.position.set(0, 1.046, -0.348);
     tStem.rotation.x = 0.08;
     tCamGrp.add(tStem);
 
@@ -2774,19 +2839,19 @@ export class F1CarModel {
       ? this.paintMat
       : new THREE.MeshStandardMaterial({ color: 0x2c323c, roughness: 0.40, metalness: 0.34 });
     const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.365, 0.032, 0.098), tBarMat));
-    tBarMain.position.set(0, 1.084, -0.360);
+    tBarMain.position.set(0, 1.096, -0.344);
     tCamGrp.add(tBarMain);
 
     const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.042, 0.118), this.carbonMat));
-    tPodRight.position.set(-0.098, 1.084, -0.356);
+    tPodRight.position.set(-0.098, 1.096, -0.340);
     tCamGrp.add(tPodRight);
 
     const tPodLeft = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.038, 0.110), this.carbonMat));
-    tPodLeft.position.set(0.145, 1.084, -0.358);
+    tPodLeft.position.set(0.145, 1.096, -0.342);
     tCamGrp.add(tPodLeft);
 
-    const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.038, 0.036), tBarMat);
-    tFin.position.set(0, 1.116, -0.362);
+    const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.040, 0.036), tBarMat);
+    tFin.position.set(0, 1.128, -0.346);
     tFin.rotation.x = -0.10;
     tCamGrp.add(tFin);
     this.chassis.add(tCamGrp);
@@ -2803,16 +2868,16 @@ export class F1CarModel {
           iridescenceIOR: 1.6,
           envMapIntensity: 1.55,
         });
-    const exhGeo = new THREE.CylinderGeometry(0.056, 0.062, 0.34, 22, 1, true);
+    const exhGeo = new THREE.CylinderGeometry(0.064, 0.070, 0.36, 24, 1, true);
     exhGeo.rotateX(Math.PI * 0.5);
     const exhaust = new THREE.Mesh(exhGeo, copperExhMat);
     exhaust.position.set(0, 0.500, -2.18); // exits from the middle of the engine cover's (now taller) end
     this.chassis.add(exhaust);
-    const exhRim = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.005, 8, 24), copperExhMat);
-    exhRim.position.set(0, 0.500, -2.350);
+    const exhRim = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.0055, 8, 24), copperExhMat);
+    exhRim.position.set(0, 0.500, -2.360);
     this.chassis.add(exhRim);
     if (!this.isGhost) {
-      const exhInner = new THREE.Mesh(new THREE.CircleGeometry(0.053, 18), deepDuctMat);
+      const exhInner = new THREE.Mesh(new THREE.CircleGeometry(0.061, 18), deepDuctMat);
       exhInner.rotation.y = Math.PI;
       exhInner.position.set(0, 0.500, -2.12);
       this.chassis.add(exhInner);
@@ -2883,22 +2948,22 @@ export class F1CarModel {
     }
 
     for (const s of [-1, 1]) {
-      // TALL (~65% tire OD!), THIN, INWARD-CAMBERED curved front endplate seated inboard at |x|=0.752m (Refs 2, 3, 5, 7!)
+      // TALL (~50% tire OD!), THIN, INWARD-CAMBERED curved front endplate seated cleanly inboard at |x|=0.728m (Refs 2, 3, 5, 7!)
       const ep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwEndplateL : this.geos.fwEndplateR, this.solidPaintMat));
-      ep.position.set(s * 0.752, -0.010, 0.01);
+      ep.position.set(s * 0.728, -0.010, 0.01);
       fwGroup.add(ep);
 
-      // LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE (+45% longer fore-to-aft, ZERO elf-shoe curl! Refs 3, 4, 7, 8!)
+      // LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE strictly flush inside front tire outer edge (Refs 3, 4, 7, 8!)
       const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.solidPaintMat));
-      foot.position.set(s * 0.752, -0.010, 0.01);
-      foot.scale.x = 0.55; // reaches 14 cm outboard of the endplate instead of 26 cm, as in the reference
+      foot.position.set(s * 0.728, -0.010, 0.01);
+      foot.scale.x = 0.68; // fuller tunnel width while staying strictly inside front tire outer edge (0.728 + 0.166 = 0.894m)
       fwGroup.add(foot);
 
       // Roundel (FIA car) / race number (team cars) wrapped onto the curved outer face of the endplate
       const badgeGeo = s > 0 ? this.geos.fwBadgeL : this.geos.fwBadgeR;
       if (badgeGeo && this.finNumMat) {
         const fb = new THREE.Mesh(badgeGeo, this.finNumMat);
-        fb.position.set(s * 0.752, -0.010, 0.01);
+        fb.position.set(s * 0.728, -0.010, 0.01);
         fwGroup.add(fb);
       }
     }
@@ -3163,6 +3228,14 @@ export class F1CarModel {
       helmetTilt.scale.setScalar(1.10); // real helmet size: ~27 cm wide, 30 cm tall and long (it read as too small in the car)
       helmetGrp.add(helmetTilt);
 
+      const procHelmetGrp = this.procHelmetGrp = new THREE.Group();
+      helmetTilt.add(procHelmetGrp);
+
+      const stlHelmetGrp = this.stlHelmetGrp = new THREE.Group();
+      stlHelmetGrp.visible = false;
+      helmetTilt.add(stlHelmetGrp);
+      this._stlHelmetLoaded = false;
+
       this.helmetKey = LIVERY_HELMET[this.liveryKey] || 'classic';
       const hMat = this.helmetMat = new THREE.MeshPhysicalMaterial({
         map: getHelmetCrownTexture(this.helmetKey),
@@ -3175,7 +3248,7 @@ export class F1CarModel {
       });
       // Sculpted angular Bell HP77-style FIA 8860 F1 helmet (bold chinbar, faceted cheeks, recessed eyeport, rear spoiler!)
       const helmet = this._shadow(new THREE.Mesh(this.geos.helmetGeos.shell, hMat));
-      helmetTilt.add(helmet);
+      procHelmetGrp.add(helmet);
 
       // Recessed wrap-around iridescent mirror polycarbonate visor
       const visorMat = new THREE.MeshPhysicalMaterial({
@@ -3188,11 +3261,11 @@ export class F1CarModel {
         envMapIntensity: 1.9,
         side: THREE.DoubleSide,
       });
-      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.visor, visorMat));
+      procHelmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.visor, visorMat));
 
       // Mandatory FIA Zylon protective carbon brow strip above visor
-      helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.zylonStrip, this.carbonMat));
-      if (this.geos.helmetGeos.visorSeal) helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.visorSeal, alcantaraMat));
+      procHelmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.zylonStrip, this.carbonMat));
+      if (this.geos.helmetGeos.visorSeal) procHelmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.visorSeal, alcantaraMat));
       const hAnch = this.geos.helmetGeos.anchors || { vent: [0.035, 0.115, 0.087], pivot: [0.121, 0.02, 0.04], baseFront: 0.12, baseRear: -0.12 };
 
       // Clear/tinted rear aero spoiler winglet wrapping around rear crown
@@ -3206,7 +3279,7 @@ export class F1CarModel {
         side: THREE.DoubleSide,
       });
       if (this.geos.helmetGeos.spoiler?.attributes?.position?.count > 0) {
-        helmetTilt.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
+        procHelmetGrp.add(new THREE.Mesh(this.geos.helmetGeos.spoiler, spoilerMat));
       }
 
       // Small body-coloured (yellow) crown vents and visor pivots, as on the classic helmet
@@ -3215,7 +3288,7 @@ export class F1CarModel {
         const pivotBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.005, 20), this.rimMat);
         pivotBolt.rotation.z = Math.PI * 0.5;
         pivotBolt.position.set(s * hAnch.pivot[0], hAnch.pivot[1], hAnch.pivot[2]);
-        helmetTilt.add(pivotBolt);
+        procHelmetGrp.add(pivotBolt);
 
         // Low rounded vent bump sitting on the front of the dome, just above the green band
         const topVent = new THREE.Group();
@@ -3229,7 +3302,7 @@ export class F1CarModel {
         const ventSlot = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.0028, 0.004), alcantaraMat);
         ventSlot.position.set(0, 0.0012, 0.0122);
         topVent.add(ventSlot);
-        helmetTilt.add(topVent);
+        procHelmetGrp.add(topVent);
       }
 
       // Thin black rubber lip around the flat underside of the classic shell
@@ -3237,7 +3310,17 @@ export class F1CarModel {
       neckGasket.rotation.x = Math.PI * 0.5;
       neckGasket.scale.set(1.0, (hAnch.baseFront - hAnch.baseRear) / 2 / 0.104, 1.0);
       neckGasket.position.set(0, -0.111, (hAnch.baseFront + hAnch.baseRear) / 2);
-      helmetTilt.add(neckGasket);
+      procHelmetGrp.add(neckGasket);
+
+      // Load the multi-part Senna STL-derived GLB helmet for the classic design
+      loadSennaHelmetTemplate()
+        .then((template) => {
+          const clone = template.clone(true);
+          stlHelmetGrp.add(clone);
+          this._stlHelmetLoaded = true;
+          this._syncHelmetVisibility();
+        })
+        .catch(() => {});
 
       this.chassis.add(helmetGrp);
       this.helmetGrp = helmetGrp;
@@ -3295,11 +3378,10 @@ export class F1CarModel {
         stay.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize());
         this.chassis.add(stay);
       };
-      // Inner stay: from the cockpit side up and out to the inner end of the housing
-      addStay(0.31, (mirrorDeckY(0.31, 0.50) ?? 0.63) - 0.015, 0.500, 0.556, 0.700, 0.500);
-      // Lower stay: from the top of the sidepod up to the underside of the housing
-      const footX = [0.56, 0.50, 0.44, 0.38].find((x) => mirrorDeckY(x, 0.497) !== null) ?? 0.38;
-      addStay(footX, (mirrorDeckY(footX, 0.497) ?? 0.58) - 0.015, 0.497, 0.610, 0.692, 0.497);
+      // Inner stay: sleek horizontal aero blade from cockpit side straight out to inner end of mirror housing (Ref 3 & 4!)
+      addStay(0.285, 0.682, 0.500, 0.558, 0.700, 0.500);
+      // Outer vertical stay: drops cleanly onto the solid painted sidepod brow deck (Ref 4!)
+      addStay(0.568, 0.548, 0.448, 0.605, 0.692, 0.492);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
@@ -3955,16 +4037,26 @@ export class F1CarModel {
     }
   }
 
+  _syncHelmetVisibility() {
+    const useStl = this.helmetKey === 'classic' && this._stlHelmetLoaded;
+    if (this.stlHelmetGrp) this.stlHelmetGrp.visible = useStl;
+    if (this.procHelmetGrp) this.procHelmetGrp.visible = !useStl;
+  }
+
   /** Paint the driver's helmet. key = one of HELMET_DESIGNS; null / unknown = the team's default helmet. */
   setHelmet(key) {
     if (this.isGhost || !this.helmetMat) return;
     this._helmetChosen = HELMET_DESIGNS[key] ? key : null;
     const use = this._helmetChosen || LIVERY_HELMET[this.liveryKey] || 'classic';
-    if (use === this.helmetKey) return;
+    if (use === this.helmetKey) {
+      this._syncHelmetVisibility();
+      return;
+    }
     this.helmetKey = use;
     this.helmetMat.map = getHelmetCrownTexture(use);
     this.helmetMat.needsUpdate = true;
     if (this.helmetVentMat) this.helmetVentMat.color.set(HELMET_DESIGNS[use].base);
+    this._syncHelmetVisibility();
   }
 
   setLivery(key) {

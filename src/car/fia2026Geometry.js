@@ -148,14 +148,14 @@ const UNIFIED_BODY_CTRL = [
   { z:  0.040, wMax: 0.765, yBot: 0.057, yDeck: 0.614, dorsalH: 0.000, dorsalW: 0.162, uc: 0.13, podMix: 0.94 },
   { z: -0.160, wMax: 0.834, yBot: 0.055, yDeck: 0.602, dorsalH: 0.000, dorsalW: 0.145, uc: 0.13, podMix: 0.99 },
   // Peak lush teardrop width (0.842m) shifted smoothly behind cockpit (z=-0.35), FULL deep convex belly down to floor!
-  // Matches the rounded horseshoe air intake arch (dorsalW=0.106 @ z=-0.365) then smoothly narrows down toward tail!
-  { z: -0.180, wMax: 0.836, yBot: 0.055, yDeck: 0.600, dorsalH: 0.000, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
-  { z: -0.295, wMax: 0.841, yBot: 0.055, yDeck: 0.594, dorsalH: 0.025, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
-  { z: -0.365, wMax: 0.842, yBot: 0.055, yDeck: 0.590, dorsalH: 0.409, dorsalW: 0.106, uc: 0.12, podMix: 1.00 },
-  { z: -0.620, wMax: 0.816, yBot: 0.056, yDeck: 0.566, dorsalH: 0.405, dorsalW: 0.150, uc: 0.12, podMix: 1.00 },
-  { z: -0.920, wMax: 0.745, yBot: 0.058, yDeck: 0.534, dorsalH: 0.398, dorsalW: 0.175, uc: 0.13, podMix: 1.00 },
-  { z: -1.260, wMax: 0.618, yBot: 0.064, yDeck: 0.492, dorsalH: 0.368, dorsalW: 0.150, uc: 0.14, podMix: 0.98 },
-  { z: -1.580, wMax: 0.440, yBot: 0.078, yDeck: 0.446, dorsalH: 0.312, dorsalW: 0.105, uc: 0.11, podMix: 0.84 },
+  // Full, muscular FIA 2026 dolphin engine cover spine holding height cleanly to z=-1.26 (Refs 2, 6, 10!)
+  { z: -0.180, wMax: 0.836, yBot: 0.055, yDeck: 0.600, dorsalH: 0.000, dorsalW: 0.110, uc: 0.12, podMix: 1.00 },
+  { z: -0.295, wMax: 0.841, yBot: 0.055, yDeck: 0.594, dorsalH: 0.025, dorsalW: 0.110, uc: 0.12, podMix: 1.00 },
+  { z: -0.365, wMax: 0.842, yBot: 0.055, yDeck: 0.590, dorsalH: 0.412, dorsalW: 0.112, uc: 0.12, podMix: 1.00 },
+  { z: -0.620, wMax: 0.816, yBot: 0.056, yDeck: 0.566, dorsalH: 0.418, dorsalW: 0.150, uc: 0.12, podMix: 1.00 },
+  { z: -0.920, wMax: 0.745, yBot: 0.058, yDeck: 0.534, dorsalH: 0.418, dorsalW: 0.175, uc: 0.13, podMix: 1.00 },
+  { z: -1.260, wMax: 0.618, yBot: 0.064, yDeck: 0.492, dorsalH: 0.392, dorsalW: 0.150, uc: 0.14, podMix: 0.98 },
+  { z: -1.580, wMax: 0.440, yBot: 0.078, yDeck: 0.446, dorsalH: 0.335, dorsalW: 0.105, uc: 0.11, podMix: 0.84 },
   // Extended sleek dorsal spine reaching cleanly to just ahead of rear axle (z=-1.84) before compact Ref 2 dorsal step!
   { z: -1.800, wMax: 0.285, yBot: 0.122, yDeck: 0.425, dorsalH: 0.252, dorsalW: 0.068, uc: 0.05, podMix: 0.54 },
   { z: -1.910, wMax: 0.210, yBot: 0.195, yDeck: 0.455, dorsalH: 0.092, dorsalW: 0.068, uc: 0.00, podMix: 0.22 },
@@ -724,16 +724,15 @@ export function buildFia2026AirboxIntake() {
     return g;
   };
 
-  // ULTRA-CLEAN FLUSH HORSESHOE FRONT BEZEL + 100% PITCH-BLACK HOLLOW THROAT (v33!)
-  // 5-ring smooth monotonic fairing matching unifiedBody's exact horseshoe arch (zero melted bead step under T-cam!)
-  const rOutFront = makeHorseshoe({ rxTop: 0.088, rxBot: 0.104, yBot: 0.745, yTop: 1.000, zTop: -0.285, zBot: -0.305 });
-  const rOut1     = makeHorseshoe({ rxTop: 0.089, rxBot: 0.105, yBot: 0.743, yTop: 0.999, zTop: -0.312, zBot: -0.324 });
-  const rOut2     = makeHorseshoe({ rxTop: 0.089, rxBot: 0.105, yBot: 0.740, yTop: 0.997, zTop: -0.342, zBot: -0.350 });
-  const rOutTuck  = makeHorseshoe({ rxTop: 0.078, rxBot: 0.092, yBot: 0.735, yTop: 0.982, zTop: -0.382, zBot: -0.388 });
+  // ULTRA-CLEAN FLUSH HORSESHOE FRONT BEZEL + 100% PITCH-BLACK HOLLOW THROAT (v35 — bold Ref 3 oval!)
+  const rOutFront = makeHorseshoe({ rxTop: 0.098, rxBot: 0.114, yBot: 0.745, yTop: 1.006, zTop: -0.285, zBot: -0.305 });
+  const rOut1     = makeHorseshoe({ rxTop: 0.099, rxBot: 0.115, yBot: 0.743, yTop: 1.005, zTop: -0.312, zBot: -0.324 });
+  const rOut2     = makeHorseshoe({ rxTop: 0.099, rxBot: 0.115, yBot: 0.740, yTop: 1.002, zTop: -0.342, zBot: -0.350 });
+  const rOutTuck  = makeHorseshoe({ rxTop: 0.088, rxBot: 0.102, yBot: 0.735, yTop: 0.986, zTop: -0.382, zBot: -0.388 });
 
-  const rInLip    = makeHorseshoe({ rxTop: 0.078, rxBot: 0.094, yBot: 0.757, yTop: 0.988, zTop: -0.289, zBot: -0.309 });
-  const rInMid    = makeHorseshoe({ rxTop: 0.072, rxBot: 0.088, yBot: 0.756, yTop: 0.975, zTop: -0.308, zBot: -0.318 });
-  const rInDeep   = makeHorseshoe({ rxTop: 0.060, rxBot: 0.074, yBot: 0.752, yTop: 0.942, zTop: -0.326, zBot: -0.326 });
+  const rInLip    = makeHorseshoe({ rxTop: 0.088, rxBot: 0.104, yBot: 0.757, yTop: 0.994, zTop: -0.289, zBot: -0.309 });
+  const rInMid    = makeHorseshoe({ rxTop: 0.082, rxBot: 0.098, yBot: 0.756, yTop: 0.980, zTop: -0.308, zBot: -0.318 });
+  const rInDeep   = makeHorseshoe({ rxTop: 0.068, rxBot: 0.082, yBot: 0.752, yTop: 0.945, zTop: -0.326, zBot: -0.326 });
 
   const airboxOuter = loft([rOutFront, rOut1, rOut2, rOutTuck], { capBack: false });
 
@@ -984,16 +983,15 @@ export function buildFia2026FloorAndBargeboard() {
   };
 
   const makeBargeboardAndScroll = (s) => {
-    // Part A: TALL (~42% tire height!) vertical-leading-edge curving 3D in-wash bargeboard w/ sleek CONVEX top arch!
-    // Matches Refs 1, 2, 4, 5, 6, 8, 9 cleanly — NO blocky rectangular floor shelf!
+    // Part A: Sleek curving 3D in-wash bargeboard w/ gently rounded top-front leading edge (exact Ref 2 & Ref 10!)
     const inwashVane = makeLoftedBlade(s, [
-      { z:  1.08, xBot: 0.900, xTop: 0.925, yBot: 0.044, yTop: 0.398, thick: 0.017 },
-      { z:  0.94, xBot: 0.875, xTop: 0.900, yBot: 0.044, yTop: 0.390, thick: 0.018 },
-      { z:  0.74, xBot: 0.825, xTop: 0.840, yBot: 0.045, yTop: 0.345, thick: 0.017 },
-      { z:  0.50, xBot: 0.755, xTop: 0.755, yBot: 0.046, yTop: 0.260, thick: 0.015 },
-      { z:  0.26, xBot: 0.680, xTop: 0.675, yBot: 0.048, yTop: 0.160, thick: 0.014 },
-      { z:  0.08, xBot: 0.625, xTop: 0.620, yBot: 0.050, yTop: 0.095, thick: 0.012 },
-    ], 26, 8, 0.022);
+      { z:  1.08, xBot: 0.895, xTop: 0.918, yBot: 0.044, yTop: 0.338, thick: 0.016 },
+      { z:  0.96, xBot: 0.875, xTop: 0.896, yBot: 0.044, yTop: 0.356, thick: 0.017 },
+      { z:  0.74, xBot: 0.822, xTop: 0.836, yBot: 0.045, yTop: 0.312, thick: 0.016 },
+      { z:  0.50, xBot: 0.752, xTop: 0.752, yBot: 0.046, yTop: 0.236, thick: 0.015 },
+      { z:  0.26, xBot: 0.678, xTop: 0.674, yBot: 0.048, yTop: 0.148, thick: 0.013 },
+      { z:  0.08, xBot: 0.624, xTop: 0.620, yBot: 0.050, yTop: 0.092, thick: 0.012 },
+    ], 26, 8, 0.020);
 
     // Subtle slim horizontal floor-foot vane ONLY tucked along bottom edge of bargeboard (Ref 4 & Ref 5!)
     const footBlade = makeLoftedBlade(s, [
@@ -1034,7 +1032,7 @@ export function buildFia2026FloorAndBargeboard() {
  *   - 3D cambered deep-chord 3-element blades w/ tighter central V-dip & rising sculpted outer flaps (Ref 7!)
  */
 export function buildFia2026FrontWing() {
-  const HALF_SPAN = 0.752;
+  const HALF_SPAN = 0.728;
 
   // C2-smooth gull-wing wave: crisp tight U-valley under flush spoon nose, bold smooth mid-span arches!
   const evalWaveY = (ux, ampArch = 0.062, centerDip = 0.036, tipDrop = 0.020) => {
@@ -1096,18 +1094,18 @@ export function buildFia2026FrontWing() {
     return g;
   };
 
-  // Deeper, richer 3D-cambered 3-element nesting (prominent sculpted blue upper decks in Ref 7!)
+  // Tauter, crisper 3D-cambered 3-element gull-wing nesting (matches Ref 3 & Ref 7 low-slung M-wave!)
   const fwMain = makeSweptElement({
     span: HALF_SPAN * 2, chordCenter: 0.295, chordTip: 0.248, thick: 0.028, camber: 0.024,
-    sweepBack: 0.19, ampArch: 0.060, centerDip: 0.036, tipDrop: 0.020,
+    sweepBack: 0.19, ampArch: 0.048, centerDip: 0.028, tipDrop: 0.018,
   });
   const fwFlap2 = makeSweptElement({
     span: HALF_SPAN * 2 - 0.01, chordCenter: 0.205, chordTip: 0.198, thick: 0.024, camber: 0.030,
-    sweepBack: 0.15, ampArch: 0.056, centerDip: 0.022, tipDrop: 0.012, tipLift: 0.034,
+    sweepBack: 0.15, ampArch: 0.046, centerDip: 0.018, tipDrop: 0.010, tipLift: 0.032,
   });
   const fwFlap3 = makeSweptElement({
     span: HALF_SPAN * 2 - 0.02, chordCenter: 0.188, chordTip: 0.192, thick: 0.022, camber: 0.032,
-    sweepBack: 0.11, ampArch: 0.048, centerDip: 0.010, tipDrop: 0.006, tipLift: 0.068,
+    sweepBack: 0.11, ampArch: 0.040, centerDip: 0.008, tipDrop: 0.005, tipLift: 0.064,
   });
 
   // EXACT-HEIGHT (~50% front tire OD = 0.295m local -> 0.378m world, DEAD LEVEL w/ wheel hub & strictly BELOW nose in Ref 2!)
@@ -1164,7 +1162,7 @@ export function buildFia2026FrontWing() {
 
     const evalSurf = (u, v) => {
       const widthScale = 0.86 + 0.14 * smoothstep(0.0, 0.25, v);
-      const xLocal = s * u * 0.262 * widthScale;
+      const xLocal = s * u * 0.244 * widthScale;
       const rearT = smoothstep(0.05, 0.85, v);
       const lowDip = -0.016 * Math.exp(-Math.pow((u - 0.26) / 0.22, 2));
       const tunnelArch = Math.exp(-Math.pow((u - 0.74) / 0.28, 2)) * (0.028 + 0.022 * rearT);
