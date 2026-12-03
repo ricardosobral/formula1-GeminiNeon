@@ -186,6 +186,18 @@ const VIEW_PRESETS = {
     pos: [2.3, 0.55, 2.9],
     target: [0.78, 0.18, 2.35],
   },
+  pod_side: {
+    label: '23 SIDEPOD SHOULDER FROM THE SIDE',
+    ortho: false, fov: 26,
+    pos: [2.1, 0.80, 0.75],
+    target: [0.62, 0.48, 0.12],
+  },
+  pod_top: {
+    label: '24 SIDEPOD SHOULDER FROM ABOVE',
+    ortho: false, fov: 26,
+    pos: [1.25, 2.1, 0.55],
+    target: [0.55, 0.50, 0.15],
+  },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
     ortho: false,

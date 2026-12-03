@@ -335,8 +335,13 @@ function sectionCurve(pts) {
 
 /** How far back a point of the sidepod's front region is sheared, so the pod's leading edge is swept. */
 function podSweep(x, z) {
-  const g = Math.min(1.15, Math.max(0, (Math.abs(x) - 0.31) / 0.31));
-  return POD_SWEEP * g * smoothstep(0.0, POD_START_Z, z);
+  // The shear grows smoothly with distance from the tub and levels off gently towards the pod's outer edge. (It used to
+  // stop growing abruptly 67 cm out: where the widening pod crossed that line its outline suddenly changed direction -
+  // the kink on the pod's shoulder, about 20 cm behind the intake.) It also fades out over a longer stretch of the pod,
+  // so the outline runs back from the intake in one even sweep.
+  const u = Math.min(1, Math.max(0, (Math.abs(x) - 0.31) / 0.50));
+  const g = 1.15 * (2 * u - u * u);
+  return POD_SWEEP * g * smoothstep(-0.30, POD_START_Z, z);
 }
 
 const POD_EASE = 0.10;
