@@ -292,6 +292,8 @@ const car = new F1CarModel(textures.carbonMap, {
   isAI: params.get('ai') === '1', // ?ai=1 shows the car as the game builds the other cars on the grid (lighter model)
 });
 car.setCompound(initCompound);
+if (params.get('lite') === '1') car.forceDetail = 'lite'; // with ?ai=1: show the light model used for distant rivals
+else if (params.get('ai') === '1') car.forceDetail = 'full';
 scene.add(car.root);
 
 let showDriver = showDriverInit;

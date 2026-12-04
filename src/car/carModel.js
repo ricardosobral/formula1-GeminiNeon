@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import {
   buildFia2026UnifiedBody,
   buildFia2026CockpitRim,
@@ -65,6 +66,63 @@ function loadSennaHelmetTemplate() {
     );
   });
   return _sennaHelmetPromise;
+}
+
+/**
+ * A lighter triangle list for a heavy car part: about a fifth of the triangles, all of them between points of the
+ * original (the points, normals and texture coordinates are shared with it, nothing is copied or moved), never
+ * straying more than 12 mm from the original surface. Parts with identical geometry on different cars reuse one result.
+ */
+const _liteIndexCache = new Map();
+const _liteGeoCache = new WeakMap();
+function makeLiteGeometry(g) {
+  if (_liteGeoCache.has(g)) return _liteGeoCache.get(g);
+  const lite = buildLiteGeometry(g);
+  _liteGeoCache.set(g, lite);
+  return lite;
+}
+function buildLiteGeometry(g) {
+  const pos = g.attributes.position;
+  const nrm = g.attributes.normal, uv = g.attributes.uv;
+  const n = pos.count;
+  const idxSrc = g.index.array;
+  // cheap content signature (sizes + a sample of the points)
+  let sig = 0;
+  const pa = pos.array, step = Math.max(3, Math.floor(pa.length / 600));
+  for (let i = 0; i < pa.length; i += step) sig = (sig * 31 + Math.round(pa[i] * 4096)) | 0;
+  const key = `${idxSrc.length}|${n}|${sig}`;
+  let liteIdx = _liteIndexCache.get(key);
+  if (liteIdx === undefined) {
+    liteIdx = null;
+    try {
+      const indices = idxSrc instanceof Uint32Array ? idxSrc : new Uint32Array(idxSrc);
+      const positions = pa instanceof Float32Array && pos.itemSize === 3 ? pa : new Float32Array(pa);
+      const target = Math.floor(indices.length * 0.2 / 3) * 3;
+      let out;
+      if (nrm && uv && !nrm.isInterleavedBufferAttribute && !uv.isInterleavedBufferAttribute) {
+        const att = new Float32Array(n * 5);
+        for (let i = 0; i < n; i++) {
+          att[i * 5] = nrm.array[i * 3]; att[i * 5 + 1] = nrm.array[i * 3 + 1]; att[i * 5 + 2] = nrm.array[i * 3 + 2];
+          att[i * 5 + 3] = uv.array[i * 2]; att[i * 5 + 4] = uv.array[i * 2 + 1];
+        }
+        out = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, att, 5, [0.5, 0.5, 0.5, 0.5, 0.5], null, target, 0.012, ['ErrorAbsolute']);
+      } else {
+        out = MeshoptSimplifier.simplify(indices, positions, 3, target, 0.012, ['ErrorAbsolute']);
+      }
+      const res = out[0];
+      if (res && res.length >= 3 && res.length < indices.length * 0.8) liteIdx = n > 65535 ? new Uint32Array(res) : new Uint16Array(res);
+    } catch (e) {
+      console.warn('[car] could not build the light model for a part:', e);
+    }
+    _liteIndexCache.set(key, liteIdx);
+  }
+  if (!liteIdx) return null;
+  const lite = new THREE.BufferGeometry();
+  for (const name of Object.keys(g.attributes)) lite.setAttribute(name, g.attributes[name]);
+  lite.setIndex(new THREE.BufferAttribute(liteIdx, 1));
+  lite.boundingBox = g.boundingBox;
+  lite.boundingSphere = g.boundingSphere || (g.computeBoundingSphere(), g.boundingSphere);
+  return lite;
 }
 
 const HELMET_PATTERN_ID = { bands: 1, stripe: 2, cap: 3 };
@@ -2447,6 +2505,7 @@ export class F1CarModel {
     // Lossless static draw-call batching: merges non-animated car meshes sharing the same material & shadow flags!
     // Ghost: 143 -> 1 draw call; AI rivals: ~170 -> ~24 each; Player: ~256 -> ~90 (zero visual change!)
     this._batchStaticSubtrees();
+    this._buildDistanceDetail();
   }
 
   /** Soften downward aero squat visually (0.55x) while keeping 100% of positive kerb lift intact */
@@ -2730,6 +2789,58 @@ export class F1CarModel {
         batchContainer(wn.steerPivot, [wn.spinPivot], false);
       }
     }
+  }
+
+  /**
+   * Rival cars only. Every heavy part of the car gets a second, lighter triangle list over the SAME points (so the
+   * outline is made of real points of the full model), and the car switches between the two by how big it is in the
+   * picture being drawn: full model when the car is close, light one when it is small - far away, or in the mirrors.
+   * Call after the static parts have been merged.
+   */
+  _buildDistanceDetail() {
+    if (!this.isAI || this.isGhost) return;
+    this._detailPairs = [];
+    this._detailLite = false;
+    this.forceDetail = null; // 'full' | 'lite' | null (automatic); used by the car studio to inspect either model
+    const hook = new THREE.LOD();
+    hook.name = 'detail-switch';
+    const here = new THREE.Vector3(), eye = new THREE.Vector3();
+    hook.update = (camera) => {
+      if (!this._detailPairs.length) return;
+      let lite;
+      if (this.forceDetail) {
+        lite = this.forceDetail === 'lite';
+      } else {
+        here.setFromMatrixPosition(this.root.matrixWorld);
+        eye.setFromMatrixPosition(camera.matrixWorld);
+        const zoom = camera.zoom || 1;
+        const viewH = camera.isOrthographicCamera
+          ? (camera.top - camera.bottom) / zoom
+          : 2 * here.distanceTo(eye) * Math.tan((camera.fov || 50) * Math.PI / 360) / zoom;
+        // the car's 2 m width as a share of the picture height (a small picture, like the mirrors, counts as less)
+        const share = (2.0 / Math.max(viewH, 1e-3)) * (camera.userData.detailScale ?? 1);
+        // light model until the car is wider than about a third of the picture height (closer than ~5 m in the race views)
+        lite = this._detailLite ? share < 0.34 : share < 0.30;
+      }
+      if (lite === this._detailLite) return;
+      this._detailLite = lite;
+      for (const pr of this._detailPairs) pr.mesh.geometry = lite ? pr.lite : pr.full;
+    };
+    // the switch must be met before the car's parts when a picture is drawn: put it first among the children
+    this.root.add(hook);
+    this.root.children.unshift(this.root.children.pop());
+
+    MeshoptSimplifier.ready.then(() => {
+      this.root.updateWorldMatrix(true, true);
+      this.root.traverse((o) => {
+        if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
+        const g = o.geometry;
+        const pos = g?.attributes?.position;
+        if (!pos || !g.index || g.index.count < 3000 * 3 || pos.isInterleavedBufferAttribute) return;
+        const lite = makeLiteGeometry(g);
+        if (lite) this._detailPairs.push({ mesh: o, full: g, lite });
+      });
+    }).catch(() => {});
   }
 
   _shadow(mesh) {

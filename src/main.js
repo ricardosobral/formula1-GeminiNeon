@@ -218,6 +218,7 @@ class InterlagosSim {
     this.mirrorRT.texture.repeat.x = -1; // true horizontal optical mirror flip!
     this.mirrorRT.texture.offset.x = 1;
     this.mirrorCam = new THREE.PerspectiveCamera(50, 160 / 80, 0.35, 420);
+    this.mirrorCam.userData.detailScale = 0.12; // the mirror picture is only 80 pixels tall: rivals in it use their light model
     this._mirrorFrame = 0;
     this._tmpSunProj = new THREE.Vector3();
     this._tmpCamFwd = new THREE.Vector3();
@@ -474,6 +475,7 @@ class InterlagosSim {
         setTimeout(() => {
           const api = window.__INTERLAGOS__;
           if (!q.get('shot')) api.start();
+          if (q.get('ps')) api.teleport(Number(q.get('ps')), Number(q.get('pv')) || 200, 0); // ?ps=metres round the lap
           if (q.get('pcam')) api.setCameraMode(q.get('pcam'));
           const pdpr = Number(q.get('pdpr')); // pretend to be a bigger / sharper screen: render at this pixel ratio
           if (pdpr > 0) {
@@ -490,11 +492,13 @@ class InterlagosSim {
               const row = (o) => `${o.ms} ms, ${o.calls} calls, ${o.tris} tris`;
               const car = (c) => c ? `tris ${c.tris}, verts ${c.verts}, calls ${c.calls}, shadowTris ${c.shadowTris}, shadowCalls ${c.shadowCalls}\n` + c.top.map((t) => `   ${t.tris} ${t.shadow ? 'S' : '-'} ${t.mat} ${t.name} ${t.path}`).join('\n') : 'none';
               pre.textContent = [
-                `PROFILE view=${p.view} size=${p.size} dpr=${p.pixelRatio} rivals=${p.rivals} shadowMap=${p.shadowMap} fpsNow=${this.fps.toFixed(1)}`,
+                `PROFILE view=${p.view} size=${p.size} dpr=${p.pixelRatio} rivals=${p.rivals} shadowMap=${p.shadowMap} fpsNow=${this.fps.toFixed(1)} frameMsNow=${this.avgFrameMs.toFixed(1)} gameLogicMs=${(this.simMs || 0).toFixed(2)} screen=${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio}`,
                 ...['all', 'noPostFx', 'noPlayerCar', 'noRivals', 'noCars', 'carsOnly', 'noShadowPass', 'noShadowNoPostFx', 'mirrorPass'].map((k) => p[k] ? `${k}: ${row(p[k])}` : `${k}: n/a`),
                 `PLAYER ${car(p.playerCar)}`,
                 `RIVAL ${car(p.rivalCar)}`,
                 'REST ' + p.rest.map((x) => `${x.name}:${x.tris}/${x.calls}`).join('  '),
+                `SCENERY in view (base ${p.sceneryBase} ms; saves = ms gained with it hidden)`,
+                ...p.scenery.map((x) => `   ${x.tris} tris ${x.calls} calls ${x.saves !== undefined ? 'saves ' + x.saves : ''} | ${x.name} | ${x.mat}`),
                 'END',
               ].join('\n');
             } catch (e) {
@@ -7353,6 +7357,48 @@ class InterlagosSim {
       });
       return { name: o.name || o.type, tris, calls };
     }).filter((x) => x.tris > 0).sort((a, b) => b.tris - a.tris).slice(0, 14);
+    // The scenery, piece by piece: triangles and draw calls actually in view, and the frame time with that piece hidden
+    const inView = (o) => {
+      let tris = 0, calls = 0;
+      const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+      o.traverseVisible((m) => {
+        if (!(m.isMesh || m.isPoints || m.isLine) || !m.geometry) return;
+        if (m.frustumCulled !== false && !fr.intersectsObject(m)) return;
+        const g = m.geometry;
+        tris += Math.round((g.index ? g.index.count : g.attributes.position?.count || 0) / 3) * (m.isInstancedMesh ? m.count : 1);
+        calls++;
+      });
+      return { tris, calls };
+    };
+    const pieces = [];
+    for (const o of others) {
+      const kids = o.children.length > 3 ? o.children : [o];
+      for (const k of kids) {
+        if (!k.visible) continue;
+        const v = inView(k);
+        let tag = '';
+        const g0 = k.geometry || k.children.find((c) => c.geometry)?.geometry;
+        if (g0) {
+          if (!g0.boundingBox) g0.computeBoundingBox();
+          const sz = g0.boundingBox.getSize(new THREE.Vector3());
+          tag = ` box ${sz.x.toFixed(0)}x${sz.y.toFixed(1)}x${sz.z.toFixed(0)}`;
+        }
+        const m0 = k.material || k.children.find((c) => c.material)?.material;
+        if (m0) tag += ` #${m0.color ? m0.color.getHexString() : ''}${m0.map ? ' map' : ''}${m0.vertexColors ? ' vcol' : ''}`;
+        if (v.tris > 0) pieces.push({ obj: k, name: (k.name || k.type) + (k.isInstancedMesh ? ` x${k.count}` : '') + tag, mat: k.material ? `${k.material.type.replace('Mesh', '').replace('Material', '')}${k.material.transparent ? ' transp' : ''}${k.castShadow ? ' S' : ''}` : `${k.children.length} kids`, ...v });
+      }
+    }
+    pieces.sort((a, b) => b.tris - a.tris);
+    r.shadowMap.autoUpdate = true;
+    const base = time(full).ms;
+    out.sceneryBase = base;
+    out.scenery = pieces.slice(0, 26).map((pc, i) => {
+      const row = { name: pc.name, mat: pc.mat, tris: pc.tris, calls: pc.calls };
+      if (i < 14) row.saves = +(base - withHidden([pc.obj], full).ms).toFixed(2);
+      return row;
+    });
+    r.shadowMap.autoUpdate = shadowAuto;
+    r.shadowMap.needsUpdate = true;
     return out;
   }
 
