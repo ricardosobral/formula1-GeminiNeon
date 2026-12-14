@@ -30,6 +30,30 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+// One dial for how much the body leans under braking, power and cornering (1 = as tuned; 0.65 was tried and felt too little).
+const BODY_LEAN = 1.0;
+const BODY_PITCH_PIVOT_Z = 0.9;  // metres ahead of the car's centre: the point the body pitches about under load
+const BODY_DRAWN_SQUAT = 0.55;   // the car model draws a negative heave at 55% (see F1CarModel.getVisualHeave)
+
+/** 0..1 in, 0..1 out: steep at first, then flattening - like a suspension that stiffens the further it is pushed. */
+function risingRate(u, c) {
+  const x = clamp(u, 0, 1);
+  return (x * (1 + c)) / (1 + c * x);
+}
+
+/**
+ * How far the sprung body leans on its suspension for a given acceleration (radians).
+ * Pitch is nose-up positive: under braking the nose dives (negative), under power the rear squats (positive).
+ */
+export function bodyPitchForAccel(ax) {
+  return BODY_LEAN * (ax >= 0 ? 0.0085 * risingRate(ax / 15, 1.0) : -0.0125 * risingRate(-ax / 46, 1.5));
+}
+
+/** Roll is positive when the car's left side rises: the body leans towards the OUTSIDE of the corner. */
+export function bodyRollForAccel(ay) {
+  return BODY_LEAN * -Math.sign(ay) * 0.0175 * risingRate(Math.abs(ay) / 50, 1.0);
+}
+
 export class F1Physics {
   constructor(track) {
     this.track = track;
@@ -134,6 +158,14 @@ export class F1Physics {
     this.pitch = 0;
     this.roll = 0;
     this.heave = 0;
+    this._baseHeave = 0; // ride height before the pitch pivot is taken into account (see step 11)
+    // The two parts of the body's tilt (see step 11): geometric kerb tilt, and lean under load with its own spring
+    this._kerbPitch = 0;
+    this._kerbRoll = 0;
+    this._loadPitch = 0;
+    this._loadPitchVel = 0;
+    this._loadRoll = 0;
+    this._loadRollVel = 0;
     this.roadPitch = Math.asin(clamp(sample.fy, -0.4, 0.4));
     this.roadBank = sample.bank;
 
@@ -335,24 +367,12 @@ export class F1Physics {
     return drive - engineBrake;
   }
 
-  /** Step physics by fixed substep dt (recommended 1/240s) */
-  step(dt, controls) {
-    const compound = COMPOUNDS[this.setup.compound] || COMPOUNDS.soft;
-    const isPro = this.setup.handling === 'pro';
-
-    // 1. Condition driver controls
-    const rawThrottle = clamp(controls.throttle || 0, 0, 1);
-    const rawBrake = clamp(controls.brake || 0, 0, 1);
-    const rawSteer = clamp(controls.steer || 0, -1, 1); // -1 = LEFT, +1 = RIGHT
-    const usingGamepad = Boolean(controls.gamepad);
-
-    // Smooth pedal transients slightly for keyboard playability
-    const pedalRate = usingGamepad ? 28 : 14;
-    this.throttle += (rawThrottle - this.throttle) * Math.min(1, dt * pedalRate);
-    this.brake += (rawBrake - this.brake) * Math.min(1, dt * (usingGamepad ? 30 : 16));
-
+  /**
+   * Turn the driver's steering input into the steering-wheel position (steerInput) and the road-wheel angle
+   * (steerAngle). Shared by the full simulation step and by the grid hold before the start.
+   */
+  _conditionSteering(dt, rawSteer, usingGamepad, isPro, vAbs) {
     // Authentic speed-curved F1 steering rack: ~20° at slow hairpin -> ~8.9° @ 120 km/h -> ~4.9° @ 215 km/h -> ~3.1° @ 310 km/h
-    const vAbs = Math.hypot(this.vx, this.vz);
     const baseLock = clamp(0.35 / (1 + Math.pow(vAbs / 29, 1.55)), 0.052, 0.35);
     // Unlock full physical rack travel when counter-steering out of a slide so snaps up to ~18° are genuinely catchable!
     const counterSteering = rawSteer * this.beta > 0 && Math.abs(this.beta) > 0.06;
@@ -404,6 +424,44 @@ export class F1Physics {
       selfAlign = clamp(excessBeta * slipAssist, -0.24, 0.24);
     }
     this.steerAngle = clamp(this.steerInput * maxLock + selfAlign, -0.44, 0.44);
+  }
+
+  /** How much more the inside front wheel turns than the outside one. */
+  _ackermannSplit() {
+    return 0.08 * this.steerAngle * Math.abs(this.steerAngle);
+  }
+
+  /**
+   * Steering only, with the car held still: used on the grid while the start lights count down, so the front wheels,
+   * the steering wheel and the driver's hands answer the controls even though nothing else is simulated yet.
+   */
+  steerOnly(dt, controls) {
+    const rawSteer = clamp(controls.steer || 0, -1, 1);
+    this._conditionSteering(dt, rawSteer, Boolean(controls.gamepad), this.setup.handling === 'pro', Math.hypot(this.vx, this.vz));
+    const ackermann = this._ackermannSplit();
+    for (const w of this.wheels) {
+      w.steerAngle = w.isFront ? this.steerAngle + (w.lz < 0 ? -ackermann : ackermann) : 0;
+    }
+  }
+
+  /** Step physics by fixed substep dt (recommended 1/240s) */
+  step(dt, controls) {
+    const compound = COMPOUNDS[this.setup.compound] || COMPOUNDS.soft;
+    const isPro = this.setup.handling === 'pro';
+
+    // 1. Condition driver controls
+    const rawThrottle = clamp(controls.throttle || 0, 0, 1);
+    const rawBrake = clamp(controls.brake || 0, 0, 1);
+    const rawSteer = clamp(controls.steer || 0, -1, 1); // -1 = LEFT, +1 = RIGHT
+    const usingGamepad = Boolean(controls.gamepad);
+
+    // Smooth pedal transients slightly for keyboard playability
+    const pedalRate = usingGamepad ? 28 : 14;
+    this.throttle += (rawThrottle - this.throttle) * Math.min(1, dt * pedalRate);
+    this.brake += (rawBrake - this.brake) * Math.min(1, dt * (usingGamepad ? 30 : 16));
+
+    const vAbs = Math.hypot(this.vx, this.vz);
+    this._conditionSteering(dt, rawSteer, usingGamepad, isPro, vAbs);
 
     // 2. 2026 FIA Active Aero (Straight Mode / Corner Mode) — available to EVERY driver on designated straights (NO <1s gap!)
     this.drsAvailable = this.track.isInDrsZone(this.trackS) && vAbs > 36;
@@ -788,7 +846,7 @@ export class F1Physics {
     let activeKerbType = null;
 
     // Ackermann steering geometry (inside wheel turns slightly tighter)
-    const ackermann = 0.08 * this.steerAngle * Math.abs(this.steerAngle);
+    const ackermann = this._ackermannSplit();
 
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
@@ -1375,20 +1433,50 @@ export class F1Physics {
     const kerbRoll = (hL - hR) / (2 * halfTrack); // +roll lifts +X (LEFT side in car frame), -roll lifts -X (RIGHT side)!
     const kerbPitch = (hF - hRr) / 3.6;           // +pitch lifts +Z (FRONT nose in car frame)!
 
-    // Keep aero body roll razor-stiff (<0.7°) while allowing exact geometric kerb tilt (up to ~3.7°) so floor & front wing never clip!
-    const aeroPitch = clamp(-this.axFilt * 0.00028, -0.010, 0.010);
-    const aeroRoll = clamp(this.ayFilt * 0.00032, -0.012, 0.012);
-    const targetPitch = aeroPitch + clamp(kerbPitch, -0.045, 0.045);
-    const targetRoll = aeroRoll + clamp(kerbRoll, -0.065, 0.065);
-    // Ease high-speed downforce squat while riding a kerb so the carbon plank stays above the raised bevel
-    const dfSquat = clamp(totalDf / 52000, 0, 0.036) * (1 - clamp(maxKerbH / 0.04, 0, 0.82));
+    // The body rides on its springs. Its tilt has two parts, simply added together:
+    //   1. kerb tilt - the exact geometric lift needed so floor and front wing clear a kerb (up to ~3.7 degrees), and
+    //   2. lean under load - the nose dives under braking, the rear squats under power, the body rolls towards the
+    //      outside of a corner. It is eased off while riding a kerb so it never pushes the floor into one.
+    const kerbEase = 1 - clamp(maxKerbH / 0.04, 0, 0.82);
+
+    // Ride height: downforce presses the car down progressively with speed (fastest at first, as the springs stiffen),
+    // reaching its full 36 mm near top speed. (It used to reach the full amount by ~85 km/h and then stop.)
+    const dfSquat = 0.036 * Math.sqrt(clamp(totalDf / 25000, 0, 1)) * kerbEase;
     const targetHeave = -dfSquat + kerbHeave;
-    const pitchRate = targetPitch > this.pitch ? 52 : 26;
-    const rollRate = Math.abs(targetRoll) > Math.abs(this.roll) ? 56 : 28;
-    const heaveRate = targetHeave > this.heave ? 64 : 28;
-    this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * pitchRate);
-    this.roll += (targetRoll - this.roll) * Math.min(1, dt * rollRate);
-    this.heave += (targetHeave - this.heave) * Math.min(1, dt * heaveRate);
+    const heaveRate = targetHeave > this._baseHeave ? 64 : 28;
+    this._baseHeave += (targetHeave - this._baseHeave) * Math.min(1, dt * heaveRate);
+
+    // 1. Kerb tilt (same quick-up / slower-down response as before)
+    const kerbPitchT = clamp(kerbPitch, -0.045, 0.045);
+    const kerbRollT = clamp(kerbRoll, -0.065, 0.065);
+    this._kerbPitch += (kerbPitchT - this._kerbPitch) * Math.min(1, dt * (kerbPitchT > this._kerbPitch ? 52 : 26));
+    this._kerbRoll += (kerbRollT - this._kerbRoll) * Math.min(1, dt * (Math.abs(kerbRollT) > Math.abs(this._kerbRoll) ? 56 : 28));
+
+    // 2. Lean under load. The body pitches about a point 0.9 m ahead of its centre (BODY_PITCH_PIVOT_Z), so under
+    //    braking the front drops a little and the tail rises a lot, and under power the rear squats while the nose
+    //    barely lifts - as on the real cars, whose front is the stiffer end.
+    //    The front wing sits 46 mm off the road when the car is at rest, and the body is drawn 55% as low as a
+    //    negative "heave" says (BODY_DRAWN_SQUAT). The dive is limited to what still leaves the wing 12 mm clear of
+    //    the road at the current speed, so it is smaller at top speed (where the car already rides low).
+    const drawnBase = this._baseHeave < 0 ? this._baseHeave * BODY_DRAWN_SQUAT : this._baseHeave;
+    const noseRoom = 0.034 + Math.min(0, drawnBase);
+    const diveMax = clamp(noseRoom / (2.93 - BODY_PITCH_PIVOT_Z), 0.003, 0.0125);
+    const loadPitchT = Math.max(-diveMax, bodyPitchForAccel(this.axFilt) * kerbEase);
+    const loadRollT = bodyRollForAccel(this.ayFilt) * kerbEase;
+    // The body is a mass on springs and dampers: it takes about a tenth of a second to lean, runs slightly past
+    // (under 10%) and settles, instead of following the forces rigidly.
+    const wP = 22, zP = 0.60, wR = 26, zR = 0.70;
+    this._loadPitchVel += (wP * wP * (loadPitchT - this._loadPitch) - 2 * zP * wP * this._loadPitchVel) * dt;
+    this._loadPitch += this._loadPitchVel * dt;
+    this._loadRollVel += (wR * wR * (loadRollT - this._loadRoll) - 2 * zR * wR * this._loadRollVel) * dt;
+    this._loadRoll += this._loadRollVel * dt;
+
+    this.pitch = this._kerbPitch + this._loadPitch;
+    this.roll = this._kerbRoll + this._loadRoll;
+    // The body is drawn rotating about the car's centre, so pitching about a point further forward means moving the
+    // whole body up (dive) or down (squat) by the matching amount. Expressed in "heave" units for the car model.
+    const drawnHeave = drawnBase - this._loadPitch * BODY_PITCH_PIVOT_Z;
+    this.heave = drawnHeave < 0 ? drawnHeave / BODY_DRAWN_SQUAT : drawnHeave;
 
     // 12. Understeer / Oversteer Balance Telemetry (stays NEUTRAL during clean gripped cornering <~4.5° slip!)
     this.frontSlipDeg = (frontAlphaSum * 0.5) * (180 / Math.PI);

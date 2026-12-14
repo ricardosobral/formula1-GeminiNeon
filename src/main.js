@@ -112,7 +112,7 @@ const BroadcastGradeShader = {
   `,
 };
 import { TrackSpline } from './track/trackSpline.js';
-import { F1Physics, COMPOUNDS } from './physics/f1Physics.js';
+import { F1Physics, COMPOUNDS, bodyPitchForAccel, bodyRollForAccel } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
@@ -1672,7 +1672,43 @@ class InterlagosSim {
     if (!shot) return;
     const api = window.__INTERLAGOS__;
     if (!api) return;
-    if (shot === 'senna_tcam') {
+    if (shot.startsWith('body_')) {
+      // Still picture of how the body sits on its suspension: ?shot=body_rest | body_launch | body_brake | body_corner
+      // (add &track=monza&s=4100 to pick a straight). Seen from the side, or from behind for the corner.
+      const bq = new URLSearchParams(window.location.search);
+      const s0 = Number(bq.get('s')) || 120;
+      api.start();
+      api.setPaused(true);
+      api.setWeather('afternoon');
+      api.setHudVisible(false);
+      this.ai.setVisible(false);
+      if (shot === 'body_launch') {
+        api.teleport(s0, 0, 0);
+        api.simulate(1.0, { throttle: 1, brake: 0, steer: 0 });
+      } else if (shot === 'body_brake') {
+        api.teleport(s0, 200, 0);
+        api.simulate(0.25, { throttle: 0, brake: 1, steer: 0 });
+      } else if (shot === 'body_corner') {
+        api.teleport(s0, 190, 0);
+        api.simulate(0.45, { throttle: 0.4, brake: 0, steer: 1, gamepad: true });
+      } else {
+        api.teleport(s0, 0, 0);
+        api.simulate(0.6, { throttle: 0, brake: 1, steer: 0 });
+      }
+      const bp = this.physics;
+      const bfx = Math.sin(bp.yaw), bfz = Math.cos(bp.yaw);
+      const fromBehind = shot === 'body_corner';
+      api.setCustomCamera(
+        fromBehind ? [bp.x - bfx * 7.5, bp.y + 0.75, bp.z - bfz * 7.5] : [bp.x + bfz * 7.5, bp.y + 0.55, bp.z - bfx * 7.5],
+        [bp.x, bp.y + 0.42, bp.z],
+        fromBehind ? 20 : 26
+      );
+      const st = api.getState();
+      const note = document.createElement('div');
+      note.style.cssText = 'position:fixed;left:12px;top:12px;z-index:99999;font:13px/1.4 monospace;color:#fff;background:rgba(0,0,0,.6);padding:6px 10px;border-radius:6px';
+      note.textContent = `${shot}  ${st.speedKmh} km/h  pitch ${st.body.pitchDeg} deg (+ nose up)  roll ${st.body.rollDeg} deg (+ left side up)  heave ${st.body.heaveMm} mm`;
+      document.body.appendChild(note);
+    } else if (shot === 'senna_tcam') {
       api.start();
       api.setPaused(true);
       api.setWeather('afternoon');
@@ -5274,8 +5310,8 @@ class InterlagosSim {
     p.barrierHit = 0;
     p.sparkIntensity = 0;
     p.heave = 0;
-    p.roll = 0;
-    p.pitch = Math.max(-0.008, Math.min(0.008, -longAccel * 0.00032));
+    p.roll = bodyRollForAccel(latAccel);
+    p.pitch = bodyPitchForAccel(longAccel); // nose down when slowing, rear down under power
     p.axBody = longAccel;
     p.ayBody = latAccel;
     p.axFilt = longAccel;
@@ -7477,6 +7513,13 @@ class InterlagosSim {
         surface: this.physics.currentSurface,
         drsActive: this.physics.drsActive,
         pos: [Number(this.physics.x.toFixed(1)), Number(this.physics.y.toFixed(1)), Number(this.physics.z.toFixed(1))],
+        yaw: Number(this.physics.yaw.toFixed(4)),
+        // How the body sits on its suspension: + pitch = nose up, + roll = left side up, heave in mm (negative = lower)
+        body: {
+          pitchDeg: Number((this.physics.pitch * 180 / Math.PI).toFixed(2)),
+          rollDeg: Number((this.physics.roll * 180 / Math.PI).toFixed(2)),
+          heaveMm: Number((this.physics.heave * 1000).toFixed(1)),
+        },
       }),
     };
   }
@@ -7546,6 +7589,8 @@ class InterlagosSim {
           controls.drsToggle = false;
           controls.shiftDir = null;
         } else {
+          // Held on the grid for the start lights: the car stays put, but the steering still answers the driver
+          if (holdingGrid) this.physics.steerOnly(this.fixedDt, controls);
           this.ai.stepPhysics(this.fixedDt, this.simTime, this.started ? this.physics : null);
         }
         this.accumulator -= this.fixedDt;
