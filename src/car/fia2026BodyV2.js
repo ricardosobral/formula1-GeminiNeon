@@ -65,30 +65,33 @@ function pchip(xs, ys) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// 1. Nose and front of the tub: unchanged from the previous model (simple rounded-box sections).
+// 1. Nose and front of the tub: simple rounded-box sections.
 //    [z, half-width, bottom height, deck height]
+//    A slim, flat "bill" over the front wing that deepens into the tub behind the front axle (z = 1.68).
 // ---------------------------------------------------------------------------------------------------------------
+const NOSE_Z = 3.056;  // nose tip
+const TAIL_Z = -2.14;  // end of the body
 const NOSE = [
-  [2.905, 0.028, 0.096, 0.114],
-  [2.878, 0.114, 0.090, 0.138],
-  [2.785, 0.146, 0.098, 0.200],
-  [2.590, 0.168, 0.130, 0.315],
-  [2.280, 0.188, 0.178, 0.440],
-  [1.920, 0.206, 0.214, 0.542],
-  [1.680, 0.220, 0.222, 0.598],
-  [1.280, 0.252, 0.205, 0.650],
-  [0.900, 0.290, 0.150, 0.668],
-  [0.620, 0.295, 0.095, 0.656],
-  [0.420, 0.300, 0.072, 0.642],
+  [NOSE_Z, 0.020, 0.268, 0.300],
+  [3.030, 0.060, 0.250, 0.314],
+  [2.950, 0.108, 0.222, 0.343],
+  [2.800, 0.130, 0.245, 0.394],
+  [2.600, 0.138, 0.288, 0.458],
+  [2.400, 0.143, 0.312, 0.517],
+  [2.150, 0.149, 0.322, 0.581],
+  [1.900, 0.156, 0.308, 0.633],
+  [1.680, 0.166, 0.300, 0.668],
+  [1.450, 0.192, 0.292, 0.695],
+  [1.200, 0.229, 0.270, 0.706],
+  [0.950, 0.264, 0.165, 0.715],
+  [0.780, 0.291, 0.105, 0.710],
+  [0.640, 0.314, 0.082, 0.690],
+  [0.500, 0.338, 0.072, 0.666],
 ];
-// The tail keeps narrowing and falling all the way to the end. (It used to widen again behind the waist at z = -1.8,
-// from 0.16 to 0.17 m half-width, which left a bulb on the end of the engine cover.)
-// Measured from the reference side views, the cover's top runs in one straight, gently falling line from the airbox to
-// the tail (about 21 cm of fall per metre) and ends high, level with the top of the rear tyres, where the exhaust exits.
-// (It used to sag sharply behind z = -1.8, which made the end of the cover look like a separate lump.)
+// The tail keeps narrowing and falling to the end, where the exhaust exits.
 const TAIL = [
-  [-1.96, 0.112, 0.270, 0.676],
-  [-2.14, 0.078, 0.360, 0.610],
+  [-1.96, 0.120, 0.300, 0.625],
+  [TAIL_Z, 0.075, 0.360, 0.600],
 ];
 const noseZ = NOSE.map((r) => r[0]).reverse();
 const fNoseW = pchip(noseZ, NOSE.map((r) => r[1]).reverse());
@@ -99,7 +102,7 @@ const fNoseD = pchip(noseZ, NOSE.map((r) => r[3]).reverse());
 function boxPoint(w, yBot, yDeck, angDeg) {
   const a = (angDeg * Math.PI) / 180;
   const c = Math.cos(a), s = Math.sin(a);
-  const p = s >= 0 ? 3.2 : 3.1;
+  const p = s >= 0 ? 4.2 : 3.4; // flat deck and upright sides with tight corners; a little rounder underneath
   const cy = 0.5 * (yBot + yDeck), ry = Math.max(0.008, 0.5 * (yDeck - yBot));
   return [Math.sign(c) * Math.pow(Math.abs(c), 2 / p) * w, cy + Math.sign(s) * Math.pow(Math.abs(s), 2 / p) * ry];
 }
@@ -111,87 +114,131 @@ const nosePoint = (z, angDeg) => boxPoint(Math.max(0.012, fNoseW(z)), fNoseB(z),
 //    "pod" marks the points that jump outwards where the sidepod starts.
 // ---------------------------------------------------------------------------------------------------------------
 const KP = [
-  { name: 'T',  ang: 90,  tex: 0.250 },             // top centre (deck centre in the cockpit zone, spine of the engine cover)
-  { name: 'C1', ang: 72,  tex: 0.222 },             // deck / crown of the engine cover
-  { name: 'C2', ang: 52,  tex: 0.168 },             // cockpit side top / middle of the engine-cover flank
-  { name: 'W',  ang: 36,  tex: 0.100 },             // waist: where the cockpit side or engine cover meets the sidepod top
-  { name: 'P1', ang: 31,  tex: 0.075, pod: true },  // sidepod top, inner
-  { name: 'P2', ang: 26,  tex: 0.050, pod: true },  // sidepod top, outer
-  { name: 'S',  ang: 21,  tex: 0.025, pod: true },  // sidepod shoulder (the ridge the upper stripe runs along)
-  { name: 'E',  ang: 16,  tex: 0.000, pod: true },  // sidepod edge: the widest point
-  { name: 'R',  ang: 11,  tex: -0.025, pod: true }, // flank just under the edge
-  { name: 'U1', ang: 7,   tex: -0.056, pod: true }, // lower flank, where the undercut starts
-  { name: 'V',  ang: 3,   tex: -0.086 },            // deepest point of the undercut (on the tub wall at the pod's front)
-  { name: 'U2', ang: -42, tex: -0.1167 },           // lower tub side
-  { name: 'F',  ang: -62, tex: -0.1722 },           // where the tub meets the floor
-  { name: 'B1', ang: -76, tex: -0.2111 },           // underside
-  { name: 'B',  ang: -90, tex: -0.250 },            // bottom centre
+  { name: 'T',  ang: 90,  tex: 0.2500 },             // top centre (deck in the cockpit zone, top of the fin behind it)
+  { name: 'C1', ang: 80,  tex: 0.2222 },             // deck / shoulder of the fin
+  { name: 'C2', ang: 72,  tex: 0.2000 },             // foot of the fin (the lower corners of the roll-hoop intake)
+  { name: 'D1', ang: 65,  tex: 0.1806 },             // rear deck, middle
+  { name: 'D2', ang: 59,  tex: 0.1639 },             // rear deck, outer corner
+  { name: 'D3', ang: 53,  tex: 0.1472 },             // top of the upright body side, just under that corner
+  { name: 'W',  ang: 47,  tex: 0.1306 },             // foot of the body side: where the sidepod's top (or its ramp) leaves it
+  { name: 'P1', ang: 43,  tex: 0.1120, pod: true },  // sidepod top, inner
+  { name: 'P2', ang: 39,  tex: 0.0920, pod: true },  // sidepod top, outer
+  { name: 'S',  ang: 35,  tex: 0.0720, pod: true },  // sidepod shoulder
+  { name: 'E',  ang: 31,  tex: 0.0520, pod: true },  // sidepod edge: the widest point
+  { name: 'R',  ang: 27,  tex: 0.0340, pod: true },  // flank just under the edge
+  { name: 'U1', ang: 22,  tex: 0.0120, pod: true },  // underside of the pod, outer
+  { name: 'U0', ang: 17,  tex: -0.0120, pod: true }, // underside of the pod, inner
+  { name: 'V',  ang: 12,  tex: -0.0360 },            // deepest point of the undercut (on the tub wall at the pod's front)
+  { name: 'U2', ang: -30, tex: -0.0833 },            // lower tub side / start of the sweep out onto the floor
+  { name: 'F',  ang: -58, tex: -0.1611 },            // where the body meets the floor
+  { name: 'B1', ang: -76, tex: -0.2111 },            // underside
+  { name: 'B',  ang: -90, tex: -0.2500 },            // bottom centre
 ];
 // "ang" also fixes where each point's control sits round the section (s = ang / 360).
 // "tex" is the texture coordinate used behind the pod's front, where the pod points spread out over the pod surface.
 const IDX = Object.fromEntries(KP.map((k, i) => [k.name, i]));
 
-/** Where the sidepods begin (their inner front corner). The front edge sweeps back from here towards the outside. */
-export const POD_START_Z = 0.64;
-const POD_SWEEP = 0.30; // how much further back the outer front corner sits (m)
-
-// Stations along the car where the shape is specified (front to back).
-const ST = [0.42, 0.20, 0.00, -0.20, -0.36, -0.50, -0.68, -0.90, -1.10, -1.30, -1.55, -1.80];
-const ST_POD = [POD_START_Z, ...ST];
-
-// Each row: one value per station in ST (points that exist ahead of the sidepod), or per station in ST_POD.
-const TABLE = {
-  Wx:  [0.300, 0.310, 0.315, 0.320, 0.326, 0.322, 0.312, 0.300, 0.270, 0.215, 0.165, 0.125],
-  Wy:  [0.600, 0.615, 0.635, 0.655, 0.670, 0.658, 0.630, 0.590, 0.545, 0.500, 0.470, 0.455],
-  U2x: [0.260, 0.330, 0.420, 0.500, 0.520, 0.510, 0.490, 0.430, 0.340, 0.215, 0.160, 0.135],
-  U2y: [0.140, 0.115, 0.100, 0.090, 0.085, 0.085, 0.085, 0.090, 0.100, 0.125, 0.150, 0.200],
-  Fx:  [0.200, 0.260, 0.330, 0.400, 0.420, 0.410, 0.400, 0.350, 0.280, 0.180, 0.135, 0.115],
-  Fy:  [0.095, 0.080, 0.072, 0.066, 0.064, 0.064, 0.065, 0.068, 0.075, 0.095, 0.115, 0.160],
-  By:  [0.072, 0.062, 0.057, 0.055, 0.055, 0.055, 0.056, 0.058, 0.061, 0.066, 0.078, 0.122],
-  // Sidepod (first value is at the pod's front, z = POD_START_Z)
-  Sy:  [0.555, 0.557, 0.558, 0.555, 0.545, 0.530, 0.515, 0.503, 0.478, 0.455, 0.430, 0.405, 0.390], // ridge height
-  Ex:  [0.600, 0.660, 0.705, 0.720, 0.720, 0.705, 0.680, 0.640, 0.560, 0.450, 0.290, 0.205, 0.160], // half-width
-  Rx:  [0.585, 0.650, 0.695, 0.710, 0.710, 0.695, 0.670, 0.630, 0.550, 0.440, 0.282, 0.198, 0.156],
-  Ry:  [0.445, 0.435, 0.425, 0.415, 0.405, 0.390, 0.375, 0.360, 0.330, 0.300, 0.290, 0.285, 0.295],
-  U1x: [0.500, 0.560, 0.630, 0.665, 0.675, 0.665, 0.640, 0.605, 0.525, 0.415, 0.262, 0.188, 0.150],
-  U1y: [0.425, 0.380, 0.330, 0.300, 0.285, 0.270, 0.260, 0.250, 0.235, 0.225, 0.235, 0.240, 0.262],
-  Vx:  [0.297, 0.360, 0.470, 0.540, 0.585, 0.590, 0.570, 0.540, 0.470, 0.370, 0.238, 0.176, 0.145],
-  Vy:  [0.405, 0.300, 0.220, 0.190, 0.175, 0.165, 0.160, 0.155, 0.150, 0.150, 0.172, 0.192, 0.230],
-};
-const EDGE_DROP = 0.05; // the edge sits this far below the ridge
+/** Where the sidepods begin: the leading edge of the pod's upper lip. */
+export const POD_START_Z = 0.56;
+const POD_SWEEP = 0.075; // how much further back the rounded outer front corner sits (m)
+const POD_RAKE = 0.055;  // how far the intake's lower lip reaches ahead of its upper lip (m)
 
 /**
- * Where the engine cover begins: its front face is the roll-hoop air intake. The cover and the intake are one
- * shape - the cover simply starts here at full height, and the opening in its front is the mouth (the same way
- * the sidepod's front is its intake). Ahead of this the deck behind the driver's head rises to the mouth's lower edge.
+ * Where the fin begins: its front face is the roll-hoop air intake, above and just behind the driver's head.
+ * The fin and the intake are one shape - the fin simply starts here at full height, and the opening in its front is
+ * the mouth (the same way the sidepod's front is its intake). Ahead of this the deck behind the driver's head rises
+ * to the mouth's lower edge.
  */
-export const COVER_START_Z = -0.27;
-const COVER_RAKE = 0.05;  // the top of the mouth sits this far ahead of its lower edge
+export const COVER_START_Z = -0.235;
+const COVER_RAKE = 0.06;  // the top of the mouth sits this far ahead of its lower edge
 const COVER_EASE = 0.06;
 
-// Top of the section (top centre T, crown C1, flank middle C2) ahead of the cover: cockpit deck, then the rise
-// behind the head up to the mouth's lower edge ("chin").
-const TOP_FORE = {
-  z:   [0.42, 0.20, 0.00, -0.20, COVER_START_Z],
-  Ty:  [0.650, 0.660, 0.680, 0.715, 0.800],
-  C1x: [0.145, 0.150, 0.150, 0.140, 0.100],
-  C1y: [0.650, 0.660, 0.680, 0.712, 0.798],
-  C2x: [0.235, 0.245, 0.250, 0.245, 0.168],
-  C2y: [0.640, 0.655, 0.678, 0.700, 0.790],
-};
-// ...and from the cover's front face back to the tail. The cover starts as a fairly narrow "head" round the mouth
-// and fills out behind it.
-const TOP_AFT = {
-  z:   [COVER_START_Z, -0.36, -0.50, -0.68, -0.90, -1.10, -1.30, -1.55, -1.80],
-  Ty:  [0.985, 1.000, 1.000, 0.975, 0.918, 0.868, 0.818, 0.765, 0.712],
-  C1x: [0.108, 0.098, 0.090, 0.082, 0.082, 0.078, 0.072, 0.062, 0.058],
-  C1y: [0.940, 0.958, 0.962, 0.942, 0.885, 0.835, 0.786, 0.735, 0.686],
-  C2x: [0.145, 0.175, 0.200, 0.200, 0.202, 0.188, 0.162, 0.125, 0.100],
-  C2y: [0.820, 0.805, 0.805, 0.800, 0.770, 0.725, 0.678, 0.640, 0.606],
-};
+/**
+ * The shape, station by station (front to back). Each row gives [x, y] of every named point of the left half-section.
+ * The shape has four parts:
+ *   - cockpit sides that rise into a raised head surround (deck at 0.775 m from the driver's shoulders back);
+ *   - a sidepod that starts as a wide, thin shelf high on the tub with a deep undercut beneath it, keeps its width past
+ *     the cockpit and then falls away in one ramp to the floor, ending well ahead of the rear wheels;
+ *   - behind the cockpit, a flat rear deck with upright sides that narrows steadily to the tail;
+ *   - a narrow fin on that deck, from the roll-hoop intake down to the deck just ahead of the rear axle.
+ * At COVER_START_Z the top steps: "Tf" and "C1f" are the deck just ahead of the fin (the mouth's lower edge).
+ */
+const SECTIONS = [
+  { z: POD_START_Z, By: 0.075,
+    T: [0, 0.668], C1: [0.100, 0.668], C2: [0.180, 0.668], D1: [0.220, 0.668], D2: [0.260, 0.667], D3: [0.300, 0.665], W: [0.330, 0.660],
+    P1: [0.430, 0.660], P2: [0.530, 0.660], S: [0.615, 0.652], E: [0.640, 0.615], R: [0.628, 0.578], U1: [0.520, 0.555], U0: [0.410, 0.525],
+    V: [0.335, 0.490], U2: [0.335, 0.320], F: [0.310, 0.130] },
+  { z: 0.50, By: 0.072,
+    T: [0, 0.664], C1: [0.100, 0.664], C2: [0.180, 0.664], D1: [0.220, 0.664], D2: [0.260, 0.664], D3: [0.300, 0.664], W: [0.335, 0.662],
+    P1: [0.440, 0.662], P2: [0.550, 0.662], S: [0.635, 0.655], E: [0.658, 0.610], R: [0.645, 0.565], U1: [0.520, 0.538], U0: [0.400, 0.505],
+    V: [0.339, 0.460], U2: [0.345, 0.300], F: [0.380, 0.140] },
+  { z: 0.42, By: 0.068,
+    T: [0, 0.664], C1: [0.100, 0.664], C2: [0.180, 0.664], D1: [0.230, 0.664], D2: [0.270, 0.664], D3: [0.310, 0.664], W: [0.350, 0.664],
+    P1: [0.460, 0.664], P2: [0.570, 0.664], S: [0.665, 0.652], E: [0.693, 0.600], R: [0.675, 0.535], U1: [0.520, 0.502], U0: [0.415, 0.455],
+    V: [0.360, 0.360], U2: [0.400, 0.220], F: [0.520, 0.135] },
+  { z: 0.30, By: 0.062,
+    T: [0, 0.664], C1: [0.100, 0.664], C2: [0.180, 0.664], D1: [0.230, 0.664], D2: [0.280, 0.664], D3: [0.320, 0.664], W: [0.360, 0.664],
+    P1: [0.470, 0.664], P2: [0.580, 0.664], S: [0.685, 0.652], E: [0.708, 0.590], R: [0.690, 0.505], U1: [0.570, 0.455], U0: [0.480, 0.390],
+    V: [0.442, 0.270], U2: [0.500, 0.185], F: [0.660, 0.130] },
+  { z: 0.20, By: 0.058,
+    T: [0, 0.692], C1: [0.100, 0.692], C2: [0.180, 0.692], D1: [0.250, 0.692], D2: [0.320, 0.691], D3: [0.370, 0.683], W: [0.420, 0.670],
+    P1: [0.500, 0.664], P2: [0.600, 0.664], S: [0.688, 0.650], E: [0.711, 0.560], R: [0.700, 0.475], U1: [0.610, 0.415], U0: [0.535, 0.345],
+    V: [0.506, 0.240], U2: [0.540, 0.165], F: [0.690, 0.130] },
+  { z: 0.10, By: 0.055,
+    T: [0, 0.775], C1: [0.100, 0.775], C2: [0.170, 0.775], D1: [0.250, 0.777], D2: [0.325, 0.782], D3: [0.365, 0.745], W: [0.435, 0.662],
+    P1: [0.510, 0.656], P2: [0.610, 0.654], S: [0.685, 0.630], E: [0.711, 0.520], R: [0.704, 0.440], U1: [0.650, 0.378], U0: [0.585, 0.310],
+    V: [0.556, 0.215], U2: [0.585, 0.155], F: [0.700, 0.125] },
+  { z: 0.00, By: 0.055,
+    T: [0, 0.775], C1: [0.100, 0.775], C2: [0.160, 0.775], D1: [0.250, 0.777], D2: [0.330, 0.780], D3: [0.375, 0.730], W: [0.450, 0.645],
+    P1: [0.520, 0.632], P2: [0.610, 0.628], S: [0.682, 0.605], E: [0.707, 0.490], R: [0.700, 0.395], U1: [0.665, 0.330], U0: [0.620, 0.265],
+    V: [0.594, 0.185], U2: [0.610, 0.145], F: [0.710, 0.120] },
+  { z: -0.10, By: 0.055,
+    T: [0, 0.775], C1: [0.090, 0.775], C2: [0.140, 0.776], D1: [0.260, 0.777], D2: [0.340, 0.778], D3: [0.382, 0.725], W: [0.430, 0.630],
+    P1: [0.500, 0.597], P2: [0.590, 0.585], S: [0.665, 0.555], E: [0.699, 0.455], R: [0.697, 0.370], U1: [0.680, 0.300], U0: [0.650, 0.235],
+    V: [0.625, 0.175], U2: [0.630, 0.140], F: [0.710, 0.115] },
+  { z: COVER_START_Z, By: 0.055,
+    Tf: [0, 0.860], C1f: [0.075, 0.852],
+    T: [0, 1.060], C1: [0.098, 1.012], C2: [0.120, 0.795], D1: [0.250, 0.776], D2: [0.345, 0.776], D3: [0.384, 0.718], W: [0.405, 0.600],
+    P1: [0.462, 0.540], P2: [0.565, 0.512], S: [0.640, 0.480], E: [0.682, 0.365], R: [0.681, 0.285], U1: [0.672, 0.230], U0: [0.660, 0.182],
+    V: [0.653, 0.145], U2: [0.660, 0.122], F: [0.690, 0.109] },
+  { z: -0.36, By: 0.055,
+    T: [0, 1.070], C1: [0.100, 1.020], C2: [0.120, 0.800], D1: [0.250, 0.776], D2: [0.343, 0.775], D3: [0.380, 0.715], W: [0.385, 0.565],
+    P1: [0.435, 0.480], P2: [0.535, 0.436], S: [0.615, 0.390], E: [0.658, 0.280], R: [0.660, 0.220], U1: [0.660, 0.180], U0: [0.660, 0.150],
+    V: [0.662, 0.130], U2: [0.672, 0.115], F: [0.690, 0.105] },
+  { z: -0.50, By: 0.055,
+    T: [0, 1.066], C1: [0.100, 1.020], C2: [0.125, 0.800], D1: [0.240, 0.776], D2: [0.335, 0.772], D3: [0.368, 0.710], W: [0.372, 0.470],
+    P1: [0.400, 0.410], P2: [0.470, 0.357], S: [0.545, 0.318], E: [0.595, 0.255], R: [0.615, 0.200], U1: [0.628, 0.160], U0: [0.645, 0.135],
+    V: [0.660, 0.120], U2: [0.675, 0.110], F: [0.690, 0.103] },
+  { z: -0.68, By: 0.056,
+    T: [0, 1.043], C1: [0.100, 0.995], C2: [0.128, 0.800], D1: [0.230, 0.775], D2: [0.315, 0.768], D3: [0.348, 0.705], W: [0.352, 0.360],
+    P1: [0.375, 0.295], P2: [0.420, 0.245], S: [0.470, 0.205], E: [0.520, 0.165], R: [0.560, 0.138], U1: [0.590, 0.123], U0: [0.615, 0.113],
+    V: [0.635, 0.108], U2: [0.655, 0.104], F: [0.680, 0.100] },
+  { z: -0.90, By: 0.058,
+    T: [0, 0.964], C1: [0.095, 0.915], C2: [0.135, 0.800], D1: [0.210, 0.769], D2: [0.290, 0.762], D3: [0.322, 0.700], W: [0.326, 0.500],
+    P1: [0.325, 0.420], P2: [0.324, 0.340], S: [0.323, 0.270], E: [0.325, 0.210], R: [0.332, 0.170], U1: [0.350, 0.143], U0: [0.390, 0.125],
+    V: [0.440, 0.113], U2: [0.500, 0.105], F: [0.560, 0.100] },
+  { z: -1.10, By: 0.061,
+    T: [0, 0.872], C1: [0.075, 0.845], C2: [0.125, 0.790], D1: [0.200, 0.757], D2: [0.270, 0.748], D3: [0.303, 0.690], W: [0.307, 0.520],
+    P1: [0.305, 0.450], P2: [0.297, 0.390], S: [0.291, 0.320], E: [0.290, 0.250], R: [0.290, 0.190], U1: [0.292, 0.150], U0: [0.300, 0.125],
+    V: [0.330, 0.112], U2: [0.380, 0.105], F: [0.440, 0.100] },
+  { z: -1.30, By: 0.066,
+    T: [0, 0.788], C1: [0.070, 0.775], C2: [0.125, 0.748], D1: [0.190, 0.737], D2: [0.250, 0.727], D3: [0.283, 0.675], W: [0.288, 0.560],
+    P1: [0.283, 0.500], P2: [0.264, 0.450], S: [0.250, 0.390], E: [0.246, 0.300], R: [0.246, 0.220], U1: [0.248, 0.170], U0: [0.256, 0.140],
+    V: [0.280, 0.120], U2: [0.320, 0.108], F: [0.370, 0.100] },
+  { z: -1.55, By: 0.100,
+    T: [0, 0.706], C1: [0.070, 0.706], C2: [0.125, 0.705], D1: [0.180, 0.703], D2: [0.235, 0.693], D3: [0.260, 0.650], W: [0.265, 0.570],
+    P1: [0.262, 0.520], P2: [0.250, 0.470], S: [0.235, 0.410], E: [0.225, 0.350], R: [0.220, 0.290], U1: [0.220, 0.240], U0: [0.225, 0.200],
+    V: [0.235, 0.170], U2: [0.245, 0.140], F: [0.250, 0.115] },
+  { z: -1.80, By: 0.180,
+    T: [0, 0.674], C1: [0.070, 0.674], C2: [0.120, 0.674], D1: [0.170, 0.672], D2: [0.215, 0.662], D3: [0.240, 0.635], W: [0.243, 0.600],
+    P1: [0.236, 0.560], P2: [0.228, 0.520], S: [0.220, 0.480], E: [0.216, 0.440], R: [0.214, 0.400], U1: [0.213, 0.360], U0: [0.212, 0.320],
+    V: [0.210, 0.280], U2: [0.200, 0.240], F: [0.170, 0.200] },
+];
+const SEC_Z = SECTIONS.map((s) => s.z);
+const I_COVER = SEC_Z.indexOf(COVER_START_Z);
 
 // Fore stations (plain tub, taken from the nose sections) so each curve arrives at the pod zone without a kink.
-const FORE = [0.95, 0.78, POD_START_Z];
+const FORE = [0.95, 0.78];
 
 function buildCurves() {
   const tailPt = (row, ang) => boxPoint(row[1], row[2], row[3], ang);
@@ -199,93 +246,61 @@ function buildCurves() {
     const pairs = zs.map((z, i) => [z, vals[i]]).sort((a, b) => a[0] - b[0]);
     return pchip(pairs.map((p) => p[0]), pairs.map((p) => p[1]));
   };
-  // value(z) for a point that exists the whole way: nose-derived fore stations + table + tail
-  const whole = (ang, comp, tableRow) => make(
-    [...FORE, ...ST, TAIL[0][0], TAIL[1][0]],
-    [...FORE.map((z) => nosePoint(z, ang)[comp]), ...tableRow, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
-  );
-  // value(z) for a sidepod point: table (from the pod's front) + tail
-  const pod = (ang, comp, tableRow) => make(
-    [...ST_POD, TAIL[0][0], TAIL[1][0]],
-    [...tableRow, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
-  );
-  // value(z) for V: on the tub wall ahead of the pod (nose-derived), then its table (whose first value is at the pod's front)
-  const wholeFromPod = (ang, comp, tableRow) => make(
-    [0.95, 0.78, ...ST_POD, TAIL[0][0], TAIL[1][0]],
-    [nosePoint(0.95, ang)[comp], nosePoint(0.78, ang)[comp], ...tableRow, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
-  );
-  const fore = (ang, comp, row) => make(
-    [...FORE, ...TOP_FORE.z],
-    [...FORE.map((z) => nosePoint(z, ang)[comp]), ...row],
-  );
-  const aft = (ang, comp, row) => make(
-    [...TOP_AFT.z, TAIL[0][0], TAIL[1][0]],
-    [...row, tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
-  );
-  const through = (ang, comp, rowF, rowA) => make(
-    [...FORE, ...TOP_FORE.z, ...TOP_AFT.z.slice(1), TAIL[0][0], TAIL[1][0]],
-    [...FORE.map((z) => nosePoint(z, ang)[comp]), ...rowF, ...rowA.slice(1), tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]],
-  );
-  const C2x = through(52, 0, TOP_FORE.C2x, TOP_AFT.C2x), C2y = through(52, 1, TOP_FORE.C2y, TOP_AFT.C2y);
-  return {
-    // top of the section: one set of curves ahead of the engine cover, one from its front face back
-    TyF: fore(90, 1, TOP_FORE.Ty), TyA: aft(90, 1, TOP_AFT.Ty),
-    C1xF: fore(72, 0, TOP_FORE.C1x), C1xA: aft(72, 0, TOP_AFT.C1x),
-    C1yF: fore(72, 1, TOP_FORE.C1y), C1yA: aft(72, 1, TOP_AFT.C1y),
-    // (the flank middle C2 does not step: it marks the lower corners of the mouth, so it is one continuous curve)
-    C2xF: C2x, C2xA: C2x,
-    C2yF: C2y, C2yA: C2y,
-    Wx: whole(36, 0, TABLE.Wx), Wy: whole(36, 1, TABLE.Wy),
-    U2x: whole(-42, 0, TABLE.U2x), U2y: whole(-42, 1, TABLE.U2y),
-    Fx: whole(-62, 0, TABLE.Fx), Fy: whole(-62, 1, TABLE.Fy),
-    By: whole(-90, 1, TABLE.By),
-    Sy: pod(21, 1, TABLE.Sy),
-    Ex: pod(16, 0, TABLE.Ex),
-    Ey: pod(16, 1, TABLE.Sy.map((v) => v - EDGE_DROP)),
-    Rx: pod(11, 0, TABLE.Rx), Ry: pod(11, 1, TABLE.Ry),
-    U1x: pod(7, 0, TABLE.U1x), U1y: pod(7, 1, TABLE.U1y),
-    Vx: wholeFromPod(3, 0, TABLE.Vx), Vy: wholeFromPod(3, 1, TABLE.Vy),
-  };
+  const tailZ = [TAIL[0][0], TAIL[1][0]];
+  const tailOf = (ang, comp) => [tailPt(TAIL[0], ang)[comp], tailPt(TAIL[1], ang)[comp]];
+  const C = {};
+  for (const k of KP) {
+    if (k.name === 'B1') continue; // follows F and B
+    for (const comp of [0, 1]) {
+      const key = k.name + (comp ? 'y' : 'x');
+      if (k.name === 'B') {
+        if (comp) C.By = make([...FORE, ...SEC_Z, ...tailZ], [...FORE.map((z) => nosePoint(z, -90)[1]), ...SECTIONS.map((s) => s.By), ...tailOf(-90, 1)]);
+        continue;
+      }
+      const col = SECTIONS.map((s) => s[k.name][comp]);
+      if (k.name === 'T' || k.name === 'C1') {
+        // the top steps at the fin's front face: one curve ahead of it, one from it back
+        const foreCol = SECTIONS.slice(0, I_COVER + 1).map((s, i) => (i === I_COVER ? s[k.name + 'f'][comp] : s[k.name][comp]));
+        C[key + 'F'] = make([...FORE, ...SEC_Z.slice(0, I_COVER + 1)], [...FORE.map((z) => nosePoint(z, k.ang)[comp]), ...foreCol]);
+        C[key + 'A'] = make([...SEC_Z.slice(I_COVER), ...tailZ], [...col.slice(I_COVER), ...tailOf(k.ang, comp)]);
+      } else if (k.pod) {
+        C[key] = make([...SEC_Z, ...tailZ], [...col, ...tailOf(k.ang, comp)]); // exists from the pod's front back
+      } else {
+        C[key] = make([...FORE, ...SEC_Z, ...tailZ], [...FORE.map((z) => nosePoint(z, k.ang)[comp]), ...col, ...tailOf(k.ang, comp)]);
+      }
+    }
+  }
+  return C;
 }
 
 /**
- * The 15 named points of the left half-section at z.
+ * The named points of the left half-section at z.
  * withPod = false gives the plain tub (ahead of the sidepod); withCover = false gives the low deck (ahead of the
- * engine cover's front face).
+ * fin's front face).
  */
 function namedPoints(C, z, withPod, withCover) {
   const pts = new Array(KP.length);
-  const T = [0, withCover ? C.TyA(z) : C.TyF(z)];
-  const C1 = withCover ? [C.C1xA(z), C.C1yA(z)] : [C.C1xF(z), C.C1yF(z)];
-  const C2 = withCover ? [C.C2xA(z), C.C2yA(z)] : [C.C2xF(z), C.C2yF(z)];
-  const W = [C.Wx(z), C.Wy(z)];
-  const U2 = [C.U2x(z), C.U2y(z)], F = [C.Fx(z), C.Fy(z)], By = C.By(z);
-  pts[IDX.T] = T; pts[IDX.C1] = C1; pts[IDX.C2] = C2; pts[IDX.W] = W;
-  pts[IDX.U2] = U2; pts[IDX.F] = F;
-  const V = [C.Vx(z), C.Vy(z)];
-  pts[IDX.V] = V;
-  pts[IDX.B1] = [F[0] * 0.58, By + 0.004];
-  pts[IDX.B] = [0, By];
-  if (withPod) {
-    const E = [C.Ex(z), C.Ey(z)];
-    const Sy = C.Sy(z);
-    const span = Math.max(0, E[0] - W[0]);
-    const S = [W[0] + 0.92 * span, Sy];
-    pts[IDX.P1] = [W[0] + 0.34 * (S[0] - W[0]), W[1] + 0.34 * (S[1] - W[1]) + 0.006];
-    pts[IDX.P2] = [W[0] + 0.68 * (S[0] - W[0]), W[1] + 0.68 * (S[1] - W[1]) + 0.008];
-    pts[IDX.S] = S;
-    pts[IDX.E] = E;
-    pts[IDX.R] = [C.Rx(z), C.Ry(z)];
-    pts[IDX.U1] = [C.U1x(z), C.U1y(z)];
-  } else {
-    // No sidepod here: these points simply lie on the tub side, between the waist and the lower tub side
+  const sfx = withCover ? 'A' : 'F';
+  for (const k of KP) {
+    const i = IDX[k.name];
+    if (k.name === 'T') pts[i] = [0, C['Ty' + sfx](z)];
+    else if (k.name === 'C1') pts[i] = [C['C1x' + sfx](z), C['C1y' + sfx](z)];
+    else if (k.name === 'B') pts[i] = [0, C.By(z)];
+    else if (k.name === 'B1') pts[i] = null;
+    else if (!k.pod || withPod) pts[i] = [C[k.name + 'x'](z), C[k.name + 'y'](z)];
+  }
+  pts[IDX.B1] = [pts[IDX.F][0] * 0.58, pts[IDX.B][1] + 0.004];
+  if (!withPod) {
+    // No sidepod here: these points simply lie on the tub side, between the foot of the body side and the undercut
     // (behind the pod's front this "tub only" outline is still needed for a short blend: carry the tub-side arc along,
-    // shifted so that it still ends exactly on the waist and undercut points)
+    // shifted so that it still ends exactly on those two points)
+    const W = pts[IDX.W], V = pts[IDX.V];
     const zb = Math.max(z, POD_START_Z);
-    const bW = nosePoint(zb, 36), bV = nosePoint(zb, 3);
+    const aW = KP[IDX.W].ang, aV = KP[IDX.V].ang;
+    const bW = nosePoint(zb, aW), bV = nosePoint(zb, aV);
     for (const k of KP) {
       if (!k.pod) continue;
-      const f = (36 - k.ang) / (36 - 3);
+      const f = (aW - k.ang) / (aW - aV);
       const base = nosePoint(zb, k.ang);
       pts[IDX[k.name]] = [
         base[0] + (1 - f) * (W[0] - bW[0]) + f * (V[0] - bV[0]),
@@ -335,13 +350,15 @@ function sectionCurve(pts) {
 
 /** How far back a point of the sidepod's front region is sheared, so the pod's leading edge is swept. */
 function podSweep(x, z) {
-  // The shear grows smoothly with distance from the tub and levels off gently towards the pod's outer edge. (It used to
-  // stop growing abruptly 67 cm out: where the widening pod crossed that line its outline suddenly changed direction -
-  // the kink on the pod's shoulder, about 20 cm behind the intake.) It also fades out over a longer stretch of the pod,
-  // so the outline runs back from the intake in one even sweep.
-  const u = Math.min(1, Math.max(0, (Math.abs(x) - 0.31) / 0.50));
-  const g = 1.15 * (2 * u - u * u);
-  return POD_SWEEP * g * smoothstep(-0.30, POD_START_Z, z);
+  // The pod's leading edge runs straight across and only its outer corner is rounded back.
+  const u = Math.min(1, Math.max(0, (Math.abs(x) - 0.50) / 0.16));
+  return POD_SWEEP * u * u * smoothstep(0.15, POD_START_Z, z);
+}
+
+/** How far forward a point of the pod's front is pushed, so the intake's lower lip leads its upper lip. */
+function podRake(y, z) {
+  const lower = smoothstep(0.645, 0.590, y) * smoothstep(0.455, 0.515, y); // the underside of the shelf, not the tub wall below it
+  return POD_RAKE * lower * (1 - smoothstep(0.0, 0.20, POD_START_Z - z));
 }
 
 const POD_EASE = 0.10;
@@ -386,7 +403,7 @@ function computeBody() {
   // Point j of a ring sits at position s round the section: j = 0 is the bottom centre, then up the left side,
   // over the top (j = N/2) and down the right side back to the bottom centre (j = N).
   // The points are not spread evenly: about half of each side's points go to the sidepod, where the shape is busiest.
-  const SHARE = { B: 0, B1: 0.04, F: 0.08, U2: 0.14, V: 0.22, U1: 0.30, R: 0.36, E: 0.42, S: 0.47, P2: 0.55, P1: 0.63, W: 0.70, C2: 0.80, C1: 0.90, T: 1 };
+  const SHARE = { B: 0, B1: 0.03, F: 0.07, U2: 0.12, V: 0.20, U0: 0.26, U1: 0.32, R: 0.38, E: 0.44, S: 0.50, P2: 0.555, P1: 0.61, W: 0.67, D3: 0.725, D2: 0.78, D1: 0.83, C2: 0.89, C1: 0.95, T: 1 };
   const sLeft = (f) => { // f = 0 (bottom centre) .. 1 (top centre)
     for (let i = KP.length - 1; i > 0; i--) {
       const f0 = SHARE[KP[i].name], f1 = SHARE[KP[i - 1].name];
@@ -401,22 +418,23 @@ function computeBody() {
   // (deck ring, then cover ring).
   const zs = [];
   const span = (z0, z1, steps) => { for (let k = 0; k < steps; k++) zs.push(z0 + ((z1 - z0) * k) / steps); };
-  span(2.905, 2.78, 8);
-  span(2.78, 2.15, 10);
-  span(2.15, 0.95, 16);
-  span(0.95, POD_START_Z, 16);
+  span(NOSE_Z, 2.93, 8);
+  span(2.93, 2.30, 10);
+  span(2.30, 0.95, 18);
+  span(0.95, POD_START_Z, 14);
   const iTub = zs.length; zs.push(POD_START_Z);
   const iPod = zs.length;
-  span(POD_START_Z, 0.0, 30);
-  span(0.0, -0.18, 7);
-  span(-0.18, COVER_START_Z, 6);
+  span(POD_START_Z, 0.30, 14);
+  span(0.30, 0.0, 14);
+  span(0.0, -0.16, 7);
+  span(-0.16, COVER_START_Z, 5);
   const iChin = zs.length; zs.push(COVER_START_Z);
   const iTop = zs.length;
   span(COVER_START_Z, -0.40, 9);
-  span(-0.40, -0.75, 12);
-  span(-0.75, -1.90, 32);
-  span(-1.90, -2.14, 8);
-  zs.push(-2.14);
+  span(-0.40, -0.75, 14);
+  span(-0.75, -1.90, 30);
+  span(-1.90, TAIL_Z, 8);
+  zs.push(TAIL_Z);
   const nRings = zs.length;
 
   const pos = new Float32Array(nRings * ring * 3);
@@ -427,7 +445,7 @@ function computeBody() {
     const z = zs[i];
     const withPod = i >= iPod;
     const withCover = i >= iTop;
-    const v = (2.905 - z) / (2.905 + 2.14);
+    const v = (NOSE_Z - z) / (NOSE_Z - TAIL_Z);
     const curve = z <= 0.95 ? sec(z, withPod, withCover) : null;
     const wNew = z <= 0.95 ? 1 - smoothstep(0.75, 0.95, z) : 0; // hand over from the old nose sections
     // Just behind each step, the parts of the section outside the stepped region ease from the old outline to the new
@@ -467,24 +485,28 @@ function computeBody() {
       }
       if (j === 0 || j === N || j === N / 2) px = 0; // exactly on the centreline
       let pz = z;
-      if (withPod) pz -= podSweep(px, z);
-      // The cover's front face leans forward towards the top (the mouth's upper edge leads its lower edge)
+      if (withPod) {
+        pz -= podSweep(px, z);
+        const pa = podAmount(sj);
+        if (pa > 0) pz += pa * podRake(py, z);
+      }
+      // The fin's front face leans forward towards the top (the mouth's upper edge leads its lower edge)
       if (rakeFade > 0) {
-        pz += COVER_RAKE * rakeFade * Math.min(1, Math.max(0, (py - 0.80) / 0.18)) * (1 - smoothstep(0.16, 0.26, Math.abs(px)));
+        pz += COVER_RAKE * rakeFade * Math.min(1, Math.max(0, (py - 0.84) / 0.20)) * (1 - smoothstep(0.16, 0.26, Math.abs(px)));
       }
 
       // Cockpit surround, shaped as part of the body: the deck swells up towards the edge of the opening - a little
       // at the front, clearly more beside the driver's shoulders and behind the head - and falls away smoothly
       // over ~13 cm, so the opening has a raised collar that belongs to the body instead of a ring laid on it.
-      if (py > 0.40 && py < 0.80 && z > -0.46 && z < 1.00 && Math.abs(px) < 0.44) {
+      if (py > 0.40 && py < 0.80 && z > -0.20 && z < 1.00 && Math.abs(px) < 0.36) {
         const eW = 0.205 + 0.030 * smoothstep(0.76, 0.16, z);
         const ax = Math.abs(px) / eW, az = Math.abs(z - 0.27) / 0.52;
         const a3 = ax * ax * ax, z3 = az * az * az;
         const rr = Math.cbrt(a3 + z3);
         if (rr > 0.6) {
           const dOut = Math.max(0, (rr - 1) * (eW * a3 + 0.52 * z3) / (a3 + z3)); // metres outside the edge
-          const collar = 0.007 + 0.036 * smoothstep(0.62, -0.10, z);
-          py += collar * (1 - smoothstep(0.0, 0.13, dOut)) * (1 - smoothstep(0.72, 0.80, py));
+          const collar = 0.008; // (the raised head surround itself is part of the section tables)
+          py += collar * (1 - smoothstep(0.0, 0.08, dOut)) * (1 - smoothstep(-0.10, -0.19, z));
         }
       }
 

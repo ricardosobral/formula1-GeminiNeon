@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * FIA 2026 Concept Car — v5 Class-A Precision Parametric Geometry Module
@@ -389,18 +388,69 @@ function makeTopHeightSampler(geo, xMax, zMin, zMax) {
     if (Math.max(ay, by, cy) < 0.40) continue;
     tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
   }
+  // LOOK-UP GRID. The cockpit surround asks this for a height about ten thousand times, and every question used to be
+  // put to every triangle in turn (tens of millions of tests while the first car is built). Each triangle is now filed
+  // under the 2 cm squares of a grid that its outline touches, so a question is only put to the handful of triangles
+  // filed under its own square. The test itself is unchanged, and the answer is the highest hit, which does not depend
+  // on the order the triangles are tried in: the heights returned are exactly the same numbers as before.
+  // (The outline is widened by a thousandth of the triangle's size, far more than the 1e-6 slack the test allows, so
+  // no triangle the test would accept can be missed.)
+  const T = Float64Array.from(tris);
+  const nT = T.length / 9;
+  const everyTri = new Int32Array(nT);
+  const bb = new Float64Array(nT * 4);
+  let gx0 = Infinity, gx1 = -Infinity, gz0 = Infinity, gz1 = -Infinity;
+  for (let t = 0; t < nT; t++) {
+    const k = t * 9;
+    everyTri[t] = k;
+    const x0 = Math.min(T[k], T[k + 3], T[k + 6]), x1 = Math.max(T[k], T[k + 3], T[k + 6]);
+    const z0 = Math.min(T[k + 2], T[k + 5], T[k + 8]), z1 = Math.max(T[k + 2], T[k + 5], T[k + 8]);
+    const pad = Math.max(x1 - x0, z1 - z0) * 1e-3 + 1e-7;
+    bb[t * 4] = x0 - pad; bb[t * 4 + 1] = x1 + pad; bb[t * 4 + 2] = z0 - pad; bb[t * 4 + 3] = z1 + pad;
+    if (x0 - pad < gx0) gx0 = x0 - pad;
+    if (x1 + pad > gx1) gx1 = x1 + pad;
+    if (z0 - pad < gz0) gz0 = z0 - pad;
+    if (z1 + pad > gz1) gz1 = z1 + pad;
+  }
+  let cell = 0.02;
+  while (nT && Math.ceil((gx1 - gx0) / cell) * Math.ceil((gz1 - gz0) / cell) > 400000) cell *= 2; // (never for a car body)
+  const inv = 1 / cell;
+  const gw = nT ? Math.max(1, Math.ceil((gx1 - gx0) * inv)) : 1, gh = nT ? Math.max(1, Math.ceil((gz1 - gz0) * inv)) : 1;
+  const cellOf = (v, g0, n) => Math.max(0, Math.min(n - 1, Math.floor((v - g0) * inv)));
+  const cellStart = new Int32Array(gw * gh + 1);
+  for (let t = 0; t < nT; t++) {
+    const i0 = cellOf(bb[t * 4], gx0, gw), i1 = cellOf(bb[t * 4 + 1], gx0, gw);
+    const j0 = cellOf(bb[t * 4 + 2], gz0, gh), j1 = cellOf(bb[t * 4 + 3], gz0, gh);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cellStart[j * gw + i + 1]++;
+  }
+  for (let c = 0; c < gw * gh; c++) cellStart[c + 1] += cellStart[c];
+  const cellTris = new Int32Array(cellStart[gw * gh]);
+  const fill = cellStart.slice(0, gw * gh);
+  for (let t = 0; t < nT; t++) {
+    const i0 = cellOf(bb[t * 4], gx0, gw), i1 = cellOf(bb[t * 4 + 1], gx0, gw);
+    const j0 = cellOf(bb[t * 4 + 2], gz0, gh), j1 = cellOf(bb[t * 4 + 3], gz0, gh);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cellTris[fill[j * gw + i]++] = t * 9;
+  }
+
   // ceiling: ignore any surface above this height (e.g. the air intake's brow, which overhangs the deck behind the cockpit)
   return (x, z, ceiling = Infinity) => {
+    let list = everyTri, from = 0, to = nT; // (a query that is not an ordinary number is put to every triangle, as before)
+    if (Number.isFinite(x) && Number.isFinite(z)) {
+      if (x < gx0 || x > gx1 || z < gz0 || z > gz1) return null; // outside every triangle's outline
+      const c = cellOf(z, gz0, gh) * gw + cellOf(x, gx0, gw);
+      list = cellTris; from = cellStart[c]; to = cellStart[c + 1];
+    }
     let top = null;
-    for (let k = 0; k < tris.length; k += 9) {
-      const ax = tris[k], az = tris[k + 2], bx = tris[k + 3], bz = tris[k + 5], cx = tris[k + 6], cz = tris[k + 8];
+    for (let m = from; m < to; m++) {
+      const k = list[m];
+      const ax = T[k], az = T[k + 2], bx = T[k + 3], bz = T[k + 5], cx = T[k + 6], cz = T[k + 8];
       const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(d) < 1e-12) continue;
       const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d;
       const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
       const w = 1 - u - v;
       if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
-      const y = u * tris[k + 1] + v * tris[k + 4] + w * tris[k + 7];
+      const y = u * T[k + 1] + v * T[k + 4] + w * T[k + 7];
       if (y > ceiling) continue;
       if (top === null || y > top) top = y;
     }
@@ -1470,23 +1520,27 @@ export function buildFia2026Halo() {
   const fP = new Float32Array(nxy * nz).fill(1);
   const splat = (list, f) => {
     for (const q of list) {
+      // The bead's numbers are read out once here. Looked up afresh at each of the 25,000 grid points a bead covers
+      // (18 million look-ups of each while the first car is built) they cost more than the sums themselves.
+      const cx = q.cx, cy = q.cy, cz = q.cz, ax = q.ax, ay = q.ay, az = q.az, bx = q.bx, by = q.by, bz = q.bz, tx = q.tx, ty = q.ty, tz = q.tz;
+      const dInside = -Math.min(q.ra, q.rb);
       const R = Math.max(q.ra, q.rb, R_T) + PAD;
-      const i0 = Math.max(0, Math.floor((q.cx - R - X0) / H)), i1 = Math.min(nx - 1, Math.ceil((q.cx + R - X0) / H));
-      const j0 = Math.max(0, Math.floor((q.cy - R - Y0) / H)), j1 = Math.min(ny - 1, Math.ceil((q.cy + R - Y0) / H));
-      const k0 = Math.max(0, Math.floor((q.cz - R - Z0) / H)), k1 = Math.min(nz - 1, Math.ceil((q.cz + R - Z0) / H));
+      const i0 = Math.max(0, Math.floor((cx - R - X0) / H)), i1 = Math.min(nx - 1, Math.ceil((cx + R - X0) / H));
+      const j0 = Math.max(0, Math.floor((cy - R - Y0) / H)), j1 = Math.min(ny - 1, Math.ceil((cy + R - Y0) / H));
+      const k0 = Math.max(0, Math.floor((cz - R - Z0) / H)), k1 = Math.min(nz - 1, Math.ceil((cz + R - Z0) / H));
       const ia = 1 / q.ra, ib = 1 / q.rb, it = 1 / R_T;
       for (let k = k0; k <= k1; k++) {
-        const dz = Z0 + k * H - q.cz;
+        const dz = Z0 + k * H - cz;
         for (let j = j0; j <= j1; j++) {
-          const dy = Y0 + j * H - q.cy;
+          const dy = Y0 + j * H - cy;
           let o = k * nxy + j * nx + i0;
           for (let i = i0; i <= i1; i++, o++) {
-            const dx = X0 + i * H - q.cx;
-            const qa = (dx * q.ax + dy * q.ay + dz * q.az) * ia;
-            const qb = (dx * q.bx + dy * q.by + dz * q.bz) * ib;
-            const qt = (dx * q.tx + dy * q.ty + dz * q.tz) * it;
+            const dx = X0 + i * H - cx;
+            const qa = (dx * ax + dy * ay + dz * az) * ia;
+            const qb = (dx * bx + dy * by + dz * bz) * ib;
+            const qt = (dx * tx + dy * ty + dz * tz) * it;
             const kk = Math.sqrt(qa * qa + qb * qb + qt * qt);
-            const d = kk > 1e-6 ? (kk - 1) * Math.sqrt(dx * dx + dy * dy + dz * dz) / kk : -Math.min(q.ra, q.rb);
+            const d = kk > 1e-6 ? (kk - 1) * Math.sqrt(dx * dx + dy * dy + dz * dz) / kk : dInside;
             if (d < f[o]) f[o] = d;
           }
         }
@@ -1496,10 +1550,13 @@ export function buildFia2026Halo() {
   splat(hoopS, fH);
   splat(pilS, fP);
   const F = new Float32Array(nxy * nz);
+  const inside = new Uint8Array(nxy * nz); // 1 where the grid point is inside the halo (field below zero)
+  const rowInside = new Uint8Array(ny * nz + ny + 1); // 1 where a row of grid points (along x) has any point inside
   for (let o = 0; o < F.length; o++) {
     const a = fH[o], b = fP[o];
     const hh = Math.max(BLEND - Math.abs(a - b), 0) / BLEND;
     F[o] = Math.min(a, b) - hh * hh * BLEND * 0.25;
+    if (F[o] < 0) { inside[o] = 1; rowInside[(o / nx) | 0] = 1; }
   }
   const tri = (f, x, y, z) => {
     const gx = Math.min(nx - 1.001, Math.max(0, (x - X0) / H));
@@ -1522,11 +1579,17 @@ export function buildFia2026Halo() {
   const CX = [0, 1, 0, 1, 0, 1, 0, 1], CY = [0, 0, 1, 1, 0, 0, 1, 1], CZ = [0, 0, 0, 0, 1, 1, 1, 1];
   const ED = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
   const cv = new Float32Array(8);
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) {
+    // (the halo is a thin tube in a big box: three rows in four have no point inside in any of the four rows of grid
+    // points round them, so none of their cells can be cut by the skin)
+    const row = k * ny + j;
+    if (!(rowInside[row] | rowInside[row + 1] | rowInside[row + ny] | rowInside[row + ny + 1])) continue;
+    for (let i = 0; i < nx - 1; i++) {
     const o = k * nxy + j * nx + i;
-    let neg = 0;
-    for (let c = 0; c < 8; c++) { cv[c] = F[o + CO[c]]; if (cv[c] < 0) neg++; }
+    // (nearly every cell is wholly outside or wholly inside: settle that from the flags before touching the field)
+    const neg = inside[o] + inside[o + 1] + inside[o + nx] + inside[o + nx + 1] + inside[o + nxy] + inside[o + nxy + 1] + inside[o + nxy + nx] + inside[o + nxy + nx + 1];
     if (neg === 0 || neg === 8) continue;
+    for (let c = 0; c < 8; c++) cv[c] = F[o + CO[c]];
     let sx = 0, sy = 0, sz = 0, n = 0;
     for (const [a, b] of ED) {
       if ((cv[a] < 0) === (cv[b] < 0)) continue;
@@ -1535,14 +1598,19 @@ export function buildFia2026Halo() {
     }
     cellV[o] = vp.length / 3;
     vp.push(X0 + (i + sx / n) * H, Y0 + (j + sy / n) * H, Z0 + (k + sz / n) * H);
+    }
   }
   const quads = [];
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) {
+    const row = k * ny + j;
+    if (!(rowInside[row] | rowInside[row + 1] | rowInside[row + ny])) continue; // no skin can cross between these rows
+    for (let i = 1; i < nx - 1; i++) {
     const o = k * nxy + j * nx + i;
-    const s0 = F[o] < 0;
-    if (s0 !== (F[o + 1] < 0)) quads.push(cellV[o], cellV[o - nx], cellV[o - nx - nxy], cellV[o - nxy]);
-    if (s0 !== (F[o + nx] < 0)) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nxy], cellV[o - nxy]);
-    if (s0 !== (F[o + nxy] < 0)) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nx], cellV[o - nx]);
+    const s0 = inside[o];
+    if (s0 !== inside[o + 1]) quads.push(cellV[o], cellV[o - nx], cellV[o - nx - nxy], cellV[o - nxy]);
+    if (s0 !== inside[o + nx]) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nxy], cellV[o - nxy]);
+    if (s0 !== inside[o + nxy]) quads.push(cellV[o], cellV[o - 1], cellV[o - 1 - nx], cellV[o - nx]);
+    }
   }
 
   // --- per-vertex normal (slope of the field => perfectly smooth shading) and position along / around each tube --
@@ -1550,13 +1618,20 @@ export function buildFia2026Halo() {
   const vn = new Float32Array(nv * 3);
   const vPart = new Uint8Array(nv);       // 0 = belongs to the hoop, 1 = to the pillar
   const vUV = new Float32Array(nv * 4);   // hoop (along, around), pillar (along, around)
+  // (centres of every second bead as plain number rows: this search runs 36,000 times over them)
+  const centresOf = (list) => {
+    const c = new Float64Array(Math.ceil(list.length / 2) * 3);
+    for (let m = 0, n = 0; m < list.length; m += 2, n += 3) { c[n] = list[m].cx; c[n + 1] = list[m].cy; c[n + 2] = list[m].cz; }
+    return c;
+  };
+  const hoopC = centresOf(hoopS), pilC = centresOf(pilS);
   const nearest = (list, x, y, z, out, at) => {
+    const c = list === hoopS ? hoopC : pilC;
     let best = 1e9, bq = list[0];
-    for (let m = 0; m < list.length; m += 2) {
-      const q = list[m];
-      const dx = x - q.cx, dy = y - q.cy, dz = z - q.cz;
+    for (let n = 0; n < c.length; n += 3) {
+      const dx = x - c[n], dy = y - c[n + 1], dz = z - c[n + 2];
       const d = dx * dx + dy * dy + dz * dz;
-      if (d < best) { best = d; bq = q; }
+      if (d < best) { best = d; bq = list[(n / 3) * 2]; }
     }
     const dx = x - bq.cx, dy = y - bq.cy, dz = z - bq.cz;
     out[at] = (bq.s + dx * bq.tx + dy * bq.ty + dz * bq.tz) / 0.19;
@@ -1587,7 +1662,12 @@ export function buildFia2026Halo() {
     nearest(pilS, x, y, z, vUV, v * 4 + 2);
   }
 
-  const pos = [], nor = [], uvs = [];
+  // Each corner of the skin is stored once and shared by the triangles round it. A corner is the same corner when it
+  // is the same skin point, textured as the same part (hoop or pillar) with the same wrap of the "around" coordinate:
+  // those are told apart by number here. (This used to be done afterwards, by writing all 106,000 loose corners out
+  // and having them compared as pieces of text: same 18,000 corners in the same order, but a slow way to get there.)
+  const pos = [], nor = [], uvs = [], index = [];
+  const cornerId = new Int32Array(nv * 6).fill(-1);
   const emit = (a, b, c) => {
     // face must look the same way as the field slope (outwards)
     const ax = vp[a * 3], ay = vp[a * 3 + 1], az = vp[a * 3 + 2];
@@ -1598,12 +1678,20 @@ export function buildFia2026Halo() {
     if (dot < 0) { const t2 = b; b = c; c = t2; }
     const part = (vPart[a] + vPart[b] + vPart[c]) >= 2 ? 2 : 0;
     const u0 = vUV[a * 4 + part], w0 = vUV[a * 4 + part + 1];
-    for (const v of [a, b, c]) {
-      pos.push(vp[v * 3], vp[v * 3 + 1], vp[v * 3 + 2]);
-      nor.push(vn[v * 3], vn[v * 3 + 1], vn[v * 3 + 2]);
+    for (let n = 0; n < 3; n++) {
+      const v = n === 0 ? a : n === 1 ? b : c;
       let w = vUV[v * 4 + part + 1];
-      if (w - w0 > 0.5) w -= 1; else if (w0 - w > 0.5) w += 1;
-      uvs.push(vUV[v * 4 + part], w);
+      let wrap = 1;
+      if (w - w0 > 0.5) { w -= 1; wrap = 0; } else if (w0 - w > 0.5) { w += 1; wrap = 2; }
+      const key = v * 6 + (part ? 3 : 0) + wrap;
+      let id = cornerId[key];
+      if (id < 0) {
+        id = cornerId[key] = pos.length / 3;
+        pos.push(vp[v * 3], vp[v * 3 + 1], vp[v * 3 + 2]);
+        nor.push(vn[v * 3], vn[v * 3 + 1], vn[v * 3 + 2]);
+        uvs.push(vUV[v * 4 + part], w);
+      }
+      index.push(id);
     }
     void u0;
   };
@@ -1617,9 +1705,8 @@ export function buildFia2026Halo() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  // Store each shared corner once (the skin was written out as three separate corners per triangle: 106,000 points
-  // for a surface that only has about 18,000). Same picture, far less work for the graphics card on every car.
-  return mergeVertices(geo, 1e-6);
+  geo.setIndex(index);
+  return geo;
 }
 
 /**

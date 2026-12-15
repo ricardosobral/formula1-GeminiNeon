@@ -7,15 +7,13 @@ import {
   buildFia2026CockpitRim,
   buildFia2026AirboxIntake,
   buildFia2026SidepodIntake,
-  buildFia2026FloorAndBargeboard,
-  buildFia2026FrontWing,
-  buildFia2026RearWing,
   buildFia2026Halo,
   buildFia2026WheelCover,
   buildFia2026MirrorShell,
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
+import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
 let _sennaHelmetPromise = null;
 /**
@@ -234,7 +232,9 @@ export const LIVERIES = {
   },
   crimson: {
     name: 'Scuderia Red',
-    design: 'split',
+    design: 'sf', // red, a white panel round the cockpit and over the top of the engine cover, dark underbody, black wings
+    wing: 0x14161b,
+    hexWing: '#14161b',
     primary: 0xc80815,
     secondary: 0xffd000,
     accent: 0x12141a,
@@ -249,11 +249,11 @@ export const LIVERIES = {
   },
   papaya: {
     name: 'Papaya Gold',
-    design: 'fade',
-    primary: 0xf96800,
+    design: 'mcl', // papaya with a black wedge over the engine cover and a black underbody
+    primary: 0xff7a00,
     secondary: 0x11151d,
     accent: 0x22d3ee,
-    hexPrimary: '#f96800',
+    hexPrimary: '#ff7a00',
     hexPrimaryDark: '#9e4000',
     hexSecondary: '#11151d',
     hexAccent: '#22d3ee',
@@ -264,22 +264,24 @@ export const LIVERIES = {
   },
   silver: {
     name: 'Silver Arrow',
-    design: 'sweep',
-    primary: 0xcbd5e1,
+    design: 'w17', // gloss black, fine teal lines, a field of stars fading in to silver over the engine cover
+    primary: 0x0b0d10,
     secondary: 0x00d2be,
-    accent: 0x0f131a,
-    hexPrimary: '#cbd5e1',
-    hexPrimaryDark: '#64748b',
+    accent: 0xc5cad1,
+    hexPrimary: '#0b0d10',
+    hexPrimaryDark: '#050607',
     hexSecondary: '#00d2be',
-    hexAccent: '#0f131a',
+    hexAccent: '#c5cad1',
     gloveHex: 0x00d2be,
-    number: '44',
-    metalness: 0.78,
-    roughness: 0.16,
+    number: '63',
+    metalness: 0.55,
+    roughness: 0.13,
+    sponsorText: 'PETRONAS', // plain lettering along each sidepod; '' leaves it off
   },
   cobalt: {
     name: 'Midnight Bull',
-    design: 'split',
+    design: 'rb', // deep gloss navy, yellow nose tip with a red band, a yellow sun crossed by a red blade on the cover
+    clearcoat: 1,
     primary: 0x0e183b,
     secondary: 0xfacc15,
     accent: 0xdc2626,
@@ -353,19 +355,39 @@ export const LIVERIES = {
     roughness: 0.22,
   },
   sauber: {
-    name: 'Volt Carbon',
-    design: 'spine',
-    primary: 0x161a20,
-    secondary: 0x4ae54a,
-    accent: 0x4ae54a,
-    hexPrimary: '#161a20',
-    hexPrimaryDark: '#0a0d11',
-    hexSecondary: '#4ae54a',
-    hexAccent: '#4ae54a',
-    gloveHex: 0x4ae54a,
+    name: 'Titan Lava',
+    design: 'audi', // titanium silver front, black over the engine cover, a red block low at the rear, black wings
+    wing: 0x0c0d10,
+    hexWing: '#0c0d10',
+    finInk: '#f4f6fa',
+    primary: 0xb3b8be,
+    secondary: 0xf50537,
+    accent: 0x0c0d10,
+    hexPrimary: '#b3b8be',
+    hexPrimaryDark: '#6f747b',
+    hexSecondary: '#f50537',
+    hexAccent: '#0c0d10',
+    gloveHex: 0xf50537,
     number: '5',
-    metalness: 0.30,
-    roughness: 0.24,
+    metalness: 0.62,
+    roughness: 0.22,
+  },
+  bulls: {
+    name: 'Faenza White',
+    design: 'vcarb', // white, royal blue rising from the underbody to the tail through a field of dots, navy wings
+    wing: 0x101c52,
+    hexWing: '#101c52',
+    primary: 0xf1f3f6,
+    secondary: 0x1736d6,
+    accent: 0xe11d48,
+    hexPrimary: '#f1f3f6',
+    hexPrimaryDark: '#aab0ba',
+    hexSecondary: '#1736d6',
+    hexAccent: '#e11d48',
+    gloveHex: 0x1736d6,
+    number: '30',
+    metalness: 0.18,
+    roughness: 0.22,
   },
   fia2026: {
     name: 'FIA 2026 Concept',
@@ -1315,6 +1337,63 @@ function drawGlobeRoundel(ctx, r, color = '#ffffff') {
   ctx.restore();
 }
 
+/**
+ * Where a point SEEN FROM THE SIDE of the car lies on the body texture.
+ * Returns a function (z, h) -> { u, v } for the left-hand side (z along the car, h above the ground, both in the
+ * body's own coordinates), or null where the side view shows no bodywork. u runs round the body (0.25 = top centre,
+ * 0 = the side, negative below it; the right-hand side is the mirror image, 0.5 - u) and v along it (0 = nose tip).
+ * Where several body surfaces cover the point, the outermost is taken: the one the eye sees from the side.
+ *
+ * It lets artwork be laid out the way it should LOOK and still land in the right place on the texture, whatever the
+ * body does underneath (see the FIA 2026 livery). The texture is far from even: round the engine cover it is three
+ * times as dense low down as high up, and whole strips of it (the top of the sidepod, the shoulder under the fin)
+ * cannot be seen from the side at all. The studio page offers the same lookup as
+ * window.__CAR_STUDIO__.sideToTexture(z, h), for laying out new artwork.
+ */
+let _bodySideMap = null;
+export function getBodySideMap() {
+  if (_bodySideMap) return _bodySideMap;
+  const geo = getSharedGeos().fuselage;
+  const P = geo.attributes.position.array, U = geo.attributes.uv.array, I = geo.index ? geo.index.array : null;
+  const nTri = I ? I.length / 3 : P.length / 9;
+  let zMin = Infinity, zMax = -Infinity;
+  for (let i = 2; i < P.length; i += 3) { if (P[i] < zMin) zMin = P[i]; if (P[i] > zMax) zMax = P[i]; }
+  // triangles of the left-hand side, sorted into 2 cm slices along the car so a lookup only tries the few near it
+  const SLICE = 0.02;
+  const slices = Array.from({ length: Math.floor((zMax - zMin) / SLICE) + 1 }, () => []);
+  for (let t = 0; t < nTri; t++) {
+    const a = I ? I[3 * t] : 3 * t, b = I ? I[3 * t + 1] : 3 * t + 1, c = I ? I[3 * t + 2] : 3 * t + 2;
+    if (P[3 * a] < 0.004 || P[3 * b] < 0.004 || P[3 * c] < 0.004) continue;
+    const z0 = Math.min(P[3 * a + 2], P[3 * b + 2], P[3 * c + 2]), z1 = Math.max(P[3 * a + 2], P[3 * b + 2], P[3 * c + 2]);
+    for (let k = Math.floor((z0 - zMin) / SLICE); k <= Math.floor((z1 - zMin) / SLICE); k++) slices[k].push(a, b, c);
+  }
+  const uOf = (i) => (U[2 * i] > 0.5 ? U[2 * i] - 1 : U[2 * i]); // the left side runs from -0.25 (underneath) to 0.25 (top)
+  _bodySideMap = (z, h) => {
+    const list = slices[Math.floor((z - zMin) / SLICE)];
+    if (!list) return null;
+    let outermost = -Infinity, found = null;
+    for (let k = 0; k < list.length; k += 3) {
+      const a = list[k], b = list[k + 1], c = list[k + 2];
+      const az = P[3 * a + 2], bz = P[3 * b + 2], cz = P[3 * c + 2];
+      if ((az > z && bz > z && cz > z) || (az < z && bz < z && cz < z)) continue;
+      const ay = P[3 * a + 1], by = P[3 * b + 1], cy = P[3 * c + 1];
+      const den = (bz - az) * (cy - ay) - (cz - az) * (by - ay);
+      if (Math.abs(den) < 1e-12) continue;
+      const wb = ((z - az) * (cy - ay) - (cz - az) * (h - ay)) / den;
+      const wc = ((bz - az) * (h - ay) - (z - az) * (by - ay)) / den;
+      const wa = 1 - wb - wc;
+      if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
+      const x = wa * P[3 * a] + wb * P[3 * b] + wc * P[3 * c];
+      if (x > outermost) {
+        outermost = x;
+        found = { u: wa * uOf(a) + wb * uOf(b) + wc * uOf(c), v: wa * U[2 * a + 1] + wb * U[2 * b + 1] + wc * U[2 * c + 1] };
+      }
+    }
+    return found;
+  };
+  return _bodySideMap;
+}
+
 function getLiveryBodyTexture(liveryKey, liv) {
   const design = liveryDesignOf(liveryKey, liv);
   const cacheKey = `${liveryKey}|${design}`;
@@ -1360,27 +1439,12 @@ function getLiveryBodyTexture(liveryKey, liv) {
     };
     // Each stripe: along the nose side, up to the cockpit side, across the sidepod's swept front edge, then back along
     // the pod (yellow on the ridge, orange on the upper flank, red lower down), fanning out towards the rear.
-    drawStripe([
-      [0.082, 55], [0.088, 520], [0.100, 800], [0.118, 880], [0.128, 916],
-    ], 12, '#facc15');
-    drawStripe([
-      [0.140, 924], [0.122, 958], [0.085, 974], [0.052, 986], [0.035, 1012], [0.028, 1065],
-      [0.028, 1420], [0.028, 1640], [0.036, 1700], [0.060, 1748],
-    ], 12, '#facc15');
-    drawStripe([
-      [0.058, 80], [0.062, 560], [0.080, 800], [0.100, 880], [0.112, 916],
-    ], 11, '#f97316');
-    drawStripe([
-      [0.122, 930], [0.088, 950], [0.046, 962], [0.014, 988], [0.004, 1045], [-0.004, 1180],
-      [-0.020, 1420], [-0.028, 1640], [-0.022, 1712],
-    ], 10, '#f97316');
-    drawStripe([
-      [0.038, 120], [0.042, 580], [0.060, 800], [0.082, 880], [0.096, 916],
-    ], 9, '#dc2626');
-    drawStripe([
-      [0.102, 922], [0.062, 932], [0.022, 942], [-0.004, 968], [-0.011, 1045], [-0.019, 1180],
-      [-0.042, 1420], [-0.052, 1640], [-0.046, 1708],
-    ], 8, '#dc2626');
+    const NOSE_STRIPES = [
+      { color: '#facc15', px: 12, pts: [[0.082, 55], [0.088, 520], [0.100, 800], [0.118, 880], [0.128, 916]] },
+      { color: '#f97316', px: 11, pts: [[0.058, 80], [0.062, 560], [0.080, 800], [0.100, 880], [0.112, 916]] },
+      { color: '#dc2626', px: 9, pts: [[0.038, 120], [0.042, 580], [0.060, 800], [0.082, 880], [0.096, 916]] },
+    ];
+    for (const st of NOSE_STRIPES) drawStripe(st.pts, st.px, st.color);
 
     // The three stripes run on round the underside of the nose tip and meet their twins from the other side,
     // so the tip is outlined in the stripe colours (as in the reference) instead of wearing a solid coloured cap.
@@ -1416,35 +1480,154 @@ function getLiveryBodyTexture(liveryKey, liv) {
     for (const [ch, dx, dy, col] of figs) { ctx.fillStyle = col; ctx.fillText(ch, dx, dy); }
     ctx.restore();
 
-    // Large white roundel on each flank of the engine cover (about 28 cm across; pre-scaled so it shows round:
-    // the canvas has ~333 px per metre round the cover and ~406 px per metre along the car)
-    for (const [cx, rot] of [[160, Math.PI * 0.5], [352, -Math.PI * 0.5]]) {
-      ctx.save();
-      ctx.translate(cx, 1560);
-      ctx.rotate(rot);
-      ctx.scale(1, 0.82);
-      drawGlobeRoundel(ctx, 66);
-      // small series wordmark under the roundel
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = 'italic 900 34px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('F1', -92, 104);
-      ctx.font = '700 17px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('NEON CHAMPIONSHIP', 22, 106);
-      ctx.restore();
+    // ---- Behind the cockpit the artwork is painted as a flat picture of the car's flank - what you should see
+    // looking at the car from the side - and that picture is then projected onto the body from the side, texel by
+    // texel. So a circle is a circle and a level line is level whatever the body does underneath; laying artwork out
+    // straight on the texture cannot do that, because the texture is far from even (round the engine cover it is
+    // three times as dense low down as high up) and whole strips of it cannot be seen from the side at all.
+    // Lengths are in metres, in the body's own coordinates: z along the car, h above the ground.
+    const sideMap = getBodySideMap();
+    const JOIN = 0.734; // where the nose stripes end (their last point, 916 px down the canvas)
+    const SHEET = 512, Z_FRONT = 0.80, Z_REAR = -1.72, H_TOP = 0.80, H_BOTTOM = 0.10; // the picture: px per metre, extent
+    const sheetW = Math.round((Z_FRONT - Z_REAR) * SHEET), sheetH = Math.round((H_TOP - H_BOTTOM) * SHEET);
+
+    // The pod stripes pick up the nose stripes where those end and run back along the sidepod's shoulder, dropping
+    // and fanning out towards the rear wheel: yellow on top, orange under it, red lowest.
+    const heightOfU = (z, u) => { // the height at which the side view shows texture position u
+      let above = null;
+      for (let h = 0.80; h > 0.30; h -= 0.002) {
+        const q = sideMap(z, h);
+        if (!q) continue;
+        if (q.u <= u) return above ? h + 0.002 * ((u - q.u) / Math.max(1e-6, above.u - q.u)) : h;
+        above = q;
+      }
+      return 0.64;
+    };
+    const POD_STRIPES = [
+      { color: '#facc15', wide: 0.030, thin: 0.008, path: [[0.55, 0.648], [0.30, 0.632], [0.00, 0.590], [-0.30, 0.515], [-0.60, 0.415], [-0.90, 0.335], [-1.20, 0.285], [-1.45, 0.260], [-1.62, 0.250]] },
+      { color: '#f97316', wide: 0.027, thin: 0.007, path: [[0.55, 0.622], [0.30, 0.596], [0.00, 0.546], [-0.30, 0.466], [-0.60, 0.364], [-0.90, 0.284], [-1.20, 0.236], [-1.45, 0.210], [-1.62, 0.200]] },
+      { color: '#dc2626', wide: 0.024, thin: 0.006, path: [[0.55, 0.596], [0.30, 0.560], [0.00, 0.502], [-0.30, 0.417], [-0.60, 0.313], [-0.90, 0.233], [-1.20, 0.187], [-1.45, 0.162], [-1.62, 0.152]] },
+    ].map((st, k) => {
+      const nose = NOSE_STRIPES[k].pts;
+      return { ...st, centre: easyCurve([[JOIN, heightOfU(JOIN, nose[nose.length - 1][0])], ...st.path]) };
+    });
+
+    /** The flat picture of one flank: side 1 = seen from the left (nose to the left), -1 = from the right. */
+    const paintFlank = (side) => {
+      const sheet = document.createElement('canvas');
+      sheet.width = sheetW;
+      sheet.height = sheetH;
+      const sc = sheet.getContext('2d');
+      const sx = (z) => (side > 0 ? Z_FRONT - z : z - Z_REAR) * SHEET, sy = (h) => (H_TOP - h) * SHEET;
+      for (const st of POD_STRIPES) {
+        const END = st.path[st.path.length - 1][0];
+        const top = [], bottom = [];
+        for (let z = JOIN; z >= END - 1e-6; z -= 0.01) {
+          const grow = Math.max(0, Math.min(1, (JOIN - z) / 0.30));
+          const half = 0.5 * (st.thin + (st.wide - st.thin) * grow * grow * (3 - 2 * grow));
+          top.push([sx(z), sy(st.centre(z) + half)]);
+          bottom.push([sx(z), sy(st.centre(z) - half)]);
+        }
+        sc.fillStyle = st.color;
+        sc.beginPath();
+        [...top, ...bottom.reverse()].forEach(([x, y], n) => (n === 0 ? sc.moveTo(x, y) : sc.lineTo(x, y)));
+        sc.closePath();
+        sc.fill();
+      }
+      const at = (z, h, draw) => { sc.save(); sc.translate(sx(z), sy(h)); draw(); sc.restore(); };
+      const FONT = '-apple-system, BlinkMacSystemFont, sans-serif';
+      // large white roundel on the flank of the engine cover (about 27 cm across), the series wordmark under it
+      at(-1.08, 0.612, () => drawGlobeRoundel(sc, 0.130 * SHEET));
+      at(-1.08, 0.432, () => {
+        sc.fillStyle = '#ffffff';
+        sc.textBaseline = 'middle';
+        sc.textAlign = 'left';
+        const big = `italic 900 ${Math.round(0.070 * SHEET)}px ${FONT}`, small = `700 ${Math.round(0.036 * SHEET)}px ${FONT}`;
+        sc.font = big;
+        const f1 = sc.measureText('F1').width;
+        sc.font = small;
+        const rest = sc.measureText('NEON CHAMPIONSHIP').width, gap = 0.016 * SHEET, x0 = -(f1 + gap + rest) / 2;
+        sc.fillText('NEON CHAMPIONSHIP', x0 + f1 + gap, 0.006 * SHEET);
+        sc.font = big;
+        sc.fillText('F1', x0, 0);
+      });
+      // "2026" low on the front of the sidepod flank, under the stripes
+      at(0.13, 0.345, () => {
+        sc.fillStyle = '#ffffff';
+        sc.font = `italic 900 ${Math.round(0.150 * SHEET)}px ${FONT}`;
+        sc.textAlign = 'center';
+        sc.textBaseline = 'middle';
+        sc.fillText('2026', 0, 0.006 * SHEET);
+      });
+      return sc.getImageData(0, 0, sheetW, sheetH).data;
+    };
+
+    // What lies under each texel of the left half of the body texture: its height and its place along the car.
+    // Only skin that faces outwards counts - the inside of the cockpit and of the intakes stays as it is.
+    const ROW0 = 880, ROWS = 1090, COLS = 512; // canvas rows 880..1969, columns -256..255 (0.25 = top centre)
+    const texelH = new Float32Array(COLS * ROWS).fill(NaN), texelZ = new Float32Array(COLS * ROWS);
+    {
+      const body = getSharedGeos().fuselage;
+      const P = body.attributes.position.array, UV = body.attributes.uv.array, IDX = body.index ? body.index.array : null;
+      const nTri = IDX ? IDX.length / 3 : P.length / 9;
+      const colOf = (i) => (UV[2 * i] > 0.5 ? UV[2 * i] - 1 : UV[2 * i]) * 1024 + 256, rowOf = (i) => UV[2 * i + 1] * 2048 - ROW0;
+      for (let t = 0; t < nTri; t++) {
+        const a = IDX ? IDX[3 * t] : 3 * t, b = IDX ? IDX[3 * t + 1] : 3 * t + 1, c = IDX ? IDX[3 * t + 2] : 3 * t + 2;
+        const ax = P[3 * a], ay = P[3 * a + 1], az = P[3 * a + 2];
+        if (ax < 0.004 || P[3 * b] < 0.004 || P[3 * c] < 0.004) continue; // left-hand side only
+        const e1y = P[3 * b + 1] - ay, e1z = P[3 * b + 2] - az, e2y = P[3 * c + 1] - ay, e2z = P[3 * c + 2] - az;
+        const e1x = P[3 * b] - ax, e2x = P[3 * c] - ax;
+        const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+        if (nx <= 0.02 * Math.hypot(nx, ny, nz)) continue; // faces inwards, or straight up or down
+        const ca = colOf(a), cb = colOf(b), cc = colOf(c), ra = rowOf(a), rb = rowOf(b), rc = rowOf(c);
+        const den = (cb - ca) * (rc - ra) - (cc - ca) * (rb - ra);
+        if (Math.abs(den) < 1e-9) continue;
+        const c0 = Math.max(0, Math.floor(Math.min(ca, cb, cc))), c1 = Math.min(COLS - 1, Math.ceil(Math.max(ca, cb, cc)));
+        const r0 = Math.max(0, Math.floor(Math.min(ra, rb, rc))), r1 = Math.min(ROWS - 1, Math.ceil(Math.max(ra, rb, rc)));
+        for (let r = r0; r <= r1; r++) for (let col = c0; col <= c1; col++) {
+          const wb = ((col + 0.5 - ca) * (rc - ra) - (cc - ca) * (r + 0.5 - ra)) / den;
+          const wc = ((cb - ca) * (r + 0.5 - ra) - (col + 0.5 - ca) * (rb - ra)) / den;
+          const wa = 1 - wb - wc;
+          if (wa < -0.02 || wb < -0.02 || wc < -0.02) continue;
+          texelH[r * COLS + col] = wa * ay + wb * P[3 * b + 1] + wc * P[3 * c + 1];
+          texelZ[r * COLS + col] = wa * az + wb * P[3 * b + 2] + wc * P[3 * c + 2];
+        }
+      }
     }
-    // "2026" low on the front of each sidepod flank, under the stripes
-    for (const [cx, rot] of [[976, Math.PI * 0.5], [560, -Math.PI * 0.5]]) {
-      ctx.save();
-      ctx.translate(cx, 1130);
-      ctx.rotate(rot);
-      ctx.scale(1, 0.72);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'italic 900 56px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('2026', 0, 0);
-      ctx.restore();
+
+    // Project: each texel takes the colour the flat picture has at that texel's place on the flank. A texel that
+    // covers several rows of the picture (high on the engine cover) takes their average.
+    const strip = ctx.getImageData(0, ROW0, 1024, ROWS), out = strip.data;
+    for (const side of [1, -1]) {
+      const art = paintFlank(side);
+      for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++) {
+        const k = r * COLS + col, h = texelH[k];
+        if (h !== h) continue; // nothing of the outer skin here
+        const x = (side > 0 ? Z_FRONT - texelZ[k] : texelZ[k] - Z_REAR) * SHEET - 0.5;
+        if (x < 0 || x >= sheetW - 1) continue;
+        const hl = col > 0 ? texelH[k - 1] : NaN, hr = col < COLS - 1 ? texelH[k + 1] : NaN;
+        let span = hl === hl && hr === hr ? (hr - hl) / 2 : 0; // how much height this texel covers
+        if (Math.abs(span) > 0.03) span = 0;
+        const x0 = Math.floor(x), fx = x - x0;
+        let R = 0, G = 0, B = 0, A = 0;
+        for (let n = 0; n < 4; n++) {
+          const y = (H_TOP - (h + span * (n / 4 - 0.375))) * SHEET - 0.5;
+          if (y < 0 || y >= sheetH - 1) continue;
+          const y0 = Math.floor(y), fy = y - y0;
+          for (let m = 0; m < 4; m++) {
+            const o = ((y0 + (m >> 1)) * sheetW + x0 + (m & 1)) * 4;
+            const w = ((m & 1 ? fx : 1 - fx) * (m >> 1 ? fy : 1 - fy) * art[o + 3]) / 1020; // 255 x 4 samples
+            R += art[o] * w; G += art[o + 1] * w; B += art[o + 2] * w; A += w;
+          }
+        }
+        if (A < 0.004) continue;
+        // left side: canvas columns -256..255 (the negative ones wrap round to the far end); right side: its mirror
+        const px = side > 0 ? (col - 256 + 1024) % 1024 : 767 - col;
+        const o = (r * 1024 + px) * 4;
+        out[o] = R + out[o] * (1 - A); out[o + 1] = G + out[o + 1] * (1 - A); out[o + 2] = B + out[o + 2] * (1 - A);
+      }
     }
+    ctx.putImageData(strip, 0, ROW0);
   } else {
     // ---- Team layouts drawn for the rebuilt body ------------------------------------------------------------
     // Positions are given as [u, y]: u = how far round the body (0.25 top centre, 0 the side / sidepod edge,
@@ -1496,6 +1679,107 @@ function getLiveryBodyTexture(liveryKey, liv) {
       stripe(slash.map(([u, y]) => [u, y - 30]), 7, liv.hexAccent);
       stripe(lineHi.filter(([, y]) => y < 930), 8, liv.hexSecondary);
       coverInk = '#ffffff';
+    } else if (design === 'w17') {
+      // E: gloss black with fine teal lines; over the engine cover a field of small stars grows until it closes up
+      // into solid silver at the tail. (Texture pixels are about four times longer across the body than along it,
+      // so the stars are drawn tall and narrow here to come out even on the car.)
+      const X0 = 0.128 * 1024, X1 = (0.5 - 0.128) * 1024, Y0 = 1190, Y1 = 1960;
+      const wash = ctx.createLinearGradient(0, Y0, 0, Y1);
+      wash.addColorStop(0, 'rgba(197,202,209,0)');
+      wash.addColorStop(0.55, 'rgba(197,202,209,0.22)');
+      wash.addColorStop(1, 'rgba(197,202,209,0.95)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(X0, Y0, X1 - X0, 2048 - Y0);
+      ctx.fillStyle = liv.hexAccent;
+      const DX = 7, DY = 26;
+      for (let row = 0, y = Y0; y < 2048 + DY; y += DY * 0.5, row++) {
+        const t = Math.min(1, Math.max(0, (y - Y0) / (Y1 - Y0)));
+        const ry = 2 + 15 * t * t, rx = ry * 0.27;
+        for (let x = X0 + (row % 2 ? DX * 0.5 : 0); x <= X1; x += DX) {
+          ctx.beginPath(); // a four-pointed star
+          ctx.moveTo(x, y - ry); ctx.lineTo(x + rx * 0.3, y - ry * 0.3); ctx.lineTo(x + rx, y); ctx.lineTo(x + rx * 0.3, y + ry * 0.3);
+          ctx.lineTo(x, y + ry); ctx.lineTo(x - rx * 0.3, y + ry * 0.3); ctx.lineTo(x - rx, y); ctx.lineTo(x - rx * 0.3, y - ry * 0.3);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      // Teal lines: one from the nose past the cockpit, over the sidepod's shoulder and back along the foot of the
+      // engine cover; a finer one lower down that ends on the sidepod; and one along the top of the fin.
+      stripe([[0.085, 60], [0.090, 560], [0.100, 820], [0.112, 960], [0.100, 992], [0.080, 1012], [0.074, 1250],
+        [0.090, 1420], [0.128, 1500], [0.128, 2048]], 6, liv.hexSecondary);
+      stripe([[0.050, 70], [0.054, 560], [0.066, 820], [0.060, 960], [0.040, 1002], [0.034, 1250], [0.030, 1400],
+        [0.020, 1500]], 3, liv.hexSecondary);
+      stripe([[0.238, 1300], [0.238, 1730]], 4, liv.hexSecondary);
+      // Lettering along the outer face of each sidepod
+      if (liv.sponsorText) {
+        for (const [cx, rot] of [[0.057 * 1024, Math.PI * 0.5], [(0.5 - 0.057) * 1024, -Math.PI * 0.5]]) {
+          ctx.save();
+          ctx.translate(cx, 1150);
+          ctx.rotate(rot);
+          ctx.scale(1.5, 1);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'italic 800 26px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(liv.sponsorText, 0, 0);
+          ctx.restore();
+        }
+      }
+    } else if (design === 'mcl') {
+      // F: papaya, black underbody, and a black wedge that starts behind the cockpit and widens over the engine cover,
+      // leaving a papaya band sweeping back along the sidepod to the tail.
+      const INK = liv.hexSecondary;
+      fill([[0.010, 300], [0.020, 560], [0.040, 800], [0.060, 900], [0.050, 960], [0.010, 990], [-0.010, 1060],
+        [-0.020, 1300], [-0.028, 2048], [-0.125, 2048], [-0.125, 300]], INK);
+      const wedge = [[0.232, 1290], [0.165, 1390], [0.110, 1540], [0.078, 1780], [0.066, 2048]];
+      fill([[0.262, 1250], ...wedge, [0.262, 2048]], INK);
+      stripe(wedge, 4, liv.hexAccent);
+    } else if (design === 'audi') {
+      // G: titanium silver; black from a slanted line over the engine cover back; a red block low at the rear.
+      const INK = liv.hexAccent;
+      fill([[-0.030, 300], [-0.030, 1400], [-0.125, 1400], [-0.125, 300]], INK);
+      fill([[0.262, 1215], [0.215, 1290], [0.150, 1400], [0.112, 1480], [0.112, 2048], [0.262, 2048]], INK);
+      fill([[0.112, 1480], [0.070, 1450], [0.020, 1425], [-0.030, 1400], [-0.125, 1400], [-0.125, 1900], [0.112, 1900]], liv.hexSecondary);
+      fill([[0.112, 1900], [-0.125, 1900], [-0.125, 2048], [0.112, 2048]], INK);
+    } else if (design === 'sf') {
+      // H: red; dark underbody edged with a fine white line; a white panel round the cockpit and over the top of the
+      // engine cover, ending in a point on the fin.
+      const edge = [[0.020, 40], [0.030, 560], [0.046, 800], [0.070, 880], [0.090, 916], [0.100, 926], [0.060, 942],
+        [0.020, 956], [-0.002, 978], [-0.010, 1045], [-0.016, 1180], [-0.028, 1420], [-0.028, 2048]];
+      fill([...edge, [-0.125, 2048], [-0.125, 40]], liv.hexAccent);
+      stripe(edge, 4, '#f3f4f6');
+      fill([[0.262, 1215], [0.262, 1300], [0.215, 1330], [0.215, 1560], [0.190, 1700], [0.150, 1780], [0.120, 1560], [0.105, 1380], [0.118, 1270], [0.160, 1215]], '#f3f4f6');
+    } else if (design === 'rb') {
+      // I: deep navy all over; yellow nose tip, then a red band; fine yellow and red lines nose to tail; on each side
+      // of the engine cover a yellow sun crossed by a red blade.
+      fill([[0.262, 0], [0.262, 84], [-0.25, 84], [-0.25, 0]], liv.hexSecondary);
+      fill([[0.262, 84], [0.262, 132], [-0.25, 132], [-0.25, 84]], liv.hexAccent);
+      stripe(lineHi.filter(([, y]) => y > 132), 5, liv.hexSecondary);
+      stripe(lineLo.filter(([, y]) => y > 132), 9, liv.hexAccent);
+      for (const cx of [0.145 * 1024, (0.5 - 0.145) * 1024]) {
+        ctx.fillStyle = liv.hexSecondary;
+        ctx.beginPath(); ctx.ellipse(cx, 1560, 46, 80, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      fill([[0.070, 1370], [0.120, 1500], [0.165, 1640], [0.205, 1800], [0.150, 1690], [0.105, 1560], [0.060, 1430]], liv.hexAccent);
+    } else if (design === 'vcarb') {
+      // J: white; royal blue underbody that climbs the engine cover towards the tail, breaking up into a field of
+      // dots where it meets the white; a fine red line along the nose.
+      const rise = [[0.000, 300], [0.010, 700], [0.030, 900], [0.000, 990], [-0.005, 1100], [0.060, 1400], [0.150, 1700],
+        [0.215, 1950], [0.262, 2048]];
+      fill([...rise, [-0.125, 2048], [-0.125, 300]], liv.hexSecondary);
+      ctx.fillStyle = liv.hexSecondary;
+      for (let y = 1010; y < 2048; y += 14) {
+        let k = 0;
+        while (k < rise.length - 2 && rise[k + 1][1] < y) k++;
+        const [u0, y0] = rise[k], [u1, y1] = rise[k + 1];
+        const ub = u0 + (u1 - u0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0)));
+        for (let d = 0; d < 6; d++) {
+          const u = ub + 0.004 + d * 0.0075 + ((Math.round(y / 14) + d) % 2 ? 0.003 : 0);
+          const ry = 6.5 - d * 0.95;
+          for (const x of [u * 1024, (0.5 - u) * 1024]) {
+            ctx.beginPath(); ctx.ellipse(x, y, ry * 0.3, ry, 0, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+      stripe([[0.082, 150], [0.088, 520], [0.100, 800], [0.118, 880], [0.132, 920]], 5, liv.hexAccent);
     } else if (design === 'spine') {
       // D: a racing stripe down the centre line from nose to tail, with a fine line each side.
       fill([[0.224, 44], [0.224, 2048], [0.262, 2048], [0.262, 44]], liv.hexSecondary);
@@ -1509,8 +1793,9 @@ function getLiveryBodyTexture(liveryKey, liv) {
 
     // The lines run on round the underside of the nose tip and meet their twins from the other side, so the tip is
     // finished with fine lines in the team colours (no coloured cap or wedge on the nose).
-    stripe([[0.082, 60], [0.070, 34], [0.020, 20], [-0.100, 13], [-0.250, 11]], 8, liv.hexSecondary);
-    if (design !== 'fade') stripe([[0.050, 76], [0.040, 54], [0.000, 42], [-0.110, 35], [-0.250, 33]], 10, liv.hexAccent);
+    const teamLook = design === 'mcl' || design === 'audi' || design === 'sf' || design === 'rb' || design === 'vcarb';
+    if (!teamLook) stripe([[0.082, 60], [0.070, 34], [0.020, 20], [-0.100, 13], [-0.250, 11]], 8, liv.hexSecondary);
+    if (design !== 'fade' && design !== 'w17' && !teamLook) stripe([[0.050, 76], [0.040, 54], [0.000, 42], [-0.110, 35], [-0.250, 33]], 10, liv.hexAccent);
 
     // Race number on the nose (reads upright from the front) and on each flank of the engine cover
     const noseInk = design === 'spine' ? inkOn(liv.hexSecondary) : inkOn(liv.hexPrimary);
@@ -1522,17 +1807,7 @@ function getLiveryBodyTexture(liveryKey, liv) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(liv.number, 0, 0);
     ctx.restore();
-    for (const [cx, rot] of [[160, Math.PI * 0.5], [352, -Math.PI * 0.5]]) {
-      ctx.save();
-      ctx.translate(cx, 1570);
-      ctx.rotate(rot);
-      ctx.scale(1, 0.82);
-      ctx.fillStyle = coverInk;
-      ctx.font = 'italic 900 120px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(liv.number, 0, 0);
-      ctx.restore();
-    }
+    void coverInk; // (the number on the engine cover is a separate panel on each side of the fin: see _buildSculptedBody)
   }
 
   // Inside of the cockpit: always dark, whatever the livery paints across the top of the car
@@ -1664,7 +1939,7 @@ function getFinNumberTexture(liveryKey, liv) {
     // dark figures on the pale cars, white on the rest
     const n = parseInt(liv.hexPrimary.slice(1), 16);
     const pale = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6;
-    ctx.fillStyle = pale ? '#12151b' : '#f4f6fa';
+    ctx.fillStyle = liv.finInk || (pale ? '#12151b' : '#f4f6fa');
     ctx.font = 'italic 900 116px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1692,8 +1967,8 @@ function getFrontWingMainTexture(liveryKey, liv) {
     ctx.fillRect(0, 0, 512, 3);
     ctx.fillRect(0, 125, 512, 3);
   } else {
-    // Painted in the car's colour like the rest of the wing, with one fine line along it (no coloured block at the nose)
-    ctx.fillStyle = liv.hexPrimary;
+    // Painted in the car's colour (or the livery's own wing colour), with one fine line along it
+    ctx.fillStyle = liv.hexWing || liv.hexPrimary;
     ctx.fillRect(0, 0, 512, 128);
     ctx.fillStyle = liv.hexSecondary;
     ctx.fillRect(0, 0, 512, 4);
@@ -1714,7 +1989,7 @@ function getFrontWingFlapTexture(liveryKey, liv, slotIdx) {
   c.width = 512;
   c.height = 128;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = liv.hexPrimary;
+  ctx.fillStyle = liv.hexWing || liv.hexPrimary;
   ctx.fillRect(0, 0, 512, 128);
   if (liveryKey === 'fia2026') {
     const edgeCol = slotIdx === 2 ? '#fb923c' : '#dc2626';
@@ -1749,7 +2024,7 @@ function getRearWingFlapTexture(liveryKey, liv) {
     ctx.rect(0, y0, 512, 128);
     ctx.clip();
 
-    ctx.fillStyle = liv.hexPrimary;
+    ctx.fillStyle = liv.hexWing || liv.hexPrimary;
     ctx.fillRect(0, y0, 512, 128);
 
     if (liveryKey === 'fia2026') {
@@ -1775,7 +2050,7 @@ function getRearWingFlapTexture(liveryKey, liv) {
       ctx.fillRect(0, y0, 512, 10);
       ctx.fillRect(0, y0 + 118, 512, 10);
 
-      const ink = liv.hexPrimary === '#eef2f6' || liv.hexPrimary === '#cbd5e1' ? '#090d14' : '#ffffff';
+      const ink = !liv.hexWing && (liv.hexPrimary === '#eef2f6' || liv.hexPrimary === '#cbd5e1') ? '#090d14' : '#ffffff';
       ctx.translate(256, y0 + 64);
       if (invert180) ctx.scale(-1, -1);
       ctx.fillStyle = ink;
@@ -1800,6 +2075,47 @@ function getRearWingFlapTexture(liveryKey, liv) {
 }
 
 /** Inline zero-dependency non-indexed BufferGeometry merger for static sub-parts (slashes ~1,000 GPU draw calls!) */
+/** One material for the small plain fittings of every rival car: each part's colour is stored in its corners. */
+let _rivalTrimMat = null;
+function getRivalTrimMaterial() {
+  if (!_rivalTrimMat) {
+    _rivalTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, vertexColors: true, metalness: 0.5, roughness: 0.45, envMapIntensity: 0.9, side: THREE.DoubleSide,
+    });
+    _rivalTrimMat.name = 'rival-trim';
+  }
+  return _rivalTrimMat;
+}
+
+/** Says when two unnamed, untextured materials are the same in every way that shows: such parts can be drawn as one. */
+function plainMaterialSignature(mat) {
+  return `${mat.type}|${mat.color?.getHex() ?? 0}|${mat.emissive?.getHex() ?? 0}|${mat.emissiveIntensity ?? 0}|${mat.roughness ?? -1}|${mat.metalness ?? -1}|${mat.clearcoat ?? -1}|${mat.opacity}|${mat.transparent ? 1 : 0}|${mat.side}|${mat.depthWrite ? 1 : 0}`;
+}
+
+/** A lit, opaque, single-colour material nobody changes later: such parts can share the rivals' trim material. */
+function isPlainFitting(m, mutableMats) {
+  return Boolean(
+    m && m.isMeshStandardMaterial && !mutableMats.has(m) && m !== _rivalTrimMat &&
+    !m.map && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.alphaMap &&
+    !m.transparent && m.opacity >= 1 && !(m.clearcoat > 0.3) && !(m.transmission > 0) &&
+    !(m.emissive && m.emissive.getHex() !== 0)
+  );
+}
+
+/** The same shape (points shared with the original, nothing copied) carrying one colour in every corner. */
+function tintedCopy(g, color) {
+  const out = new THREE.BufferGeometry();
+  const pos = g.attributes.position;
+  out.setAttribute('position', pos);
+  if (g.index) out.setIndex(g.index);
+  if (g.attributes.normal) out.setAttribute('normal', g.attributes.normal);
+  else out.computeVertexNormals();
+  const col = new Float32Array(pos.count * 3);
+  for (let k = 0; k < pos.count; k++) { col[k * 3] = color.r; col[k * 3 + 1] = color.g; col[k * 3 + 2] = color.b; }
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+
 function mergeSimpleGeos(geos) {
   const expanded = geos.map((src) => {
     const g = src.index ? src.toNonIndexed() : src.clone();
@@ -1984,6 +2300,10 @@ function createThickKinkedPanelGeo(stations, flipWinding = false) {
 
 // Shared static high-res geometries across all F1 cars (v4 Unified Class-A FIA 2026 Spec!)
 let _sharedGeos = null;
+// Tyres: where the wheel sits across the car (x, to the tyre's middle) and how wide it is.
+const FRONT_TYRE = { x: 0.797, w: 0.335 };
+const REAR_TYRE = { x: 0.767, w: 0.420 };
+
 function getSharedGeos() {
   if (_sharedGeos) return _sharedGeos;
 
@@ -2019,26 +2339,28 @@ function getSharedGeos() {
   const podInletR = buildFia2026SidepodIntakeV2(-1);
 
   // 3. Trimmed Rear-Set Carbon Floor + Tall (~40% Tire Height) Curving 3D In-Wash Bargeboard & Floor-Edge Scroll!
-  const { floor, bargeboardL, bargeboardR } = buildFia2026FloorAndBargeboard();
+  const { floor, bargeboardL, bargeboardR } = buildRefFloor();
+  const finBlade = buildRefFinBlade();
+  const rearDeck = buildRefRearDeck();
 
   // 4. True FIA 2026 Front Wing: Tall Inward-Cambered Endplates + Low Inverted-Arch Longer Footplates + 3D Cambered Blades!
-  const { fwMain, fwFlap2, fwFlap3, fwEndplateL, fwEndplateR, fwFootplateL, fwFootplateR } = buildFia2026FrontWing();
+  const { fwMain, fwFlap2, fwFlap3, fwEndplateL, fwEndplateR, fwFootplateL, fwFootplateR } = buildRefFrontWing();
 
   // 5. Full-Depth Curved FIA 2026 Rear Wing + Deeper Tightly-Nested 3-Element Assembly!
-  const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildFia2026RearWing();
+  const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildRefRearWing();
   // Badge panels that follow the curve of the front endplates: a small grid of points, each pushed onto the plate's
   // outer face (found by shooting a ray at the plate from outside).
   const makeEndplateBadge = (plateGeo, side) => {
     const plate = new THREE.Mesh(plateGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const ray = new THREE.Raycaster();
-    // Placed on the tall rear part of the plate (it slopes down to nothing towards the front, where a badge would hang off its edge)
-    const NX = 10, NY = 7, CZ = -0.450, CY = 0.185, LEN = 0.184, HGT = 0.115;
+    // Placed on the small outer plate that stands on the footplate's edge
+    const NX = 10, NY = 7, CZ = 2.500, CY = 0.252, LEN = 0.170, HGT = 0.100;
     const pos = [], uvs = [], idx = [];
-    let lastX = side * 0.004;
+    let lastX = side * 0.944;
     for (let j = 0; j <= NY; j++) {
       for (let i = 0; i <= NX; i++) {
         const z = CZ + (i / NX - 0.5) * LEN, y = CY + (j / NY - 0.5) * HGT;
-        ray.set(new THREE.Vector3(side * 0.5, y, z), new THREE.Vector3(-side, 0, 0));
+        ray.set(new THREE.Vector3(side * 1.5, y, z), new THREE.Vector3(-side, 0, 0));
         const hit = ray.intersectObject(plate, false)[0];
         if (hit) lastX = hit.point.x;
         pos.push(lastX + side * 0.0018, y, z);
@@ -2057,15 +2379,15 @@ function getSharedGeos() {
     g.computeVertexNormals();
     return g.toNonIndexed();
   };
-  const fwBadgeL = makeEndplateBadge(fwEndplateL, 1);
-  const fwBadgeR = makeEndplateBadge(fwEndplateR, -1);
+  const fwBadgeL = makeEndplateBadge(fwFootplateL, 1);
+  const fwBadgeR = makeEndplateBadge(fwFootplateR, -1);
 
   // 6. Lowered Flat-Blade Aero FIA 2026 Halo w/ Sculpted Y-Fillet!
   const halo = buildFia2026Halo();
 
   // 7. Muscular FIA 2026 Pirelli Slick Tires (r=0.376m -> ~4.79:1 WB/TD ratio, wider 0.375m F / 0.475m R!)
-  const frontTire = createTireProfileGeometry(0.376, 0.375);
-  const rearTire  = createTireProfileGeometry(0.376, 0.475);
+  const frontTire = createTireProfileGeometry(0.376, FRONT_TYRE.w);
+  const rearTire  = createTireProfileGeometry(0.376, REAR_TYRE.w);
 
   // 8. Butterfly carbon F1 steering wheel
   const swShape = new THREE.Shape();
@@ -2093,19 +2415,19 @@ function getSharedGeos() {
   }
 
   // 9. FIA 2026 Smooth Domed Aerodynamic Wheel Covers matched to wider muscular slicks!
-  const wheelCoverFL = buildFia2026WheelCover(0.375, 1);
-  const wheelCoverFR = buildFia2026WheelCover(0.375, -1);
-  const wheelCoverRL = buildFia2026WheelCover(0.475, 1);
-  const wheelCoverRR = buildFia2026WheelCover(0.475, -1);
+  const wheelCoverFL = buildFia2026WheelCover(FRONT_TYRE.w, 1);
+  const wheelCoverFR = buildFia2026WheelCover(FRONT_TYRE.w, -1);
+  const wheelCoverRL = buildFia2026WheelCover(REAR_TYRE.w, 1);
+  const wheelCoverRR = buildFia2026WheelCover(REAR_TYRE.w, -1);
 
   // 10. Rear Venturi diffuser strakes
   const strakeParts = [];
   for (const sx of [-0.42, -0.26, -0.12, 0.12, 0.26, 0.42]) {
-    const b = new THREE.BoxGeometry(0.014, 0.145, 0.46);
-    b.translate(sx, 0.112, -2.02);
+    const b = new THREE.BoxGeometry(0.014, 0.100, 0.34);
+    b.translate(sx, 0.135, -1.95);
     strakeParts.push(b);
   }
-  const diffStrakes = mergeSimpleGeos(strakeParts);
+  const diffStrakes = mergeGeometries(strakeParts, false); // keeps the same attributes as the other carbon parts, so they merge
   for (const p of strakeParts) p.dispose();
 
   // 11. Sleek Low-Profile FIA 2026 wing mirror housing + glass lens
@@ -2139,6 +2461,8 @@ function getSharedGeos() {
     floor,
     bargeboardL,
     bargeboardR,
+    finBlade,
+    rearDeck,
     fwMain,
     fwFlap2,
     fwFlap3,
@@ -2172,8 +2496,11 @@ function getSharedGeos() {
 
 // Purely visual F1 ground-effect stance constants (zero physics impact!):
 // Crisp low-slung FIA 2026 stance with full round unclipped tires kissing y=0!
-const VISUAL_RIDE_LIFT = 0.036;
-const VISUAL_RAKE_RAD = 0.0075;
+// (Both are zero now: the bodywork, floor and wings are built at their true height above the ground.)
+const VISUAL_RIDE_LIFT = 0;
+const VISUAL_RAKE_RAD = 0;
+// The bodywork sits this far back relative to the wheels (the wheels keep their places: z = 1.68 and -1.92).
+const CHASSIS_SHIFT_Z = -0.057;
 // One dial for how much the wheels move over the road's small imperfections on asphalt (1 = as tuned, 0 = none).
 const ROAD_RIPPLE = 1.0;
 const VISUAL_HUB_SHIFT = 0.031; // matches r=0.376m tire center vs 0.345m legacy nominal hub!
@@ -2190,6 +2517,7 @@ export class F1CarModel {
     const liv = LIVERIES[this.liveryKey] || LIVERIES.brasil;
     this.root = new THREE.Group();
     this.chassis = new THREE.Group();
+    this.chassis.position.z = CHASSIS_SHIFT_Z;
     this.root.add(this.chassis);
 
     if (this.isGhost) {
@@ -2210,7 +2538,6 @@ export class F1CarModel {
       this.swLedMats = [];
       this.driverArms = [];
       this._buildGhostSilhouette();
-      this._batchStaticSubtrees();
       return;
     }
 
@@ -2242,6 +2569,10 @@ export class F1CarModel {
         ior: 1.50,
         envMapIntensity: paintEnv,
       });
+      // The wings' plain-painted parts (endplates, rear wing planes): the body colour unless the livery gives the
+      // wings a colour of their own.
+      this.wingSolidMat = this.solidPaintMat.clone();
+      this.wingSolidMat.color.setHex(liv.wing ?? liv.primary);
       this.podMatL = new THREE.MeshPhysicalMaterial({
         map: getSidepodTexture(this.liveryKey, liv, 1),
         normalMap: this.flakeNormal,
@@ -2446,7 +2777,7 @@ export class F1CarModel {
     this._hBasePos = new THREE.Vector3(0, 0.703, 0.14); // raised 35 mm: helmet crown now sits just under the halo hoop, as in a real car
     // Where the driver's eyes are (behind the upper half of the visor), as height above the road and distance ahead of
     // the car origin. The COCKPIT camera sits exactly here, so it always follows the helmet if the seat is ever moved.
-    this.driverEye = { up: VISUAL_RIDE_LIFT + this._hBasePos.y + 0.035, fwd: this._hBasePos.z + 0.095 };
+    this.driverEye = { up: VISUAL_RIDE_LIFT + this._hBasePos.y + 0.035, fwd: CHASSIS_SHIFT_Z + this._hBasePos.z + 0.095 };
     this.driverGloves = [];
     this._hRoll = 0;
     this._hYaw = 0;
@@ -2535,115 +2866,51 @@ export class F1CarModel {
     }
   }
 
-  /** Ultra-light outer-shell F1 silhouette for the ghost car (~600 tris vs 32,848 tris hero mesh!).
-   *  Omits cockpit interior, driver arms/gloves, steering wheel, suspension links, brake rotors,
-   *  calipers, wheel spokes, mirrors, radiator cores & diffuser strakes to slash GPU overdraw. */
+  /** The ghost car: the outer shell of the real car (the very same shapes), without cockpit, driver, suspension or
+   *  wheel detail. Everything shares one see-through material and is merged into one mesh straight away. */
   _buildGhostSilhouette() {
-    const addPart = (geo, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-      const m = new THREE.Mesh(geo, this.paintMat);
-      m.position.set(x, y, z);
-      m.rotation.set(rx, ry, rz);
-      m.scale.set(sx, sy, sz);
-      this.chassis.add(m);
-      return m;
+    const g = getSharedGeos();
+    const parts = [];
+    const place = new THREE.Object3D();
+    const add = (geo, x = 0, y = 0, z = 0, rx = 0) => {
+      const part = new THREE.BufferGeometry();
+      part.setAttribute('position', geo.attributes.position.clone());
+      part.setAttribute('normal', geo.attributes.normal.clone());
+      const n = geo.attributes.position.count;
+      part.setIndex(geo.index ? geo.index.clone() : new THREE.BufferAttribute(Uint32Array.from({ length: n }, (_, i) => i), 1));
+      place.position.set(x, y, z);
+      place.rotation.set(rx, 0, 0);
+      place.updateMatrix();
+      part.applyMatrix4(place.matrix);
+      parts.push(part);
     };
-
-    // 1. Ground-effect floor plank
-    addPart(new THREE.BoxGeometry(1.56, 0.032, 3.28), 0, 0.052, -0.24);
-
-    // 2. Tapered low-poly nosecone (+Z forward: +0.62 -> +2.78)
-    const noseGeo = new THREE.CylinderGeometry(0.11, 0.27, 2.16, 8, 1);
-    noseGeo.rotateX(Math.PI * 0.5);
-    addPart(noseGeo, 0, 0.30, 1.70, 0.125, 0, 0, 1.08, 0.62, 1.0);
-
-    // 3. Central monocoque & cockpit waist (+0.66 -> -0.24)
-    addPart(new THREE.BoxGeometry(0.56, 0.36, 0.92), 0, 0.36, 0.21);
-
-    // 4. Tapered dolphin engine cover & overhead airbox cowling (-0.22 -> -2.14, NO sharkfin!)
-    const coverGeo = new THREE.CylinderGeometry(0.12, 0.28, 1.92, 8, 1);
-    coverGeo.rotateX(-Math.PI * 0.5);
-    addPart(coverGeo, 0, 0.52, -1.16, -0.16, 0, 0, 0.90, 1.02, 1.0);
-
-    // 5. Twin wide teardrop sidepods (left +X, right -X, tucked inward toward coke-bottle rear)
-    for (const s of [-1, 1]) {
-      const podGeo = new THREE.CylinderGeometry(0.16, 0.31, 2.15, 8, 1);
-      podGeo.rotateX(-Math.PI * 0.5);
-      addPart(podGeo, s * 0.54, 0.31, -0.44, -0.075, s * 0.07, 0, 1.12, 0.78, 1.0);
+    const body = CHASSIS_SHIFT_Z; // the body sits slightly behind the wheels' own origin
+    for (const k of ['fuselage', 'floor', 'bargeboardL', 'bargeboardR', 'finBlade', 'rearDeck', 'fwMain', 'fwEndplateL',
+      'fwEndplateR', 'fwFootplateL', 'fwFootplateR', 'rwMain', 'rwEndplateL', 'rwEndplateR']) add(g[k], 0, 0, body);
+    add(g.fwFlap2, 0, FRONT_WING.flap2Hinge.y, FRONT_WING.flap2Hinge.z + body, FRONT_WING.flap2Hinge.rest);
+    add(g.fwFlap3, 0, FRONT_WING.flap3Hinge.y, FRONT_WING.flap3Hinge.z + body, FRONT_WING.flap3Hinge.rest);
+    for (const k of ['rwMidFlap', 'rwTopFlap']) add(g[k], 0, REAR_WING.flapHinge.y, REAR_WING.flapHinge.z + body);
+    add(g.halo, 0, 0.0145, 0.034 + body, -0.04);
+    const helmet = new THREE.SphereGeometry(0.135, 12, 8);
+    add(helmet, 0, 0.703, 0.14 + body);
+    helmet.dispose();
+    for (const s of [1, -1]) {
+      add(g.frontTire, s * FRONT_TYRE.x, 0.376, 1.68);
+      add(g.rearTire, s * REAR_TYRE.x, 0.376, -1.92);
     }
-
-    // 6. Single-element swept Front Wing & inboard endplates (exact z = 2.62, span = 2.00 m)
-    addPart(new THREE.BoxGeometry(2.00, 0.036, 0.42), 0, 0.095, 2.62, 0.12, 0, 0);
-    for (const s of [-1, 1]) {
-      addPart(new THREE.BoxGeometry(0.024, 0.26, 0.56), s * 0.74, 0.17, 2.48, 0.06, 0, s * -0.06);
-    }
-
-    // 7. Rear Wing mainplane & curved full-depth endplates (exact z = -2.38, y = 0.76)
-    addPart(new THREE.BoxGeometry(1.26, 0.048, 0.34), 0, 0.76, -2.38, 0.18, 0, 0);
-    for (const s of [-1, 1]) {
-      addPart(new THREE.BoxGeometry(0.026, 0.64, 0.48), s * 0.63, 0.64, -2.42, 0.04, 0, s * -0.05);
-    }
-
-    // 8. Lowered Aero Halo hoop wrapping around driver helmet dome
-    const haloGeo = new THREE.TorusGeometry(0.28, 0.022, 5, 12, Math.PI);
-    haloGeo.rotateX(Math.PI * 0.5);
-    addPart(haloGeo, 0, 0.78, 0.26, 0.12, 0, 0, 0.96, 0.75, 1.48);
-    addPart(new THREE.SphereGeometry(0.135, 10, 7), 0, 0.703, 0.14);
-
-    // 9. Four muscular FIA 2026 outer slick tires (r=0.376m, 0.375m F / 0.475m R, kissing y=0!)
-    const wheelSpecs = [
-      { x:  0.835, z:  1.68, w: 0.375 },
-      { x: -0.835, z:  1.68, w: 0.375 },
-      { x:  0.825, z: -1.92, w: 0.475 },
-      { x: -0.825, z: -1.92, w: 0.475 },
-    ];
-    for (const ws of wheelSpecs) {
-      const tGeo = new THREE.CylinderGeometry(0.376, 0.376, ws.w, 16, 1);
-      tGeo.rotateZ(Math.PI * 0.5);
-      addPart(tGeo, ws.x, 0.376, ws.z);
-    }
+    const merged = mergeGeometries(parts, false);
+    for (const part of parts) part.dispose();
+    merged.computeBoundingSphere();
+    merged.computeBoundingBox();
+    this.root.add(new THREE.Mesh(merged, this.paintMat));
   }
 
   _batchStaticSubtrees() {
     this.root.updateMatrixWorld(true);
 
-    // 1. Ghost hologram: all meshes share 1 untextured translucent cyan material and never articulate -> merge into 1 single mesh!
-    if (this.isGhost) {
-      const geos = [];
-      const invRoot = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
-      const relMat = new THREE.Matrix4();
-      this.root.traverse((obj) => {
-        if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
-        if (obj.matrixWorld.determinant() <= 1e-8) return;
-        const g = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
-        g.morphAttributes = {};
-        if (!g.attributes.normal) g.computeVertexNormals();
-        for (const k of Object.keys(g.attributes)) {
-          if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-        }
-        relMat.multiplyMatrices(invRoot, obj.matrixWorld);
-        g.applyMatrix4(relMat);
-        geos.push(g);
-        obj.geometry.dispose();
-      });
-      if (geos.length >= 2) {
-        const merged = mergeGeometries(geos, false);
-        if (merged) {
-          merged.computeBoundingSphere();
-          merged.computeBoundingBox();
-          while (this.root.children.length) this.root.remove(this.root.children[0]);
-          const single = new THREE.Mesh(merged, this.paintMat);
-          single.castShadow = false;
-          single.receiveShadow = false;
-          this.root.add(single);
-        }
-      }
-      for (let i = 0; i < geos.length; i++) geos[i].dispose();
-      return;
-    }
-
-    // 2. Helper to batch static meshes inside any parent container while keeping dynamic subtrees untouched
+    // Helper to batch static meshes inside any parent container while keeping dynamic subtrees untouched
     const mutableMats = new Set([
-      this.paintMat, this.solidPaintMat, this.podMatL, this.podMatR,
+      this.paintMat, this.solidPaintMat, this.wingSolidMat, this.podMatL, this.podMatR,
       this.secMat, this.rwFlapMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat,
       this.accentMat, this.wheelCoverMat, this.wheelRingMat,
       this.carbonMat, this.finNumMat, this.gloveMat, this.gloveAccentMat,
@@ -2681,7 +2948,7 @@ export class F1CarModel {
         let mat = obj.material;
         // Deduplicate identical anonymous untextured solid-color materials (e.g. steering knobs & black recess trims)
         if (!mutableMats.has(mat) && !mat.map && !mat.normalMap && !mat.roughnessMap && !mat.metalnessMap && !mat.emissiveMap && !mat.alphaMap) {
-          const mSig = `${mat.type}|${mat.color?.getHex() ?? 0}|${mat.emissive?.getHex() ?? 0}|${mat.emissiveIntensity ?? 0}|${mat.roughness ?? -1}|${mat.metalness ?? -1}|${mat.clearcoat ?? -1}|${mat.opacity}|${mat.transparent ? 1 : 0}|${mat.side}|${mat.depthWrite ? 1 : 0}`;
+          const mSig = plainMaterialSignature(mat);
           if (anonMatPool.has(mSig)) {
             mat = anonMatPool.get(mSig);
           } else {
@@ -2764,11 +3031,10 @@ export class F1CarModel {
       // AI rivals only articulate Active Aero flaps (drsFlap, frontFlap2, frontFlap3) and wheel nodes!
       // The helmet group stays out of the merge: once the sculpted shell has loaded, the simple stand-in helmet is
       // hidden as one group (merged into the body it could not be hidden and would poke through the shell).
-      batchContainer(this.chassis, [this.drsFlap, this.frontFlap2, this.frontFlap3, this.helmetGrp], true);
-      for (const wn of this.wheelNodes) {
-        batchContainer(wn.spinPivot, [], true);
-        batchContainer(wn.steerPivot, [wn.spinPivot], true);
-      }
+      const aiDynamic = [this.drsFlap, this.frontFlap2, this.frontFlap3, this.helmetGrp];
+      this._foldRivalFittings(this.chassis, aiDynamic, mutableMats);
+      batchContainer(this.chassis, aiDynamic, true);
+      this._skinWheels(mutableMats, true);
     } else {
       // Player car preserves every articulated node: Active Aero flaps, T-Cam pod, spring-damper helmet,
       // steering wheel + LEDs/LCD, IK driver arms & all 18 dynamic carbon double-wishbone/pushrod links!
@@ -2786,11 +3052,165 @@ export class F1CarModel {
         ...(this.driverArms || []).flatMap((a) => [a.armMesh, a.wristAnchor, a.mesh].filter(Boolean)),
       ];
       batchContainer(this.chassis, playerDynamic, false);
-      for (const wn of this.wheelNodes) {
-        batchContainer(wn.spinPivot, [], false);
-        batchContainer(wn.steerPivot, [wn.spinPivot], false);
-      }
+      this._skinWheels(mutableMats, false);
     }
+  }
+
+  /**
+   * Rival cars only. Small plain-coloured fittings (dark trim, brackets, fasteners) each had a material of their own,
+   * so each was a separate draw. Here they all take ONE material shared by every rival, with the part's colour stored
+   * in its corners; the merge that follows then makes one part of them. They lose their individual shine, which
+   * cannot be told on a car that is not the player's. Glossy lacquered parts (the halo), textured, glowing and
+   * see-through parts are left alone.
+   */
+  _foldRivalFittings(container, excludedRoots, mutableMats) {
+    const excluded = new Set();
+    for (const r of excludedRoots) r?.traverse((n) => excluded.add(n));
+    const trim = getRivalTrimMaterial();
+    // parts of one material that differ only in whether they cast a shadow could not merge either: small ones follow
+    // the material's largest part
+    const lead = new Map();
+    const triCount = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+    container.traverse((o) => {
+      if (!o.isMesh || excluded.has(o) || Array.isArray(o.material) || !o.geometry?.attributes?.position) return;
+      const t = triCount(o.geometry);
+      const cur = lead.get(o.material);
+      if (!cur || t > cur.t) lead.set(o.material, { t, cast: o.castShadow, recv: o.receiveShadow });
+    });
+    container.traverse((o) => {
+      if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || excluded.has(o) || Array.isArray(o.material)) return;
+      const g = o.geometry;
+      const pos = g?.attributes?.position;
+      if (!pos || pos.count === 0 || pos.isInterleavedBufferAttribute) return;
+      for (let p = o; p && p !== container; p = p.parent) if (!p.visible) return;
+      const m = o.material;
+      if (isPlainFitting(m, mutableMats) && triCount(g) <= 2000) {
+        o.geometry = tintedCopy(g, m.color);
+        o.material = trim;
+        o.castShadow = false;
+        o.receiveShadow = true;
+        return;
+      }
+      const ld = lead.get(m);
+      if (ld && !m.transparent && triCount(g) < 500 && ld.t >= 1000 && (m === this.carbonMat || m === this.solidPaintMat)) {
+        o.castShadow = ld.cast;
+        o.receiveShadow = ld.recv;
+      }
+    });
+  }
+
+  /**
+   * A car's four wheels were 44 separate parts to draw (11 each). Here every part of the four wheels that shares a
+   * material becomes ONE part, and each corner of it remembers which wheel pivot it belongs to (the steering pivot
+   * or the spinning one), so the wheels still steer, spin and ride the bumps on their own exactly as before. The
+   * pivots themselves stay where they were and the game goes on turning them.
+   * - A rival (forRival): small plain fittings (rim barrel, hub, nut, caliper, brake duct) also share the rivals'
+   *   trim material, and the four discs share one material. 44 draws become 7.
+   * - The player's car: every part keeps its own material, so nothing looks different, and each brake disc still
+   *   glows by its own temperature. 44 draws become 14.
+   */
+  _skinWheels(mutableMats, forRival) {
+    const root = this.root;
+    root.updateMatrixWorld(true);
+    const bones = [];
+    for (const wn of this.wheelNodes) bones.push(wn.steerPivot, wn.spinPivot);
+    const boneIndex = new Map(bones.map((b, i) => [b, i]));
+    const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const rel = new THREE.Matrix4();
+    const trim = getRivalTrimMaterial();
+    const carbonTint = new THREE.Color(0x14171c);
+    const groups = new Map();
+    const unnamed = new Map(); // one hub and one nut material was made per wheel: identical ones count as one
+    for (const wn of this.wheelNodes) {
+      wn.steerPivot.traverse((o) => {
+        if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
+        const pos = o.geometry?.attributes?.position;
+        if (!pos || pos.count === 0 || pos.isInterleavedBufferAttribute) return;
+        if (o.matrixWorld.determinant() <= 1e-8) return;
+        for (let q = o; q && q !== root; q = q.parent) if (!q.visible) return;
+        let owner = o.parent;
+        while (owner && !boneIndex.has(owner)) owner = owner.parent;
+        if (!owner) return;
+        let mat = o.material;
+        let tint = null;
+        if (forRival) {
+          if (mat === this.carbonMat) { tint = carbonTint; mat = trim; }
+          else if (mat === this.rimMat || isPlainFitting(mat, mutableMats)) { tint = mat.color; mat = trim; }
+        } else if (!mutableMats.has(mat) && !mat.map && !mat.normalMap && !mat.roughnessMap && !mat.metalnessMap && !mat.emissiveMap && !mat.alphaMap) {
+          const sig = plainMaterialSignature(mat);
+          if (unnamed.has(sig)) mat = unnamed.get(sig); else unnamed.set(sig, mat);
+        }
+        const cast = mat === trim ? false : o.castShadow;
+        const recv = mat === trim ? true : o.receiveShadow;
+        const key = `${mat.uuid}|${cast ? 1 : 0}|${recv ? 1 : 0}|${o.renderOrder}`;
+        let grp = groups.get(key);
+        if (!grp) groups.set(key, grp = { mat, cast, recv, order: o.renderOrder, items: [] });
+        grp.items.push({ o, bone: boneIndex.get(owner), tint });
+      });
+    }
+    if (!groups.size) return;
+
+    const skeleton = new THREE.Skeleton(bones); // the pivots as they stand now are the rest pose
+    this._wheelSkins = [];
+    for (const grp of groups.values()) {
+      // attributes every part of the group has; the trim only needs shape and colour
+      let common = null;
+      for (const it of grp.items) {
+        const a = it.o.geometry.attributes;
+        const names = Object.keys(a).filter((n) => n !== 'skinIndex' && n !== 'skinWeight');
+        common = common ? common.filter((n) => names.includes(n) && a[n].itemSize === grp.items[0].o.geometry.attributes[n].itemSize) : names;
+      }
+      if (grp.mat === trim) common = common.filter((n) => n === 'position' || n === 'normal');
+      const parts = [];
+      for (const it of grp.items) {
+        const src = it.o.geometry;
+        const c = new THREE.BufferGeometry();
+        for (const n of common) c.setAttribute(n, src.attributes[n].clone());
+        const cnt = c.attributes.position.count;
+        if (src.index) {
+          c.setIndex(src.index.clone());
+        } else {
+          const seq = cnt > 65535 ? new Uint32Array(cnt) : new Uint16Array(cnt);
+          for (let q = 0; q < cnt; q++) seq[q] = q;
+          c.setIndex(new THREE.BufferAttribute(seq, 1));
+        }
+        if (!c.attributes.normal) c.computeVertexNormals();
+        rel.multiplyMatrices(invRoot, it.o.matrixWorld);
+        c.applyMatrix4(rel);
+        const si = new Uint16Array(cnt * 4);
+        const sw = new Float32Array(cnt * 4);
+        for (let k = 0; k < cnt; k++) { si[k * 4] = it.bone; sw[k * 4] = 1; }
+        c.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+        c.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+        if (grp.mat === trim) {
+          const col = new Float32Array(cnt * 3);
+          for (let k = 0; k < cnt; k++) { col[k * 3] = it.tint.r; col[k * 3 + 1] = it.tint.g; col[k * 3 + 2] = it.tint.b; }
+          c.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        }
+        parts.push(c);
+      }
+      const merged = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
+      if (!merged) { for (const c of parts) c.dispose(); continue; }
+      if (parts.length > 1) for (const c of parts) c.dispose();
+      merged.computeBoundingSphere();
+      merged.computeBoundingBox();
+      const skin = new THREE.SkinnedMesh(merged, grp.mat);
+      skin.name = 'wheels';
+      skin.castShadow = grp.cast;
+      skin.receiveShadow = grp.recv;
+      skin.renderOrder = grp.order;
+      root.add(skin);
+      skin.updateMatrixWorld(true);
+      skin.bind(skeleton, skin.matrixWorld);
+      // where the part can be, for deciding whether it is in the picture: its rest shape plus room for wheel travel
+      // (left to itself the library would work this out corner by corner on the first frame)
+      skin.boundingSphere = merged.boundingSphere.clone();
+      skin.boundingSphere.radius += 0.2;
+      skin.boundingBox = merged.boundingBox.clone().expandByScalar(0.2);
+      for (const it of grp.items) it.o.parent?.remove(it.o);
+      this._wheelSkins.push(skin);
+    }
+    if (forRival) this.sharedBrakeDisc = true;
   }
 
   /**
@@ -2835,7 +3255,7 @@ export class F1CarModel {
     MeshoptSimplifier.ready.then(() => {
       this.root.updateWorldMatrix(true, true);
       this.root.traverse((o) => {
-        if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
+        if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
         const g = o.geometry;
         const pos = g?.attributes?.position;
         if (!pos || !g.index || g.index.count < 3000 * 3 || pos.isInterleavedBufferAttribute) return;
@@ -2879,18 +3299,22 @@ export class F1CarModel {
       polygonOffsetFactor: -5,
     });
     const wheelCoords = [
-      [ 0.84,  1.68, 0.62, 0.96],
-      [-0.84,  1.68, 0.62, 0.96],
-      [ 0.83, -1.92, 0.76, 1.04],
-      [-0.83, -1.92, 0.76, 1.04],
+      [ FRONT_TYRE.x,  1.68, 0.62, 0.96],
+      [-FRONT_TYRE.x,  1.68, 0.62, 0.96],
+      [ REAR_TYRE.x, -1.92, 0.76, 1.04],
+      [-REAR_TYRE.x, -1.92, 0.76, 1.04],
     ];
-    for (const [wx, wz, sx, sz] of wheelCoords) {
-      const wAo = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), wheelAoMat);
-      wAo.rotation.x = -Math.PI * 0.5;
-      wAo.position.set(wx, 0.013, wz);
-      wAo.renderOrder = 2;
-      this.root.add(wAo);
-    }
+    // one part for all four (they never move relative to the car): one draw instead of four
+    const quads = wheelCoords.map(([wx, wz, sx, sz]) => {
+      const q = new THREE.PlaneGeometry(sx, sz);
+      q.rotateX(-Math.PI * 0.5);
+      q.translate(wx, 0.013, wz);
+      return q;
+    });
+    const wAo = new THREE.Mesh(mergeGeometries(quads, false), wheelAoMat);
+    for (const q of quads) q.dispose();
+    wAo.renderOrder = 2;
+    this.root.add(wAo);
   }
 
   _buildSculptedBody() {
@@ -2905,35 +3329,21 @@ export class F1CarModel {
         });
 
     // 1. FIA 2026 Flat Carbon Floor + Single Sculpted Sweeping In-Wash Bargeboard & Floor-Edge Scroll!
-    const floor = this._shadow(new THREE.Mesh(this.geos.floor, this.carbonMat));
-    floor.position.set(0, 0.046, 0);
+    const floor = this._shadow(new THREE.Mesh(this.geos.floor, this.carbonMat)); // plate, plank and the strips under the boards
     this.chassis.add(floor);
 
-    // Floor fences: two upright carbon strakes each side at the floor's leading edge, ahead of the sidepod, angled
-    // outwards like the big outer vane (the reference shows a row of them; the floor edge used to be plain).
     for (const s of [-1, 1]) {
-      for (const [x, z, len, h] of [[0.46, 0.80, 0.36, 0.150], [0.61, 0.87, 0.34, 0.115]]) {
-        const fence = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.007, h, len), this.carbonMat));
-        fence.position.set(s * x, 0.052 + h * 0.5, z);
-        fence.rotation.y = s * 0.26;
-        this.chassis.add(fence);
-      }
-    }
-
-    // Dark carbon under-sidepod structural core tucked cleanly inside the sculpted waist
-    const underCore = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.130, 2.55), this.carbonMat));
-    underCore.position.set(0, 0.120, -0.32);
-    this.chassis.add(underCore);
-
-    for (const s of [-1, 1]) {
-      // Iconic FIA 2026 single sweeping matte-carbon in-wash bargeboard merging smoothly into floor-edge scroll!
+      // Wheel-wake board: a tall plate curving in from behind the front tyre to the floor's edge
       const bb = this._shadow(new THREE.Mesh(s > 0 ? this.geos.bargeboardL : this.geos.bargeboardR, this.carbonMat));
       this.chassis.add(bb);
     }
 
+    // Low deck between the rear wheels, under the rear wing
+    this.chassis.add(this._shadow(new THREE.Mesh(this.geos.rearDeck, this.carbonMat)));
+
     // Recessed Rear Diffuser neatly tucked ahead of the rear crash structure
-    const diffTop = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.024, 0.56), this.carbonMat));
-    diffTop.position.set(0, 0.165, -2.08);
+    const diffTop = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.024, 0.36), this.carbonMat));
+    diffTop.position.set(0, 0.165, -1.94);
     diffTop.rotation.x = 0.24;
     this.chassis.add(diffTop);
 
@@ -2943,8 +3353,8 @@ export class F1CarModel {
       this.chassis.add(diffBack);
     }
 
-    const diffBase = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.018, 0.52), deepDuctMat);
-    diffBase.position.set(0, 0.036, -2.02);
+    const diffBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.018, 0.36), deepDuctMat);
+    diffBase.position.set(0, 0.040, -1.94);
     this.chassis.add(diffBase);
 
     this.chassis.add(this._shadow(new THREE.Mesh(this.geos.diffStrakes, this.carbonMat)));
@@ -2954,35 +3364,40 @@ export class F1CarModel {
     const fuselage = this._shadow(new THREE.Mesh(this.geos.fuselage, this.paintMat));
     this.chassis.add(fuselage);
 
-    // FIA 2026 Wide Rectangular Carbon Nose Camera Winglets (Refs 3, 4, 7, 8!)
+    // The thin blade that carries the fin's line on towards the rear wing
+    this.chassis.add(this._shadow(new THREE.Mesh(this.geos.finBlade, this.solidPaintMat)));
+
+    // Race number (roundel on the FIA car) on each side of the fin: a panel lying just clear of the fin's side
+    if (this.finNumMat) {
+      for (const s of [-1, 1]) {
+        const zF = -0.40, zR = -0.72, yB = 0.826, yT = 1.012, xB = s * 0.1335, xT = s * 0.1135;
+        const g = new THREE.BufferGeometry();
+        // seen from outside, the nose is to the left on the car's left side and to the right on its right side
+        const uF = s > 0 ? 0 : 1, uR = 1 - uF;
+        g.setAttribute('position', new THREE.Float32BufferAttribute([xB, yB, zF, xB, yB, zR, xT, yT, zF, xT, yT, zR], 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute([uF, 0, uR, 0, uF, 1, uR, 1], 2));
+        g.setIndex(s > 0 ? [0, 1, 2, 1, 3, 2] : [0, 2, 1, 1, 2, 3]);
+        g.computeVertexNormals();
+        this.chassis.add(new THREE.Mesh(g, this.finNumMat));
+      }
+    }
+
+    // Nose cameras: a small pod on a short blade each side of the nose, level with its deck
     for (const s of [-1, 1]) {
-      const camBlade = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.020, 0.155), this.carbonMat));
-      camBlade.position.set(s * 0.255, 0.362, 2.02);
+      const camBlade = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.130, 0.016, 0.110), this.carbonMat));
+      camBlade.position.set(s * 0.205, 0.548, 2.15);
       this.chassis.add(camBlade);
 
-      const camTip = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.036, 0.168), this.carbonMat));
-      camTip.position.set(s * 0.335, 0.362, 2.02);
+      const camTip = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.050, 0.032, 0.130), this.carbonMat));
+      camTip.position.set(s * 0.275, 0.556, 2.15);
       this.chassis.add(camTip);
     }
 
-    // Crisp metallic vertical Pitot T-mast sensor atop nose spine (Refs 2, 3, 5, 7, 9!)
-    if (!this.isGhost) {
-      const pitotStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0046, 0.0072, 0.185, 8), this.rimMat);
-      pitotStem.position.set(0, 0.742, 1.42);
-      this.chassis.add(pitotStem);
-      const pitotCross = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.072, 8), this.rimMat);
-      pitotCross.rotation.z = Math.PI * 0.5;
-      pitotCross.position.set(0, 0.832, 1.42);
-      this.chassis.add(pitotCross);
-      const pitotFwd = new THREE.Mesh(new THREE.CylinderGeometry(0.0030, 0.0030, 0.062, 8), this.rimMat);
-      pitotFwd.rotation.x = Math.PI * 0.5;
-      pitotFwd.position.set(0, 0.815, 1.452);
-      this.chassis.add(pitotFwd);
-    }
-
     // 2b. FLUSH Narrow Thin-Walled Horseshoe/Inverted-U Hollow Airbox Intake (pulled cleanly onto roll hoop!)
-    const airboxOuter = this._shadow(new THREE.Mesh(this.geos.airboxOuter, this.solidPaintMat));
-    this.chassis.add(airboxOuter);
+    // (the airbox shell is part of the body now; an empty part would still cost a draw every frame)
+    if (this.geos.airboxOuter.attributes.position?.count > 0) {
+      this.chassis.add(this._shadow(new THREE.Mesh(this.geos.airboxOuter, this.solidPaintMat)));
+    }
 
     const airboxLip = this._shadow(new THREE.Mesh(this.geos.airboxLip, this.solidPaintMat));
     this.chassis.add(airboxLip);
@@ -3032,28 +3447,28 @@ export class F1CarModel {
     const tCamGrp = new THREE.Group();
     const tStemGeo = new THREE.CylinderGeometry(0.015, 0.022, 0.078, 12);
     const tStem = this._shadow(new THREE.Mesh(tStemGeo, this.carbonMat));
-    tStem.scale.set(0.60, 1.0, 2.35);
-    tStem.position.set(0, 1.046, -0.348);
+    tStem.scale.set(0.60, 1.0, 3.60);
+    tStem.position.set(0, 1.108, -0.325);
     tStem.rotation.x = 0.08;
     tCamGrp.add(tStem);
 
     const tBarMat = this.isGhost
       ? this.paintMat
       : new THREE.MeshStandardMaterial({ color: 0x2c323c, roughness: 0.40, metalness: 0.34 });
-    const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.365, 0.032, 0.098), tBarMat));
-    tBarMain.position.set(0, 1.096, -0.344);
+    const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.250, 0.030, 0.150), tBarMat));
+    tBarMain.position.set(0, 1.155, -0.325);
     tCamGrp.add(tBarMain);
 
-    const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.042, 0.118), this.carbonMat));
-    tPodRight.position.set(-0.098, 1.096, -0.340);
+    const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.036, 0.176), this.carbonMat));
+    tPodRight.position.set(-0.084, 1.154, -0.325);
     tCamGrp.add(tPodRight);
 
-    const tPodLeft = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.038, 0.110), this.carbonMat));
-    tPodLeft.position.set(0.145, 1.096, -0.342);
+    const tPodLeft = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.034, 0.170), this.carbonMat));
+    tPodLeft.position.set(0.096, 1.154, -0.325);
     tCamGrp.add(tPodLeft);
 
     const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.040, 0.036), tBarMat);
-    tFin.position.set(0, 1.128, -0.346);
+    tFin.position.set(0, 1.156, -0.324);
     tFin.rotation.x = -0.10;
     tCamGrp.add(tFin);
     this.chassis.add(tCamGrp);
@@ -3096,159 +3511,111 @@ export class F1CarModel {
     }
 
     // Rectangular carbon rear FIA crash structure protruding beneath rear wing (Refs 2 & 6!)
-    const crashBox = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.112, 0.52), this.carbonMat));
-    crashBox.position.set(0, 0.285, -2.38);
+    const crashBox = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.190, 0.52), this.carbonMat));
+    crashBox.position.set(0, 0.336, -2.39);
     this.chassis.add(crashBox);
 
     const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.120, 0.098, 0.020), deepDuctMat);
-    crashBezel.position.set(0, 0.285, -2.642);
+    crashBezel.position.set(0, 0.336, -2.652);
     this.chassis.add(crashBezel);
 
     const rainLight = new THREE.Mesh(this.geos.rainLightOct, this.rainLightMat);
     rainLight.rotation.y = Math.PI;
-    rainLight.position.set(0, 0.285, -2.648);
+    rainLight.position.set(0, 0.336, -2.658);
     this.chassis.add(rainLight);
   }
 
   _buildSweptWings() {
-    // 1. True FIA 2026 Front Wing: Inboard Curved Endplates + Wide S-Curved Outwash Footplates + Cohesive Deep-Chord 3 Elements!
+    // Every wing part is built in car coordinates (see refShapeParts.js); only the moving flaps sit on a hinge.
+    // 1. Front wing: three swept elements, inner endplates, and an outer footplate carrying a small plate.
     const fwGroup = new THREE.Group();
-    fwGroup.position.set(0, 0.068, 2.78);
 
-    // Element 1: Sweeping C2-Smooth Gull-Wing Mainplane (nestled tightly beneath wide spoon nose tip!)
     const mainPlane = this._shadow(new THREE.Mesh(this.geos.fwMain, this.fwMainMat));
-    mainPlane.rotation.x = 0.03;
     fwGroup.add(mainPlane);
 
-    // Subtle sculpted central nose-to-mainplane fairing neck tucked cleanly behind the spoon nose tip!
-    const noseBridge = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.064, 0.18), this.carbonMat));
-    noseBridge.position.set(0, 0.048, -0.145);
-    fwGroup.add(noseBridge);
-
-    // Element 2: Deeper Middle Active-Aero Flap (tightly nested — zero venetian-blind gaps!)
     const flap2 = this._shadow(new THREE.Mesh(this.geos.fwFlap2, this.fwFlap2Mat));
-    flap2.position.set(0, 0.024, -0.165);
-    flap2.rotation.x = 0.14;
+    flap2.position.set(0, FRONT_WING.flap2Hinge.y, FRONT_WING.flap2Hinge.z);
+    flap2.rotation.x = FRONT_WING.flap2Hinge.rest;
     fwGroup.add(flap2);
     this.frontFlap2 = flap2;
 
-    // Element 3: Deeper Upper/Rear Active-Aero Flap (tightly nested!)
     const flap3 = this._shadow(new THREE.Mesh(this.geos.fwFlap3, this.fwFlap3Mat));
-    flap3.position.set(0, 0.056, -0.295);
-    flap3.rotation.x = 0.22;
+    flap3.position.set(0, FRONT_WING.flap3Hinge.y, FRONT_WING.flap3Hinge.z);
+    flap3.rotation.x = FRONT_WING.flap3Hinge.rest;
     fwGroup.add(flap3);
     this.frontFlap3 = flap3;
 
-    // Sleek slot-gap separator brackets
-    if (!this.isGhost) {
-      for (const bx of [-0.50, -0.28, 0.28, 0.50]) {
-        const br = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.048, 0.25), this.carbonMat);
-        br.position.set(bx, 0.054, -0.19 - Math.abs(bx) * 0.22);
-        br.rotation.x = 0.16;
-        fwGroup.add(br);
-      }
-    }
-
     for (const s of [-1, 1]) {
-      // TALL (~50% tire OD!), THIN, INWARD-CAMBERED curved front endplate seated cleanly inboard at |x|=0.728m (Refs 2, 3, 5, 7!)
-      const ep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwEndplateL : this.geos.fwEndplateR, this.solidPaintMat));
-      ep.position.set(s * 0.728, -0.010, 0.01);
+      const ep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwEndplateL : this.geos.fwEndplateR, this.wingSolidMat || this.solidPaintMat));
       fwGroup.add(ep);
 
-      // LOW CRISP INVERTED-ARCH OUTWASH FOOTPLATE strictly flush inside front tire outer edge (Refs 3, 4, 7, 8!)
-      const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.solidPaintMat));
-      foot.position.set(s * 0.728, -0.010, 0.01);
-      foot.scale.x = 0.68; // fuller tunnel width while staying strictly inside front tire outer edge (0.728 + 0.166 = 0.894m)
+      const foot = this._shadow(new THREE.Mesh(s > 0 ? this.geos.fwFootplateL : this.geos.fwFootplateR, this.wingSolidMat || this.solidPaintMat));
       fwGroup.add(foot);
 
-      // Roundel (FIA car) / race number (team cars) wrapped onto the curved outer face of the endplate
+      // Roundel (FIA car) / race number (team cars) on the outer plate
       const badgeGeo = s > 0 ? this.geos.fwBadgeL : this.geos.fwBadgeR;
-      if (badgeGeo && this.finNumMat) {
-        const fb = new THREE.Mesh(badgeGeo, this.finNumMat);
-        fb.position.set(s * 0.728, -0.010, 0.01);
-        fwGroup.add(fb);
-      }
+      if (badgeGeo && this.finNumMat) fwGroup.add(new THREE.Mesh(badgeGeo, this.finNumMat));
     }
     this.chassis.add(fwGroup);
 
-    // 2. Organically Rolled FIA 2026 Rear Wing (raised +5cm for Ref 3 presence!) + Compact Thick Swan-Neck Pylons!
+    // 2. Rear wing: three elements between endplates that sweep in under the wing to a narrow foot.
     const rwGroup = new THREE.Group();
-    rwGroup.position.set(0, 0.805, -2.35);
 
-    // Twin COMPACT, THICK flat-bladed matte-carbon swan-neck pylons hugging tightly (~3.5cm) over mainplane leading edge!
+    // Twin slim pylons rising from the gearbox to the underside of the mainplane
     for (const s of [-1, 1]) {
-      // Short, slim pylons rising from the gearbox to the UNDERSIDE of the mainplane (no tall arcs over the wing)
       const swanCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.064, -0.35, 0.26),
-        new THREE.Vector3(s * 0.068, -0.20, 0.20),
-        new THREE.Vector3(s * 0.070, -0.09, 0.12),
-        new THREE.Vector3(s * 0.070, -0.03, 0.06),
+        new THREE.Vector3(s * 0.064, 0.450, -2.050),
+        new THREE.Vector3(s * 0.068, 0.600, -2.090),
+        new THREE.Vector3(s * 0.070, 0.720, -2.140),
+        new THREE.Vector3(s * 0.070, 0.812, -2.180),
       ]);
       const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 14, 0.016, 8, false), this.carbonMat));
-      swan.scale.set(0.50, 1.0, 2.2);
+      swan.scale.set(0.50, 1.0, 1.0);
+      swan.position.x = s * 0.034; // (the scale above halves x about the centreline)
       rwGroup.add(swan);
     }
 
-    // Sleek lower rear cross-beam / diffuser tie tucked cleanly between rounded lower endplates
-    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(1.00, 0.026, 0.125), this.carbonMat));
-    lowerCrossbar.position.set(0, -0.455, -0.14);
-    lowerCrossbar.rotation.x = 0.12;
+    // Cross-beam between the endplates' feet
+    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.024, 0.120), this.carbonMat));
+    lowerCrossbar.position.set(0, 0.262, -2.47);
     rwGroup.add(lowerCrossbar);
 
-    // Organically rolled painted FIA 2026 Rear Wing Endplates (smooth quarter-roll upper shoulder + tire-hugging lower arc!)
     for (const s of [-1, 1]) {
-      const rep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.rwEndplateL : this.geos.rwEndplateR, this.solidPaintMat));
+      const rep = this._shadow(new THREE.Mesh(s > 0 ? this.geos.rwEndplateL : this.geos.rwEndplateR, this.wingSolidMat || this.solidPaintMat));
       rwGroup.add(rep);
 
       // Roundel (FIA car) or race number (team cars) on the outer face of each rear wing endplate
       if (this.finNumMat) {
         const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.232, 0.145), this.finNumMat);
-        badge.position.set(s * 0.5768, -0.005, -0.085);
+        badge.position.set(s * (REAR_WING.endplateX(0.88) + 0.0085), 0.880, -2.36);
         badge.rotation.y = s * Math.PI * 0.5;
         rwGroup.add(badge);
       }
 
-      // Flush vertical red FIA rear safety LED strip embedded cleanly inside rear trailing edge
-      // The strip follows the endplate's own rear edge: built from short pieces, each centred on the plate at its
-      // height and leaning with it (the plate leans inwards towards the top and the bottom).
-      // endplateX repeats the plate's centre-line formula from buildFia2026RearWing().
-      const sstep = (e0, e1, x) => { const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return u * u * (3 - 2 * u); };
-      const endplateX = (y) => 0.566 - 0.060 * sstep(-0.06, -0.495, y) ** 2 - 0.022 * sstep(0.07, 0.232, y) ** 2;
-      const LED_BOTTOM = -0.250, LED_TOP = 0.130, LED_PIECES = 10;
+      // Red rear safety light strip along the endplate's rear edge, following the plate as it sweeps inwards
+      const LED_BOTTOM = 0.80, LED_TOP = 0.94, LED_PIECES = 3; // the upright part of the plate, where its rear edge is straight
       const pieceH = (LED_TOP - LED_BOTTOM) / LED_PIECES;
       for (let k = 0; k < LED_PIECES; k++) {
         const y0 = LED_BOTTOM + k * pieceH, y1 = y0 + pieceH;
-        const x0 = endplateX(y0), x1 = endplateX(y1);
+        const x0 = REAR_WING.endplateX(y0), x1 = REAR_WING.endplateX(y1);
         const piece = new THREE.Mesh(
           new THREE.BoxGeometry(0.010, Math.hypot(pieceH, x1 - x0) * 1.02, 0.012),
           this.rainLightMat
         );
-        piece.position.set(s * 0.5 * (x0 + x1), 0.5 * (y0 + y1), -0.344);
+        piece.position.set(s * 0.5 * (x0 + x1), 0.5 * (y0 + y1), REAR_WING.rearEdge - 0.004);
         piece.rotation.z = -s * Math.atan2(x1 - x0, pieceH);
         rwGroup.add(piece);
       }
     }
 
-    // Element 1: Deeper Solid Painted Curved Rear Wing Mainplane w/ rolled outer wingtips!
-    const rwMain = this._shadow(new THREE.Mesh(this.geos.rwMain, this.solidPaintMat));
-    rwMain.position.set(0, -0.012, 0.045);
-    rwMain.rotation.x = 0.10;
+    const rwMain = this._shadow(new THREE.Mesh(this.geos.rwMain, this.wingSolidMat || this.solidPaintMat));
     rwGroup.add(rwMain);
 
-    // Elements 2 & 3: Tightly-Nested Solid Hinged 2-Flap Active-Aero Assembly (ZERO venetian-blind slits!)
+    // Elements 2 and 3 hinge together (they flatten in straight-line mode)
     const drsPivot = new THREE.Group();
-    drsPivot.position.set(0, 0.178, -0.165);
-
-    const midFlapMesh = this._shadow(new THREE.Mesh(this.geos.rwMidFlap, this.solidPaintMat));
-    midFlapMesh.position.set(0, -0.102, 0.110);
-    midFlapMesh.rotation.x = 0.24;
-    drsPivot.add(midFlapMesh);
-
-    const topFlapMesh = this._shadow(new THREE.Mesh(this.geos.rwTopFlap, this.rwFlapMat));
-    topFlapMesh.position.set(0, -0.022, 0.055);
-    topFlapMesh.rotation.x = 0.36;
-    drsPivot.add(topFlapMesh);
-
+    drsPivot.position.set(0, REAR_WING.flapHinge.y, REAR_WING.flapHinge.z);
+    drsPivot.add(this._shadow(new THREE.Mesh(this.geos.rwMidFlap, this.wingSolidMat || this.solidPaintMat)));
+    drsPivot.add(this._shadow(new THREE.Mesh(this.geos.rwTopFlap, this.rwFlapMat)));
     rwGroup.add(drsPivot);
     this.drsFlap = drsPivot;
 
@@ -3579,6 +3946,8 @@ export class F1CarModel {
           envMapIntensity: 1.65,
         });
     const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, haloMat));
+    haloMesh.position.set(0, 0.0145, 0.034); // sits a touch higher at the front and lower at the back
+    haloMesh.rotation.x = -0.04;
     this.chassis.add(haloMesh);
 
     // Sleek Low-Profile FIA 2026 Wing Mirrors with Crisp Thin L-Stay (horizontal upper blade + vertical lower stay!)
@@ -3609,25 +3978,25 @@ export class F1CarModel {
     for (const s of [-1, 1]) {
       // Two thin stays that really reach the bodywork: their feet are placed on the actual body surface (measured from
       // the body mesh), so the mirror stays attached whenever the cockpit sides or sidepods are reshaped.
-      const addStay = (x0, y0, z0, x1, y1, z1) => {
+      const addStay = (x0, y0, z0, x1, y1, z1, chord = 0.024) => {
         const a = new THREE.Vector3(s * x0, y0, z0), b = new THREE.Vector3(s * x1, y1, z1);
-        const stay = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b), 0.006, 0.024), this.solidPaintMat));
+        const stay = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b), 0.006, chord), this.solidPaintMat));
         stay.position.copy(a).add(b).multiplyScalar(0.5);
         stay.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize());
         this.chassis.add(stay);
       };
       // Inner stay: sleek horizontal aero blade from cockpit side straight out to inner end of mirror housing (Ref 3 & 4!)
-      addStay(0.285, 0.682, 0.500, 0.558, 0.700, 0.500);
+      addStay(0.250, 0.730, 0.660, 0.480, 0.738, 0.650, 0.078);
       // Lower stay: from the top of the sidepod shoulder up and out to the underside of the housing. Its foot is
       // placed on the measured body surface (and sunk 12 mm into it). It used to aim at x = 0.568, z = 0.448, where
       // the sidepod is only 0.48 m wide, so it ended in mid-air beside the pod and the mirror looked like it floated.
-      const footX = 0.50, footZ = 0.42;
+      const footX = 0.50, footZ = 0.50;
       const footY = (mirrorDeckY(footX, footZ) ?? 0.572) - 0.012;
-      addStay(footX, footY, footZ, 0.588, 0.694, 0.490);
+      addStay(footX, footY, footZ, 0.545, 0.738, 0.612);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
-      mShell.position.set(s * 0.632, 0.706, 0.500);
+      mShell.position.set(s * 0.560, 0.750, 0.620);
       mShell.scale.set(0.72, 0.82, 0.86); // slimmer housing, closer to the reference (it read as a brick)
       this.chassis.add(mShell);
 
@@ -3635,13 +4004,13 @@ export class F1CarModel {
         const mBezel = new THREE.Mesh(this.geos.mirrorGlass, mirrorBezelMat);
         mBezel.scale.set(1.06 * 0.72, 1.12 * 0.82, 1);
         mBezel.rotation.y = Math.PI;
-        mBezel.position.set(s * 0.632, 0.706, 0.4755);
+        mBezel.position.set(s * 0.560, 0.750, 0.5955);
         this.chassis.add(mBezel);
 
         const mGlass = new THREE.Mesh(this.geos.mirrorGlass, mirrorGlassMat);
         mGlass.rotation.y = Math.PI;
         mGlass.scale.set(0.72, 0.82, 1);
-        mGlass.position.set(s * 0.632, 0.706, 0.4725);
+        mGlass.position.set(s * 0.560, 0.750, 0.5925);
         this.chassis.add(mGlass);
       }
     }
@@ -4104,6 +4473,8 @@ export class F1CarModel {
     const addArm = (p1, p2, wheelIdx, rad = 0.019) => {
       const inner = new THREE.Vector3(...p1);
       const outerBase = new THREE.Vector3(...p2);
+      outerBase.z -= CHASSIS_SHIFT_Z; // the wheels sit further forward relative to the body
+      outerBase.x -= Math.sign(outerBase.x) * (wheelIdx < 2 ? 0.038 : 0.058); // and closer in
       const dir = new THREE.Vector3().subVectors(outerBase, inner);
       const restLen = dir.length();
       const mesh = this._shadow(new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, restLen, 8), this.carbonMat));
@@ -4118,25 +4489,27 @@ export class F1CarModel {
       const fIdx = s > 0 ? 0 : 1; // FL = 0 (+X), FR = 1 (-X)
       const rIdx = s > 0 ? 2 : 3; // RL = 2 (+X), RR = 3 (-X)
       // Beefier wide-chord front double wishbones + pullrod/pushrod (Refs 3, 4, 7, 8!)
-      addArm([s * 0.20, 0.45, 1.94], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
-      addArm([s * 0.24, 0.45, 1.38], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
-      addArm([s * 0.17, 0.24, 1.88], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
-      addArm([s * 0.21, 0.24, 1.40], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
-      addArm([s * 0.20, 0.44, 1.72], [s * 0.70, 0.26, 1.68], fIdx, 0.014);
+      // The inner ends sit well inside the bodywork (the nose is only 15-20 cm wide to each side here and its underside
+      // is at about 0.33), so no arm stops short of the car whatever the body does on its springs.
+      addArm([s * 0.07, 0.45, 1.94], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
+      addArm([s * 0.09, 0.45, 1.36], [s * 0.72, 0.44, 1.68], fIdx, 0.020);
+      addArm([s * 0.06, 0.375, 1.88], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
+      addArm([s * 0.08, 0.355, 1.38], [s * 0.72, 0.25, 1.68], fIdx, 0.020);
+      addArm([s * 0.08, 0.48, 1.72], [s * 0.70, 0.26, 1.68], fIdx, 0.014);
 
       // Beefier wide-chord rear double wishbones matched to blunt FIA 2026 gearbox tail!
       addArm([s * 0.16, 0.42, -1.60], [s * 0.70, 0.43, -1.92], rIdx, 0.020);
-      addArm([s * 0.12, 0.41, -2.12], [s * 0.70, 0.43, -1.92], rIdx, 0.020);
+      addArm([s * 0.03, 0.43, -2.02], [s * 0.70, 0.43, -1.92], rIdx, 0.020);
       addArm([s * 0.15, 0.22, -1.60], [s * 0.70, 0.25, -1.92], rIdx, 0.020);
-      addArm([s * 0.11, 0.22, -2.12], [s * 0.70, 0.25, -1.92], rIdx, 0.020);
+      addArm([s * 0.03, 0.385, -1.99], [s * 0.70, 0.25, -1.92], rIdx, 0.020);
 
       // Sleek triangular carbon outer A-arm fairing webs right at front & rear upright junctions (Refs 4 & 8!)
       if (!this.isGhost) {
         const fWeb = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.020, 0.18), this.carbonMat));
-        fWeb.position.set(s * 0.64, 0.435, 1.68);
+        fWeb.position.set(s * 0.602, 0.435, 1.68 - CHASSIS_SHIFT_Z);
         this.chassis.add(fWeb);
         const rWeb = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.020, 0.18), this.carbonMat));
-        rWeb.position.set(s * 0.62, 0.425, -1.92);
+        rWeb.position.set(s * 0.562, 0.425, -1.92 - CHASSIS_SHIFT_Z);
         this.chassis.add(rWeb);
       }
     }
@@ -4147,10 +4520,10 @@ export class F1CarModel {
     // loadedDrop = 0.000 keeps all 4 tires 100% full round kissing y=0 with ZERO flat-bottom clipping!
     const loadedDrop = 0.000;
     const specs = [
-      { name: 'FL', x:  0.835, z:  1.68, w: 0.375, r: 0.376, isFront: true },
-      { name: 'FR', x: -0.835, z:  1.68, w: 0.375, r: 0.376, isFront: true },
-      { name: 'RL', x:  0.825, z: -1.92, w: 0.475, r: 0.376, isFront: false },
-      { name: 'RR', x: -0.825, z: -1.92, w: 0.475, r: 0.376, isFront: false },
+      { name: 'FL', x:  FRONT_TYRE.x, z:  1.68, w: FRONT_TYRE.w, r: 0.376, isFront: true },
+      { name: 'FR', x: -FRONT_TYRE.x, z:  1.68, w: FRONT_TYRE.w, r: 0.376, isFront: true },
+      { name: 'RL', x:  REAR_TYRE.x, z: -1.92, w: REAR_TYRE.w, r: 0.376, isFront: false },
+      { name: 'RR', x: -REAR_TYRE.x, z: -1.92, w: REAR_TYRE.w, r: 0.376, isFront: false },
     ];
 
     const caliperMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.58, roughness: 0.24 });
@@ -4239,7 +4612,8 @@ export class F1CarModel {
       }
 
       // Cross-drilled Carbon-Ceramic Brake Rotor tucked cleanly on inboard side (never pokes wheel cover!)
-      const discMat = new THREE.MeshStandardMaterial({
+      // A rival's four discs share one material (so they can be drawn together): they glow as one, by the front brakes.
+      const discMat = (this.isAI && this.brakeDiscMats.length) ? this.brakeDiscMats[0] : new THREE.MeshStandardMaterial({
         map: rotorTex,
         color: 0x454a54,
         emissive: 0xff4200,
@@ -4278,9 +4652,21 @@ export class F1CarModel {
     }
   }
 
+  /**
+   * Shows or hides the rotating part of one wheel (the pit crew takes wheels off and puts new ones on). Merged
+   * wheels are one part for all four corners and cannot be hidden one at a time, so a hidden wheel is shrunk to
+   * nothing at its hub instead; the brake behind it stays, as it always did.
+   */
+  setWheelVisible(i, visible) {
+    const spin = this.wheelNodes[i]?.spinPivot;
+    if (!spin) return;
+    spin.visible = visible;
+    if (this._wheelSkins) spin.scale.setScalar(visible ? 1 : 0);
+  }
+
   /** Lacquer strength of every painted part: a livery may tone it down (liv.clearcoat), otherwise each keeps its own. */
   _applyPaintCoat(liv) {
-    for (const m of [this.paintMat, this.solidPaintMat, this.podMatL, this.podMatR, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
+    for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.podMatL, this.podMatR, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
       if (!m || m.clearcoat === undefined) continue;
       if (m.userData.baseClearcoat === undefined) m.userData.baseClearcoat = m.clearcoat;
       m.clearcoat = liv.clearcoat !== undefined ? Math.min(liv.clearcoat, m.userData.baseClearcoat) : m.userData.baseClearcoat;
@@ -4329,6 +4715,13 @@ export class F1CarModel {
     this.solidPaintMat.roughness = liv.roughness;
     this.solidPaintMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
     this.solidPaintMat.normalScale.setScalar(liv.flake ?? 0.055);
+    if (this.wingSolidMat) {
+      this.wingSolidMat.color.setHex(liv.wing ?? liv.primary);
+      this.wingSolidMat.metalness = liv.metalness;
+      this.wingSolidMat.roughness = liv.roughness;
+      this.wingSolidMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+      this.wingSolidMat.normalScale.setScalar(liv.flake ?? 0.055);
+    }
 
     this.podMatL.map = getSidepodTexture(key, liv, 1);
     this.podMatL.metalness = liv.metalness;
@@ -4472,7 +4865,7 @@ export class F1CarModel {
       this._wheelDispY[i] += (targetDisp - this._wheelDispY[i]) * dispBlend;
       node.steerPivot.position.y = node.baseY + this._wheelDispY[i];
 
-      if (!this.isGhost) {
+      if (!this.isGhost && !(i > 0 && this.sharedBrakeDisc)) {
         const glow = Math.max(0, Math.min(1, (w.brakeTemp - 640) / 420));
         this.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
         this.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);

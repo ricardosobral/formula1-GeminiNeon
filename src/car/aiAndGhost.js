@@ -27,7 +27,7 @@ const AI_STRATEGIES_36L = [
   { start: 'soft',   next: 'hard',   pitLap: 11, dur: 2.35 }, // VER — aggressive Soft->Hard undercut
   { start: 'soft',   next: 'hard',   pitLap: 12, dur: 2.45 }, // LEC — Soft->Hard optimal
   { start: 'medium', next: 'hard',   pitLap: 17, dur: 2.50 }, // NOR — safe Medium->Hard
-  { start: 'medium', next: 'hard',   pitLap: 18, dur: 2.55 }, // RUS — Medium->Hard overcut
+  { start: 'medium', next: 'hard',   pitLap: 18, dur: 2.55 }, // LAW — Medium->Hard overcut
   { start: 'hard',   next: 'soft',   pitLap: 25, dur: 2.65 }, // ALO — alternate Hard->Soft late charge
   { start: 'hard',   next: 'medium', pitLap: 22, dur: 2.75 }, // GAS — long first stint Hard->Med
   { start: 'hard',   next: 'soft',   pitLap: 26, dur: 2.80 }, // ALB — late Soft sprint
@@ -38,7 +38,7 @@ const AI_STRATEGIES_18L = [
   { start: 'soft',   next: 'medium', pitLap: 8,  dur: 2.35 }, // VER
   { start: 'soft',   next: 'medium', pitLap: 9,  dur: 2.45 }, // LEC
   { start: 'medium', next: 'soft',   pitLap: 10, dur: 2.50 }, // NOR
-  { start: 'medium', next: 'soft',   pitLap: 11, dur: 2.55 }, // RUS
+  { start: 'medium', next: 'soft',   pitLap: 11, dur: 2.55 }, // LAW
   { start: 'soft',   next: 'hard',   pitLap: 8,  dur: 2.65 }, // ALO
   { start: 'medium', next: 'hard',   pitLap: 9,  dur: 2.75 }, // GAS
   { start: 'hard',   next: 'soft',   pitLap: 12, dur: 2.80 }, // ALB
@@ -110,12 +110,12 @@ export class AIRivalManager {
       { code: 'VER', team: 'Cobalt Racing',   livery: 'cobalt',   s: 36,   relPace: 1.025, compound: 'soft',   dotColor: '#3b82f6' },
       { code: 'LEC', team: 'Scuderia Rosso',  livery: 'crimson',  s: 88,   relPace: 1.015, compound: 'soft',   dotColor: '#ef4444' },
       { code: 'NOR', team: 'Papaya GP',       livery: 'papaya',   s: 155,  relPace: 1.005, compound: 'medium', dotColor: '#ff7700' },
-      { code: 'RUS', team: 'Silver Arrow',    livery: 'silver',   s: 520,  relPace: 0.998, compound: 'medium', dotColor: '#cbd5e1' },
+      { code: 'LAW', team: 'Faenza Bulls',    livery: 'bulls',    s: 520,  relPace: 0.998, compound: 'medium', dotColor: '#60a5fa' },
       { code: 'ALO', team: 'Aston Verde',     livery: 'aston',    s: 1080, relPace: 0.988, compound: 'medium', dotColor: '#14b8a6' },
       { code: 'GAS', team: 'Alpine Bleu',     livery: 'alpine',   s: 1690, relPace: 0.978, compound: 'hard',   dotColor: '#f472b6' },
       { code: 'ALB', team: 'Grove Racing',    livery: 'williams', s: 2310, relPace: 0.968, compound: 'hard',   dotColor: '#38bdf8' },
       { code: 'MAG', team: 'Apex Haas',       livery: 'haas',     s: 3040, relPace: 0.956, compound: 'soft',   dotColor: '#f8fafc' },
-      { code: 'BOR', team: 'Sauber Brasil',   livery: 'sauber',   s: 3880, relPace: 0.945, compound: 'medium', dotColor: '#4ade80' },
+      { code: 'BOR', team: 'Titan Lava',      livery: 'sauber',   s: 3880, relPace: 0.945, compound: 'medium', dotColor: '#f43f5e' },
     ];
     this.defaultSpecs = specs;
 
@@ -1592,6 +1592,7 @@ export class AIRivalManager {
       for (let w = 0; w < 4; w++) {
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : (c.rearSpin ?? c.spin);
         if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -c.steerVisual;
+        if (w > 0 && c.model.sharedBrakeDisc) continue; // one disc material for the four wheels: the front sets it
         if (inPitVis) {
           c.model.brakeDiscMats[w].emissiveIntensity = 0;
         } else {

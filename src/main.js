@@ -157,6 +157,14 @@ const REPLAY_AI_STRIDE = 14; // x,y,z,yaw,pitch,roll,spin,steer,drs,speed,s,gear
 
 class InterlagosSim {
   constructor(initialTrackDef) {
+    // How long each part of starting up takes, in milliseconds (shown by ?profile=1 and __INTERLAGOS__.bootTimes())
+    this.bootMs = {};
+    let bootPrev = performance.now();
+    const bootMark = (name) => {
+      const now = performance.now();
+      this.bootMs[name] = +(now - bootPrev).toFixed(1);
+      bootPrev = now;
+    };
     this.canvas = document.getElementById('sim-canvas');
     this.stageEl = document.getElementById('game-stage');
     const initStage = this._computeStageSize();
@@ -230,15 +238,20 @@ class InterlagosSim {
     this._tmpMirrorLook = new THREE.Vector3();
     this._tmpMirrorUp = new THREE.Vector3();
 
+    bootMark('renderer');
     // Core systems
     this.track = new TrackSpline(initialTrackDef);
     this.trackId = this.track.id;
     this.tvCameras = this.track.tvCameras || [];
     this._switchingTrack = false;
     const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    bootMark('track');
     this.textures = createTrackTextures(maxAniso);
+    bootMark('textures');
     this.sky = new SkyAndLighting(this.scene, this.renderer);
+    bootMark('sky');
     const built = buildInterlagosWorld(this.scene, this.track, this.textures);
+    bootMark('world');
     this.world = built.world;
     this.startLightMats = built.startLightMats;
     this.setRacingLineWorldMode = built.setRacingLineMode;
@@ -260,15 +273,18 @@ class InterlagosSim {
     };
     this.physics = new F1Physics(this.track);
     this.carModel = new F1CarModel(this.textures.carbonMap, {
-      livery: 'brasil',
+      livery: 'silver',
       mirrorTex: this.mirrorRT.texture,
       ...carExtra,
     });
     this.scene.add(this.carModel.root);
+    bootMark('playerCar');
 
     this.vfx = new VFXSystem(this.scene, this.textures.smokeMap, this.textures.skidMap);
     this.audio = new F1Audio();
+    bootMark('vfxAudio');
     this.ai = new AIRivalManager(this.scene, this.track, this.textures.carbonMap, carExtra);
+    bootMark('rivals');
     this.ai.onPitEvent = ({ code, fromComp, toComp, duration, lap }) => {
       if (this.race && this.race.isRace) {
         const pL = (fromComp || 'soft')[0].toUpperCase();
@@ -488,12 +504,15 @@ class InterlagosSim {
             pre.id = 'perf-profile';
             pre.style.cssText = 'position:fixed;inset:0;z-index:99999;margin:0;padding:8px;overflow:auto;background:#000c;color:#9f9;font:10px monospace;white-space:pre-wrap';
             try {
-              const p = api.profile(20);
-              const row = (o) => `${o.ms} ms, ${o.calls} calls, ${o.tris} tris`;
+              const p = api.profile(40);
+              // ms = what a frame costs with the graphics card included (middle of three runs, +- how far the runs differed);
+              // main thread = the part of it spent handing the drawing commands over
+              const row = (o) => `${o.ms} ms +-${o.spread} (main thread ${o.cpu}), ${o.calls} calls, ${o.tris} tris`;
               const car = (c) => c ? `tris ${c.tris}, verts ${c.verts}, calls ${c.calls}, shadowTris ${c.shadowTris}, shadowCalls ${c.shadowCalls}\n` + c.top.map((t) => `   ${t.tris} ${t.shadow ? 'S' : '-'} ${t.mat} ${t.name} ${t.path}`).join('\n') : 'none';
               pre.textContent = [
                 `PROFILE view=${p.view} size=${p.size} dpr=${p.pixelRatio} rivals=${p.rivals} shadowMap=${p.shadowMap} fpsNow=${this.fps.toFixed(1)} frameMsNow=${this.avgFrameMs.toFixed(1)} gameLogicMs=${(this.simMs || 0).toFixed(2)} screen=${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio}`,
                 ...['all', 'noPostFx', 'noPlayerCar', 'noRivals', 'noCars', 'carsOnly', 'noShadowPass', 'noShadowNoPostFx', 'mirrorPass'].map((k) => p[k] ? `${k}: ${row(p[k])}` : `${k}: n/a`),
+                'STARTUP ms ' + Object.entries(this.bootMs).map(([k, v]) => `${k}:${v}`).join('  '),
                 `PLAYER ${car(p.playerCar)}`,
                 `RIVAL ${car(p.rivalCar)}`,
                 'REST ' + p.rest.map((x) => `${x.name}:${x.tris}/${x.calls}`).join('  '),
@@ -510,6 +529,33 @@ class InterlagosSim {
       }
     }
     this._checkUrlInviteCode();
+    bootMark('hudMenus');
+
+    // Build every shader in the background before the first picture is drawn. Built on first use, each one made the
+    // page wait for the graphics driver in turn: half a second or more of frozen page on top of the loading above.
+    // Here they are all handed over at once, the page stays responsive while the driver works through them, and
+    // drawing starts as soon as they are ready. (Nothing is simulated meanwhile, so a session cannot start unseen.)
+    this._shadersReady = false;
+    this._drewFirstFrame = false;
+    const bootStart = bootPrev - Object.values(this.bootMs).reduce((a, b) => a + b, 0);
+    const startDrawing = () => {
+      if (this._shadersReady) return;
+      this._shadersReady = true;
+      this.bootMs.shaderWait = +(performance.now() - bootPrev).toFixed(1); // page responsive during this wait
+    };
+    try {
+      // the scene is drawn into the finishing chain's own buffer, not straight to the screen: build the shaders for that
+      this.renderer.setRenderTarget(this.composer.renderTarget1);
+      this.renderer.compileAsync(this.scene, this.camera).then(startDrawing, startDrawing);
+      this.renderer.setRenderTarget(null);
+      setTimeout(startDrawing, 5000); // never leave a black picture if the driver does not report back
+    } catch (_e) {
+      this.renderer.setRenderTarget(null);
+      startDrawing();
+    }
+    bootMark('shaderSetup');
+    this.bootMs.frozen = +Object.values(this.bootMs).reduce((a, b) => a + b, 0).toFixed(1); // one unbroken freeze
+    this._bootStart = bootStart;
     this._loop(performance.now());
   }
 
@@ -1224,7 +1270,7 @@ class InterlagosSim {
     this.carModel.setCompound(myComp);
     this._syncPillGroup?.('setup-compound', myComp);
 
-    const myLivery = me?.driver?.livery || this._currentLivery || 'brasil';
+    const myLivery = me?.driver?.livery || this._currentLivery || 'silver';
     this._currentLivery = myLivery;
     this.carModel.setLivery(myLivery);
 
@@ -2558,7 +2604,7 @@ class InterlagosSim {
 
   _bindUI() {
     this._currentWeather = 'golden';
-    this._currentLivery = 'brasil';
+    this._currentLivery = 'silver';
     this._applyingCloudSettings = false;
     this._isShotPreview = false;
 
@@ -4692,7 +4738,7 @@ class InterlagosSim {
     setTxt('gcar-t-diff', `${s.diffLockPct}%`);
 
     // Tint SVG body to match active constructor livery
-    const liveryColors = { brasil: '#0d6e43', crimson: '#c80815', papaya: '#f97316', silver: '#94a3b8', fia2026: '#062666' };
+    const liveryColors = { brasil: '#0d6e43', crimson: '#c80815', papaya: '#f97316', silver: '#00d2be', cobalt: '#1e3a8a', sauber: '#f50537', bulls: '#1736d6', fia2026: '#062666' };
     const bodyEl = document.getElementById('gcar-body');
     if (bodyEl) bodyEl.setAttribute('fill', liveryColors[this._currentLivery] || '#0d6e43');
 
@@ -7070,7 +7116,7 @@ class InterlagosSim {
         const wDisp = rawBump > 0.004 ? rawBump + 0.006 : rawBump;
         cm._wheelDispY[i] = wDisp;
         wn.steerPivot.position.y = wn.baseY + wDisp;
-        if (cm.brakeDiscMats[i]) {
+        if (cm.brakeDiscMats[i] && !(i > 0 && cm.sharedBrakeDisc)) {
           const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 640) / 420));
           cm.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
           cm.brakeDiscMats[i].emissive.setHSL(0.012 + glow * 0.060, 1.0, 0.36 + glow * 0.24);
@@ -7319,50 +7365,105 @@ class InterlagosSim {
   }
 
   /**
-   * Where the frame time goes. Renders the current view several times in different set-ups (waiting for the graphics
-   * card to finish each frame) and reports milliseconds per frame, draw calls and triangles for each, plus the
-   * triangle / draw-call make-up of the player's car and of one rival. For tuning only; nothing in the game calls it.
+   * Where the frame time goes. Renders the current view many times in different set-ups (waiting for the graphics
+   * card to finish each batch) and reports milliseconds per frame, the main-thread share of it, draw calls and
+   * triangles for each, plus the triangle / draw-call make-up of the player's car and of one rival. For tuning only;
+   * nothing in the game calls it. It blocks the page for roughly ten seconds.
    */
-  _profileRender(frames = 24) {
-    const r = this.renderer, gl = r.getContext();
+  _profileRender(frames = 40) {
+    const r = this.renderer;
     const shadowAuto = r.shadowMap.autoUpdate;
     const aiRoots = (this.ai?.cars || []).map((c) => c.model.root);
     const others = this.scene.children.filter((o) => o !== this.carModel.root && !aiRoots.includes(o) && !o.isLight && !o.isCamera);
-    const time = (fn) => {
-      for (let i = 0; i < 4; i++) fn();
-      gl.finish();
+    // Waiting for the graphics card. gl.finish() returns at once in Chrome, so by itself it only timed handing the
+    // drawing commands over (the same figure at any resolution, about a quarter of the real frame). Reading a pixel
+    // back does wait. The pixel comes from a 1x1 target that is drawn to AFTER the frame, so the read is queued
+    // behind everything the frame drew, whichever target that went to.
+    if (!this._profileProbe) {
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
+      quad.frustumCulled = false;
+      const scene = new THREE.Scene();
+      scene.add(quad);
+      this._profileProbe = { rt: new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), scene, cam: new THREE.Camera(), px: new Uint8Array(4) };
+    }
+    const probe = this._profileProbe;
+    // Closes a frame the way showing it on screen does. Without it, frames drawn straight to the screen with nothing in
+    // between pile up in one drawing pass and read about twice as slow as they are.
+    const endFrame = () => {
+      r.setRenderTarget(probe.rt);
+      r.render(probe.scene, probe.cam);
+      r.setRenderTarget(null);
+    };
+    const sync = () => {
+      r.setRenderTarget(probe.rt);
+      r.render(probe.scene, probe.cam);
+      r.readRenderTargetPixels(probe.rt, 0, 0, 1, 1, probe.px);
+      r.setRenderTarget(null);
+    };
+    // ms: N frames sent one after the other, then ONE wait for the graphics card, divided by N. That is what limits
+    // the frame rate: the main thread and the graphics card work side by side, so a frame costs whichever of the two
+    // is slower. (Waiting after every frame instead adds the two together, plus 3-4 ms for each wait itself.)
+    // cpu: the main-thread share of it (handing the drawing commands over), which grows with the number of draw calls.
+    const measure = (fn, n = frames) => {
+      for (let i = 0; i < 3; i++) fn();
+      sync();
       const t0 = performance.now();
-      for (let i = 0; i < frames; i++) { fn(); gl.finish(); }
-      const ms = (performance.now() - t0) / frames;
+      for (let i = 0; i < n; i++) { fn(); endFrame(); }
+      const cpu = (performance.now() - t0) / n;
+      sync();
+      return { ms: (performance.now() - t0) / n, cpu };
+    };
+    const count = (fn) => {
       r.info.reset();
       fn();
-      return { ms: +ms.toFixed(2), calls: r.info.render.calls, tris: r.info.render.triangles };
+      return { calls: r.info.render.calls, tris: r.info.render.triangles };
     };
     const full = () => { if (this.composer) this.composer.render(); else r.render(this.scene, this.camera); };
     const plain = () => r.render(this.scene, this.camera);
-    const withHidden = (objs, fn) => {
-      const was = objs.map((o) => o.visible);
-      objs.forEach((o) => { o.visible = false; });
-      const out = time(fn);
-      objs.forEach((o, i) => { o.visible = was[i]; });
-      return out;
+    const mirror = () => { r.setRenderTarget(this.mirrorRT); r.render(this.scene, this.mirrorCam); r.setRenderTarget(null); };
+    // Run fn with some objects hidden and the shadow pass on or off, then put everything back
+    const under = (hidden, shadows, fn) => {
+      const was = hidden.map((o) => o.visible);
+      hidden.forEach((o) => { o.visible = false; });
+      r.shadowMap.autoUpdate = shadows;
+      const res = fn();
+      hidden.forEach((o, i) => { o.visible = was[i]; });
+      return res;
     };
+    const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
     const out = { view: CAMERA_MODES[this.camIndex], size: [r.domElement.width, r.domElement.height], pixelRatio: r.getPixelRatio(), rivals: aiRoots.length, shadowMap: this.sky?.shadowMapRes };
-    r.shadowMap.autoUpdate = true;
-    out.all = time(full);
-    out.noPostFx = time(plain);
-    out.noPlayerCar = withHidden([this.carModel.root], full);
-    out.noRivals = withHidden(aiRoots, full);
-    out.noCars = withHidden([this.carModel.root, ...aiRoots], full);
-    out.carsOnly = withHidden(others, full);
-    r.shadowMap.autoUpdate = false;
-    out.noShadowPass = time(full);
-    out.noShadowNoPostFx = time(plain);
+    const cars = [this.carModel.root, ...aiRoots];
+    const setups = [
+      ['all', full, [], true],
+      ['noPostFx', plain, [], true],
+      ['noPlayerCar', full, [this.carModel.root], true],
+      ['noRivals', full, aiRoots, true],
+      ['noCars', full, cars, true],
+      ['carsOnly', full, others, true],
+      ['noShadowPass', full, [], false],
+      ['noShadowNoPostFx', plain, [], false],
+    ];
+    // The mirror picture exactly as the game draws it: the player's own car hidden, shadows not redone
+    if (this.mirrorRT && this.mirrorCam) setups.push(['mirrorPass', mirror, [this.carModel.root], false]);
+    // The graphics card speeds up and slows down with load and heat, which moves every figure by up to a millisecond.
+    // So: warm up first, time every set-up three times in turn, and report the middle value with the spread.
+    for (let i = 0; i < 30; i++) full();
+    sync();
+    const runs = setups.map(() => []);
+    for (let k = 0; k < 3; k++) {
+      setups.forEach(([, fn, hidden, shadows], i) => runs[i].push(under(hidden, shadows, () => measure(fn))));
+    }
+    setups.forEach(([key, fn, hidden, shadows], i) => {
+      const ms = runs[i].map((x) => x.ms);
+      out[key] = {
+        ms: +median(ms).toFixed(2),
+        spread: +(Math.max(...ms) - Math.min(...ms)).toFixed(2),
+        cpu: +median(runs[i].map((x) => x.cpu)).toFixed(2),
+        ...under(hidden, shadows, () => count(fn)),
+      };
+    });
     r.shadowMap.autoUpdate = shadowAuto;
     r.shadowMap.needsUpdate = true;
-    if (this.mirrorRT && this.mirrorCam) {
-      out.mirrorPass = time(() => { r.setRenderTarget(this.mirrorRT); r.render(this.scene, this.mirrorCam); r.setRenderTarget(null); });
-    }
     const describe = (root) => {
       const list = [];
       let tris = 0, calls = 0, shadowTris = 0, shadowCalls = 0, verts = 0;
@@ -7425,14 +7526,24 @@ class InterlagosSim {
       }
     }
     pieces.sort((a, b) => b.tris - a.tris);
-    r.shadowMap.autoUpdate = true;
-    const base = time(full).ms;
-    out.sceneryBase = base;
+    // Each piece is timed against a fresh "everything shown" reading taken right before it, twice over, so a drift in
+    // the graphics card's speed during the run cancels out instead of showing up as a saving or a loss.
+    const quick = Math.max(8, frames >> 1);
+    const bases = [];
     out.scenery = pieces.slice(0, 26).map((pc, i) => {
       const row = { name: pc.name, mat: pc.mat, tris: pc.tris, calls: pc.calls };
-      if (i < 14) row.saves = +(base - withHidden([pc.obj], full).ms).toFixed(2);
+      if (i < 14) {
+        let saved = 0;
+        for (let k = 0; k < 2; k++) {
+          const shown = under([], true, () => measure(full, quick)).ms;
+          bases.push(shown);
+          saved += shown - under([pc.obj], true, () => measure(full, quick)).ms;
+        }
+        row.saves = +(saved / 2).toFixed(2);
+      }
       return row;
     });
+    out.sceneryBase = bases.length ? +median(bases).toFixed(2) : 0;
     r.shadowMap.autoUpdate = shadowAuto;
     r.shadowMap.needsUpdate = true;
     return out;
@@ -7446,6 +7557,7 @@ class InterlagosSim {
       getTrackId: () => this.trackId,
       setPaused: (v) => { this.paused = Boolean(v); },
       profile: (frames) => this._profileRender(frames),
+      bootTimes: () => ({ ...this.bootMs }),
       setCameraMode: (nameOrIndex) => {
         this.customCamera = null;
         if (typeof nameOrIndex === 'string') {
@@ -7527,6 +7639,11 @@ class InterlagosSim {
   _loop(nowMs) {
     requestAnimationFrame((t) => this._loop(t));
     if (this.docHidden) return;
+    if (!this._shadersReady) {
+      this.lastFrameMs = nowMs; // still building shaders: draw nothing, and let no time pass in the game
+      return;
+    }
+    const firstFrameT0 = this._drewFirstFrame ? 0 : performance.now();
 
     const elapsedMs = Math.max(0.5, nowMs - this.lastFrameMs);
     const rawDt = Math.min(0.05, elapsedMs / 1000);
@@ -7790,6 +7907,13 @@ class InterlagosSim {
     }
     this.lastCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
+    if (!this._drewFirstFrame) {
+      // the first picture: every model and texture is sent to the graphics card here (a second, shorter freeze)
+      this._drewFirstFrame = true;
+      const now = performance.now();
+      this.bootMs.firstFrame = +(now - firstFrameT0).toFixed(1);
+      this.bootMs.pictureAt = +(now - this._bootStart).toFixed(1); // from the start of loading to the first picture
+    }
   }
 }
 

@@ -9,13 +9,18 @@ function makeCanvas(w, h) {
 
 function mulberry32(seed) {
   let a = seed >>> 0;
-  return function () {
+  const next = function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  // The million-pixel loops below run these same four lines in place (a function call per random number is what made
+  // them slow) and use these two to pick the sequence up and hand it back exactly where the next user expects it.
+  next.getState = () => a;
+  next.setState = (v) => { a = v; };
+  return next;
 }
 
 // Smooth tileable value noise for organic grass, smoke & asphalt variation
@@ -23,7 +28,7 @@ function makeTileNoise(gridSize, seed) {
   const rng = mulberry32(seed);
   const g = new Float32Array(gridSize * gridSize);
   for (let i = 0; i < g.length; i++) g[i] = rng();
-  return (u, v) => {
+  const noise = (u, v) => {
     const x = ((u % 1) + 1) % 1 * gridSize;
     const y = ((v % 1) + 1) % 1 * gridSize;
     const x0 = Math.floor(x) % gridSize;
@@ -40,6 +45,34 @@ function makeTileNoise(gridSize, seed) {
     const n11 = g[y1 * gridSize + x1];
     return (n00 * (1 - sx) + n10 * sx) * (1 - sy) + (n01 * (1 - sx) + n11 * sx) * sy;
   };
+  noise.g = g;
+  noise.gridSize = gridSize;
+  return noise;
+}
+
+/**
+ * The same noise, prepared for a whole row or column of pixels at once. Along one axis the noise only needs three
+ * things per pixel (the two table cells either side and how far between them); for a picture those repeat on every
+ * row / column, so they are worked out once here instead of once per pixel. `coordAt(k)` is the u (or v) the pixel
+ * loop would have passed in. Read back with tileNoiseAt(): the result is the very same number noise(u, v) gives.
+ */
+function noiseAxis(noise, count, coordAt) {
+  const gridSize = noise.gridSize;
+  const i0 = new Int32Array(count), i1 = new Int32Array(count), s = new Float64Array(count);
+  for (let k = 0; k < count; k++) {
+    const x = ((coordAt(k) % 1) + 1) % 1 * gridSize;
+    const x0 = Math.floor(x) % gridSize;
+    const fx = x - Math.floor(x);
+    i0[k] = x0;
+    i1[k] = (x0 + 1) % gridSize;
+    s[k] = fx * fx * (3 - 2 * fx);
+  }
+  return { i0, i1, s };
+}
+
+/** One noise value from a prepared row (rowA / rowB = the two table rows, sy = how far between) and column. */
+function tileNoiseAt(g, rowA, rowB, xa, xb, sx, sy) {
+  return (g[rowA + xa] * (1 - sx) + g[rowA + xb] * sx) * (1 - sy) + (g[rowB + xa] * (1 - sx) + g[rowB + xb] * sx) * sy;
 }
 
 /** Generate a tangent-space NormalMap from a heightfield Float32Array [0..1] */
@@ -47,20 +80,24 @@ function heightToNormalCanvas(height, w, h, strength = 2.6) {
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(w, h);
+  // The pixel array is fetched once (asking the image for it on every pixel is slow), and the length uses a plain
+  // square root (Math.hypot is several times slower and this runs 1.5 million times while loading).
+  const px = img.data;
   for (let y = 0; y < h; y++) {
-    const ym = (y - 1 + h) % h;
-    const yp = (y + 1) % h;
+    const row = y * w;
+    const rowM = ((y - 1 + h) % h) * w;
+    const rowP = ((y + 1) % h) * w;
     for (let x = 0; x < w; x++) {
-      const xm = (x - 1 + w) % w;
-      const xp = (x + 1) % w;
-      const dx = (height[y * w + xp] - height[y * w + xm]) * strength;
-      const dy = (height[yp * w + x] - height[ym * w + x]) * strength;
-      const len = Math.hypot(-dx, -dy, 1);
-      const idx = (y * w + x) * 4;
-      img.data[idx] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
-      img.data[idx + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
-      img.data[idx + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
-      img.data[idx + 3] = 255;
+      const xm = x === 0 ? w - 1 : x - 1;
+      const xp = x === w - 1 ? 0 : x + 1;
+      const dx = (height[row + xp] - height[row + xm]) * strength;
+      const dy = (height[rowP + x] - height[rowM + x]) * strength;
+      const len = Math.sqrt(dx * dx + dy * dy + 1);
+      const idx = (row + x) * 4;
+      px[idx] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      px[idx + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      px[idx + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
+      px[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -91,69 +128,100 @@ export function createTrackTextures(maxAniso = 16) {
   const ctxR = aRough.getContext('2d');
   const imgC = ctxC.createImageData(S, S);
   const imgR = ctxR.createImageData(S, S);
+  const pxC = imgC.data, pxR = imgR.data; // fetched once, not per pixel
   const aHeight = new Float32Array(S * S);
 
   const tn1 = makeTileNoise(16, 101);
   const tn2 = makeTileNoise(64, 202);
 
+  // Everything that depends only on the column (the lane tint, the tyre tracks, the dusty edges, the white lines and
+  // the sideways half of both noises) is worked out once per column, and the up-and-down half of the noises once per
+  // row, instead of a million times. The numbers, and the order the random numbers are drawn in, are unchanged.
+  const colTar = new Float64Array(S), colTarH = new Float64Array(S), colRubber = new Float64Array(S);
+  const colRoughBase = new Float64Array(S), colMarble11 = new Float64Array(S), colMarblePit = new Float64Array(S);
+  const colEdge = new Uint8Array(S), colWhite = new Uint8Array(S);
+  for (let x = 0; x < S; x++) {
+    const u = x / S;
+    // Ultra-subtle paving lane tonal variation (no sharp dark line!)
+    const tarSeam = Math.sin(u * Math.PI * 3) * 1.4;
+    colTar[x] = tarSeam;
+    colTarH[x] = tarSeam ? -0.35 : 0;
+    // Dusty marbles near outer 7% edges
+    const edgeDist = Math.min(u, 1 - u);
+    if (edgeDist < 0.075) {
+      const marble = (1 - edgeDist / 0.075);
+      colEdge[x] = 1;
+      colMarble11[x] = marble * 11;
+      colMarblePit[x] = -18 * marble;
+    }
+    // Faint darkened dual tire tracks
+    const t1 = Math.exp(-Math.pow((u - 0.41) / 0.085, 2));
+    const t2 = Math.exp(-Math.pow((u - 0.59) / 0.085, 2));
+    const rubber = (t1 + t2) * 11.5;
+    colRubber[x] = rubber;
+    colRoughBase[x] = 206 - rubber * 4.5;
+    // Crisp FIA white track-limit lines with slight tire scuffing
+    colWhite[x] = (u > 0.015 && u < 0.032) || (u > 0.968 && u < 0.985) ? 1 : 0;
+  }
+  const g1 = tn1.g, G1 = tn1.gridSize, g2 = tn2.g, G2 = tn2.gridSize;
+  const ax1 = noiseAxis(tn1, S, (x) => (x / S) * 2), ay1 = noiseAxis(tn1, S, (y) => (y / S) * 2);
+  const ax2 = noiseAxis(tn2, S, (x) => (x / S) * 3), ay2 = noiseAxis(tn2, S, (y) => (y / S) * 3);
+  const x1a = ax1.i0, x1b = ax1.i1, x1s = ax1.s, x2a = ax2.i0, x2b = ax2.i1, x2s = ax2.s;
+  let rs = rng.getState(); // the random sequence, run in place (see mulberry32)
+
   for (let y = 0; y < S; y++) {
-    const v = y / S;
+    const r1a = ay1.i0[y] * G1, r1b = ay1.i1[y] * G1, sy1 = ay1.s[y];
+    const r2a = ay2.i0[y] * G2, r2b = ay2.i1[y] * G2, sy2 = ay2.s[y];
     for (let x = 0; x < S; x++) {
-      const u = x / S;
       const p = y * S + x;
       const idx = p * 4;
 
-      const macro = tn1(u * 2, v * 2) - 0.5;
-      const med = tn2(u * 3, v * 3) - 0.5;
-      const speck = (rng() - 0.5) * 2.0; // crisp micro stone aggregate!
-      const brightPebble = rng() > 0.94 ? 18 : 0;
-      const darkPit = rng() > 0.95 ? -16 : 0;
-
-      // Ultra-subtle paving lane tonal variation (no sharp dark line!)
-      const tarSeam = Math.sin(u * Math.PI * 3) * 1.4;
+      const sx1 = x1s[x], sx2 = x2s[x];
+      const macro = ((g1[r1a + x1a[x]] * (1 - sx1) + g1[r1a + x1b[x]] * sx1) * (1 - sy1) + (g1[r1b + x1a[x]] * (1 - sx1) + g1[r1b + x1b[x]] * sx1) * sy1) - 0.5;
+      const med = ((g2[r2a + x2a[x]] * (1 - sx2) + g2[r2a + x2b[x]] * sx2) * (1 - sy2) + (g2[r2b + x2a[x]] * (1 - sx2) + g2[r2b + x2b[x]] * sx2) * sy2) - 0.5;
+      let t;
+      rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      const speck = (((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5) * 2.0; // crisp micro stone aggregate!
+      rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      const brightPebble = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.94 ? 18 : 0;
+      rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      const darkPit = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.95 ? -16 : 0;
 
       // Rich charcoal-granite motorsport asphalt
-      let base = 54 + macro * 13 + med * 10 + speck * 11 + brightPebble + darkPit + tarSeam;
+      let base = 54 + macro * 13 + med * 10 + speck * 11 + brightPebble + darkPit + colTar[x];
 
-      // Dusty marbles near outer 7% edges
-      const edgeDist = Math.min(u, 1 - u);
-      if (edgeDist < 0.075) {
-        const marble = (1 - edgeDist / 0.075);
-        base += marble * 11 + (rng() > 0.96 ? -18 * marble : 0);
+      if (colEdge[x]) {
+        rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        base += colMarble11[x] + (((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.96 ? colMarblePit[x] : 0);
       }
 
-      // Faint darkened dual tire tracks
-      const t1 = Math.exp(-Math.pow((u - 0.41) / 0.085, 2));
-      const t2 = Math.exp(-Math.pow((u - 0.59) / 0.085, 2));
-      const rubber = (t1 + t2) * 11.5;
-      base -= rubber;
+      base -= colRubber[x];
 
-      aHeight[p] = 0.5 + speck * 0.28 + med * 0.22 + (brightPebble ? 0.2 : 0) + (tarSeam ? -0.35 : 0);
+      aHeight[p] = 0.5 + speck * 0.28 + med * 0.22 + (brightPebble ? 0.2 : 0) + colTarH[x];
 
-      // Crisp FIA white track-limit lines with slight tire scuffing
-      const isWhiteLine = (u > 0.015 && u < 0.032) || (u > 0.968 && u < 0.985);
-      if (isWhiteLine) {
+      if (colWhite[x]) {
         const wv = Math.max(185, Math.min(246, 232 + speck * 10 + macro * 12));
-        imgC.data[idx] = wv;
-        imgC.data[idx + 1] = wv;
-        imgC.data[idx + 2] = wv - 4;
-        imgC.data[idx + 3] = 255;
+        pxC[idx] = wv;
+        pxC[idx + 1] = wv;
+        pxC[idx + 2] = wv - 4;
+        pxC[idx + 3] = 255;
 
         const wr = Math.max(120, Math.min(220, 165 + speck * 18));
-        imgR.data[idx] = imgR.data[idx + 1] = imgR.data[idx + 2] = wr;
-        imgR.data[idx + 3] = 255;
+        pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = wr;
+        pxR[idx + 3] = 255;
       } else {
-        imgC.data[idx] = Math.max(20, Math.min(132, base + 1));
-        imgC.data[idx + 1] = Math.max(20, Math.min(132, base + 1.5));
-        imgC.data[idx + 2] = Math.max(22, Math.min(138, base + 3.5));
-        imgC.data[idx + 3] = 255;
+        pxC[idx] = Math.max(20, Math.min(132, base + 1));
+        pxC[idx + 1] = Math.max(20, Math.min(132, base + 1.5));
+        pxC[idx + 2] = Math.max(22, Math.min(138, base + 3.5));
+        pxC[idx + 3] = 255;
 
-        const rough = Math.max(115, Math.min(245, 206 - rubber * 4.5 + speck * 22 + macro * 18));
-        imgR.data[idx] = imgR.data[idx + 1] = imgR.data[idx + 2] = rough;
-        imgR.data[idx + 3] = 255;
+        const rough = Math.max(115, Math.min(245, colRoughBase[x] + speck * 22 + macro * 18));
+        pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = rough;
+        pxR[idx + 3] = 255;
       }
     }
   }
+  rng.setState(rs);
   ctxC.putImageData(imgC, 0, 0);
   ctxR.putImageData(imgR, 0, 0);
   const aNormCanvas = heightToNormalCanvas(aHeight, S, S, 3.2);
@@ -237,11 +305,18 @@ export function createTrackTextures(maxAniso = 16) {
   const gHeight = new Float32Array(512 * 512);
   gc.fillStyle = '#bfb095';
   gc.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y++) {
-    for (let x = 0; x < 512; x++) {
-      const furrow = Math.sin((x / 512) * Math.PI * 36) * 0.5 + 0.5;
-      gHeight[y * 512 + x] = furrow * 0.55 + rng() * 0.45;
+  {
+    // the rake furrows only change across the picture: one sine per column, not one per pixel
+    const colFurrow = new Float64Array(512);
+    for (let x = 0; x < 512; x++) colFurrow[x] = (Math.sin((x / 512) * Math.PI * 36) * 0.5 + 0.5) * 0.55;
+    let rs = rng.getState(), t;
+    for (let y = 0; y < 512; y++) {
+      for (let x = 0; x < 512; x++) {
+        rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        gHeight[y * 512 + x] = colFurrow[x] + (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 0.45;
+      }
     }
+    rng.setState(rs);
   }
   // Safety rake shadows + dark outer retention border
   for (let x = 0; x < 512; x += 14) {
@@ -265,31 +340,43 @@ export function createTrackTextures(maxAniso = 16) {
   const grCol = makeCanvas(512, 512);
   const grc = grCol.getContext('2d');
   const grImg = grc.createImageData(512, 512);
+  const pxG = grImg.data;
   const gn1 = makeTileNoise(8, 303);
   const gn2 = makeTileNoise(24, 404);
   const gn3 = makeTileNoise(64, 505);
+  // the column half and the row half of each noise are prepared once (see noiseAxis); same numbers as before
+  const gA1 = gn1.g, gA2 = gn2.g, gA3 = gn3.g;
+  const gx1 = noiseAxis(gn1, 512, (x) => x / 512), gy1 = noiseAxis(gn1, 512, (y) => y / 512);
+  const gx2 = noiseAxis(gn2, 512, (x) => (x / 512) * 1.0), gy2 = noiseAxis(gn2, 512, (y) => (y / 512) * 1.0);
+  const gx3 = noiseAxis(gn3, 512, (x) => (x / 512) * 1.0), gy3 = noiseAxis(gn3, 512, (y) => (y / 512) * 1.0);
+  const gxD = noiseAxis(gn1, 512, (x) => x / 512 + 0.37), gyD = noiseAxis(gn1, 512, (y) => y / 512 + 0.61);
+  let grs = rng.getState(), grt; // the random sequence, run in place (see mulberry32)
   for (let y = 0; y < 512; y++) {
-    const v = y / 512;
+    const a1 = gy1.i0[y] * gn1.gridSize, b1 = gy1.i1[y] * gn1.gridSize, s1 = gy1.s[y];
+    const a2 = gy2.i0[y] * gn2.gridSize, b2 = gy2.i1[y] * gn2.gridSize, s2 = gy2.s[y];
+    const a3 = gy3.i0[y] * gn3.gridSize, b3 = gy3.i1[y] * gn3.gridSize, s3 = gy3.s[y];
+    const aD = gyD.i0[y] * gn1.gridSize, bD = gyD.i1[y] * gn1.gridSize, sD = gyD.s[y];
     for (let x = 0; x < 512; x++) {
-      const u = x / 512;
       const idx = (y * 512 + x) * 4;
-      const f1 = gn1(u, v);
-      const f2 = gn2(u * 1.0, v * 1.0);
-      const f3 = gn3(u * 1.0, v * 1.0);
+      const f1 = tileNoiseAt(gA1, a1, b1, gx1.i0[x], gx1.i1[x], gx1.s[x], s1);
+      const f2 = tileNoiseAt(gA2, a2, b2, gx2.i0[x], gx2.i1[x], gx2.s[x], s2);
+      const f3 = tileNoiseAt(gA3, a3, b3, gx3.i0[x], gx3.i1[x], gx3.s[x], s3);
       const n = f1 * 0.5 + f2 * 0.32 + f3 * 0.18;
-      const dry = Math.max(0, (gn1(u + 0.37, v + 0.61) - 0.54) * 2.2);
-      const micro = (rng() - 0.5) * 16;
+      const dry = Math.max(0, (tileNoiseAt(gA1, aD, bD, gxD.i0[x], gxD.i1[x], gxD.s[x], sD) - 0.54) * 2.2);
+      grs = (grs + 0x6d2b79f5) | 0; grt = Math.imul(grs ^ (grs >>> 15), 1 | grs); grt = (grt + Math.imul(grt ^ (grt >>> 7), 61 | grt)) ^ grt;
+      const micro = (((grt ^ (grt >>> 14)) >>> 0) / 4294967296 - 0.5) * 16;
 
       // Rich natural olive / Atlantic meadow greens blended with warm earth patches
       const r = 46 + n * 44 + dry * 52 + micro * 0.6;
       const g = 78 + n * 54 + dry * 22 + micro * 0.8;
       const b = 34 + n * 24 + dry * 8 + micro * 0.4;
-      grImg.data[idx] = Math.max(20, Math.min(180, r));
-      grImg.data[idx + 1] = Math.max(32, Math.min(185, g));
-      grImg.data[idx + 2] = Math.max(16, Math.min(120, b));
-      grImg.data[idx + 3] = 255;
+      pxG[idx] = Math.max(20, Math.min(180, r));
+      pxG[idx + 1] = Math.max(32, Math.min(185, g));
+      pxG[idx + 2] = Math.max(16, Math.min(120, b));
+      pxG[idx + 3] = 255;
     }
   }
+  rng.setState(grs);
   grc.putImageData(grImg, 0, 0);
   const grassMap = configureTex(grCol, 52, 52, true, maxAniso);
 
@@ -372,6 +459,7 @@ export function createTrackTextures(maxAniso = 16) {
   const sm = makeCanvas(256, 256);
   const smc = sm.getContext('2d');
   const smImg = smc.createImageData(256, 256);
+  const pxS = smImg.data;
   const sn1 = makeTileNoise(6, 707);
   const sn2 = makeTileNoise(14, 808);
   const sn3 = makeTileNoise(28, 909);
@@ -388,10 +476,10 @@ export function createTrackTextures(maxAniso = 16) {
       const alpha = Math.max(0, Math.min(255, Math.round(wisp * 235)));
       const shade = Math.round(215 + turb * 38);
       const idx = (y * 256 + x) * 4;
-      smImg.data[idx] = shade;
-      smImg.data[idx + 1] = shade + 1;
-      smImg.data[idx + 2] = Math.min(255, shade + 4);
-      smImg.data[idx + 3] = alpha;
+      pxS[idx] = shade;
+      pxS[idx + 1] = shade + 1;
+      pxS[idx + 2] = Math.min(255, shade + 4);
+      pxS[idx + 3] = alpha;
     }
   }
   smc.putImageData(smImg, 0, 0);

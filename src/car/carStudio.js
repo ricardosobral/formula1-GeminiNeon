@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { F1CarModel, LIVERIES, LIVERY_DESIGNS, HELMET_DESIGNS, setLiveryDesignPreview } from './carModel.js';
+import { F1CarModel, LIVERIES, LIVERY_DESIGNS, HELMET_DESIGNS, setLiveryDesignPreview, getBodySideMap } from './carModel.js';
 import { createTrackTextures } from '../scene/textures.js';
 
 const BG_HEX = 0x011947; // Exact FIA 2026 reference navy backdrop
@@ -537,6 +537,9 @@ window.addEventListener('resize', () => {
 
 // Expose programmatic API for automated multi-angle capture & verification!
 window.__CAR_STUDIO__ = {
+  car, // the model itself, for inspecting parts and draw calls from the console
+  // where a point seen from the side of the car (z along it, h above the ground) lies on the body texture: { u, v }
+  sideToTexture: (z, h) => getBodySideMap()(z, h),
   setView,
   setLivery: (k) => { car.setLivery(k); selLiv.value = k; renderNow(); },
   setCompound: (c) => { car.setCompound(c); renderNow(); },

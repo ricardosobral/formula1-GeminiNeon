@@ -688,11 +688,7 @@ export class PitCrewRig {
   /** Ensure real car wheels are always visible when not actively swapped! */
   restoreCarWheels(carModel) {
     if (!carModel || !carModel.wheelNodes) return;
-    for (let i = 0; i < carModel.wheelNodes.length; i++) {
-      if (carModel.wheelNodes[i]?.spinPivot) {
-        carModel.wheelNodes[i].spinPivot.visible = true;
-      }
-    }
+    for (let i = 0; i < carModel.wheelNodes.length; i++) carModel.setWheelVisible(i, true);
   }
 
   /** Hide pit crew completely (0 draw calls during normal racing!). */
@@ -819,7 +815,7 @@ export class PitCrewRig {
       const recoil = flash * Math.sin(p * 180 + i * 2) * 0.022;
 
       if (cp < 0.14) {
-        if (realNode?.spinPivot) realNode.spinPivot.visible = true;
+        if (realNode) carModel.setWheelVisible(c.idx, true);
         c.oldWheel.visible = false;
         c.newWheel.visible = true;
         c.newWheel.position.set(c.side * 1.98, c.r, c.z + 0.62);
@@ -830,7 +826,7 @@ export class PitCrewRig {
         c.carrier.fig.position.set(c.side * lerp(2.42, 2.34, approach), 0, c.z + 0.76);
         c.catcher.fig.position.set(c.side * lerp(2.34, 1.66, approach), 0, c.z - 0.56);
       } else if (cp < 0.44) {
-        if (realNode?.spinPivot) realNode.spinPivot.visible = false;
+        if (realNode) carModel.setWheelVisible(c.idx, false);
         const u = easeInOut((cp - 0.14) / 0.30);
         const owX = baseHubX + c.side * (u * 1.38);
         const owZ = c.z - u * 0.78;
@@ -851,7 +847,7 @@ export class PitCrewRig {
         c.gunner.fig.position.set(c.side * lerp(1.48, 1.78, u), 0, c.z - 0.06);
         c.carrier.fig.position.set(nwX + c.side * 0.42, 0, nwZ + 0.14);
       } else if (cp < 0.74) {
-        if (realNode?.spinPivot) realNode.spinPivot.visible = false;
+        if (realNode) carModel.setWheelVisible(c.idx, false);
         const u = easeInOut((cp - 0.44) / 0.30);
         const owX = baseHubX + c.side * 1.44;
         const owZ = c.z - 0.80;
@@ -874,7 +870,7 @@ export class PitCrewRig {
           carModel.setCompound(nextCompound);
           carModel._pitSwappedCompound = nextCompound;
         }
-        if (realNode?.spinPivot) realNode.spinPivot.visible = true;
+        if (realNode) carModel.setWheelVisible(c.idx, true);
         const owX = baseHubX + c.side * 1.48;
         const owZ = c.z - 0.82;
         c.oldWheel.visible = true;
