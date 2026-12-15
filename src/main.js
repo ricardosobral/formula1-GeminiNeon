@@ -120,6 +120,7 @@ import { F1CarModel, LIVERIES, HELMET_DESIGNS } from './car/carModel.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
+import { TouchControls } from './input/touchControls.js';
 import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
@@ -2398,7 +2399,29 @@ class InterlagosSim {
     return { w, h, letterboxed };
   }
 
+  /** On-screen thumb controls for phones and tablets (see touchControls.js) */
+  _setupTouch() {
+    this.touch = new TouchControls(this.stageEl, {
+      isDriving: () => this.started && !this.paused && !this.menuOpen && !this.replay?.active,
+      onPause: () => { if (this.started && !this.menuOpen) this.openPauseMenu(); },
+      onReset: () => this.resetOnTrack(),
+      onCamera: () => this.cycleCamera(),
+      onBoost: () => {
+        if (!this.touch.boost && this.physics.ersEnergy < 0.08) {
+          this.hud.showToast('BATTERY EMPTY', 1.1);
+          return;
+        }
+        this.touch.boost = !this.touch.boost;
+      },
+      onAero: () => {
+        if (this.physics.drsAvailable) this.touch.queueAero();
+        else this.hud.showToast('ACTIVE AERO: STRAIGHTS ONLY', 1.2);
+      },
+    });
+  }
+
   _bindEvents() {
+    this._setupTouch();
     const resize = () => {
       const { w, h, letterboxed } = this._computeStageSize();
       this.viewportW = w;
@@ -5992,6 +6015,11 @@ class InterlagosSim {
     }
     this.usingGamepad = gpActive;
 
+    if (this.touch?.active && !gpActive) {
+      const t = this.touch.read(this.physics);
+      return { throttle: t.throttle, brake: t.brake, steer: t.steer, ers: t.ers, drsToggle: drsToggle || t.drsToggle, shiftDir, gamepad: true };
+    }
+
     return { throttle, brake, steer, ers, drsToggle, shiftDir, gamepad: gpActive };
   }
 
@@ -7639,6 +7667,12 @@ class InterlagosSim {
   _loop(nowMs) {
     requestAnimationFrame((t) => this._loop(t));
     if (this.docHidden) return;
+    const driving = Boolean(this.touch?.active && this.started && !this.paused && !this.menuOpen && !this.replay?.active);
+    if (driving !== this._touchShown) {
+      this._touchShown = driving;
+      this.touch?.el.classList.toggle('show', driving);
+      if (!driving) this.touch?.release();
+    }
     if (!this._shadersReady) {
       this.lastFrameMs = nowMs; // still building shaders: draw nothing, and let no time pass in the game
       return;
