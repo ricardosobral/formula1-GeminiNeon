@@ -5413,8 +5413,8 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
   pointer-events: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.touch-steer { left: calc(var(--r) + 26px); }
-.touch-pedal { left: calc(100% - var(--r) - 26px); }
+.touch-pedal { left: calc(var(--r) + 26px); }
+.touch-steer { left: calc(100% - var(--r) - 26px); }
 .touch-stick.held { opacity: 1; }
 .touch-knob {
   position: absolute;
@@ -5441,11 +5441,11 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
   white-space: nowrap;
 }
 .touch-tag b { color: #fff; }
-.touch-steer.on { border-color: #00c4ff; box-shadow: 0 0 22px rgba(0, 184, 255, 0.65); }
-.touch-steer.on .touch-tag { background: #00a6e6; color: #fff; }
-.touch-pedal.ready .touch-tag { box-shadow: 0 0 0 1px #00e676; }
-.touch-pedal.on { border-color: #00f582; box-shadow: 0 0 22px rgba(0, 240, 126, 0.6); }
-.touch-pedal.on .touch-tag { background: #00994f; color: #fff; }
+.touch-pedal.on { border-color: #00c4ff; box-shadow: 0 0 22px rgba(0, 184, 255, 0.65); }
+.touch-pedal.on .touch-tag { background: #00a6e6; color: #fff; }
+.touch-steer.ready .touch-tag { box-shadow: 0 0 0 1px #00e676; }
+.touch-steer.on { border-color: #00f582; box-shadow: 0 0 22px rgba(0, 240, 126, 0.6); }
+.touch-steer.on .touch-tag { background: #00994f; color: #fff; }
 .touch-btns { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 .touch-btns button {
   min-width: 48px;

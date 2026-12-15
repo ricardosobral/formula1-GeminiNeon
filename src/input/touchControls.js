@@ -1,6 +1,6 @@
 // On-screen controls for phones and tablets.
-//   left thumb   steer (left / right)
-//   right thumb  push up = throttle, pull down = brake (and reverse when stopped)
+//   left thumb   push up = throttle, pull down = brake (and reverse when stopped)
+//   right thumb  steer (left / right)
 //   double tap   left half = Boost on/off, right half = Active Aero on/off
 // The rings rest in the bottom corners, but each one jumps to wherever its thumb lands, so there is no need to look down.
 // A double tap works with the driving thumb itself or with another finger while that thumb keeps driving.
@@ -29,15 +29,15 @@ export class TouchControls {
     this.el = document.createElement('div');
     this.el.className = 'touch-layer';
     this.el.innerHTML =
-      '<div class="touch-stick touch-steer"><span class="touch-tag">2× TAP <b>BOOST</b></span><i class="touch-axis"></i><div class="touch-knob"></div></div>' +
-      '<div class="touch-stick touch-pedal"><span class="touch-tag">2× TAP <b>AERO</b></span><em class="touch-go">GO</em><em class="touch-brake">BRAKE</em><div class="touch-knob"></div></div>' +
+      '<div class="touch-stick touch-steer"><span class="touch-tag">2× TAP <b>AERO</b></span><i class="touch-axis"></i><div class="touch-knob"></div></div>' +
+      '<div class="touch-stick touch-pedal"><span class="touch-tag">2× TAP <b>BOOST</b></span><em class="touch-go">GO</em><em class="touch-brake">BRAKE</em><div class="touch-knob"></div></div>' +
       '<div class="touch-btns"><button type="button" data-act="onPause" aria-label="Pause">❚❚</button>' +
       '<button type="button" data-act="onCamera">CAM</button><button type="button" data-act="onReset">RESET</button></div>';
     stageEl.appendChild(this.el);
 
     const side = (cls) => ({ el: this.el.querySelector(cls), knob: this.el.querySelector(`${cls} .touch-knob`), id: null, ox: 0, oy: 0, x: 0, y: 0, lastTap: null });
-    this.left = side('.touch-steer');
-    this.right = side('.touch-pedal');
+    this.left = this.pedal = side('.touch-pedal');
+    this.right = this.wheel = side('.touch-steer');
     this.touches = new Map(); // pointerId -> { side, t, x, y, moved }
 
     this.el.addEventListener('pointerdown', (e) => this._down(e));
@@ -147,14 +147,14 @@ export class TouchControls {
     const r = this.radius;
     s.x = clamp((x - s.ox) / r, -1, 1);
     s.y = clamp((s.oy - y) / r, -1, 1); // up is positive
-    const kx = s === this.left ? s.x * r * 0.62 : 0, ky = s === this.right ? -s.y * r * 0.62 : 0;
+    const kx = s === this.wheel ? s.x * r * 0.62 : 0, ky = s === this.pedal ? -s.y * r * 0.62 : 0;
     s.knob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
   }
 
   /** The current controls; phys is used to switch Boost off when the battery is empty or the car is braking. */
   read(phys) {
     const now = performance.now();
-    const pedal = curve(this.right.y, 0.10, 0.72, 1.15);
+    const pedal = curve(this.pedal.y, 0.10, 0.72, 1.15);
     let throttle = Math.max(0, pedal);
     const brake = Math.max(0, -pedal);
     if (throttle > 0.02) {
@@ -169,7 +169,7 @@ export class TouchControls {
     this.left.el.classList.toggle('on', this.boost);
     this.right.el.classList.toggle('on', Boolean(phys.drsActive));
     this.right.el.classList.toggle('ready', Boolean(phys.drsAvailable));
-    return { steer: curve(this.left.x, 0.06, 0.95, 1.35), throttle, brake, ers: this.boost, drsToggle };
+    return { steer: curve(this.wheel.x, 0.06, 0.95, 1.35), throttle, brake, ers: this.boost, drsToggle };
   }
 
   queueAero() { this._aeroQueued = true; }
