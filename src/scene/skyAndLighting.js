@@ -1,3 +1,4 @@
+import { IS_PHONE } from '../phone.js';
 import * as THREE from 'three';
 
 const SKY_VERT = /* glsl */ `
@@ -250,7 +251,7 @@ export class SkyAndLighting {
     this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.45);
     this.sunLight.castShadow = true;
     const maxTex = renderer?.capabilities?.maxTextureSize || 2048;
-    const smSize = maxTex >= 4096 ? 3072 : 2048;
+    const smSize = IS_PHONE ? 1536 : maxTex >= 4096 ? 3072 : 2048;
     this.shadowMapRes = smSize;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
     this.sunLight.shadow.camera.near = 10;

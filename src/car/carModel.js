@@ -15,6 +15,8 @@ import {
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
+import { IS_PHONE } from '../phone.js';
+
 let _sennaHelmetPromise = null;
 /**
  * The helmet shell: ONE smooth mesh shared by every helmet design. Three textures come with it:
@@ -25,6 +27,7 @@ let _sennaHelmetPromise = null;
  */
 function loadSennaHelmetTemplate() {
   if (_sennaHelmetPromise) return _sennaHelmetPromise;
+  if (IS_PHONE) return (_sennaHelmetPromise = new Promise(() => {})); // phones keep the simple helmet: this one unpacks to over 60 MB
   const base = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
   const url = `${base.replace(/\/$/, '')}/models/senna-helmet.glb`;
   _sennaHelmetPromise = new Promise((resolve, reject) => {
@@ -1837,73 +1840,6 @@ function getLiveryBodyTexture(liveryKey, liv) {
   return tex;
 }
 
-/** Sidepod outer flank texture featuring crisp swooping contour bands! */
-function getSidepodTexture(liveryKey, liv, sideSign) {
-  const cacheKey = `${liveryKey}_${sideSign}`;
-  if (_sidepodTexCache.has(cacheKey)) return _sidepodTexCache.get(cacheKey);
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 1024;
-  const ctx = c.getContext('2d');
-
-  ctx.fillStyle = liv.hexPrimary;
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  if (liveryKey === 'fia2026') {
-    // Sweeping FIA 2026 upper yellow shoulder stripe + curved lower orange & crimson undercut contour stripes!
-    // podL (sideSign>0): outer flank is u≈0 (0..180) and u≈1 (840..1024); upper deck u=0.05..0.28, lower undercut u=0.80..0.98
-    // podR (sideSign<0): outer flank is u≈0.50 (340..680); upper deck u=0.28..0.48, lower undercut u=0.52..0.72
-    const drawCurvedStripe = (xFn, width, color) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      for (let i = 0; i <= 40; i++) {
-        const t = i / 40;
-        const y = 18 + t * 980;
-        const x = xFn(t);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    };
-    if (sideSign > 0) {
-      // Upper yellow contour sweeping cleanly along the sidepod shoulder deck
-      drawCurvedStripe((t) => 115 + Math.sin(t * Math.PI) * 32, 18, '#facc15');
-      // Lower sweeping orange & red contour band flowing down around sidepod belly and rising aft
-      drawCurvedStripe((t) => 12 + Math.sin(t * Math.PI * 0.9) * 20, 22, '#fb923c');
-      drawCurvedStripe((t) => 992 - Math.sin(t * Math.PI * 0.9) * 18, 12, '#dc2626');
-    } else {
-      drawCurvedStripe((t) => 397 - Math.sin(t * Math.PI) * 32, 18, '#facc15');
-      drawCurvedStripe((t) => 500 - Math.sin(t * Math.PI * 0.9) * 20, 22, '#fb923c');
-      drawCurvedStripe((t) => 532 + Math.sin(t * Math.PI * 0.9) * 18, 12, '#dc2626');
-    }
-    // Clean dark matte lower floor belly
-    ctx.fillStyle = '#0c1018';
-    ctx.fillRect(680, 0, 145, 1024);
-  } else {
-    ctx.fillStyle = liv.hexAccent;
-    if (sideSign > 0) {
-      ctx.fillRect(790, 40, 185, 920);
-      ctx.fillStyle = liv.hexSecondary;
-      ctx.fillRect(965, 30, 16, 940);
-    } else {
-      ctx.fillRect(540, 40, 185, 920);
-      ctx.fillStyle = liv.hexSecondary;
-      ctx.fillRect(528, 30, 16, 940);
-    }
-    ctx.fillStyle = '#0e1218';
-    ctx.fillRect(680, 0, 130, 1024);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.flipY = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  _sidepodTexCache.set(cacheKey, tex);
-  return tex;
-}
-
 /** Crisp decal badge placed cleanly along the curved outer sidepod flank ("BRASIL GP") */
 function getSidepodWordmarkTexture() {
   if (_sidepodTexCache.has('_wordmark')) return _sidepodTexCache.get('_wordmark');
@@ -2573,28 +2509,6 @@ export class F1CarModel {
       // wings a colour of their own.
       this.wingSolidMat = this.solidPaintMat.clone();
       this.wingSolidMat.color.setHex(liv.wing ?? liv.primary);
-      this.podMatL = new THREE.MeshPhysicalMaterial({
-        map: getSidepodTexture(this.liveryKey, liv, 1),
-        normalMap: this.flakeNormal,
-        normalScale: flakeScale,
-        metalness: liv.metalness,
-        roughness: liv.roughness,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.028,
-        ior: 1.54,
-        envMapIntensity: paintEnv * 1.4,
-      });
-      this.podMatR = new THREE.MeshPhysicalMaterial({
-        map: getSidepodTexture(this.liveryKey, liv, -1),
-        normalMap: this.flakeNormal,
-        normalScale: flakeScale,
-        metalness: liv.metalness,
-        roughness: liv.roughness,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.028,
-        ior: 1.54,
-        envMapIntensity: paintEnv * 1.4,
-      });
       this.secMat = new THREE.MeshPhysicalMaterial({
         color: liv.secondary,
         metalness: 0.26,
@@ -2910,7 +2824,7 @@ export class F1CarModel {
 
     // Helper to batch static meshes inside any parent container while keeping dynamic subtrees untouched
     const mutableMats = new Set([
-      this.paintMat, this.solidPaintMat, this.wingSolidMat, this.podMatL, this.podMatR,
+      this.paintMat, this.solidPaintMat, this.wingSolidMat,
       this.secMat, this.rwFlapMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat,
       this.accentMat, this.wheelCoverMat, this.wheelRingMat,
       this.carbonMat, this.finNumMat, this.gloveMat, this.gloveAccentMat,
@@ -4666,7 +4580,7 @@ export class F1CarModel {
 
   /** Lacquer strength of every painted part: a livery may tone it down (liv.clearcoat), otherwise each keeps its own. */
   _applyPaintCoat(liv) {
-    for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.podMatL, this.podMatR, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
+    for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
       if (!m || m.clearcoat === undefined) continue;
       if (m.userData.baseClearcoat === undefined) m.userData.baseClearcoat = m.clearcoat;
       m.clearcoat = liv.clearcoat !== undefined ? Math.min(liv.clearcoat, m.userData.baseClearcoat) : m.userData.baseClearcoat;
@@ -4723,15 +4637,7 @@ export class F1CarModel {
       this.wingSolidMat.normalScale.setScalar(liv.flake ?? 0.055);
     }
 
-    this.podMatL.map = getSidepodTexture(key, liv, 1);
-    this.podMatL.metalness = liv.metalness;
-    this.podMatL.roughness = liv.roughness;
-    this.podMatL.needsUpdate = true;
 
-    this.podMatR.map = getSidepodTexture(key, liv, -1);
-    this.podMatR.metalness = liv.metalness;
-    this.podMatR.roughness = liv.roughness;
-    this.podMatR.needsUpdate = true;
 
     this.secMat.color.setHex(liv.secondary);
     this.rwFlapMat.map = getRearWingFlapTexture(key, liv);

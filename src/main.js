@@ -121,6 +121,7 @@ import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
 import { TouchControls } from './input/touchControls.js';
+import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.js';
 import { VFXSystem } from './scene/vfx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
@@ -171,13 +172,15 @@ class InterlagosSim {
     const initStage = this._computeStageSize();
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: !IS_PHONE, // the scene is drawn into the finishing chain's buffer, so this only costs memory on a phone
       powerPreference: 'high-performance',
     });
+    tunePhoneRenderer(this.renderer);
+    this.canvas.addEventListener('webglcontextlost', () => showProblem('the phone or browser took the graphics memory back.'));
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(initStage.w, initStage.h, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (!IS_PHONE) this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -252,6 +255,7 @@ class InterlagosSim {
     this.sky = new SkyAndLighting(this.scene, this.renderer);
     bootMark('sky');
     const built = buildInterlagosWorld(this.scene, this.track, this.textures);
+    slimTextures(this.scene);
     bootMark('world');
     this.world = built.world;
     this.startLightMats = built.startLightMats;
@@ -279,12 +283,14 @@ class InterlagosSim {
       ...carExtra,
     });
     this.scene.add(this.carModel.root);
+    slimTextures(this.scene);
     bootMark('playerCar');
 
     this.vfx = new VFXSystem(this.scene, this.textures.smokeMap, this.textures.skidMap);
     this.audio = new F1Audio();
     bootMark('vfxAudio');
     this.ai = new AIRivalManager(this.scene, this.track, this.textures.carbonMap, carExtra);
+    slimTextures(this.scene);
     bootMark('rivals');
     this.ai.onPitEvent = ({ code, fromComp, toComp, duration, lap }) => {
       if (this.race && this.race.isRace) {
@@ -595,6 +601,7 @@ class InterlagosSim {
       this.tvCameras = this.track.tvCameras || [];
 
       const built = buildInterlagosWorld(this.scene, this.track, this.textures);
+      slimTextures(this.scene);
       this.world = built.world;
       this.startLightMats = built.startLightMats;
       this.setRacingLineWorldMode = built.setRacingLineMode;
@@ -2393,6 +2400,8 @@ class InterlagosSim {
     const MIN_ASPECT = 16 / 9;
     const winW = Math.max(1, window.innerWidth || document.documentElement.clientWidth);
     const winH = Math.max(1, window.innerHeight || document.documentElement.clientHeight);
+    // A phone held upright, or with its rotation locked: the whole game is drawn turned on its side to fill the screen.
+    if (this.touch?.active && winH > winW) return { w: winH, h: winW, letterboxed: false, turned: true };
     const letterboxed = winW / winH < MIN_ASPECT - 0.002;
     const w = winW;
     const h = letterboxed ? Math.max(1, Math.round(winW / MIN_ASPECT)) : winH;
@@ -2402,7 +2411,6 @@ class InterlagosSim {
   /** On-screen thumb controls for phones and tablets (see touchControls.js) */
   _setupTouch() {
     this.touch = new TouchControls(this.stageEl, {
-      isDriving: () => this.started && !this.paused && !this.menuOpen && !this.replay?.active,
       onPause: () => { if (this.started && !this.menuOpen) this.openPauseMenu(); },
       onReset: () => this.resetOnTrack(),
       onCamera: () => this.cycleCamera(),
@@ -2423,12 +2431,14 @@ class InterlagosSim {
   _bindEvents() {
     this._setupTouch();
     const resize = () => {
-      const { w, h, letterboxed } = this._computeStageSize();
+      const { w, h, letterboxed, turned } = this._computeStageSize();
       this.viewportW = w;
       this.viewportH = h;
       document.documentElement.style.setProperty('--stage-w', `${w}px`);
       document.documentElement.style.setProperty('--stage-h', `${h}px`);
       this.stageEl?.classList.toggle('is-letterboxed', letterboxed);
+      this.stageEl?.classList.toggle('is-turned', Boolean(turned));
+      if (this.touch) this.touch.turned = Boolean(turned);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
@@ -2437,7 +2447,7 @@ class InterlagosSim {
         if (this.bloomPass) this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
       }
       // Continuously scale the entire HUD, start overlay, Driver Passport & Garage Hub proportionally inside the stage!
-      const uiScale = Math.max(0.36, Math.min(1.18, Math.min(w / 1280, h / 720)));
+      const uiScale = Math.max(0.36, Math.min(1.18, Math.min(w / 1280, h / (this.touch?.active && h < 500 ? 620 : 720)))); // larger text on a phone
       document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(4));
     };
     window.addEventListener('resize', resize);
@@ -3256,6 +3266,7 @@ class InterlagosSim {
   }
 
   startDrive(opts = {}) {
+    slimTextures(this.scene); // a newly chosen livery
     const instant = Boolean(opts && opts.instant);
     this.audio.init();
     this.audio.setPaused(false);
@@ -7973,4 +7984,7 @@ InterlagosSim.CAR_COLLIDER_PARTS = [
   const initialId = getTrackCatalogEntry(urlTrack || savedTrack).id;
   const initialDef = await loadTrackDefinition(initialId);
   new InterlagosSim(initialDef);
-})();
+})().catch((err) => {
+  console.error(err);
+  showProblem(String(err?.message || err));
+});

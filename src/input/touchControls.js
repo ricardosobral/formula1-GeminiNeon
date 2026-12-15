@@ -4,6 +4,7 @@
 //   double tap   left half = Boost on/off, right half = Active Aero on/off
 // The rings rest in the bottom corners, but each one jumps to wherever its thumb lands, so there is no need to look down.
 // A double tap works with the driving thumb itself or with another finger while that thumb keeps driving.
+import { IS_PHONE } from '../phone.js';
 
 const TAP_MS = 220;         // a touch shorter than this that hardly moved is a tap
 const DOUBLE_TAP_MS = 320;  // longest gap between the two taps
@@ -17,9 +18,10 @@ const curve = (v, dead, full, power) => {
 };
 
 export class TouchControls {
-  constructor(stageEl, { onPause, onReset, onCamera, onBoost, onAero, isDriving }) {
-    this.cb = { onPause, onReset, onCamera, onBoost, onAero, isDriving };
+  constructor(stageEl, { onPause, onReset, onCamera, onBoost, onAero }) {
+    this.cb = { onPause, onReset, onCamera, onBoost, onAero };
     this.active = false;
+    this.turned = false;
     this.boost = false;
     this._aeroQueued = false;
     this._throttleHeld = { value: 0, until: 0 };
@@ -31,11 +33,7 @@ export class TouchControls {
       '<div class="touch-stick touch-pedal"><span class="touch-tag">2× TAP <b>AERO</b></span><em class="touch-go">GO</em><em class="touch-brake">BRAKE</em><div class="touch-knob"></div></div>' +
       '<div class="touch-btns"><button type="button" data-act="onPause" aria-label="Pause">❚❚</button>' +
       '<button type="button" data-act="onCamera">CAM</button><button type="button" data-act="onReset">RESET</button></div>';
-    const rotate = document.createElement('div');
-    rotate.className = 'touch-rotate';
-    rotate.innerHTML = '<div class="touch-rotate-phone"></div><strong>Turn your phone sideways</strong><span>The game is played in landscape</span>';
     stageEl.appendChild(this.el);
-    document.body.appendChild(rotate);
 
     const side = (cls) => ({ el: this.el.querySelector(cls), knob: this.el.querySelector(`${cls} .touch-knob`), id: null, ox: 0, oy: 0, x: 0, y: 0, lastTap: null });
     this.left = side('.touch-steer');
@@ -53,18 +51,13 @@ export class TouchControls {
 
     // Shown on devices driven by touch, and on any other as soon as its screen is touched; a key press puts them away.
     const forced = new URLSearchParams(window.location.search).get('touch') === '1';
-    if (forced || window.matchMedia('(pointer: coarse)').matches) this.setActive(true);
+    if (forced || IS_PHONE || window.matchMedia('(pointer: coarse)').matches) this.setActive(true);
     window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.setActive(true); }, true);
     window.addEventListener('keydown', (e) => { if (e.isTrusted && !e.target?.matches?.('input, textarea')) this.setActive(false); }, true);
     window.addEventListener('blur', () => this.release());
     document.addEventListener('gesturestart', (e) => e.preventDefault()); // Safari's pinch zoom
 
-    const portrait = window.matchMedia('(orientation: portrait)');
-    portrait.addEventListener?.('change', () => {
-      if (!this.active) return;
-      this.release();
-      if (portrait.matches && this.cb.isDriving()) this.cb.onPause();
-    });
+    window.matchMedia('(orientation: portrait)').addEventListener?.('change', () => this.release());
     // Android: fill the screen and hold it in landscape. (iPhones do not offer this to web pages.)
     document.addEventListener('click', (e) => {
       if (!this.active || !e.target.closest?.('#btn-drive, #btn-resume')) return;
@@ -96,12 +89,19 @@ export class TouchControls {
     s.knob.style.transform = '';
   }
 
+  /** Where a touch is on the game picture, which is turned a quarter to the right when the phone is upright. */
+  _at(e) {
+    const box = this.el.getBoundingClientRect();
+    return this.turned
+      ? { x: e.clientY - box.top, y: box.right - e.clientX, w: box.height, h: box.width }
+      : { x: e.clientX - box.left, y: e.clientY - box.top, w: box.width, h: box.height };
+  }
+
   _down(e) {
     if (e.target.closest('button')) return;
     e.preventDefault();
-    const box = this.el.getBoundingClientRect();
-    const x = e.clientX - box.left, y = e.clientY - box.top, now = performance.now();
-    const isLeft = x < box.width / 2;
+    const { x, y, w, h } = this._at(e), now = performance.now();
+    const isLeft = x < w / 2;
     const s = isLeft ? this.left : this.right;
     try { this.el.setPointerCapture(e.pointerId); } catch (_e) { /* pointer already gone */ }
 
@@ -118,8 +118,8 @@ export class TouchControls {
     s.id = e.pointerId;
     this.radius = s.el.offsetWidth / 2;
     const m = this.radius * 0.8;
-    s.ox = clamp(x, m, box.width - m);
-    s.oy = clamp(y, m, box.height - m);
+    s.ox = clamp(x, m, w - m);
+    s.oy = clamp(y, m, h - m);
     s.el.style.left = `${s.ox}px`;
     s.el.style.top = `${s.oy}px`;
     s.el.classList.add('held');
@@ -129,8 +129,7 @@ export class TouchControls {
   _move(e) {
     const t = this.touches.get(e.pointerId);
     if (!t) return;
-    const box = this.el.getBoundingClientRect();
-    const x = e.clientX - box.left, y = e.clientY - box.top;
+    const { x, y } = this._at(e);
     if (Math.hypot(x - t.x, y - t.y) > TAP_MOVE) t.moved = true;
     if (t.s.id === e.pointerId) this._steerTo(t.s, x, y);
   }
