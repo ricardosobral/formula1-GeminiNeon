@@ -1,0 +1,423 @@
+/**
+ * Race numbers, team emblems and sponsor lettering.
+ *
+ * Every car wears ONE sheet of decals: a picture with a fixed place for each panel of the car (DECAL_SLOTS), on thin
+ * patches that follow the bodywork. All of it is drawn in a single go, whatever the livery puts on it.
+ *
+ * All lettering and emblems are drawn here in code. Nothing is copied from a model, a photograph or a logo file.
+ */
+import * as THREE from 'three';
+
+export const SHEET_W = 2048;
+export const SHEET_H = 896;
+
+// rect: place on the sheet [x, y, w, h]. Side panels: centre z, centre y, length and height on the car (metres).
+export const DECAL_SLOTS = {
+  pod: { rect: [8, 8, 1000, 272], at: [-0.270, 0.455, 1.10, 0.30] },
+  coverL: { rect: [1032, 8, 1000, 336], at: [-0.810, 0.900, 0.95, 0.32] }, // the engine cover has a picture for each
+  coverR: { rect: [1032, 352, 1000, 336], at: [-0.810, 0.900, 0.95, 0.32] }, // side, so that artwork can face forwards
+  rear: { rect: [1032, 696, 680, 190], at: [-1.020, 0.600, 0.68, 0.19] },
+  fin: { rect: [1720, 696, 320, 154], at: [-1.530, 0.872, 0.26, 0.125] },
+  cockpit: { rect: [8, 472, 520, 156], at: [0.950, 0.585, 0.50, 0.15] },
+  shoulder: { rect: [536, 472, 360, 106], at: [-0.130, 0.705, 0.34, 0.10] },
+  frontPlate: { rect: [8, 636, 600, 243], at: [2.450, 0.290, 0.42, 0.17] },
+  rearPlate: { rect: [616, 636, 400, 120], at: [-2.370, 0.905, 0.50, 0.15] },
+  nose: { rect: [8, 288, 1008, 176], zRear: 1.35, zFront: 2.85, half: 0.131 }, // seen from above, lying on its side
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Patches that follow the bodywork
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Outermost surface under a grid of points, looking along one axis. Walks the triangles once, so it is quick. */
+function surfaceGrid(geos, a0, a1, na, b0, b1, nb, axes) {
+  const [A, B, D] = axes;
+  const out = new Float32Array((na + 1) * (nb + 1)).fill(-Infinity);
+  const p = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  const da = (a1 - a0) / na, db = (b1 - b0) / nb;
+  for (const g of geos) {
+    const P = g.attributes.position.array, ix = g.index ? g.index.array : null;
+    const n = ix ? ix.length : g.attributes.position.count;
+    for (let t = 0; t < n; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const o = (ix ? ix[t + k] : t + k) * 3;
+        p[k][0] = P[o]; p[k][1] = P[o + 1]; p[k][2] = P[o + 2];
+      }
+      const [q, r, s] = p;
+      const i0 = Math.max(0, Math.ceil((Math.min(q[A], r[A], s[A]) - a0) / da - 1e-6)), i1 = Math.min(na, Math.floor((Math.max(q[A], r[A], s[A]) - a0) / da + 1e-6));
+      if (i0 > i1) continue;
+      const j0 = Math.max(0, Math.ceil((Math.min(q[B], r[B], s[B]) - b0) / db - 1e-6)), j1 = Math.min(nb, Math.floor((Math.max(q[B], r[B], s[B]) - b0) / db + 1e-6));
+      if (j0 > j1) continue;
+      const det = (r[B] - s[B]) * (q[A] - s[A]) + (s[A] - r[A]) * (q[B] - s[B]);
+      if (Math.abs(det) < 1e-12) continue;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const a = a0 + i * da - s[A], b = b0 + j * db - s[B];
+        const w0 = ((r[B] - s[B]) * a + (s[A] - r[A]) * b) / det, w1 = ((s[B] - q[B]) * a + (q[A] - s[A]) * b) / det, w2 = 1 - w0 - w1;
+        if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
+        const d = w0 * q[D] + w1 * r[D] + w2 * s[D], o = j * (na + 1) + i;
+        if (d > out[o]) out[o] = d;
+      }
+    }
+  }
+  return out;
+}
+
+const LIFT = 0.003; // how far the patches stand off the paint
+
+/** Cells whose corners all lie on one smooth piece of surface, as a drawable shape. */
+function patch(grid, na, nb, jump, pointAt, uvAt, flip) {
+  const pos = [], uv = [], idx = [];
+  const seen = new Map();
+  const corner = (i, j) => {
+    const o = j * (na + 1) + i;
+    if (!seen.has(o)) {
+      seen.set(o, pos.length / 3);
+      pos.push(...pointAt(i / na, j / nb, grid[o] + LIFT));
+      uv.push(...uvAt(i / na, j / nb));
+    }
+    return seen.get(o);
+  };
+  for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
+    const o = j * (na + 1) + i, c = [grid[o], grid[o + 1], grid[o + na + 1], grid[o + na + 2]];
+    const lo = Math.min(...c), hi = Math.max(...c);
+    if (!(lo > 0.001) || hi - lo > jump) continue;
+    const a = corner(i, j), b = corner(i + 1, j), d = corner(i, j + 1), e = corner(i + 1, j + 1);
+    if (flip) idx.push(a, d, b, b, d, e);
+    else idx.push(a, b, d, b, e, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+const U = (x) => x / SHEET_W, V = (y) => 1 - y / SHEET_H;
+
+/** The left and right patches of one side panel, lying on the given (left-hand or whole) shapes. */
+export function sidePatches(slotL, slotR, geos) {
+  const { rect: RL, at: [cz, cy, len, hgt] } = DECAL_SLOTS[slotL];
+  const RR = DECAL_SLOTS[slotR].rect;
+  const na = Math.max(6, Math.round(len / 0.030)), nb = Math.max(4, Math.round(hgt / 0.022));
+  const grid = surfaceGrid(geos, cz - len / 2, cz + len / 2, na, cy - hgt / 2, cy + hgt / 2, nb, [2, 1, 0]);
+  const make = (side) => {
+    const [x, y, w, h] = side > 0 ? RL : RR;
+    return patch(grid, na, nb, 0.07,
+      (s, t, d) => [side * d, cy + (t - 0.5) * hgt, cz + (s - 0.5) * len],
+      // seen from outside, the nose is to the left on the car's left side and to the right on its right side
+      (s, t) => [U(x + w * (side > 0 ? 1 - s : s)), V(y + h * (1 - t))],
+      side > 0);
+  };
+  return [make(1), make(-1)];
+}
+
+/** The patch along the top of the nose. */
+export function nosePatch(geos) {
+  const { rect: [x, y, w, h], zRear, zFront, half } = DECAL_SLOTS.nose;
+  const na = 12, nb = 44;
+  const grid = surfaceGrid(geos, -half, half, na, zRear, zFront, nb, [0, 2, 1]);
+  return patch(grid, na, nb, 0.06,
+    (s, t, d) => [(s - 0.5) * 2 * half, d, zRear + (zFront - zRear) * t],
+    (s, t) => [U(x + w * t), V(y + h * (1 - s))],
+    true);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lettering and emblems. Each takes the centre of where it goes and a size, in sheet pixels.
+// ---------------------------------------------------------------------------------------------------------------
+const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const ROUND = '"Arial Rounded MT Bold", "Varela Round", "Nunito", "Helvetica Neue", Arial, sans-serif';
+const NUMBERS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+
+/** Text of a given height, squeezed if needed to stay inside maxW. Returns the width it took. */
+function word(ctx, str, x, y, size, { font = SANS, weight = 700, style = '', color = '#fff', maxW = Infinity, align = 'center', wide = 1, outline = 0, outlineColor = '#fff' } = {}) {
+  ctx.save();
+  ctx.font = `${style} ${weight} ${size}px ${font}`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(str).width * wide, k = Math.min(1, maxW / w);
+  ctx.translate(x, y);
+  ctx.scale(wide * k, 1);
+  if (outline) { ctx.lineWidth = outline; ctx.lineJoin = 'round'; ctx.strokeStyle = outlineColor; ctx.strokeText(str, 0, 0); }
+  ctx.fillStyle = color;
+  ctx.fillText(str, 0, 0);
+  ctx.restore();
+  return w * k;
+}
+
+/** Wide, even-stroked capitals with rounded ends (used for ORACLE). */
+function strokedWord(ctx, letters, cx, cy, h, color) {
+  const W = h * 1.12, GAP = h * 0.36, R = h * 0.5, T = h * 0.225;
+  const total = letters.length * W + (letters.length - 1) * GAP;
+  ctx.save();
+  ctx.translate(cx - total / 2, cy - h / 2);
+  ctx.strokeStyle = color; ctx.lineWidth = T; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  for (const ch of letters) {
+    ctx.beginPath();
+    if (ch === 'O') ctx.roundRect(0, 0, W, h, R);
+    else if (ch === 'C') { ctx.moveTo(W, 0); ctx.lineTo(R, 0); ctx.arc(R, R, R, -Math.PI / 2, Math.PI / 2, true); ctx.lineTo(W, h); }
+    else if (ch === 'L') { ctx.moveTo(0, -T / 2); ctx.lineTo(0, h - R * 0.5); ctx.arcTo(0, h, R * 0.5, h, R * 0.5); ctx.lineTo(W * 0.92, h); }
+    else if (ch === 'E') { ctx.moveTo(W, 0); ctx.lineTo(R, 0); ctx.arc(R, R, R, -Math.PI / 2, Math.PI / 2, true); ctx.lineTo(W, h); ctx.moveTo(R * 0.2, R); ctx.lineTo(W * 0.92, R); }
+    else if (ch === 'R') { ctx.moveTo(0, h + T / 2); ctx.lineTo(0, 0); ctx.lineTo(W - R * 0.62, 0); ctx.arc(W - R * 0.62, h * 0.31, h * 0.31, -Math.PI / 2, Math.PI / 2); ctx.lineTo(W * 0.30, h * 0.62); ctx.moveTo(W * 0.48, h * 0.62); ctx.lineTo(W, h + T / 2); }
+    else if (ch === 'A') { ctx.moveTo(-T * 0.2, h + T / 2); ctx.lineTo(W * 0.5, 0); ctx.lineTo(W + T * 0.2, h + T / 2); ctx.moveTo(W * 0.42, h * 0.70); ctx.lineTo(W * 0.80, h * 0.70); }
+    ctx.stroke();
+    ctx.translate(W + GAP, 0);
+  }
+  ctx.restore();
+}
+
+/** A charging bull, our own drawing: head down on the left, tail up on the right. It fills a box about 2.3 x 1. */
+function bull(ctx, cx, cy, h, color, { flip = false, line = '#ffffff', lineW = 0 } = {}) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale((flip ? -1 : 1) * h / 100, h / 100);
+  ctx.translate(-115, -50);
+  const body = new Path2D(
+    // brow, up over the neck and the hump, along the back to the rump
+    'M22 50 C26 41 36 34 47 29 C57 17 72 9 88 10 C103 11 113 19 127 22 C143 25 160 21 175 25 C183 27 189 31 193 36 ' +
+    // tail, thrown up and back
+    'C202 31 209 22 213 10 C214 5 220 1 228 2 C225 7 224 12 220 15 C216 28 207 38 196 45 ' +
+    // thigh and the hind leg kicked out behind
+    'C198 53 203 58 211 62 C219 66 225 73 229 84 L219 81 C213 74 205 71 196 70 C186 68 178 65 171 60 ' +
+    // the other hind leg, under the belly
+    'C172 68 178 74 186 79 C190 83 191 89 190 97 L180 93 C179 86 173 83 166 79 C157 74 152 68 149 61 ' +
+    // belly forward to the chest
+    'C137 64 124 66 112 66 ' +
+    // near foreleg, folded
+    'C107 72 98 75 88 76 C82 77 79 81 79 88 L69 91 C67 82 69 74 76 69 C80 66 84 64 87 61 ' +
+    // far foreleg, reaching ahead
+    'C78 64 69 67 60 72 C53 76 45 82 41 91 L31 86 C36 76 44 68 53 62 C58 59 62 56 65 52 ' +
+    // throat, jaw and muzzle
+    'C58 56 51 60 45 66 C40 72 33 76 26 75 C20 74 17 69 18 64 C19 59 20 55 22 50 Z');
+  const horns = new Path2D('M24 51 C14 52 6 46 3 34 C9 41 17 43 26 42 Z M36 37 C28 33 24 25 26 14 C30 23 37 27 46 29 Z');
+  if (lineW) {
+    ctx.strokeStyle = line; ctx.lineWidth = lineW; ctx.lineJoin = 'round';
+    ctx.stroke(body); ctx.stroke(horns);
+  }
+  ctx.fillStyle = color;
+  ctx.fill(body);
+  ctx.fill(horns);
+  // muscle lines, so the shape reads as a drawing and not as a blot
+  ctx.strokeStyle = line; ctx.lineWidth = 1.9; ctx.lineCap = 'round';
+  ctx.stroke(new Path2D('M52 34 C60 38 64 45 65 52 M78 20 C90 26 96 38 92 52 M104 24 C114 32 118 44 112 57 M140 32 C135 42 138 52 148 58 M168 32 C160 40 160 50 170 58 M182 38 C178 46 180 54 190 60'));
+  ctx.fillStyle = line;
+  ctx.beginPath(); ctx.ellipse(33, 53, 2.6, 1.6, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+const redBull = (ctx, x, y, size, maxW) => word(ctx, 'Red Bull', x, y, size, { font: ROUND, weight: 900, color: '#e1192d', outline: size * 0.17, maxW });
+
+function mobil(ctx, x, y, size, { color = '#ffffff', one = false } = {}) {
+  ctx.save();
+  ctx.font = `700 ${size}px ${SANS}`;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const parts = [['M', color], ['o', '#e1192d'], ['bil', color]];
+  const w = parts.reduce((s, [t]) => s + ctx.measureText(t).width, 0);
+  let px = x - (w + (one ? size * 0.95 : 0)) / 2;
+  for (const [t, c] of parts) { ctx.fillStyle = c; ctx.fillText(t, px, y); px += ctx.measureText(t).width; }
+  if (one) {
+    ctx.strokeStyle = color; ctx.lineWidth = size * 0.06;
+    ctx.strokeRect(px + size * 0.25, y - size * 0.45, size * 0.66, size * 0.86);
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.fillText('1', px + size * 0.58, y);
+  }
+  ctx.restore();
+}
+
+function ford(ctx, x, y, w) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(x, y, w / 2, w * 0.20, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#1b45a0'; ctx.beginPath(); ctx.ellipse(x, y, w * 0.475, w * 0.178, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  word(ctx, 'Ford', x, y, w * 0.28, { font: '"Snell Roundhand", "Brush Script MT", "Segoe Script", cursive', weight: 700, style: 'italic' });
+}
+
+function hp(ctx, x, y, r) {
+  ctx.fillStyle = '#0a7fd4'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  word(ctx, 'hp', x, y - r * 0.08, r * 1.35, { weight: 500, style: 'italic' });
+}
+
+/** A scallop shell: seven ribs fanning out from the foot. */
+function shell(ctx, x, y, r) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.42, r * 0.92);
+  ctx.lineTo(-r * 0.46, r * 0.60);
+  const N = 7, a0 = Math.PI * 0.93, a1 = Math.PI * 2.07;
+  for (let k = 0; k < N; k++) {
+    const a = a0 + ((a1 - a0) * k) / N, b = a0 + ((a1 - a0) * (k + 1)) / N, m = (a + b) / 2;
+    if (k === 0) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r * 0.92 + r * 0.08);
+    ctx.quadraticCurveTo(Math.cos(m) * r * 1.16, Math.sin(m) * r * 1.08 + r * 0.08, Math.cos(b) * r, Math.sin(b) * r * 0.92 + r * 0.08);
+  }
+  ctx.lineTo(r * 0.46, r * 0.60);
+  ctx.lineTo(r * 0.42, r * 0.92);
+  ctx.closePath();
+  ctx.fillStyle = '#fbce07'; ctx.fill();
+  ctx.strokeStyle = '#dd1d21'; ctx.lineJoin = 'round'; ctx.lineWidth = r * 0.13; ctx.stroke();
+  ctx.lineWidth = r * 0.075; ctx.lineCap = 'round';
+  for (let k = 1; k < N; k++) {
+    const a = a0 + ((a1 - a0) * k) / N;
+    ctx.beginPath(); ctx.moveTo((k - N / 2) * r * 0.085, r * 0.62); ctx.lineTo(Math.cos(a) * r * 0.92, Math.sin(a) * r * 0.85 + r * 0.08); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** The yellow shield with a rearing horse (our own simple drawing) under three stripes. */
+function shield(ctx, x, y, h) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(h / 100, h / 100); ctx.translate(-37, -50);
+  const s = new Path2D('M0 0 H74 V48 C74 74 56 90 37 100 C18 90 0 74 0 48 Z');
+  ctx.fillStyle = '#ffd400'; ctx.fill(s);
+  ctx.save(); ctx.clip(s);
+  ['#009246', '#ffffff', '#ce2b37'].forEach((c, k) => { ctx.fillStyle = c; ctx.fillRect(0, k * 4, 74, 4); });
+  ctx.restore();
+  ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2.5; ctx.stroke(s);
+  ctx.fillStyle = '#111111';
+  ctx.fill(new Path2D('M27 20 L33 16 L35 20 C42 22 44 28 44 34 C50 38 53 44 51 52 C55 47 59 48 61 40 C64 50 58 58 51 59 C52 66 49 70 47 74 L51 84 H45 L41 73 C43 68 41 64 37 62 L33 70 L36 80 L30 82 L27 70 L31 58 C29 54 29 50 30 47 L20 50 L16 58 L12 55 L17 45 L29 41 L18 38 L14 31 L19 29 L22 34 L31 35 C31 32 30 30 28 29 L21 31 L19 27 Z'));
+  ctx.restore();
+}
+
+/** Four linked rings. */
+function rings(ctx, x, y, r, color, lineW = r * 0.24) {
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = lineW;
+  for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x + (k - 1.5) * r * 1.42, y, r, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+}
+
+/** A round green and yellow flower. */
+function bp(ctx, x, y, r, textColor) {
+  ctx.save();
+  ctx.translate(x, y);
+  for (const [k, c] of [[1, '#00914c'], [0.78, '#9ccb3b'], [0.52, '#ffe600'], [0.26, '#ffffff']]) {
+    ctx.fillStyle = c;
+    for (let i = 0; i < 12; i++) {
+      ctx.rotate(Math.PI / 6);
+      ctx.beginPath(); ctx.ellipse(0, -r * k * 0.5, r * k * 0.24, r * k * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+  word(ctx, 'bp', x + r * 1.95, y, r * 1.5, { weight: 700, color: textColor });
+}
+
+const uniCredit = (ctx, x, y, size, color) => {
+  const w = word(ctx, 'UniCredit', x + size * 0.55, y, size, { weight: 700, color });
+  const cx = x + size * 0.55 - w / 2 - size * 0.62;
+  ctx.fillStyle = '#e2001a'; ctx.beginPath(); ctx.arc(cx, y, size * 0.48, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = size * 0.07; ctx.beginPath(); ctx.arc(cx, y, size * 0.48, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = size * 0.12; ctx.beginPath(); ctx.moveTo(cx - size * 0.16, y + size * 0.30); ctx.lineTo(cx + size * 0.18, y - size * 0.30); ctx.stroke();
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// What each team puts on the sheet. A slot's painter gets its width and height, drawing from its top left corner.
+// The nose painter works in an upright frame 176 wide and 1008 tall, as read from in front: its foot is the nose tip.
+// ---------------------------------------------------------------------------------------------------------------
+const number = (ctx, liv, w, h, size, color, style = 'italic') =>
+  word(ctx, liv.number, w / 2, h * 0.53, size, { font: NUMBERS, weight: 900, style, color, maxW: w * 0.92 });
+
+const SHEETS = {
+  rb: {
+    pod: (ctx, w, h) => strokedWord(ctx, 'ORACLE', w * 0.49, h * 0.46, 108, '#ffffff'),
+    coverL: (ctx, w, h) => bull(ctx, w * 0.50, h * 0.47, h * 0.86, '#e1192d', { lineW: 5 }),
+    coverR: (ctx, w, h) => bull(ctx, w * 0.50, h * 0.47, h * 0.86, '#e1192d', { lineW: 5, flip: true }),
+    rear: (ctx, w, h) => redBull(ctx, w * 0.50, h * 0.50, 118, w * 0.88),
+    fin: (ctx, w, h, liv) => { // the number on a red tile
+      ctx.fillStyle = '#e1192d'; ctx.beginPath(); ctx.moveTo(w * 0.20, h * 0.04); ctx.lineTo(w * 0.94, h * 0.04); ctx.lineTo(w * 0.80, h * 0.96); ctx.lineTo(w * 0.06, h * 0.96); ctx.closePath(); ctx.fill();
+      number(ctx, liv, w, h, 140, '#ffffff');
+    },
+    cockpit: (ctx, w, h) => { word(ctx, 'CARLYLE', w / 2, h * 0.34, 58, { font: 'Georgia, "Times New Roman", serif', weight: 700, wide: 1.12 }); word(ctx, '1Password', w / 2, h * 0.76, 42, { weight: 600 }); },
+    shoulder: (ctx, w, h) => word(ctx, 'ROKT', w / 2, h / 2, 74, { weight: 900, wide: 1.1 }),
+    frontPlate: (ctx, w, h) => { mobil(ctx, w * 0.46, h * 0.36, 112); word(ctx, 'AT&T', w * 0.40, h * 0.80, 58, { weight: 600 }); },
+    rearPlate: (ctx, w, h) => mobil(ctx, w / 2, h / 2, 82, { one: true }),
+    nose: (ctx, w, h, liv) => {
+      bull(ctx, w / 2, h * 0.735, 70, '#e1192d', { lineW: 8 });
+      ford(ctx, w / 2, h * 0.90, 76);
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(w / 2, h * 0.20, 74, 62, 0, 0, Math.PI * 2); ctx.fill();
+      word(ctx, liv.number, w / 2, h * 0.205, 104, { font: NUMBERS, weight: 900, style: 'italic', color: '#e1192d' });
+      ['VISA', 'GATE.IO', 'PIRELLI', 'HEXAGON', 'SIEMENS'].forEach((t, k) => word(ctx, t, w / 2, h * (0.315 + k * 0.042), 30, { weight: 800, maxW: 140 }));
+    },
+    frontWing: (ctx, W, H) => { for (const x of [0.22, 0.78]) { ctx.fillStyle = '#ffffff'; ctx.fillRect(W * (x - 0.17), H * 0.56, W * 0.34, H * 0.40); word(ctx, 'Red Bull', W * x, H * 0.77, H * 0.36, { font: ROUND, weight: 900, color: '#c00418', wide: 1.5, maxW: W * 0.32 }); } },
+    rearWing: (ctx, w, h) => strokedWord(ctx, 'ORACLE', 0, 0, h * 0.40, '#ffffff'),
+  },
+
+  sf: {
+    pod: (ctx, w, h) => { shell(ctx, w * 0.27, h * 0.47, 82); word(ctx, 'CEVA', w * 0.66, h * 0.50, 96, { weight: 900, style: 'italic', wide: 1.45, color: '#ffffff' }); },
+    coverL: (ctx, w, h) => hp(ctx, w * 0.50, h * 0.47, 122),
+    coverR: (ctx, w, h) => hp(ctx, w * 0.50, h * 0.47, 122),
+    rear: (ctx, w, h) => uniCredit(ctx, w * 0.52, h * 0.56, 92, '#ffffff'),
+    fin: (ctx, w, h, liv) => number(ctx, liv, w, h, 158, '#ffffff'),
+    cockpit: (ctx, w, h) => { shield(ctx, w * 0.12, h * 0.50, 112); word(ctx, 'RICHARD MILLE', w * 0.60, h * 0.50, 54, { weight: 700, maxW: w * 0.74 }); },
+    shoulder: (ctx, w, h) => word(ctx, 'IBM', w / 2, h / 2, 84, { weight: 900, font: '"Rockwell", "Courier New", Georgia, serif', color: '#12151b', wide: 1.15 }),
+    frontPlate: (ctx, w, h) => {
+      uniCredit(ctx, w * 0.48, h * 0.42, 92, '#ffffff');
+      ['#009246', '#ffffff', '#ce2b37'].forEach((c, k) => { ctx.fillStyle = c; ctx.fillRect(w * (0.14 + k * 0.22), h * 0.80, w * 0.22, 15); });
+    },
+    rearPlate: (ctx, w, h) => { shell(ctx, w * 0.14, h * 0.50, 40); word(ctx, 'V-Power', w * 0.60, h * 0.52, 74, { weight: 800, style: 'italic', maxW: w * 0.68 }); },
+    nose: (ctx, w, h, liv) => {
+      word(ctx, liv.number, w / 2, h * 0.14, 150, { font: NUMBERS, weight: 900, style: 'italic', maxW: 166 });
+      shell(ctx, w / 2, h * 0.30, 50);
+      word(ctx, 'IBM', w / 2, h * 0.395, 52, { weight: 900, font: '"Rockwell", Georgia, serif' });
+      ['bitdefender', 'WHOOP', 'PIRELLI', 'GENESYS'].forEach((t, k) => word(ctx, t, w / 2, h * (0.455 + k * 0.046), 32, { weight: 800, maxW: 144 }));
+      word(ctx, 'UniCredit', w / 2, h * 0.66, 36, { weight: 800, maxW: 146 });
+      shield(ctx, w / 2, h * 0.88, 74);
+    },
+    frontWing: (ctx, W, H) => { for (const x of [0.22, 0.78]) word(ctx, 'V-Power', W * x, H * 0.77, H * 0.34, { weight: 800, style: 'italic', wide: 1.4, maxW: W * 0.30 }); },
+    rearWing: (ctx, w, h) => { for (const s of [-1, 1]) hp(ctx, s * w * 0.40, 0, h * 0.34); word(ctx, 'Scuderia Ferrari', 0, 2, h * 0.40, { font: 'Georgia, "Times New Roman", serif', weight: 700, maxW: w * 0.58 }); },
+  },
+
+  audi: {
+    pod: (ctx, w, h) => word(ctx, 'Revolut', w * 0.50, h * 0.45, 176, { weight: 800, color: '#0c0d10', maxW: w * 0.62 }),
+    coverL: (ctx, w, h) => { rings(ctx, w * 0.36, h * 0.40, 54, '#ff4a1f'); bp(ctx, w * 0.80, h * 0.62, 34, '#33b36b'); },
+    coverR: (ctx, w, h) => { rings(ctx, w * 0.64, h * 0.40, 54, '#ff4a1f'); bp(ctx, w * 0.16, h * 0.62, 34, '#33b36b'); },
+    rear: () => {},
+    fin: (ctx, w, h, liv) => number(ctx, liv, w, h, 150, '#ff4a1f', ''),
+    cockpit: (ctx, w, h) => { // a folded-ribbon mark and NEXO
+      ctx.fillStyle = '#0c0d10'; ctx.beginPath(); ctx.moveTo(w * 0.07, h * 0.72); ctx.lineTo(w * 0.07, h * 0.28); ctx.lineTo(w * 0.145, h * 0.42); ctx.lineTo(w * 0.22, h * 0.28); ctx.lineTo(w * 0.22, h * 0.72); ctx.lineTo(w * 0.145, h * 0.58); ctx.closePath(); ctx.fill();
+      word(ctx, 'NEXO', w * 0.62, h * 0.51, 92, { weight: 600, color: '#0c0d10', wide: 1.15 });
+    },
+    shoulder: (ctx, w, h) => word(ctx, 'Castrol', w / 2, h / 2, 78, { weight: 800, style: 'italic', color: '#0c0d10' }),
+    frontPlate: (ctx, w, h) => { word(ctx, 'visit', w * 0.46, h * 0.30, 62, { weight: 500, wide: 1.1 }); word(ctx, 'QATAR', w * 0.46, h * 0.62, 100, { font: 'Georgia, "Times New Roman", serif', weight: 700, wide: 1.1 }); },
+    rearPlate: (ctx, w, h) => rings(ctx, w / 2, h / 2, 42, '#ffffff'),
+    nose: (ctx, w, h, liv) => {
+      word(ctx, liv.number, w / 2, h * 0.14, 150, { font: NUMBERS, weight: 900, color: '#ff4a1f' });
+      ['adidas', 'perk', 'Gillette', 'ElevenLabs'].forEach((t, k) => word(ctx, t, w / 2, h * (0.27 + k * 0.060), 40, { weight: 800, color: '#0c0d10', maxW: 148 }));
+      word(ctx, 'R', w / 2, h * 0.60, 128, { weight: 900, color: '#0c0d10', wide: 1.1 });
+      rings(ctx, w / 2, h * 0.86, 24, '#ff4a1f', 7);
+    },
+    frontWing: (ctx, W, H) => { for (const x of [0.22, 0.78]) word(ctx, 'Revolut', W * x, H * 0.77, H * 0.36, { weight: 800, wide: 1.4, maxW: W * 0.30 }); },
+    rearWing: (ctx, w, h) => rings(ctx, 0, 0, h * 0.33, '#ff4a1f', h * 0.085),
+  },
+};
+
+/** The team's own sheet, if its livery has one. */
+export const teamSheetOf = (design) => SHEETS[design] || null;
+
+/**
+ * Draws a car's whole sheet. `plain(ctx, w, h, paint)` draws the race number (or roundel) about the middle of a
+ * panel, for liveries without a sheet of their own: w and h are its size in the same pixels, paint the colour under it.
+ */
+export function paintDecalSheet(design, liv, scale, plain) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(SHEET_W * scale);
+  c.height = Math.round(SHEET_H * scale);
+  const ctx = c.getContext('2d');
+  ctx.scale(c.width / SHEET_W, c.height / SHEET_H);
+  const team = SHEETS[design];
+  const at = (name, fn) => {
+    const [x, y, w, h] = DECAL_SLOTS[name].rect;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    if (name === 'nose') { ctx.translate(x, y + h); ctx.rotate(-Math.PI / 2); fn(ctx, h, w, liv); }
+    else { ctx.translate(x, y); fn(ctx, w, h, liv); }
+    ctx.restore();
+  };
+  if (team) {
+    for (const name of Object.keys(DECAL_SLOTS)) if (team[name]) at(name, team[name]);
+  } else {
+    // [panel, centre across and down, size]: the same places and sizes as before the sheet existed
+    for (const [name, fx, fy, pw, ph] of [['coverL', 0.384, 0.453, 316, 179], ['coverR', 0.616, 0.453, 316, 179], ['frontPlate', 0.52, 0.235, 307, 180], ['rearPlate', 0.49, 0.5, 186, 116]]) {
+      at(name, (g, w, h) => { g.translate(w * fx, h * Math.max(fy, ph / 2 / h)); plain(g, pw, ph, name.startsWith('cover') ? liv.hexPrimary : liv.hexWing || liv.hexPrimary); });
+    }
+  }
+  return c;
+}

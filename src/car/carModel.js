@@ -16,6 +16,7 @@ import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxInta
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
 import { IS_PHONE } from '../phone.js';
+import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf } from './teamDecals.js';
 
 let _sennaHelmetPromise = null;
 /**
@@ -283,16 +284,18 @@ export const LIVERIES = {
   },
   cobalt: {
     name: 'Midnight Bull',
-    design: 'rb', // deep gloss navy, long yellow nose, yellow roll hoop and a red sweep along the engine cover
-    clearcoat: 1,
-    primary: 0x0e183b,
-    secondary: 0xfacc15,
+    design: 'rb', // deep gloss navy with blue shards, yellow nose and roll hoop, a red bull along the engine cover
+    wing: 0x0a0c14,
+    hexWing: '#0a0c14',
+    envMapIntensity: 1.15,
+    primary: 0x0b1240,
+    secondary: 0xffc20e,
     accent: 0xdc2626,
-    hexPrimary: '#0e183b',
-    hexPrimaryDark: '#070c20',
-    hexSecondary: '#facc15',
+    hexPrimary: '#0b1240',
+    hexPrimaryDark: '#060a24',
+    hexSecondary: '#ffc20e',
     hexAccent: '#dc2626',
-    gloveHex: 0xfacc15,
+    gloveHex: 0xffc20e,
     number: '1',
     metalness: 0.36,
     roughness: 0.22,
@@ -364,13 +367,13 @@ export const LIVERIES = {
     hexWing: '#0c0d10',
     finInk: '#f4f6fa',
     primary: 0xb3b8be,
-    secondary: 0xf50537,
+    secondary: 0xf23a14,
     accent: 0x0c0d10,
     hexPrimary: '#b3b8be',
     hexPrimaryDark: '#6f747b',
-    hexSecondary: '#f50537',
+    hexSecondary: '#f23a14',
     hexAccent: '#0c0d10',
-    gloveHex: 0xf50537,
+    gloveHex: 0xf23a14,
     number: '5',
     metalness: 0.62,
     roughness: 0.22,
@@ -675,7 +678,7 @@ const _sidewallCache = new Map();
 const _sidewallBlurCache = new Map();
 const _liveryTexCache = new Map();
 const _sidepodTexCache = new Map();
-const _finTexCache = new Map();
+const _decalSheetCache = new Map();
 const _wingDecalCache = new Map();
 const _fwMainTexCache = new Map();
 const _fwFlapTexCache = new Map();
@@ -1736,12 +1739,13 @@ function getLiveryBodyTexture(liveryKey, liv) {
       fill([[0.262, 1250], ...wedge, [0.262, 2048]], INK);
       stripe(wedge, 4, liv.hexAccent);
     } else if (design === 'audi') {
-      // G: titanium silver; black from a slanted line over the engine cover back; a red block low at the rear.
+      // G: titanium silver; cut off square behind the sidepod's shoulder, then a red block under a falling line, with
+      // black over the engine cover, along the foot and at the tail.
       const INK = liv.hexAccent;
-      fill([[-0.030, 300], [-0.030, 1400], [-0.125, 1400], [-0.125, 300]], INK);
-      fill([[0.262, 1215], [0.215, 1290], [0.150, 1400], [0.112, 1480], [0.112, 2048], [0.262, 2048]], INK);
-      fill([[0.112, 1480], [0.070, 1450], [0.020, 1425], [-0.030, 1400], [-0.125, 1400], [-0.125, 1900], [0.112, 1900]], liv.hexSecondary);
-      fill([[0.112, 1900], [-0.125, 1900], [-0.125, 2048], [0.112, 2048]], INK);
+      const CUT = 1458;
+      fill([[0.262, 1330], [0.200, 1345], [0.170, CUT], [-0.030, CUT], [-0.125, CUT], [-0.125, 2048], [0.262, 2048]], INK);
+      fill([[0.168, CUT], [0.166, 1540], [0.158, 1620], [0.128, 1700], [0.090, 1765], [0.052, 1810], [0.020, 1770], [0.008, 1620], [-0.004, CUT]], liv.hexSecondary);
+      fill([[-0.030, 300], [-0.030, 1000], [-0.012, 1200], [-0.004, CUT], [-0.125, CUT], [-0.125, 300]], INK);
     } else if (design === 'sf') {
       // H: red; dark underbody edged with a fine white line; a white panel round the cockpit and over the top of the
       // engine cover, ending in a point on the fin.
@@ -1749,17 +1753,19 @@ function getLiveryBodyTexture(liveryKey, liv) {
         [0.020, 956], [-0.002, 978], [-0.010, 1045], [-0.016, 1180], [-0.028, 1420], [-0.028, 2048]];
       fill([...edge, [-0.125, 2048], [-0.125, 40]], liv.hexAccent);
       stripe(edge, 4, '#f3f4f6');
-      fill([[0.262, 1215], [0.262, 1300], [0.200, 1340], [0.172, 1400], [0.170, 1560], [0.160, 1700], [0.140, 1780], [0.120, 1560], [0.105, 1380], [0.118, 1270], [0.160, 1215]], '#f3f4f6');
+fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540], [0.150, 1440], [0.135, 1360], [0.128, 1290], [0.128, 1230], [0.160, 1215]], '#f3f4f6');
     } else if (design === 'rb') {
-      // I: deep navy all over; a long yellow nose edged in red; the roll hoop and the front of the engine cover yellow,
-      // followed by a red sweep that tapers back along the cover.
+      // I: deep navy broken up by shards of brighter blue; a yellow nose; the roll hoop and the front of
+      // the engine cover yellow. The bull along the cover and all lettering are on the decal sheet.
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let k = 0; k < 150; k++) {
+        const u = -0.03 + rnd() * 0.23, y = 560 + rnd() * 1420, len = 50 + rnd() * 120, wid = 0.008 + rnd() * 0.020, lean = 0.012 + rnd() * 0.020;
+        fill([[u, y], [u + wid, y + len * 0.30], [u + wid * 0.6 + lean, y + len], [u + lean * 0.5, y + len * 0.62]],
+          ['#1c2f9c', '#16257c', '#070b28', '#2238b4'][k % 4]);
+      }
       fill([[0.262, 0], [0.262, 236], [0.170, 214], [0.095, 178], [0.020, 120], [-0.25, 110], [-0.25, 0]], liv.hexSecondary);
-      fill([[0.262, 236], [0.262, 262], [0.170, 262], [0.095, 244], [0.010, 190], [-0.02, 118], [0.020, 120], [0.095, 178], [0.170, 214]], liv.hexAccent);
-      fill([[0.262, 1270], [0.262, 1430], [0.205, 1410], [0.178, 1385], [0.178, 1300], [0.200, 1270]], liv.hexSecondary);
-      const sweepLow = easyCurve([[1385, 0.180], [1430, 0.158], [1500, 0.146], [1580, 0.152], [1670, 0.180], [1760, 0.218], [1850, 0.262]]); // its curved lower edge
-      const sweep = [[0.262, 1430], [0.205, 1410]];
-      for (let y = 1385; y <= 1850; y += 15) sweep.push([sweepLow(y), y]);
-      fill(sweep, liv.hexAccent);
+      fill([[0.262, 1270], [0.262, 1500], [0.232, 1470], [0.205, 1425], [0.178, 1400], [0.150, 1385], [0.150, 1300], [0.200, 1270]], liv.hexSecondary);
     } else if (design === 'vcarb') {
       // J: white; royal blue underbody that climbs the engine cover towards the tail, breaking up into a field of
       // dots where it meets the white; a fine red line along the nose.
@@ -1799,6 +1805,7 @@ function getLiveryBodyTexture(liveryKey, liv) {
     if (design !== 'fade' && design !== 'w17' && !teamLook) stripe([[0.050, 76], [0.040, 54], [0.000, 42], [-0.110, 35], [-0.250, 33]], 10, liv.hexAccent);
 
     // Race number on the nose (reads upright from the front) and on each flank of the engine cover
+    const ownNose = teamSheetOf(design); // these teams have the number on their decal sheet
     const noseInk = design === 'spine' ? inkOn(liv.hexSecondary) : inkOn(liv.hexPrimary);
     ctx.save();
     ctx.translate(256, 470);
@@ -1806,7 +1813,7 @@ function getLiveryBodyTexture(liveryKey, liv) {
     ctx.fillStyle = noseInk;
     ctx.font = 'italic 900 ' + (design === 'spine' ? 40 : 92) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(liv.number, 0, 0);
+    if (!ownNose) ctx.fillText(liv.number, 0, 0);
     ctx.restore();
     void coverInk; // (the number on the engine cover is a separate panel on each side of the fin: see _buildSculptedBody)
   }
@@ -1858,31 +1865,31 @@ function getSidepodWordmarkTexture() {
   return tex;
 }
 
-/** Vertical Shark Fin "#12" racing number decal (transparent background so it sits flush on painted fin!) */
-function getFinNumberTexture(liveryKey, liv) {
-  if (_finTexCache.has(liveryKey)) return _finTexCache.get(liveryKey);
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 160;
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, 256, 160);
-  if (liveryKey === 'fia2026') {
-    ctx.translate(120, 80);
-    drawGlobeRoundel(ctx, 62, '#f4f6fa');
-  } else {
-    // dark figures on the pale cars, white on the rest
-    const n = parseInt(liv.hexPrimary.slice(1), 16);
+/** The sheet of race numbers, emblems and lettering a car wears (see teamDecals.js) */
+function getDecalSheetTexture(liveryKey, liv) {
+  const design = liveryDesignOf(liveryKey, liv);
+  const key = `${liveryKey}|${design}`;
+  if (_decalSheetCache.has(key)) return _decalSheetCache.get(key);
+  // Teams with lettering all over get a sharp sheet; the others only carry their number, which needs far less
+  const scale = (teamSheetOf(design) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
+  const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint) => {
+    if (liveryKey === 'fia2026') {
+      drawGlobeRoundel(ctx, h * 0.39, '#f4f6fa');
+      return;
+    }
+    // dark figures on pale paint, white on the rest
+    const n = parseInt(paint.slice(1), 16);
     const pale = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6;
     ctx.fillStyle = liv.finInk || (pale ? '#12151b' : '#f4f6fa');
-    ctx.font = 'italic 900 116px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = `italic 900 ${Math.round(h * 0.725)}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(liv.number, 128, 84);
-  }
+    ctx.fillText(liv.number, 0, h * 0.025);
+  });
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  _finTexCache.set(liveryKey, tex);
+  _decalSheetCache.set(key, tex);
   return tex;
 }
 
@@ -1890,9 +1897,12 @@ function getFinNumberTexture(liveryKey, liv) {
 function getFrontWingMainTexture(liveryKey, liv) {
   if (_fwMainTexCache.has(liveryKey)) return _fwMainTexCache.get(liveryKey);
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 128;
+  const team = teamSheetOf(liveryDesignOf(liveryKey, liv));
+  const k = team ? 2 : 1;
+  c.width = 512 * k;
+  c.height = 128 * k;
   const ctx = c.getContext('2d');
+  ctx.scale(k, k);
   if (liveryKey === 'fia2026') {
     ctx.fillStyle = liv.hexPrimary;
     ctx.fillRect(0, 0, 512, 128);
@@ -1907,6 +1917,7 @@ function getFrontWingMainTexture(liveryKey, liv) {
     ctx.fillStyle = liv.hexSecondary;
     ctx.fillRect(0, 0, 512, 4);
     ctx.fillRect(0, 124, 512, 4);
+    if (team) team.frontWing(ctx, 512, 128); // the upper face is the lower half of the picture
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1947,10 +1958,13 @@ function getFrontWingFlapTexture(liveryKey, liv, slotIdx) {
  */
 function getRearWingFlapTexture(liveryKey, liv) {
   if (_wingDecalCache.has(liveryKey)) return _wingDecalCache.get(liveryKey);
+  const team = teamSheetOf(liveryDesignOf(liveryKey, liv));
+  const k = team && !IS_PHONE ? 2 : 1;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
+  c.width = 512 * k;
+  c.height = 256 * k;
   const ctx = c.getContext('2d');
+  ctx.scale(k, k);
 
   const drawPanel = (y0, invert180) => {
     ctx.save();
@@ -1973,6 +1987,10 @@ function getRearWingFlapTexture(liveryKey, liv) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('F1   FIA 2026', 0, 2);
+    } else if (team) {
+      ctx.translate(256, y0 + 64);
+      if (invert180) ctx.scale(-1, -1);
+      team.rearWing(ctx, 512, 128);
     } else {
       ctx.fillStyle = liv.hexAccent;
       ctx.fillRect(0, y0, 62, 128);
@@ -2275,6 +2293,8 @@ function getSharedGeos() {
   // 3. Trimmed Rear-Set Carbon Floor + Tall (~40% Tire Height) Curving 3D In-Wash Bargeboard & Floor-Edge Scroll!
   const { floor, bargeboardL, bargeboardR } = buildRefFloor();
   const finBlade = buildRefFinBlade();
+  // It wears the body's own paint: each point takes the colour of the top of the engine cover at its station
+  for (let i = 0, uv = finBlade.attributes.uv, P = finBlade.attributes.position; i < uv.count; i++) uv.setXY(i, 0.245, (1205 - 394 * P.getZ(i)) / 2048);
   const rearDeck = buildRefRearDeck();
 
   // 4. True FIA 2026 Front Wing: Tall Inward-Cambered Endplates + Low Inverted-Arch Longer Footplates + 3D Cambered Blades!
@@ -2282,53 +2302,24 @@ function getSharedGeos() {
 
   // 5. Full-Depth Curved FIA 2026 Rear Wing + Deeper Tightly-Nested 3-Element Assembly!
   const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildRefRearWing();
-  // Badge panels that follow the curve of the front endplates: a small grid of points, each pushed onto the plate's
-  // outer face (found by shooting a ray at the plate from outside).
-  const makeEndplateBadge = (plateGeo, side, [CZ, CY, LEN, HGT] = [2.440, 0.335, 0.215, 0.126]) => {
-    // Only the triangles on this side and near the badge are tried: testing the whole body shell took 0.15 s
-    const P = plateGeo.attributes.position, ix = plateGeo.index, near = [];
-    for (let t = 0; t < ix.count; t += 3) {
-      const tri = [ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)];
-      const zs = tri.map((i) => P.getZ(i)), ys = tri.map((i) => P.getY(i));
-      if (tri.every((i) => P.getX(i) * side < 0.001)) continue;
-      if (Math.min(...zs) > CZ + LEN / 2 || Math.max(...zs) < CZ - LEN / 2 || Math.min(...ys) > CY + HGT / 2 || Math.max(...ys) < CY - HGT / 2) continue;
-      near.push(...tri);
-    }
-    const part = new THREE.BufferGeometry();
-    part.setAttribute('position', P);
-    part.setIndex(near);
-    const plate = new THREE.Mesh(part, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    const ray = new THREE.Raycaster();
-    const NX = 10, NY = 7;
-    const pos = [], uvs = [], idx = [];
-    let lastX = side * 0.74;
-    for (let j = 0; j <= NY; j++) {
-      for (let i = 0; i <= NX; i++) {
-        const z = CZ + (i / NX - 0.5) * LEN, y = CY + (j / NY - 0.5) * HGT;
-        ray.set(new THREE.Vector3(side * 1.5, y, z), new THREE.Vector3(-side, 0, 0));
-        const hit = ray.intersectObject(plate, false)[0];
-        if (hit) lastX = hit.point.x;
-        pos.push(lastX + side * 0.0018, y, z);
-        // seen from outside, the car's nose is to the left on the car's left side and to the right on its right side
-        uvs.push(side > 0 ? 1 - i / NX : i / NX, j / NY);
-      }
-    }
-    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
-      const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1;
-      idx.push(a, b, c, b, d, c);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g.toNonIndexed();
-  };
-  const fwBadgeL = makeEndplateBadge(fwFootplateL, 1);
-  const fwBadgeR = makeEndplateBadge(fwFootplateR, -1);
-  // The race number on the engine cover lies on its curved flank in the same way
-  const coverBadgeL = makeEndplateBadge(fuselage, 1, [-0.700, 0.915, 0.300, 0.170]);
-  const coverBadgeR = makeEndplateBadge(fuselage, -1, [-0.700, 0.915, 0.300, 0.170]);
+  // Patches for the race numbers, emblems and lettering, lying on the bodywork (see teamDecals.js)
+  const bodyDecals = mergeGeometries([
+    ...sidePatches('pod', 'pod', [fuselage]),
+    ...sidePatches('coverL', 'coverR', [fuselage, finBlade]),
+    ...sidePatches('rear', 'rear', [fuselage]),
+    ...sidePatches('fin', 'fin', [fuselage, finBlade]),
+    ...sidePatches('cockpit', 'cockpit', [fuselage]),
+    ...sidePatches('shoulder', 'shoulder', [fuselage]),
+    nosePatch([fuselage]),
+  ], false);
+  const [fwBadgeL, fwBadgeR] = sidePatches('frontPlate', 'frontPlate', [fwFootplateL]);
+  const rwBadge = (() => {
+    const { rect: [x, y, w, h], at: [, , len, hgt] } = DECAL_SLOTS.rearPlate;
+    const g = new THREE.PlaneGeometry(len, hgt);
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (x + w * uv.getX(i)) / SHEET_W, 1 - (y + h * (1 - uv.getY(i))) / SHEET_H);
+    return g;
+  })();
 
   // 6. Lowered Flat-Blade Aero FIA 2026 Halo w/ Sculpted Y-Fillet!
   const halo = buildFia2026Halo();
@@ -2409,8 +2400,8 @@ function getSharedGeos() {
     floor,
     bargeboardL,
     bargeboardR,
-    coverBadgeL,
-    coverBadgeR,
+    bodyDecals,
+    rwBadge,
     finBlade,
     rearDeck,
     fwMain,
@@ -2495,15 +2486,15 @@ export class F1CarModel {
     {
       // Deep saturated metallic pearl-flake paint under crisp liquid-gloss automotive clearcoat
       const flakeScale = new THREE.Vector2(liv.flake ?? 0.055, liv.flake ?? 0.055);
-      const paintEnv = liv.envMapIntensity ?? 0.78;
+      const paintEnv = liv.envMapIntensity ?? 1.0;
       this.paintMat = new THREE.MeshPhysicalMaterial({
         map: getLiveryBodyTexture(this.liveryKey, liv),
         normalMap: this.flakeNormal,
         normalScale: flakeScale,
         metalness: liv.metalness,
         roughness: liv.roughness,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.085,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.035,
         ior: 1.50,
         reflectivity: 0.85,
         envMapIntensity: paintEnv,
@@ -2514,8 +2505,8 @@ export class F1CarModel {
         normalScale: flakeScale,
         metalness: liv.metalness,
         roughness: liv.roughness,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.085,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.035,
         ior: 1.50,
         envMapIntensity: paintEnv,
       });
@@ -2603,12 +2594,19 @@ export class F1CarModel {
         clearcoatRoughness: 0.40,
         envMapIntensity: 0.30,
       });
-      this.finNumMat = new THREE.MeshBasicMaterial({
-        map: getFinNumberTexture(this.liveryKey, liv),
+      // Lettering under the same lacquer as the paint: it takes the light and the shade, and mirrors the sky
+      this.finNumMat = new THREE.MeshStandardMaterial({
+        map: getDecalSheetTexture(this.liveryKey, liv),
         transparent: true,
-        alphaTest: 0.15,
+        alphaTest: 0.03,
         depthWrite: false,
         side: THREE.DoubleSide,
+        metalness: 0,
+        roughness: 0.10,
+        envMapIntensity: 1.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
       });
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
@@ -3293,11 +3291,13 @@ export class F1CarModel {
     this.chassis.add(fuselage);
 
     // The thin blade that carries the fin's line on towards the rear wing
-    this.chassis.add(this._shadow(new THREE.Mesh(this.geos.finBlade, this.solidPaintMat)));
+    this.chassis.add(this._shadow(new THREE.Mesh(this.geos.finBlade, this.paintMat)));
 
     // Race number (roundel on the FIA car) on each side of the engine cover
     if (this.finNumMat) {
-      for (const g of [this.geos.coverBadgeL, this.geos.coverBadgeR]) this.chassis.add(new THREE.Mesh(g, this.finNumMat));
+      const decals = new THREE.Mesh(this.geos.bodyDecals, this.finNumMat);
+      decals.receiveShadow = true;
+      this.chassis.add(decals);
     }
 
     // Nose cameras: a small pod on a short blade each side of the nose, level with its deck
@@ -3472,7 +3472,11 @@ export class F1CarModel {
 
       // Roundel (FIA car) / race number (team cars) on the outer plate
       const badgeGeo = s > 0 ? this.geos.fwBadgeL : this.geos.fwBadgeR;
-      if (badgeGeo && this.finNumMat) fwGroup.add(new THREE.Mesh(badgeGeo, this.finNumMat));
+      if (badgeGeo && this.finNumMat) {
+        const badge = new THREE.Mesh(badgeGeo, this.finNumMat);
+        badge.receiveShadow = true;
+        fwGroup.add(badge);
+      }
     }
     this.chassis.add(fwGroup);
 
@@ -3504,8 +3508,10 @@ export class F1CarModel {
 
       // Roundel (FIA car) or race number (team cars) on the outer face of each rear wing endplate
       if (this.finNumMat) {
-        const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.232, 0.145), this.finNumMat);
-        badge.position.set(s * (REAR_WING.endplateX(0.905) + 0.0105), 0.905, -2.36);
+        const [cz, cy] = DECAL_SLOTS.rearPlate.at;
+        const badge = new THREE.Mesh(this.geos.rwBadge, this.finNumMat);
+        badge.receiveShadow = true;
+        badge.position.set(s * (REAR_WING.endplateX(cy) + 0.0125), cy, cz);
         badge.rotation.y = s * Math.PI * 0.5;
         rwGroup.add(badge);
       }
@@ -4624,20 +4630,20 @@ export class F1CarModel {
     this.paintMat.map = getLiveryBodyTexture(key, liv);
     this.paintMat.metalness = liv.metalness;
     this.paintMat.roughness = liv.roughness;
-    this.paintMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+    this.paintMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
     this.paintMat.normalScale.setScalar(liv.flake ?? 0.055);
     this.paintMat.needsUpdate = true;
 
     this.solidPaintMat.color.setHex(liv.primary);
     this.solidPaintMat.metalness = liv.metalness;
     this.solidPaintMat.roughness = liv.roughness;
-    this.solidPaintMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+    this.solidPaintMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
     this.solidPaintMat.normalScale.setScalar(liv.flake ?? 0.055);
     if (this.wingSolidMat) {
       this.wingSolidMat.color.setHex(liv.wing ?? liv.primary);
       this.wingSolidMat.metalness = liv.metalness;
       this.wingSolidMat.roughness = liv.roughness;
-      this.wingSolidMat.envMapIntensity = liv.envMapIntensity ?? 0.78;
+      this.wingSolidMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
       this.wingSolidMat.normalScale.setScalar(liv.flake ?? 0.055);
     }
 
@@ -4663,7 +4669,7 @@ export class F1CarModel {
       this.fwFlap3Mat.needsUpdate = true;
     }
     if (this.finNumMat) {
-      this.finNumMat.map = getFinNumberTexture(key, liv);
+      this.finNumMat.map = getDecalSheetTexture(key, liv);
       this.finNumMat.needsUpdate = true;
     }
     this.accentMat.color.setHex(liv.accent);

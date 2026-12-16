@@ -26,3 +26,11 @@ Six liveries are styled after 2026 team cars as shown in turntable videos by Opt
 `src/car/carModel.js`); no artwork, logos or models from those teams or videos are included. The one piece of sponsor
 lettering, on the Silver Arrow's sidepods, is plain text and can be turned off with `sponsorText: ''` in
 `LIVERIES.silver`.
+
+## Team liveries (visual reference only)
+
+The Midnight Bull, Scuderia Red and Titan Lava liveries were painted by eye after three Sketchfab models:
+"2026 Redbull RB22" and "2026 Audi R26" by Dave Love SketchFab (CC BY) and "F1-Ferrari SF26" by vecarz (CC BY-NC-SA).
+No file, mesh or texture from them is included. All lettering and emblems are drawn in code in `src/car/teamDecals.js`.
+Team and sponsor names and emblems are trademarks of their owners. This is an unofficial fan project, not connected
+with or endorsed by any of them.
