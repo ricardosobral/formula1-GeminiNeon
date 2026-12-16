@@ -1,4 +1,4 @@
-import { COMPOUNDS } from '../physics/f1Physics.js';
+import { COMPOUNDS, ERS_DRAIN } from '../physics/f1Physics.js';
 import {
   MANDATORY_PIT_MIN_LAPS,
   resolvePitConfig,
@@ -7,6 +7,7 @@ import {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RPM_ARC_LEN = 353.26;
+const BOOST_ARC_LEN = 272.63;
 const PEDAL_ARC_LEN = 95.12;
 
 function formatLapTime(sec) {
@@ -23,12 +24,16 @@ function formatSector(sec) {
   return sec.toFixed(3);
 }
 
-function tempToColor(temp) {
-  // Cold blue (<72°C) -> Optimal green (86-106°C) -> Hot amber (115°C) -> Overheated red (>124°C)
-  if (temp < 72) return '#38bdf8';
-  if (temp < 84) return '#2dd4bf';
-  if (temp < 107) return '#00e676';
-  if (temp < 119) return '#ffd000';
+const TIRE_VIEW_KEY = 'f1_gn_tire_view_v1';
+const TIRE_VIEWS = ['slim', 'full', 'off'];
+
+/** Cold blue -> ideal green -> hot amber -> overheated red, measured from the temperature this compound grips best at. */
+function tempToColor(temp, optTemp) {
+  const d = temp - optTemp;
+  if (d < -26) return '#38bdf8';
+  if (d < -14) return '#2dd4bf';
+  if (d < 9) return '#00e676';
+  if (d < 21) return '#ffd000';
   return '#ff2236';
 }
 
@@ -115,13 +120,15 @@ export class TelemetryHUD {
     this.arcAeroHalo = document.getElementById('arc-aero-halo');
     this.barBrake = document.getElementById('bar-brake');
     this.barThrottle = document.getElementById('bar-throttle');
-    this.pillDrs = document.getElementById('pill-drs');
-    this.pillErs = document.getElementById('pill-ers');
+    this.arcBoost = document.getElementById('arc-boost');
+    this.tileAero = document.getElementById('tile-aero');
+    this.tileBoost = document.getElementById('tile-boost');
+    this.elAeroState = document.getElementById('aero-state');
+    this.elBoostState = document.getElementById('boost-state');
+    this.elBoostName = document.getElementById('boost-name');
     this.pillOt = document.getElementById('pill-ot');
     this.barErs = document.getElementById('bar-ers');
     this.elErsPct = document.getElementById('hud-ers-pct');
-    this.elErsRec = document.getElementById('ers-flow-rec');
-    this.elErsDep = document.getElementById('ers-flow-dep');
 
     // MFD Balance & Telemetry refs
     this.elBalanceState = document.getElementById('hud-balance-state');
@@ -177,6 +184,18 @@ export class TelemetryHUD {
         wearFill: cell.querySelector('.tire-wear-bar i'),
       };
     });
+
+    // Slim tire overlay
+    this.elTireMini = document.getElementById('tire-mini');
+    this.elMiniCompound = document.getElementById('tm-compound');
+    this.elTireViewName = document.getElementById('hud-tire-view');
+    this.miniTires = ['fl', 'fr', 'rl', 'rr'].map((id) => {
+      const cell = this.elTireMini.querySelector(`[data-tm="${id}"]`);
+      return { cell, temp: cell.querySelector('.tm-temp'), tyre: cell.querySelector('.tm-tyre'), tread: cell.querySelector('.tm-tyre b') };
+    });
+    let savedView = null;
+    try { savedView = localStorage.getItem(TIRE_VIEW_KEY); } catch {}
+    this.setTireView(savedView || 'slim');
 
     // Build 15 curved SVG shift LEDs along the top crown of the Halo-Arc dial (228° -> 312°)
     const ledWrap = document.getElementById('rpm-leds');
@@ -369,6 +388,21 @@ export class TelemetryHUD {
     if (this.elTowerBtn) this.elTowerBtn.classList.toggle('active', show);
     this._towerAccum = 1; // force instant render
     return show;
+  }
+
+  /** 'slim' = small tire overlay, 'full' = the whole chassis & tires panel, 'off' = neither. */
+  setTireView(view) {
+    this.tireView = TIRE_VIEWS.includes(view) ? view : 'slim';
+    for (const v of TIRE_VIEWS) this.root.classList.toggle(`tires-${v}`, v === this.tireView);
+    if (this.elTireViewName) this.elTireViewName.textContent = this.tireView.toUpperCase();
+  }
+
+  cycleTireView() {
+    // Phones have no room for the full panel, so there it is just on / off
+    const views = document.documentElement.classList.contains('touch-mode') ? ['slim', 'off'] : TIRE_VIEWS;
+    this.setTireView(views[(views.indexOf(this.tireView) + 1) % views.length]);
+    try { localStorage.setItem(TIRE_VIEW_KEY, this.tireView); } catch {}
+    return this.tireView;
   }
 
   toggleMinimalMode(force = null) {
@@ -691,13 +725,18 @@ export class TelemetryHUD {
       this.elCompound.innerHTML = `<i class="comp-ring">${letter}</i> ${comp.label}`;
       this.elCompound.className = `compound-tag ${comp.id}`;
       if (this.elMfdAccent) this.elMfdAccent.className = `mfd-accent ${comp.id}`;
+      this.elMiniCompound.textContent = letter;
+      this.elMiniCompound.className = `tm-compound ${comp.id}`;
     }
 
+    const showFull = this.tireView === 'full' && !this.minimalMode;
+    if (this.tireView === 'slim' && !this.minimalMode) this._updateMiniTires(phys, comp);
+
     // 4-Tire Dynamic Slip / Load / Temp Schematic
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; showFull && i < 4; i++) {
       const w = phys.wheels[i];
       const te = this.tireEls[i];
-      const col = tempToColor(w.temp);
+      const col = tempToColor(w.temp, comp.optTemp);
       te.temp.textContent = `${Math.round(w.temp)}°`;
       te.vis.style.borderColor = w.lockup > 0.25 ? '#ffffff' : w.wheelspin > 0.16 ? '#fbbf24' : col;
       const loadPct = Math.max(10, Math.min(100, (w.fz / 9500) * 100));
@@ -746,12 +785,12 @@ export class TelemetryHUD {
 
     // Balanced peripheral screen-edge ambient glows: GREEN = Active Aero Straight Mode, BLUE = Boost / 350 kW Overtake!
     if (this.elAeroGlow) {
-      const aeroPulse = phys.drsActive ? (0.80 + Math.sin(timeSec * 5.2) * 0.06) : 0;
+      const aeroPulse = phys.drsActive ? 0.22 : 0;
       this.elAeroGlow.style.opacity = aeroPulse.toFixed(2);
     }
     if (this.elBoostGlow) {
-      const baseB = phys.overtakeActive ? 0.88 : phys.ersActive ? 0.76 : 0;
-      const boostPulse = baseB > 0 ? (baseB + Math.sin(timeSec * 6.8) * 0.05) : 0;
+      const baseB = phys.overtakeActive ? 0.34 : phys.ersActive ? 0.24 : 0;
+      const boostPulse = baseB > 0 ? (baseB + Math.sin(timeSec * 6.8) * 0.02) : 0;
       this.elBoostGlow.style.opacity = Math.min(1, boostPulse).toFixed(2);
     }
     if (this.elSpeedoBox) {
@@ -823,52 +862,39 @@ export class TelemetryHUD {
       this.rpmLeds[i].setAttribute('fill', fill);
     }
 
-    // 2026 Active Aero (Straight Mode / DRS) halo & badge
-    if (phys.drsActive) {
-      this.pillDrs.className = 'sp-pill drs-on';
-      this.pillDrs.textContent = 'SM OPEN';
+    // Active aero: wing tile (its flap lies flat while open) with the metres of straight left, and a green dial ring
+    const aero = phys.drsActive ? 'on' : phys.drsAvailable ? 'ready' : 'off';
+    if (aero !== this._aeroMode) {
+      this._aeroMode = aero;
+      this.tileAero.className = `mode-tile aero is-${aero}`;
       if (this.arcAeroHalo) {
-        this.arcAeroHalo.style.stroke = 'url(#aeroGrad)';
-        this.arcAeroHalo.style.strokeWidth = '3';
-      }
-    } else if (phys.drsAvailable) {
-      this.pillDrs.className = 'sp-pill drs-ready';
-      this.pillDrs.textContent = 'SM RDY';
-      if (this.arcAeroHalo) {
-        this.arcAeroHalo.style.stroke = 'rgba(255, 208, 0, 0.55)';
-        this.arcAeroHalo.style.strokeWidth = '2.4';
-      }
-    } else {
-      this.pillDrs.className = 'sp-pill drs-off';
-      this.pillDrs.textContent = 'CORNER';
-      if (this.arcAeroHalo) {
-        this.arcAeroHalo.style.stroke = phys.ersActive ? 'url(#boostGrad)' : 'rgba(255,255,255,0.08)';
-        this.arcAeroHalo.style.strokeWidth = phys.ersActive ? '2.8' : '1.8';
+        this.arcAeroHalo.style.stroke = aero === 'on' ? 'url(#aeroGrad)' : aero === 'ready' ? 'rgba(0, 230, 118, 0.38)' : 'rgba(255,255,255,0.08)';
+        this.arcAeroHalo.style.strokeWidth = aero === 'on' ? '4' : '2';
       }
     }
+    const aeroText = aero === 'on' ? `${Math.round(this.track.drsZoneRemaining(phys.trackS) / 10) * 10} M` : aero === 'ready' ? 'READY' : 'CLOSED';
+    if (this.elAeroState.textContent !== aeroText) this.elAeroState.textContent = aeroText;
 
-    // 2026 Power Unit Split Deploy / Recharge Telemetry (Boost Mode vs 350 kW Overtake Override!)
+    // Boost: battery tile with the seconds left at this rate, and a blue dial ring that empties
     const isRecharging = !phys.ersActive && (phys.brake > 0.05 || (phys.throttle < 0.06 && phys.speedKmh > 45)) && phys.ersEnergy < 0.999;
-    const ersPct = Math.round(Math.max(0, Math.min(1, phys.ersEnergy)) * 100);
-    if (phys.overtakeActive) {
-      this.pillErs.className = 'sp-pill ers-on';
-      this.pillErs.textContent = '350 KW';
-    } else if (phys.ersActive) {
-      this.pillErs.className = 'sp-pill ers-on';
-      this.pillErs.textContent = 'BOOST';
-    } else if (isRecharging) {
-      this.pillErs.className = 'sp-pill ers-rec';
-      this.pillErs.textContent = 'RECH';
-    } else {
-      this.pillErs.className = 'sp-pill ers-idle';
-      this.pillErs.textContent = 'ERS';
+    const charge = Math.max(0, Math.min(1, phys.ersEnergy));
+    const ersPct = Math.round(charge * 100);
+    const boost = phys.overtakeActive ? 'on is-overtake' : phys.ersActive ? 'on' : isRecharging ? 'charging' : ersPct < 3 ? 'empty' : 'ready';
+    if (boost !== this._boostMode) {
+      this._boostMode = boost;
+      this.tileBoost.className = `mode-tile boost is-${boost}`;
+      this.elBoostName.textContent = phys.overtakeActive ? 'OVERTAKE' : 'BOOST';
+      this.arcBoost.classList.toggle('show', Boolean(phys.ersActive));
     }
+    const boostText = phys.ersActive
+      ? `${(charge / (phys.overtakeActive ? ERS_DRAIN.overtake : ERS_DRAIN.boost)).toFixed(1)} S`
+      : boost === 'charging' ? 'CHARGING' : boost === 'empty' ? 'EMPTY' : 'READY';
+    if (this.elBoostState.textContent !== boostText) this.elBoostState.textContent = boostText;
+    if (phys.ersActive) this.arcBoost.style.strokeDashoffset = (BOOST_ARC_LEN * (1 - charge)).toFixed(1);
     this.barErs.style.width = `${ersPct}%`;
     this.barErs.classList.toggle('is-rec', isRecharging);
     this.barErs.classList.toggle('is-dep', phys.ersActive);
     if (this.elErsPct) this.elErsPct.textContent = `${ersPct}%`;
-    if (this.elErsRec) this.elErsRec.classList.toggle('active', isRecharging);
-    if (this.elErsDep) this.elErsDep.classList.toggle('active', phys.ersActive);
 
     if (this.pillOt) {
       const otReady = Boolean(phys.overtakeAvailable);
@@ -943,7 +969,7 @@ export class TelemetryHUD {
     }
 
     // Draw G-G Friction Circle (skip when MFD hidden in minimal broadcast mode!)
-    if (!this.minimalMode) {
+    if (showFull) {
       this._drawGG(latG, longG, b);
     }
 
@@ -1100,6 +1126,26 @@ export class TelemetryHUD {
       const bh = Math.max(1.5, Math.min(h - 1, (ms / maxMs) * h));
       ctx.fillStyle = ms <= 18.2 ? '#00e676' : ms <= 28.5 ? '#ffd000' : '#ff2236';
       ctx.fillRect((n - this.frameMsCount + i) * barW, h - bh, Math.max(1, barW - 0.35), bh);
+    }
+  }
+
+  /** Small overlay: each tire's fill height is the tread left, its colour the temperature. */
+  _updateMiniTires(phys, comp) {
+    for (let i = 0; i < 4; i++) {
+      const w = phys.wheels[i];
+      const el = this.miniTires[i];
+      const deg = Math.round(w.temp);
+      const life = Math.round(Math.max(0, Math.min(1, 1 - (w.wear || 0))) * 100);
+      const alert = w.lockup > 0.28 ? 'lock' : w.wheelspin > 0.16 ? 'spin' : '';
+      const state = `${deg}|${life}|${alert}|${comp.id}`;
+      if (state === el.state) continue;
+      el.state = state;
+      const col = tempToColor(w.temp, comp.optTemp);
+      el.temp.textContent = `${deg}°`;
+      el.temp.style.color = col === '#00e676' ? '' : col; // only stands out when it needs attention
+      el.tread.style.height = `${life}%`;
+      el.tread.style.background = col;
+      el.tyre.className = `tm-tyre ${alert}`;
     }
   }
 

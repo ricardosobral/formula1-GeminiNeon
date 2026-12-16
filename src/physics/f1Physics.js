@@ -3,6 +3,9 @@ import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } 
 import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from '../track/monacoChicane.js';
 import { isInMonzaOpenChicane, evaluateMonzaChicaneWalls, isTouchingMonzaSlalomBoard } from '../track/monzaChicane.js';
 
+// Battery used per second (share of a full charge). Overtake brings extra lap energy, so it drains ~28% slower.
+export const ERS_DRAIN = { boost: 0.110, overtake: 0.079 };
+
 export const COMPOUNDS = {
   // Real 18-inch low-profile F1 slicks: distinct lap-time hierarchy (Soft fastest, Med ~+0.55s/L, Hard ~+1.05s/L)
   // & stint durability calibrated so Soft->Hard *just* makes 36 clean laps while overspinning favors Med->Hard!
@@ -492,8 +495,7 @@ export class F1Physics {
     this.ersActive = wantErs;
     this.overtakeActive = wantErs && this.overtakeAvailable;
     if (this.ersActive) {
-      // Overtake Mode grants +0.5 MJ extra lap energy budget (~28% slower battery drain!)
-      const drainRate = this.overtakeActive ? 0.079 : 0.110;
+      const drainRate = this.overtakeActive ? ERS_DRAIN.overtake : ERS_DRAIN.boost;
       this.ersEnergy = Math.max(0, this.ersEnergy - dt * drainRate);
     } else if (this.brake > 0.1 && vAbs > 15) {
       const harvestRate = this.overtakeAvailable ? 0.132 : 0.112;

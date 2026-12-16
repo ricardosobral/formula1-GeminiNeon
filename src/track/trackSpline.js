@@ -743,6 +743,15 @@ export class TrackSpline {
     return false;
   }
 
+  /** Metres left in the active aero zone that `sInput` lies in, or 0 outside one. */
+  drsZoneRemaining(sInput) {
+    const s = wrapS(sInput, this.totalLength);
+    for (const z of this.drsZones) {
+      if (z.start <= z.end ? (s >= z.start && s <= z.end) : (s >= z.start || s <= z.end)) return wrapS(z.end - s, this.totalLength);
+    }
+    return 0;
+  }
+
   /** Compute an ambient bowl elevation strictly carved BELOW every nearby track, runoff & pit footprint */
   sampleTerrainElevation(x, z) {
     let wSum = 0;

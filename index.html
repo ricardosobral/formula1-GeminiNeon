@@ -235,6 +235,7 @@
             <span><kbd>B</kbd> Box / Pit</span>
             <span><kbd>L</kbd> Racing Line</span>
             <span><kbd>G</kbd> Ghost</span>
+            <span><kbd>Y</kbd> Tires</span>
             <span><kbd>H</kbd> HUD Mode</span>
             <span><kbd>U</kbd> Car Setup</span>
             <span><kbd>K</kbd> Pause</span>
@@ -418,6 +419,10 @@
             <kbd data-kb-badge="racingLine">L</kbd>
           </div>
           <div class="qt-item">
+            <button id="btn-tires" class="qt-btn" title="Tire Display: slim, full panel or off (Y)"><span>TIRES</span><strong id="hud-tire-view" class="mono">SLIM</strong></button>
+            <kbd data-kb-badge="tireView">Y</kbd>
+          </div>
+          <div class="qt-item">
             <button id="btn-hud-mode" class="qt-btn" title="Toggle HUD Layout (H)">HUD</button>
             <kbd data-kb-badge="hudMode">H</kbd>
           </div>
@@ -436,6 +441,15 @@
           <canvas id="fps-canvas" width="184" height="30"></canvas>
           <div class="perf-legend mono"><span>0</span><span>16.7ms</span><span>33ms</span></div>
         </div>
+      </div>
+
+      <!-- Bottom-Left: slim tire overlay (fill height = tread left, colour = temperature). One key cycles it: slim / full panel / off -->
+      <div id="tire-mini" class="tire-mini" title="Tire temperatures">
+        <div class="tm-cell" data-tm="fl"><span class="tm-temp mono">92°</span><i class="tm-tyre"><b></b></i></div>
+        <div class="tm-cell right" data-tm="fr"><i class="tm-tyre"><b></b></i><span class="tm-temp mono">92°</span></div>
+        <span id="tm-compound" class="tm-compound soft">S</span>
+        <div class="tm-cell" data-tm="rl"><span class="tm-temp mono">92°</span><i class="tm-tyre"><b></b></i></div>
+        <div class="tm-cell right" data-tm="rr"><i class="tm-tyre"><b></b></i><span class="tm-temp mono">92°</span></div>
       </div>
 
       <!-- Bottom-Left: F1 2026 MFD (4-Tire Car Schematic, G-G Friction Circle, Aero Balance & Compact Telemetry) -->
@@ -539,6 +553,9 @@
             <!-- Inner 2026 Active Aero (Straight Mode) halo accent ring -->
             <path id="arc-aero-halo" d="M 66.32 144.87 A 78 78 0 1 1 217.68 144.87" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linecap="round" />
 
+            <!-- Boost battery ring: shown while boosting, empties as the charge is used -->
+            <path id="arc-boost" class="arc-boost" d="M 73.11 143.18 A 71 71 0 1 1 210.89 143.18" fill="none" stroke="url(#boostGrad)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="272.63" stroke-dashoffset="0" />
+
             <!-- Main segmented 220° RPM Tachometer background track & active sweep -->
             <path d="M 55.55 157.47 A 92 92 0 1 1 228.45 157.47" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="10.5" mask="url(#rpmSegMask)" />
             <path id="arc-rpm" d="M 55.55 157.47 A 92 92 0 1 1 228.45 157.47" fill="none" stroke="url(#rpmGrad)" stroke-width="10.5" stroke-dasharray="353.26" stroke-dashoffset="353.26" mask="url(#rpmSegMask)" />
@@ -572,18 +589,25 @@
 
         <!-- 2026 Active Aero (Straight Mode) & Split ERS Deploy / Recharge Power Unit Dock -->
         <div class="pu-dock f1-panel">
-          <div class="pu-pills">
-            <div id="pill-drs" class="sp-pill drs-off" title="2026 Active Aero: Straight / Corner Mode (Tab — open to all drivers)">CORNER</div>
-            <div id="pill-ers" class="sp-pill ers-idle" title="2026 350 kW Power Unit Boost / Recharge (Hold W)">ERS</div>
-            <div id="pill-ot" class="sp-pill ot-off" title="2026 Overtake Mode (&lt;1.0s ahead — hold W for full 350 kW override)">OT</div>
+          <div class="mode-tiles">
+            <div id="tile-aero" class="mode-tile aero" title="Active aero: flattens the wings on the straights">
+              <svg class="mode-icon" viewBox="0 0 34 22" aria-hidden="true">
+                <path class="wing-main" d="M3 17 Q16 21 29 14" />
+                <path class="wing-flap" d="M17 11 L31 6.5" />
+              </svg>
+              <div class="mode-txt"><span>AERO <kbd data-kb-badge="drs">Tab</kbd></span><strong id="aero-state" class="mono">CLOSED</strong></div>
+            </div>
+            <div id="tile-boost" class="mode-tile boost" title="Electric boost: extra power while the battery lasts">
+              <svg class="mode-icon" viewBox="0 0 34 22" aria-hidden="true"><path class="bolt" d="M19.5 1 L9 12.5 H16 L13.5 21 L25 9 H17.6 Z" /></svg>
+              <div class="mode-txt"><span><em id="boost-name">BOOST</em> <kbd data-kb-badge="ers">W</kbd></span><strong id="boost-state" class="mono">READY</strong></div>
+            </div>
           </div>
           <div class="ers-split-row">
-            <div class="ers-flow rec" id="ers-flow-rec"><span>REC</span><i></i></div>
+            <div id="pill-ot" class="sp-pill ot-off" title="2026 Overtake Mode (&lt;1.0s ahead: boost gives the full 350 kW)">OT</div>
             <div class="ers-bar-wrap">
               <div id="bar-ers" class="ers-bar-fill"></div>
             </div>
             <span id="hud-ers-pct" class="ers-pct mono">100%</span>
-            <div class="ers-flow dep" id="ers-flow-dep"><i></i><span>DEP</span></div>
           </div>
         </div>
       </div>

@@ -27,6 +27,7 @@ export const ACTION_DEFS = [
   { id: 'standings',  label: 'Standings Tower',      short: 'Standings',      group: 'race',   hold: false },
   { id: 'racingLine', label: 'Racing Line',          short: 'Racing Line',    group: 'race',   hold: false },
   { id: 'ghost',      label: 'Best-Lap Ghost',       short: 'Ghost',          group: 'race',   hold: false },
+  { id: 'tireView',   label: 'Tire Display',         short: 'Tires',          group: 'system', hold: false },
   { id: 'hudMode',    label: 'HUD Mode',             short: 'HUD Mode',       group: 'system', hold: false },
   { id: 'setup',      label: 'Garage Setup Hub',     short: 'Car Setup',      group: 'system', hold: false },
   { id: 'pause',      label: 'Quick Pause',          short: 'Pause',          group: 'system', hold: false },
@@ -50,6 +51,7 @@ export const DEFAULT_BINDINGS = {
   standings:  'KeyT',
   racingLine: 'KeyL',
   ghost:      'KeyG',
+  tireView:   'KeyY',
   hudMode:    'KeyH',
   setup:      'KeyU', // remapped from overwritten KeyO
   pause:      'KeyK', // remapped from overwritten KeyP
@@ -163,6 +165,9 @@ export function isValidBindCode(code) {
   return true;
 }
 
+// Keys handed to an action whose usual key is already taken
+const SPARE_KEYS = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyN', 'KeyX', 'KeyY', 'Semicolon', 'Quote', 'Slash', 'KeyZ'];
+
 export class KeyBindingsManager {
   constructor() {
     this.bindings = { ...DEFAULT_BINDINGS };
@@ -178,10 +183,15 @@ export class KeyBindingsManager {
       if (parsed && typeof parsed === 'object') {
         const src = parsed.bindings && typeof parsed.bindings === 'object' ? parsed.bindings : parsed;
         const next = { ...DEFAULT_BINDINGS };
+        const added = []; // actions that did not exist yet when these keys were saved
         for (const def of ACTION_DEFS) {
-          if (isValidBindCode(src[def.id])) {
-            next[def.id] = src[def.id];
-          }
+          if (isValidBindCode(src[def.id])) next[def.id] = src[def.id];
+          else added.push(def.id);
+        }
+        // Never let a new action share a key the player already gave to something else
+        for (const id of added) {
+          const taken = new Set(ACTION_DEFS.filter((d) => d.id !== id).map((d) => next[d.id]));
+          if (taken.has(next[id])) next[id] = SPARE_KEYS.find((k) => !taken.has(k)) || next[id];
         }
         this.bindings = next;
         if (typeof parsed.arrowAltEnabled === 'boolean') {
@@ -240,7 +250,6 @@ export class KeyBindingsManager {
     // If any non-preset action collided with a newly assigned preset key, move it back to its default or a free key
     const presetKeys = new Set(Object.keys(preset.overrides));
     const usedByPreset = new Set(Object.values(preset.overrides));
-    const fallbackPool = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyN', 'KeyX', 'KeyY', 'Semicolon', 'Quote', 'Slash', 'KeyZ'];
 
     for (const def of ACTION_DEFS) {
       if (presetKeys.has(def.id)) continue;
@@ -250,7 +259,7 @@ export class KeyBindingsManager {
         if (!usedByPreset.has(defCode) && !taken.has(defCode)) {
           next[def.id] = defCode;
         } else {
-          const free = fallbackPool.find((k) => !usedByPreset.has(k) && !taken.has(k));
+          const free = SPARE_KEYS.find((k) => !usedByPreset.has(k) && !taken.has(k));
           if (free) next[def.id] = free;
         }
       }

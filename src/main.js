@@ -123,6 +123,7 @@ import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './i
 import { TouchControls } from './input/touchControls.js';
 import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.js';
 import { VFXSystem } from './scene/vfx.js';
+import { ModeFx } from './car/modeFx.js';
 import { F1Audio } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
@@ -283,6 +284,8 @@ class InterlagosSim {
       ...carExtra,
     });
     this.scene.add(this.carModel.root);
+    this.modeFx = new ModeFx(this.carModel.root);
+    this._reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     slimTextures(this.scene);
     bootMark('playerCar');
 
@@ -469,6 +472,7 @@ class InterlagosSim {
       towerHoldSec: 0,
       lowCamS: -1,
       lowCamSide: 1,
+      lowCamLat: 0,
       smoothLook: new THREE.Vector3(),
       smoothLookInit: false,
       proxyPhys: makeProxyPhys(),
@@ -805,6 +809,11 @@ class InterlagosSim {
     }
   }
 
+  _cycleTireView() {
+    const view = this.hud.cycleTireView();
+    this.hud.showToast({ slim: 'TIRES: SLIM', full: 'TIRES: FULL PANEL', off: 'TIRES: OFF' }[view], 1.2);
+  }
+
   _syncKeybindUI() {
     const kb = this.keyBindings;
     const activePreset = kb.getActivePresetId();
@@ -863,6 +872,7 @@ class InterlagosSim {
         `<span><kbd>${escapeHtml(kb.label('pit'))}</kbd> Box / Pit</span>` +
         `<span><kbd>${escapeHtml(kb.label('racingLine'))}</kbd> Racing Line</span>` +
         `<span><kbd>${escapeHtml(kb.label('ghost'))}</kbd> Ghost</span>` +
+        `<span><kbd>${escapeHtml(kb.label('tireView'))}</kbd> Tires</span>` +
         `<span><kbd>${escapeHtml(kb.label('hudMode'))}</kbd> HUD Mode</span>` +
         `<span><kbd>${escapeHtml(kb.label('setup'))}</kbd> Car Setup</span>` +
         `<span><kbd>${escapeHtml(kb.label('pause'))}</kbd> Pause</span>` +
@@ -2564,6 +2574,7 @@ class InterlagosSim {
           const minimal = this.hud.toggleMinimalMode();
           this.hud.showToast(minimal ? 'HUD: MINIMAL BROADCAST' : 'HUD: F1 2026 FULL', 1.2);
         }
+        if (kb.matches('tireView', e.code) && this.started) this._cycleTireView();
         if (kb.matches('standings', e.code) && this.started) {
           const shown = this.hud.toggleStandingsTower();
           this.hud.showToast(shown ? 'STANDINGS TOWER: ON' : 'STANDINGS TOWER: OFF', 1.2);
@@ -3097,6 +3108,7 @@ class InterlagosSim {
       const next = order[(order.indexOf(this.racingLineMode) + 1) % order.length];
       this._applyRacingLineMode(next, true);
     });
+    document.getElementById('btn-tires')?.addEventListener('click', () => this._cycleTireView());
     document.getElementById('btn-hud-mode')?.addEventListener('click', () => {
       const minimal = this.hud.toggleMinimalMode();
       this.hud.showToast(minimal ? 'HUD: MINIMAL BROADCAST' : 'HUD: F1 2026 FULL', 1.2);
@@ -6273,7 +6285,9 @@ class InterlagosSim {
       mode === 'T-CAM HI' ? (isLookBack ? 75.0 : 72.0) + p.speed * 0.10 :
       mode === 'NOSE' && isLookBack ? 68 + p.speed * 0.10 :
                             58 + p.speed * 0.16;
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
+    // The view widens a touch as Boost or Active Aero comes in, so you feel it as well as see it
+    const modeFov = this._reducedMotion?.matches ? 0 : this.modeFx.boost * 2.0 + this.modeFx.aero * 1.0;
+    this.camera.fov += (targetFov + modeFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
 
     if (isTCamMode) {
@@ -7036,6 +7050,19 @@ class InterlagosSim {
     }
   }
 
+  /** Where the LOW replay camera stands at distance `s`: on the wanted side, or the other one beside the pit wall, always on the track side of the walls. */
+  _lowCamSpot(s, wantedSide) {
+    const total = this.track.totalLength;
+    const pit = resolvePitConfig(this.track);
+    const pitSide = pit.side ?? -1;
+    // The pit wall stands 1.4 m off the track edge: no room for a camera, and it hides cars before and after it too
+    const besidePitWall = isInPitWrapSpan(s, (pit.wallStartS - 30 + total) % total, (pit.exitWallEndS + 30) % total);
+    const side = besidePitWall ? -pitSide : wantedSide;
+    const streetPad = this.track.theme?.streetBarrierPad || 0;
+    const offset = streetPad ? Math.min(2.4, streetPad - 0.85) : 2.4;
+    return { side, lat: side * (this.track.sampleSmoothAtS(s).hw + offset) };
+  }
+
   _applyReplayAtCursor(sec, dt, forceUi = false) {
     const rp = this.replay;
     if (!rp || rp.count < 2) return;
@@ -7139,6 +7166,7 @@ class InterlagosSim {
       }
       if (cm.drsFlap) cm.drsFlap.rotation.x = pp.drsActive ? -0.46 : 0;
       cm.setFrontFlaps(pp.drsActive);
+      this.modeFx.update(rp.playing ? dt : 0, pp, { replay: true, snap: !rp.playing });
       if (cm.rainLightMat) {
         cm.rainLightMat.emissiveIntensity = pp.brake > 0.15 || pp.ersActive ? (Math.sin(this.simTime * 24) > 0 ? 3.8 : 0.45) : 0.95;
       }
@@ -7329,11 +7357,13 @@ class InterlagosSim {
       if (dsSigned > total * 0.5) dsSigned -= total;
       if (rp.lowCamS < 0 || dsSigned > 55 || dsSigned < -175) {
         rp.lowCamS = (focus.trackS + 88) % total;
-        rp.lowCamSide = rp.lowCamSide > 0 ? -1 : 1;
+        const spot = this._lowCamSpot(rp.lowCamS, rp.lowCamSide > 0 ? -1 : 1);
+        rp.lowCamSide = spot.side;
+        rp.lowCamLat = spot.lat;
         rp.smoothLookInit = false;
       }
       const sp = this.track.sampleSmoothAtS(rp.lowCamS);
-      const lat = rp.lowCamSide * (sp.hw + 2.4);
+      const lat = rp.lowCamLat;
       const cx = sp.x + sp.rx * lat;
       const cy = sp.y + sp.ry * lat + 0.58;
       const cz = sp.z + sp.rz * lat;
@@ -7835,6 +7865,7 @@ class InterlagosSim {
         { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
       );
     }
+    if (this.started) this.modeFx.update(this.paused ? 0 : rawDt, this.physics);
     this._updateCamera(this.paused && this.started ? 0 : rawDt);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;
