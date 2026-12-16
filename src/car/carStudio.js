@@ -312,8 +312,7 @@ applyDriverVisibility();
 let drsActive = false;
 function applyDrs() {
   if (car.drsFlap) car.drsFlap.rotation.x = drsActive ? -0.46 : 0;
-  if (car.frontFlap2) car.frontFlap2.rotation.x = drsActive ? 0.05 : 0.14;
-  if (car.frontFlap3) car.frontFlap3.rotation.x = drsActive ? 0.07 : 0.22;
+  car.setFrontFlaps(drsActive);
 }
 
 const perspCam = new THREE.PerspectiveCamera(24, window.innerWidth / window.innerHeight, 0.1, 100);

@@ -6806,8 +6806,8 @@ class InterlagosSim {
         x: c.model.root.position.x, y: c.model.root.position.y, z: c.model.root.position.z,
         rx: c.model.root.rotation.x, ry: c.model.root.rotation.y, rz: c.model.root.rotation.z,
         drs: c.model.drsFlap ? c.model.drsFlap.rotation.x : 0,
-        f2: c.model.frontFlap2 ? c.model.frontFlap2.rotation.x : 0.26,
-        f3: c.model.frontFlap3 ? c.model.frontFlap3.rotation.x : 0.36,
+        f2: c.model.frontFlap2 ? c.model.frontFlap2.rotation.x : 0,
+        f3: c.model.frontFlap3 ? c.model.frontFlap3.rotation.x : 0,
       })),
     };
     rp.fromResults = Boolean(opts.fromResults);
@@ -6829,11 +6829,10 @@ class InterlagosSim {
     rp.towerHoldSec = 99;
     rp.lowCamS = -1;
     rp.smoothLookInit = false;
-    rp.frameTick = 0;
     rp.uiAccum = 1; // force immediate HUD readout refresh on entry
     rp.prevBloomEnabled = this.bloomPass ? this.bloomPass.enabled : true;
     rp.prevShadowAuto = this.renderer.shadowMap.autoUpdate;
-    // Bypass expensive 7-pass UnrealBloomPass & throttle 3072x3072 shadow re-rasterization to every 2nd frame during replay!
+    // Bypass expensive 7-pass UnrealBloomPass during replay; shadows are redrawn only while it plays
     if (this.bloomPass) this.bloomPass.enabled = false;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -7003,10 +7002,8 @@ class InterlagosSim {
         rp.towerHoldSec = 99;
         rp.smoothLookInit = false;
       }
-      rp.frameTick = (rp.frameTick || 0) + 1;
-      if (rp.frameTick % 2 === 0) {
-        this.renderer.shadowMap.needsUpdate = true;
-      }
+      // Every frame: at speed the cars move about a metre between frames, so a shadow one frame old sits beside its wheel
+      this.renderer.shadowMap.needsUpdate = true;
     }
     this._applyReplayAtCursor(rp.cursorSec, Math.min(0.08, realDt), false);
     if (rp.playing) {
@@ -7141,8 +7138,7 @@ class InterlagosSim {
         cm.sidewallMat.opacity = 1.0 - bf * 0.88;
       }
       if (cm.drsFlap) cm.drsFlap.rotation.x = pp.drsActive ? -0.46 : 0;
-      if (cm.frontFlap2) cm.frontFlap2.rotation.x = pp.drsActive ? 0.09 : 0.26;
-      if (cm.frontFlap3) cm.frontFlap3.rotation.x = pp.drsActive ? 0.11 : 0.36;
+      cm.setFrontFlaps(pp.drsActive);
       if (cm.rainLightMat) {
         cm.rainLightMat.emissiveIntensity = pp.brake > 0.15 || pp.ersActive ? (Math.sin(this.simTime * 24) > 0 ? 3.8 : 0.45) : 0.95;
       }
@@ -7199,8 +7195,7 @@ class InterlagosSim {
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.set(apit, ayaw, arol);
       if (c.model.drsFlap) c.model.drsFlap.rotation.x = adrs ? -0.46 : 0;
-      if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = adrs ? 0.09 : 0.26;
-      if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = adrs ? 0.11 : 0.36;
+      c.model.setFrontFlaps(adrs);
       if (c.model.rainLightMat) {
         c.model.rainLightMat.emissiveIntensity = abrkFlag || apitFlag || aersFlag ? 3.2 : 0.25;
       }

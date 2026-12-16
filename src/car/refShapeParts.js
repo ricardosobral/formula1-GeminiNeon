@@ -170,8 +170,8 @@ function wingElement({ x0, x1, halfSpan, nu = 20, nv = 7, le, chord, topLE, topT
 // Front wing: three swept elements between tall endplates that curl outwards into a foot.
 // ---------------------------------------------------------------------------------------------------------------
 export const FRONT_WING = {
-  flap2Hinge: { y: 0.150, z: 2.740, rest: 0.14 }, // "rest" = the angle the game holds the flap at when it is closed
-  flap3Hinge: { y: 0.185, z: 2.615, rest: 0.22 },
+  flap2Hinge: { y: 0.150, z: 2.740, rest: 0.14, open: 0.05 }, // the angles the game holds the flap at: closed, and flattened for straight-line mode
+  flap3Hinge: { y: 0.185, z: 2.615, rest: 0.22, open: 0.07 },
 };
 
 export function buildRefFrontWing() {

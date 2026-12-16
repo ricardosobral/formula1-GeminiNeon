@@ -305,8 +305,7 @@ export class AIRivalManager {
       c.model.root.rotation.x = c.pitch;
       c.model.root.rotation.z = c.roll;
       if (c.model.drsFlap) c.model.drsFlap.rotation.x = 0;
-      if (c.model.frontFlap2) c.model.frontFlap2.rotation.x = 0.26;
-      if (c.model.frontFlap3) c.model.frontFlap3.rotation.x = 0.36;
+      c.model.setFrontFlaps(false);
       if (c.model.sidewallBlurMat) {
         c.model.sidewallBlurMat.opacity = 0;
         c.model.sidewallMat.opacity = 1;
@@ -1584,10 +1583,7 @@ export class AIRivalManager {
       if (c.model.drsFlap) {
         c.model.drsFlap.rotation.x = drsOpen ? -0.46 : 0;
       }
-      if (c.model.frontFlap2 && c.model.frontFlap3) {
-        c.model.frontFlap2.rotation.x = drsOpen ? 0.09 : 0.26;
-        c.model.frontFlap3.rotation.x = drsOpen ? 0.11 : 0.36;
-      }
+      c.model.setFrontFlaps(drsOpen);
       const inPitVis = c.pitPhase && c.pitPhase !== 'none';
       for (let w = 0; w < 4; w++) {
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : (c.rearSpin ?? c.spin);

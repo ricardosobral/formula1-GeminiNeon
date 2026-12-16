@@ -4621,6 +4621,13 @@ export class F1CarModel {
     this._syncHelmetVisibility();
   }
 
+  /** Puts the front wing's flaps straight to their closed or flattened angle (replays and rivals don't ease into it). */
+  setFrontFlaps(open) {
+    const at = open ? 'open' : 'rest';
+    if (this.frontFlap2) this.frontFlap2.rotation.x = FRONT_WING.flap2Hinge[at];
+    if (this.frontFlap3) this.frontFlap3.rotation.x = FRONT_WING.flap3Hinge[at];
+  }
+
   setLivery(key) {
     if (this.isGhost) return;
     const liv = LIVERIES[key] || LIVERIES.brasil;
@@ -4848,8 +4855,9 @@ export class F1CarModel {
       this.drsFlap.rotation.x += (targetRear - this.drsFlap.rotation.x) * 0.35;
     }
     if (this.frontFlap2 && this.frontFlap3) {
-      const targetF2 = phys.drsActive ? 0.05 : 0.14;
-      const targetF3 = phys.drsActive ? 0.07 : 0.22;
+      const at = phys.drsActive ? 'open' : 'rest';
+      const targetF2 = FRONT_WING.flap2Hinge[at];
+      const targetF3 = FRONT_WING.flap3Hinge[at];
       this.frontFlap2.rotation.x += (targetF2 - this.frontFlap2.rotation.x) * 0.35;
       this.frontFlap3.rotation.x += (targetF3 - this.frontFlap3.rotation.x) * 0.35;
     }
