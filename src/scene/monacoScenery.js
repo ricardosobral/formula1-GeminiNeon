@@ -6,6 +6,8 @@ import {
   sampleMonacoWallPoint,
   isInsideMonacoChicanePlaza,
 } from '../track/monacoChicane.js';
+import { MonacoCity, buildMonacoPeople, buildMonacoStreetPaint, buildMonacoTrees } from './monacoCity.js';
+import { IS_PHONE } from '../phone.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -89,131 +91,6 @@ export function createMonacoSidewalkTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(1.5, 1.5);
   t.anisotropy = 4;
-  return t;
-}
-
-/**
- * Authentic F1 2026 Monaco GP continuous triple-rail galvanized Armco + flush curved trackside sponsor atlas!
- * IMPORTANT: `buildBarrierWall` maps `v = 0` to TOP (`p1`) and `v = 1` to BOTTOM (`p0`).
- * Setting `flipY = false` maps canvas `y = 0` directly to TOP (`v = 0`) and `y = height` to BOTTOM (`v = 1`),
- * keeping the red/white/blue ACM top rail cap on TOP, concrete plinth on the FLOOR, and sponsor text right-side-up!
- */
-export function createMonacoArmcoTexture() {
-  const W = 2048;
-  const H = 256;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d');
-
-  // 1. Top steel rail lip + Principality of Monaco alternating Crimson / White / Cobalt safety cap (y = 0..26)
-  const capSeg = 128;
-  const capCols = ['#ce1126', '#f4f6f9', '#0b4ea2', '#f4f6f9'];
-  for (let i = 0; i < W / capSeg; i++) {
-    g.fillStyle = capCols[i % 4];
-    g.fillRect(i * capSeg, 0, capSeg, 24);
-  }
-  g.fillStyle = '#18202c';
-  g.fillRect(0, 24, W, 4);
-
-  // 2. Triple corrugated galvanized steel Armco base across full width (y = 28..208)
-  const armGrad = g.createLinearGradient(0, 28, 0, 208);
-  armGrad.addColorStop(0.00, '#c8d0da');
-  armGrad.addColorStop(0.11, '#798390');
-  armGrad.addColorStop(0.22, '#dce2ea');
-  armGrad.addColorStop(0.36, '#6d7785');
-  armGrad.addColorStop(0.50, '#d5dce6');
-  armGrad.addColorStop(0.65, '#687280');
-  armGrad.addColorStop(0.80, '#d0d8e2');
-  armGrad.addColorStop(0.94, '#6b7480');
-  armGrad.addColorStop(1.00, '#9ba4b0');
-  g.fillStyle = armGrad;
-  g.fillRect(0, 28, W, 180);
-
-  // Bolted galvanized steel splice seams every 64 px
-  for (let x = 0; x < W; x += 64) {
-    g.fillStyle = 'rgba(26,32,42,0.52)';
-    g.fillRect(x, 28, 3, 180);
-    g.fillStyle = 'rgba(255,255,255,0.40)';
-    g.fillRect(x + 3, 28, 1.5, 180);
-  }
-
-  // 3. Flush-mounted F1 2026 Monaco GP barrier sponsor panels (alternating with bare corrugated steel Armco sections!)
-  //    8 slots x 256 px = 2048 px (~45 m real-world repeat cycle along the extruded wall!)
-  const panels = [
-    { kind: 'board', bg: '#0c1626', accent: '#ce1126', text: 'ACM • MONACO', sub: 'GRAND PRIX DE MONACO', fg: '#f8fafc' },
-    { kind: 'board', bg: '#006341', accent: '#f0b90b', text: 'ARAMCO', sub: 'ENERGY • F1 PARTNER', fg: '#f8fafc' },
-    { kind: 'armco' },
-    { kind: 'board', bg: '#151518', accent: '#ffd000', text: 'PIRELLI', sub: 'P ZERO • MONTE-CARLO', fg: '#ffd000' },
-    { kind: 'board', bg: '#b91c1c', accent: '#f8fafc', text: 'TAG HEUER', sub: 'OFFICIAL TIMEKEEPER', fg: '#f8fafc' },
-    { kind: 'board', bg: '#0a4d2c', accent: '#ef4444', text: 'HEINEKEN 0.0', sub: 'WHEN YOU DRIVE NEVER DRINK', fg: '#f8fafc' },
-    { kind: 'armco' },
-    { kind: 'board', bg: '#0b2545', accent: '#38bdf8', text: 'MSC CRUISES', sub: 'PORT HERCULE • 2026', fg: '#f8fafc' },
-  ];
-  const slotW = W / panels.length;
-  panels.forEach((p, idx) => {
-    if (p.kind !== 'board') return;
-    const x0 = idx * slotW + 5;
-    const pw = slotW - 10;
-    const y0 = 38;
-    const ph = 158;
-    // Aluminum trim bezel
-    g.fillStyle = '#1f2937';
-    g.fillRect(x0 - 2, y0 - 2, pw + 4, ph + 4);
-    g.fillStyle = p.bg;
-    g.fillRect(x0, y0, pw, ph);
-    // Accent racing bars top & bottom
-    g.fillStyle = p.accent;
-    g.fillRect(x0, y0, pw, 12);
-    g.fillRect(x0, y0 + ph - 10, pw, 10);
-    // Diagonal graphic highlight wedge
-    g.fillStyle = 'rgba(255,255,255,0.06)';
-    g.beginPath();
-    g.moveTo(x0, y0 + ph);
-    g.lineTo(x0 + 54, y0);
-    g.lineTo(x0 + 96, y0);
-    g.lineTo(x0 + 42, y0 + ph);
-    g.closePath();
-    g.fill();
-    // Main sponsor title & micro-subtitle
-    g.fillStyle = p.fg;
-    g.font = '900 italic 31px -apple-system, BlinkMacSystemFont, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(p.text, x0 + pw * 0.5, y0 + ph * 0.44, pw - 18);
-    g.fillStyle = 'rgba(241,245,249,0.78)';
-    g.font = '700 13px -apple-system, BlinkMacSystemFont, sans-serif';
-    g.fillText(p.sub, x0 + pw * 0.5, y0 + ph * 0.74, pw - 18);
-    // Subtle vertical panel seam lines
-    g.fillStyle = 'rgba(0,0,0,0.22)';
-    g.fillRect(x0 + pw * 0.5, y0, 1.5, ph);
-  });
-
-  // 4. Lower weathered concrete Jersey plinth base (y = 208..256)
-  const baseGrad = g.createLinearGradient(0, 208, 0, H);
-  baseGrad.addColorStop(0.0, '#6e747d');
-  baseGrad.addColorStop(0.35, '#595f68');
-  baseGrad.addColorStop(1.0, '#3e434a');
-  g.fillStyle = baseGrad;
-  g.fillRect(0, 208, W, H - 208);
-
-  // Subtle horizontal black rubber tire-graze scuff marks along barrier wall face
-  const rng = mulberry32(192911);
-  for (let i = 0; i < 65; i++) {
-    const sx = rng() * W;
-    const sy = 152 + rng() * 68;
-    const sw = 18 + rng() * 90;
-    const sh = 3 + rng() * 11;
-    g.fillStyle = `rgba(18,20,24,${(0.07 + rng() * 0.16).toFixed(2)})`;
-    g.fillRect(sx, sy, sw, sh);
-  }
-
-  const t = new THREE.CanvasTexture(c);
-  t.flipY = false;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping;
-  t.wrapT = THREE.ClampToEdgeWrapping;
-  t.anisotropy = 8;
   return t;
 }
 
@@ -396,66 +273,33 @@ export function buildMonacoCatchFences(world, track, getLeftOff, getRightOff, tu
   world.add(postInst, armInst);
 }
 
-/** Procedural vertical ribbed acoustic concrete texture for Tunnel Louis II interior cliffside wall. */
+/** Tunnel wall on the hill side: cream panels that glow under the amber lamps, dirtier towards the road. */
 function createTunnelWallTexture() {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 256;
   const g = c.getContext('2d');
-
-  // Dark acoustic charcoal-gray concrete panels
-  g.fillStyle = '#333b45';
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#7d5f35');
+  gr.addColorStop(0.16, '#d9b271');
+  gr.addColorStop(0.45, '#f3d9a2');
+  gr.addColorStop(0.72, '#cfa866');
+  gr.addColorStop(1, '#6f5836');
+  g.fillStyle = gr;
   g.fillRect(0, 0, 1024, 256);
-
-  // Subtle vertical ribbed concrete expansion slots
-  for (let x = 0; x < 1024; x += 16) {
-    g.fillStyle = x % 128 === 0 ? 'rgba(12,15,20,0.65)' : 'rgba(20,24,30,0.28)';
-    g.fillRect(x, 0, x % 128 === 0 ? 4 : 2, 256);
-    g.fillStyle = 'rgba(200,210,220,0.06)';
-    g.fillRect(x + 2, 0, 2, 256);
+  const rng = mulberry32(1580);
+  for (let i = 0; i < 420; i++) {
+    g.fillStyle = rng() > 0.5 ? 'rgba(255,240,205,0.05)' : 'rgba(70,46,18,0.06)';
+    g.fillRect(rng() * 1024, rng() * 256, 3 + rng() * 16, 10 + rng() * 60);
   }
-  // Upper dark soot/ventilation band
-  const topGrad = g.createLinearGradient(0, 0, 0, 68);
-  topGrad.addColorStop(0, 'rgba(14,17,22,0.72)');
-  topGrad.addColorStop(1, 'rgba(14,17,22,0)');
-  g.fillStyle = topGrad;
-  g.fillRect(0, 0, 1024, 68);
-
-  // Lower angled concrete Jersey safety wall plinth (y = 188..256)
-  g.fillStyle = '#535b66';
-  g.fillRect(0, 188, 1024, 68);
-  g.fillStyle = '#1f252d';
-  g.fillRect(0, 186, 1024, 4);
-  // Continuous luminous amber reflective tunnel strip!
-  g.fillStyle = '#f59e0b';
-  g.fillRect(0, 174, 1024, 7);
-
-  // Illuminated tunnel banners + glowing green emergency SORTIE / EXIT sign
-  const banners = [
-    { x: 64, w: 320, bg: '#0c2340', fg: '#f8fafc', acc: '#ce1126', txt: 'MONTE-CARLO • TUNNEL' },
-    { x: 544, w: 320, bg: '#0b4a2b', fg: '#f8fafc', acc: '#ef4444', txt: 'HEINEKEN 0.0 • MONACO' },
-  ];
-  for (const b of banners) {
-    g.fillStyle = '#111827';
-    g.fillRect(b.x - 3, 98, b.w + 6, 56);
-    g.fillStyle = b.bg;
-    g.fillRect(b.x, 101, b.w, 50);
-    g.fillStyle = b.acc;
-    g.fillRect(b.x, 101, b.w, 6);
-    g.fillStyle = b.fg;
-    g.font = '800 21px -apple-system, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(b.txt, b.x + b.w * 0.5, 129);
-  }
-  // Glowing green SOS / SORTIE niche sign
-  g.fillStyle = '#059669';
-  g.fillRect(436, 108, 60, 28);
-  g.fillStyle = '#ecfdf5';
-  g.font = '800 13px -apple-system, sans-serif';
+  for (let x = 0; x < 1024; x += 64) { g.fillStyle = 'rgba(60,40,16,0.35)'; g.fillRect(x, 0, 2, 256); }
+  g.fillStyle = '#0d7a4b'; // way-out sign
+  g.fillRect(440, 92, 76, 32);
+  g.fillStyle = '#f2fff8';
+  g.font = '800 17px Helvetica, Arial, sans-serif';
   g.textAlign = 'center';
-  g.fillText('EXIT →', 466, 123);
-
+  g.textBaseline = 'middle';
+  g.fillText('SORTIE', 478, 109);
   const t = new THREE.CanvasTexture(c);
   t.flipY = false;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -586,28 +430,33 @@ function createRockyCliffTexture() {
   c.width = 512;
   c.height = 512;
   const g = c.getContext('2d');
-  g.fillStyle = '#8b8173';
+  g.fillStyle = '#a39a89';
   g.fillRect(0, 0, 512, 512);
   const rng = mulberry32(192977);
-  const shades = ['#9d9384', '#7a7164', '#696157', '#aba08f', '#5d564d'];
-  for (let i = 0; i < 420; i++) {
+  // Tall cracked faces of pale limestone
+  const shades = ['#b5ac9b', '#968d7c', '#857c6c', '#c1b9a9', '#766d5e'];
+  for (let i = 0; i < 2600; i++) {
     g.fillStyle = shades[Math.floor(rng() * shades.length)];
-    g.globalAlpha = 0.45 + rng() * 0.4;
-    g.fillRect(rng() * 512, rng() * 512, 16 + rng() * 88, 8 + rng() * 34);
+    g.globalAlpha = 0.3 + rng() * 0.4;
+    g.fillRect(rng() * 512, rng() * 512, 2 + rng() * 10, 6 + rng() * 34);
   }
-  // Mediterranean cliffside dark-olive & cypress foliage bands clinging to rock ledges
-  for (let i = 0; i < 160; i++) {
-    g.fillStyle = i % 2 === 0 ? '#394f35' : '#4a6042';
-    g.globalAlpha = 0.62;
-    g.beginPath();
-    g.ellipse(rng() * 512, rng() * 512, 14 + rng() * 44, 5 + rng() * 14, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
-    g.fill();
+  // Scrub growing in the cracks and along ledges: many small tufts, never one big patch
+  g.globalAlpha = 0.8;
+  for (let k = 0; k < 46; k++) {
+    const cx = rng() * 512, cy = rng() * 512, w = 12 + rng() * 46;
+    for (let i = 0; i < 34; i++) {
+      const v = rng();
+      g.fillStyle = `rgb(${62 + v * 40},${80 + v * 44},${44 + v * 26})`;
+      g.beginPath();
+      g.arc(cx + (rng() - 0.5) * w * 2, cy + (rng() - 0.5) * 12 + rng() * rng() * 22, 1.2 + rng() * 2.8, 0, 6.283);
+      g.fill();
+    }
   }
   g.globalAlpha = 1.0;
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(6, 2);
+  t.repeat.set(16, 2);
   return t;
 }
 
@@ -628,118 +477,6 @@ function createMediterraneanSeaTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(90, 90);
-  t.anisotropy = 4;
-  return t;
-}
-
-/** Classic Belle Époque Monte-Carlo plaster facade with French shuttered windows, balconies & boutique arcades. */
-function createBelleEpoqueFacadeTex() {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#eeeae2';
-  g.fillRect(0, 0, 512, 512);
-
-  const rng = mulberry32(192903);
-  for (let i = 0; i < 650; i++) {
-    g.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(90,78,64,0.07)';
-    g.fillRect(rng() * 512, rng() * 512, 8 + rng() * 24, 6 + rng() * 14);
-  }
-
-  const floorH = 64;
-  for (let row = 0; row < 7; row++) {
-    const y0 = row * floorH;
-    g.fillStyle = '#dad2c4';
-    g.fillRect(0, y0, 512, 6);
-    g.fillStyle = 'rgba(55,46,38,0.22)';
-    g.fillRect(0, y0 + 6, 512, 3);
-
-    const cols = 6;
-    const colW = 512 / cols;
-    for (let col = 0; col < cols; col++) {
-      const cx = col * colW + colW * 0.5;
-      const winW = 30;
-      const winH = 38;
-      const wx = cx - winW * 0.5;
-      const wy = y0 + 16;
-
-      g.fillStyle = '#f8f5ef';
-      g.fillRect(wx - 4, wy - 4, winW + 8, winH + 6);
-
-      g.fillStyle = row % 2 === 0 ? '#6e8378' : '#7a6c5d';
-      g.fillRect(wx - 11, wy, 7, winH);
-      g.fillRect(wx + winW + 4, wy, 7, winH);
-
-      const lit = rng() < 0.28;
-      g.fillStyle = lit ? '#f6d58e' : '#2a3a4a';
-      g.fillRect(wx, wy, winW, winH);
-      if (!lit) {
-        g.fillStyle = 'rgba(135,178,215,0.26)';
-        g.fillRect(wx + 2, wy + 2, winW * 0.44, winH * 0.5);
-      }
-      g.fillStyle = '#e5dfd4';
-      g.fillRect(cx - 1, wy, 2, winH);
-      g.fillRect(wx, wy + winH * 0.45, winW, 2);
-
-      g.fillStyle = '#262b33';
-      g.fillRect(wx - 6, wy + winH - 12, winW + 12, 2.5);
-      g.fillRect(wx - 6, wy + winH, winW + 12, 3.5);
-      for (let bx = wx - 4; bx <= wx + winW + 4; bx += 5) {
-        g.fillRect(bx, wy + winH - 12, 1.3, 12);
-      }
-    }
-  }
-
-  const gy = 7 * floorH;
-  g.fillStyle = '#cfc6b8';
-  g.fillRect(0, gy, 512, 64);
-  for (let col = 0; col < 4; col++) {
-    const ax = col * 128 + 16;
-    g.fillStyle = '#242933';
-    g.fillRect(ax, gy + 16, 96, 48);
-    g.fillStyle = '#f3d085';
-    g.globalAlpha = 0.72;
-    g.fillRect(ax + 6, gy + 24, 84, 34);
-    g.globalAlpha = 1.0;
-    for (let sx = 0; sx < 96; sx += 12) {
-      g.fillStyle = (sx / 12) % 2 === 0 ? '#b91c1c' : '#f8f5ef';
-      g.fillRect(ax + sx, gy + 8, 12, 14);
-    }
-  }
-
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
-  return t;
-}
-
-/** Modern Monte-Carlo terraced sea-glass & travertine wraparound balcony high-rise facade texture. */
-function createModernRivieraTowerTex() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#e8e4dc';
-  g.fillRect(0, 0, 256, 512);
-
-  for (let y = 0; y < 512; y += 32) {
-    g.fillStyle = '#233b52';
-    g.fillRect(0, y + 10, 256, 19);
-    g.fillStyle = 'rgba(130, 196, 232, 0.34)';
-    g.fillRect(0, y + 11, 256, 6);
-    g.fillStyle = '#cbd5e1';
-    for (let x = 0; x < 256; x += 32) g.fillRect(x, y + 10, 2, 19);
-    g.fillStyle = '#f4f1ea';
-    g.fillRect(0, y, 256, 10);
-    g.fillStyle = 'rgba(40,48,58,0.22)';
-    g.fillRect(0, y + 9, 256, 2);
-  }
-
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   return t;
 }
@@ -956,8 +693,9 @@ export function buildMonacoScenery(world, track, helpers) {
   const totalLen = track.totalLength;
   const tmpObj = new THREE.Object3D();
 
-  const belleTex = createBelleEpoqueFacadeTex();
-  const modernTex = createModernRivieraTowerTex();
+  const city = new MonacoCity();
+  const treeSpots = [];
+  const placed = []; // footprints of every building so far, so none run into each other
   const quayTex = createMonacoSidewalkTexture();
   quayTex.repeat.set(2.0, 44);
   const stoneWallTex = createStoneRetainingWallTexture();
@@ -973,7 +711,26 @@ export function buildMonacoScenery(world, track, helpers) {
   const redAwningMat = new THREE.MeshStandardMaterial({ color: 0xc81d25, roughness: 0.65 });
   const whiteTrimMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.62 });
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x222933, metalness: 0.68, roughness: 0.36 });
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x2e5b34, roughness: 0.88 });
+  const hedgeCanvas = document.createElement('canvas');
+  hedgeCanvas.width = hedgeCanvas.height = 256;
+  {
+    const g = hedgeCanvas.getContext('2d'), r = mulberry32(611);
+    g.fillStyle = '#22381c';
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 5200; i++) {
+      const v = r();
+      g.fillStyle = `rgb(${50 + v * 62},${78 + v * 72},${34 + v * 38})`;
+      g.beginPath();
+      g.ellipse(r() * 256, r() * 256, 1.5 + r() * 2.6, 1 + r() * 1.4, r() * 3.14, 0, 6.283);
+      g.fill();
+    }
+  }
+  const hedgeTex = new THREE.CanvasTexture(hedgeCanvas);
+  hedgeTex.colorSpace = THREE.SRGBColorSpace;
+  hedgeTex.wrapS = hedgeTex.wrapT = THREE.RepeatWrapping;
+  hedgeTex.repeat.set(2, 1);
+  hedgeTex.anisotropy = 4;
+  const hedgeMat = new THREE.MeshStandardMaterial({ map: hedgeTex, roughness: 0.95 });
 
   // =========================================================================
   // 1. RICH AZURE-TURQUOISE MEDITERRANEAN SEA & PORT HERCULE WATER (y = 3.05 m)
@@ -1180,17 +937,8 @@ export function buildMonacoScenery(world, track, helpers) {
     const redM = [], whiteM = [], blueM = [], strapM = [];
     const tecZones = [
       { start: 194,  end: 262,  side: -1, altBlue: false }, // Sainte-Dévote T1 outer wall
-      { start: 1126, end: 1198, side: -1, altBlue: true  }, // Mirabeau Haute T5 outer
-      { start: 1272, end: 1354, side:  1, altBlue: false }, // Fairmont Hairpin T6 outer
-      { start: 1368, end: 1416, side: -1, altBlue: false }, // Mirabeau Bas T7 outer
-      { start: 1442, end: 1504, side: -1, altBlue: true  }, // Portier T8 outer
       { start: 2088, end: 2178, side:  1, altBlue: false }, // Nouvelle Chicane T10-11 tunnel exit!
-      { start: 2380, end: 2436, side:  1, altBlue: true  }, // Tabac T12 outer
-      { start: 2536, end: 2616, side:  1, altBlue: false }, // Louis Chiron T13-14 outer
-      { start: 2712, end: 2784, side: -1, altBlue: false }, // Piscine Chicane T15-16 harbor side
       { start: 2714, end: 2782, side:  1, altBlue: true  }, // Piscine Chicane T15-16 inland side
-      { start: 2918, end: 2982, side: -1, altBlue: false }, // La Rascasse T17 outer
-      { start: 3014, end: 3068, side: -1, altBlue: false }, // Antony Noghès T18-19 outer
     ];
 
     for (const tz of tecZones) {
@@ -1409,6 +1157,8 @@ export function buildMonacoScenery(world, track, helpers) {
     const sp = track.sampleSmoothAtS(s);
     const yaw = Math.atan2(sp.fx, sp.fz);
     for (const side of [-1, 1]) {
+      // The real street has a planted wall only round Mirabeau and the inside of the hairpin
+      if (!((side === 1 && s >= 1112 && s <= 1262) || (side === -1 && s >= 1262 && s <= 1352) || (side === 1 && s >= 1362 && s <= 1405))) continue;
       // Keep Port Hercule harbor open on left (-1) from Portier to Rascasse so yachts & sea shine!
       if (side === -1 && s >= 1510 && s <= 2965) continue;
       // Keep pit lane corridor open on right (+1)
@@ -1426,8 +1176,7 @@ export function buildMonacoScenery(world, track, helpers) {
       if (!isBoxClearOfTrackAndPit(track, pitCfg, wx, wz, 0.72, 3.18, wYaw, sp.y, sp.y + 5.8, 0.28)) continue;
 
       // Taller hillside retaining walls on uphill cliff sides (Beau Rivage left, Massenet left, Mirabeau right!)
-      const isCliffSide = (side === -1 && s >= 285 && s <= 725) || (side === 1 && s >= 990 && s <= 1255);
-      const wallScaleY = isCliffSide ? 1.85 : 0.78;
+      const wallScaleY = 0.62;
       const topY = sp.y + 3.1 * wallScaleY - 0.15;
 
       tmpObj.position.set(wx, sp.y + 1.55 * wallScaleY - 0.15, wz);
@@ -1573,23 +1322,24 @@ export function buildMonacoScenery(world, track, helpers) {
   const tunWallTex = createTunnelWallTexture();
   const tunWallMat = new THREE.MeshStandardMaterial({
     map: tunWallTex,
-    emissive: 0x161c24,
-    emissiveIntensity: 0.45,
-    roughness: 0.82,
+    emissive: 0xffc069,
+    emissiveMap: tunWallTex,
+    emissiveIntensity: 0.62,
+    roughness: 0.7,
     metalness: 0.08,
     side: THREE.DoubleSide,
   });
   const tunRoofMat = new THREE.MeshStandardMaterial({
-    color: 0x262c34,
-    emissive: 0x101318,
-    emissiveIntensity: 0.55,
+    color: 0x5a4a34,
+    emissive: 0x4a3212,
+    emissiveIntensity: 0.8,
     roughness: 0.90,
     metalness: 0.04,
     side: THREE.DoubleSide,
   });
   const tunExtMat = new THREE.MeshStandardMaterial({ map: stoneWallTex, color: 0xd0c6b5, roughness: 0.82, metalness: 0.03 });
-  const tunLedMat = new THREE.MeshBasicMaterial({ color: 0xffe6b3, side: THREE.DoubleSide });
-  const tunChevMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide });
+  const tunLedMat = new THREE.MeshBasicMaterial({ color: 0xffdc94, side: THREE.DoubleSide });
+  const tunPillarMat = new THREE.MeshStandardMaterial({ map: stoneWallTex, color: 0xd9bd8a, emissive: 0x9a6a24, emissiveIntensity: 0.4, roughness: 0.85 });
 
   // Solid ribbed acoustic concrete interior right wall (+1); flip U so tunnel banners & EXIT signs read left-to-right!
   const rWallGeo = buildBarrierWall(track, tunStart, tunEnd, tunSteps, (sp) => sp.hw + 2.42, tunH, false);
@@ -1628,10 +1378,10 @@ export function buildMonacoScenery(world, track, helpers) {
   world.add(new THREE.Mesh(lintelGeo, tunExtMat));
 
   // Double-row warm amber/LED recessed overhead luminaire strips
-  for (const lx of [-2.25, 2.25]) {
+  for (const edge of [-1, 1]) { // a line of lamps along each side, as in the real tunnel
     const ledGeo = buildTrackRibbon(
       track, tunStart + 5, tunEnd - 5, tunSteps,
-      () => [lx - 0.18, lx + 0.18],
+      (sp) => [edge * (sp.hw + 0.5) - 0.26, edge * (sp.hw + 0.5) + 0.26],
       () => [tunH - 0.08, tunH - 0.08],
       0.1,
       false
@@ -1639,12 +1389,34 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(new THREE.Mesh(ledGeo, tunLedMat));
   }
 
+  // Amber lamplight on the road, fading out at both mouths
+  {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const g = c.getContext('2d');
+    for (let y = 0; y < 128; y++) {
+      const k = Math.min(1, y / 16, (127 - y) / 16);
+      const gr = g.createLinearGradient(0, 0, 64, 0);
+      for (const [p, v] of [[0, 0.95], [0.25, 0.6], [0.5, 0.42], [0.75, 0.6], [1, 0.95]]) gr.addColorStop(p, `rgb(${Math.round(112 * v * k)},${Math.round(76 * v * k)},${Math.round(12 * v * k)})`);
+      g.fillStyle = gr;
+      g.fillRect(0, y, 64, 1);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const geo = buildTrackRibbon(track, tunStart, tunEnd, 120, (sp) => [-(sp.hw + 1.9), sp.hw + 1.9], () => [0.03, 0.03], 1 / (tunEnd - tunStart), false);
+    const glow = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      map: t, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8,
+    }));
+    glow.renderOrder = 3;
+    world.add(glow);
+  }
+
   // Transverse reinforced-concrete ceiling ribs + suspended turbine ventilation fans + seaside limestone arcade pillars!
   const pillarGeo = new THREE.BoxGeometry(1.18, tunH, 1.55);
   const ribGeo = new THREE.BoxGeometry(16.0, 0.42, 0.72);
   const fanGeo = new THREE.CylinderGeometry(0.42, 0.42, 2.35, 10);
   fanGeo.rotateX(Math.PI * 0.5);
-  const chevGeo = new THREE.BoxGeometry(0.10, 0.55, 0.85);
   const portalArchMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.55 });
   const portalStripeMat = new THREE.MeshBasicMaterial({ color: 0xce1126 });
 
@@ -1670,7 +1442,7 @@ export function buildMonacoScenery(world, track, helpers) {
     const ry = Math.atan2(sp.fx, sp.fz);
     if (i % 2 === 0) {
       const pOff = -(sp.hw + 2.55);
-      const pil = new THREE.Mesh(pillarGeo, tunExtMat);
+      const pil = new THREE.Mesh(pillarGeo, tunPillarMat);
       pil.position.set(sp.x + sp.rx * pOff, sp.y + tunH * 0.5, sp.z + sp.rz * pOff);
       pil.rotation.y = ry;
       world.add(pil);
@@ -1690,13 +1462,6 @@ export function buildMonacoScenery(world, track, helpers) {
         world.add(fan);
       }
     }
-    if (i % 3 === 1) {
-      const cOff = sp.hw + 2.22;
-      const ch = new THREE.Mesh(chevGeo, tunChevMat);
-      ch.position.set(sp.x + sp.rx * cOff, sp.y + 1.92, sp.z + sp.rz * cOff);
-      ch.rotation.y = ry;
-      world.add(ch);
-    }
     if (i === 0 || i === tunSteps) {
       const hdr = new THREE.Group();
       hdr.position.set(sp.x, sp.y, sp.z);
@@ -1715,22 +1480,14 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // Luxury terraced Riviera hotel blocks perched above the Tunnel Louis II roof slab (authentic 3-5 story height!)
-  const modernMat = new THREE.MeshStandardMaterial({ map: modernTex, roughness: 0.56, metalness: 0.14 });
-  for (let s = tunStart + 26; s <= tunEnd - 26; s += 36) {
+  // Terraced hotel blocks on the tunnel roof, balconies towards the sea
+  for (let s = tunStart + 20; s <= tunEnd - 18; s += 31) {
     const sp = track.sampleSmoothAtS(s);
-    const h = 10 + ((s * 17) % 10);
-    const off = sp.hw * 0.35 + 4.0;
-    const bx = sp.x + sp.rx * off;
-    const bz = sp.z + sp.rz * off;
-    const blk = new THREE.Mesh(new THREE.BoxGeometry(16.5, h, 31.0), modernMat);
-    blk.position.set(bx, sp.y + tunH + 1.35 + h * 0.5, bz);
-    blk.rotation.y = Math.atan2(sp.fx, sp.fz);
-    world.add(blk);
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(17.1, 0.75, 31.6), whiteTrimMat);
-    roofTrim.position.set(bx, sp.y + tunH + 1.35 + h + 0.35, bz);
-    roofTrim.rotation.y = Math.atan2(sp.fx, sp.fz);
-    world.add(roofTrim);
+    const off = sp.hw * 0.35 + 5.0;
+    city.building({
+      x: sp.x + sp.rx * off, z: sp.z + sp.rz * off, nx: -sp.rx, nz: -sp.rz, w: 30, d: 14,
+      street: sp.y + tunH + 1.35, floors: 4 + (Math.round(s) % 3), style: 'modern', detail: 1, shops: false,
+    });
   }
 
   // =========================================================================
@@ -1820,23 +1577,15 @@ export function buildMonacoScenery(world, track, helpers) {
 
       const porticoTex = createCasinoPorticoTexture();
       const porticoMat = new THREE.MeshStandardMaterial({ map: porticoTex, roughness: 0.62 });
-      const casinoFacadeMat = new THREE.MeshStandardMaterial({ map: belleTex, color: 0xf7ecd4, roughness: 0.66 });
-      const mainWing = new THREE.Mesh(new THREE.BoxGeometry(20.0, 13.2, 56.0), casinoFacadeMat);
-      mainWing.position.y = 6.6;
-      casino.add(mainWing);
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.95, 57.4), whiteTrimMat);
-      cornice.position.y = 13.3;
-      casino.add(cornice);
+      const casinoTint = new THREE.Color(0xffedcb);
+      city.building({
+        x: cx, z: cz, nx: spCas.rx, nz: spCas.rz, w: 56, d: 20, street: spCas.y - 0.6, floors: 3, style: 'grand', roof: 'flat', detail: 1, tint: casinoTint,
+      });
 
       // Textured Beaux-Arts projecting portico facing inward (-X = right toward track, staying behind Armco wall!)
       const portico = new THREE.Mesh(new THREE.BoxGeometry(4.8, 14.6, 23.0), porticoMat);
       portico.position.set(-10.8, 7.3, 0);
       casino.add(portico);
-      const gable = new THREE.Mesh(new THREE.ConeGeometry(13.8, 3.6, 4), goldTrimMat);
-      gable.rotation.y = Math.PI * 0.25;
-      gable.scale.set(0.32, 1.0, 1.22);
-      gable.position.set(-11.0, 16.3, 0);
-      casino.add(gable);
       // 8 fluted marble Ionic columns proud of the portico face
       for (let czp = -10.5; czp <= 10.5; czp += 3.0) {
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.40, 10.2, 10), whiteTrimMat);
@@ -1849,14 +1598,15 @@ export function buildMonacoScenery(world, track, helpers) {
 
       // Twin verdigris copper Belle Époque turrets & domes + gold spires + central atrium dome
       for (const dz of [-21.0, 21.0]) {
-        const turret = new THREE.Mesh(new THREE.BoxGeometry(9.8, 16.8, 9.8), casinoFacadeMat);
-        turret.position.set(-5.8, 8.4, dz);
-        casino.add(turret);
+        city.building({
+          x: cx + spCas.rx * 5.8 + spCas.fx * dz, z: cz + spCas.rz * 5.8 + spCas.fz * dz, nx: spCas.rx, nz: spCas.rz,
+          w: 9.8, d: 9.8, street: spCas.y - 0.6, floors: 4, style: 'grand', roof: 'flat', detail: 1, tint: casinoTint,
+        });
         const dome = new THREE.Mesh(new THREE.SphereGeometry(4.6, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), copperDomeMat);
-        dome.position.set(-5.8, 16.6, dz);
+        dome.position.set(-5.8, 18.0, dz);
         casino.add(dome);
         const spire = new THREE.Mesh(new THREE.ConeGeometry(0.38, 2.8, 8), goldTrimMat);
-        spire.position.set(-5.8, 21.8, dz);
+        spire.position.set(-5.8, 23.4, dz);
         casino.add(spire);
       }
       const centerDome = new THREE.Mesh(new THREE.SphereGeometry(7.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), copperDomeMat);
@@ -1893,33 +1643,6 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // 9c. FAIRMONT MONTE-CARLO MULTI-WING CURVED HAIRPIN HOTEL (s = 1280..1338 m, authentic 6-7 story scale!)
-  for (const [hs, extraOff, w, d, h] of [
-    [1304, 13.0, 17.5, 38.0, 18.5],
-    [1262, 12.2, 13.5, 24.0, 16.0],
-    [1344, 12.2, 13.5, 24.0, 15.0],
-  ]) {
-    const spFH = track.sampleSmoothAtS(hs);
-    const fOff = spFH.hw + streetPad + extraOff;
-    const fx = spFH.x + spFH.rx * fOff;
-    const fz = spFH.z + spFH.rz * fOff;
-    const yaw = Math.atan2(spFH.fx, spFH.fz);
-    if (isBoxClearOfTrackAndPit(track, pitCfg, fx, fz, w * 0.5, d * 0.5, yaw, spFH.y - 4, spFH.y + h, 0.8)) {
-      const hotel = new THREE.Group();
-      hotel.position.set(fx, spFH.y - 4.0, fz);
-      hotel.rotation.y = yaw;
-      const core = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), modernMat);
-      core.position.y = h * 0.5;
-      hotel.add(core);
-      for (let fy = 4.5; fy <= h - 1.5; fy += 3.5) {
-        const balc = new THREE.Mesh(new THREE.BoxGeometry(w + 1.6, 0.48, d + 1.6), whiteTrimMat);
-        balc.position.y = fy;
-        hotel.add(balc);
-      }
-      world.add(hotel);
-    }
-  }
-
   // 9d. LA RASCASSE CORNER CAFÉ PAVILION (s = 2947 m, outside left harbor side!)
   {
     const spR = track.sampleSmoothAtS(2947);
@@ -1946,7 +1669,8 @@ export function buildMonacoScenery(world, track, helpers) {
   // 9e. LE ROCHER (THE ROCK OF MONACO — textured limestone cliff massif, cypress canopy & Palais Princier ramparts!)
   {
     const rock = new THREE.Group();
-    rock.position.set(-475, 0, 710);
+    rock.position.set(-300, 0, 655); // right behind La Rascasse, as in life
+    rock.scale.set(0.62, 1, 0.62);
     const cliffMat = new THREE.MeshStandardMaterial({ map: cliffTex, roughness: 0.94 });
     // Sculpted multi-crag Mediterranean limestone headland (true ~62m Rock of Monaco elevation!)
     const crags = [
@@ -1967,7 +1691,7 @@ export function buildMonacoScenery(world, track, helpers) {
     rampart.rotation.y = 0.25;
     rock.add(rampart);
     // Palais Princier de Monaco cream palace wings + towers + terracotta roofs
-    const palaceMat = new THREE.MeshStandardMaterial({ map: belleTex, color: 0xf2dfc0, roughness: 0.72 });
+    const palaceMat = new THREE.MeshStandardMaterial({ color: 0xefdcb8, roughness: 0.8 });
     const palace = new THREE.Mesh(new THREE.BoxGeometry(104, 13, 42), palaceMat);
     palace.position.set(10, 66.5, -14);
     palace.rotation.y = 0.25;
@@ -1990,127 +1714,196 @@ export function buildMonacoScenery(world, track, helpers) {
   }
 
   // =========================================================================
-  // 10. CONTINUOUS CLOSE-UP BELLE ÉPOQUE STREET FACADES + TIERED HILLSIDE SKYLINE!
-  //     Uses oriented box clearance so even shallow 7.5m townhouses hug tight switchbacks!
+  // 10. THE TOWN
+  //     First the streets, stretch by stretch as seen from the cockpit, then the city climbing the hill behind.
   // =========================================================================
-  const belleBlocks = [];
-  const modernBlocks = [];
   const rng = mulberry32(192908);
+  const corners = (b) => {
+    const l = Math.hypot(b.nx, b.nz), nx = b.nx / l, nz = b.nz / l;
+    return { nx, nz, pts: [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, f]) => [b.x - nz * a * b.w / 2 + nx * f * b.d / 2, b.z + nx * a * b.w / 2 + nz * f * b.d / 2]) };
+  };
+  /** Do two footprints overlap? (separating axes) */
+  const overlaps = (A, B, slack = 0.3) => {
+    for (const q of [A, B]) {
+      for (const [ax, az] of [[q.nx, q.nz], [-q.nz, q.nx]]) {
+        let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+        for (const [x, z] of A.pts) { const v = x * ax + z * az; a0 = Math.min(a0, v); a1 = Math.max(a1, v); }
+        for (const [x, z] of B.pts) { const v = x * ax + z * az; b0 = Math.min(b0, v); b1 = Math.max(b1, v); }
+        if (a1 < b0 + slack || b1 < a0 + slack) return false;
+      }
+    }
+    return true;
+  };
+  const tvSpots = (track.tvCameras || []).map((c) => {
+    const p = track.sampleSmoothAtS(c.s);
+    return [p.x + p.rx * c.lat, p.z + p.rz * c.lat];
+  });
+  const free = (b, foot) => {
+    const reach = Math.hypot(b.w, b.d) / 2;
+    for (const [x, z] of tvSpots) if (Math.hypot(x - b.x, z - b.z) < reach + 3) return false;
+    for (const o of placed) {
+      if (Math.hypot(o.x - b.x, o.z - b.z) > o.reach + reach) continue;
+      if (overlaps(foot, o.foot)) return false;
+    }
+    return true;
+  };
+  const claim = (b, foot) => placed.push({ x: b.x, z: b.z, reach: Math.hypot(b.w, b.d) / 2, foot });
+  const lowestGround = (foot) => Math.min(...foot.pts.map(([x, z]) => track.sampleTerrainElevation(x, z)));
+  const pick = (a) => a[Math.floor(rng() * a.length)];
+  {
+    const c = track.sampleSmoothAtS(925);
+    const off = -(c.hw + streetPad + 18.2);
+    const casino = { x: c.x + c.rx * off, z: c.z + c.rz * off, nx: c.rx, nz: c.rz, w: 58, d: 24 };
+    claim(casino, corners(casino));
+    const a = track.sampleSmoothAtS(180), q = track.sampleSmoothAtS(218);
+    const chapel = { x: q.x - q.rx * 16.5 + q.fx * 11.5, z: q.z - q.rz * 16.5 + q.fz * 11.5, nx: -a.fx, nz: -a.fz, w: 16, d: 22 };
+    claim(chapel, corners(chapel));
+  }
 
-  // Pass A: First-row street-hugging Belle Époque facades (tries full depth first, then shallow 7.5m townhouse!)
-  for (let s = 14; s < totalLen; s += 18.5) {
-    const sp = track.sampleSmoothAtS(s);
-    const roadYaw = Math.atan2(sp.fx, sp.fz);
-    for (const side of [-1, 1]) {
-      if (side === -1 && s >= 1495 && s <= 2985) continue; // keep Port Hercule & open sea clear
-      if (side === -1 && s >= 198 && s <= 258) continue;   // Sainte-Dévote Chapel vista
-      if (s >= 870 && s <= 972) continue;                  // Casino Square hero zone
-      if (side === 1 && s >= 1245 && s <= 1360) continue;  // Fairmont Hotel multi-wing zone
-      if (s >= tunStart - 12 && s <= tunEnd + 12) continue;
-      if (side === pitCfg.side && isInPitWrapSpan(s, pitCfg.ribbonStartS - 18, pitCfg.exitRibbonEndS + 18)) continue;
-      if (isInsideGrandstandSpan(s, side)) continue;
-
-      const width = 16.5 + rng() * 3.5;
-      // Authentic Monte-Carlo street-front heights: 3-5 stories along the harborfront, 4-6 stories on uphill streets!
-      const isHarborfront = s >= 1985 && s <= 2965;
-      const height = isHarborfront ? (10.2 + rng() * 6.2) : (11.5 + rng() * 8.2);
-      const mWall = sampleMonacoWallPoint(track, s, side);
-      const bYaw = mWall ? Math.atan2(mWall.fx, mWall.fz) : roadYaw;
-      let placed = false;
-      for (const depth of [11.5 + rng() * 4.5, 7.6]) {
-        const bx = mWall
-          ? (mWall.x + mWall.rx * side * (depth * 0.5 + 2.4))
-          : (sp.x + sp.rx * side * (sp.hw + streetPad + depth * 0.5 + 2.35));
-        const bz = mWall
-          ? (mWall.z + mWall.rz * side * (depth * 0.5 + 2.4))
-          : (sp.z + sp.rz * side * (sp.hw + streetPad + depth * 0.5 + 2.35));
-        if (isInHarborOrSea(bx, bz, 5)) continue;
-        if (!isBoxClearOfTrackAndPit(track, pitCfg, bx, bz, depth * 0.5, width * 0.48, bYaw, sp.y - 2, sp.y + height, 0.55)) {
-          continue;
-        }
-        const rec = { x: bx, y: sp.y - 4.0, z: bz, w: depth, h: height + 4.0, d: width, rot: bYaw, toneIdx: Math.floor(rng() * 7) };
-        if (rng() < 0.80) belleBlocks.push(rec);
-        else modernBlocks.push(rec);
-        placed = true;
+  // [side, from, to, gap behind the barrier, storeys, styles, width, depth, options]
+  const M = 'modern', B = 'belle', G = 'grand', K = 'block', O = 'office';
+  const streets = [
+    [-1, 3092, 3462, 3.2, [7, 9], [M, B, M, K], [17, 25], 14],
+    [-1, 3464, 3530, 14.5, [7, 9], [M, B], [17, 24], 14],
+    [-1, 276, 470, 2.2, [5, 7], [B, B, K, B], [15, 22], 12],
+    [-1, 470, 640, 2.2, [5, 7], [B, G, B, M], [16, 24], 13],
+    [-1, 640, 872, 2.6, [4, 5], [G, G, B], [24, 32], 15],
+    [1, 712, 868, 8.5, [5, 6], [B, G], [18, 26], 14],
+    [1, 880, 975, 31, [5, 6], [G, B], [20, 28], 14],
+    [-1, 978, 1122, 2.4, [6, 8], [M, B, M], [16, 24], 14],
+    [1, 980, 1104, 7.0, [5, 8], [M, K, B], [18, 26], 14],
+    [-1, 1122, 1262, 5.5, [7, 10], [M, M, K], [18, 26], 15],
+    [1, 1256, 1362, 4.2, [7, 8], [M], [13, 15], 15], // the big hotel round the hairpin
+    [-1, 1352, 1420, 4.0, [5, 7], [M, K], [15, 22], 13],
+    [1, 1400, 1568, 3.4, [5, 8], [M, B, K], [16, 24], 13],
+    [-1, 3006, 3091, 3.4, [5, 7], [B, M, B], [15, 20], 12, true], // built out over the water's edge
+    [1, 1990, 2208, 3.0, [4, 6], [M, B, K], [18, 26], 12],
+    [1, 2212, 2372, 13.5, [3, 4], [B, M, K], [18, 26], 11],
+    [1, 2372, 2430, 3.2, [4, 6], [M], [14, 20], 12],
+    [1, 2430, 2536, 14.0, [4, 5], [M, K], [18, 24], 11],
+    [1, 2536, 2628, 3.2, [4, 5], [M, M, B], [14, 20], 11],
+    [1, 2716, 2780, 3.2, [3, 4], [M], [14, 18], 9],
+    [1, 2905, 3080, 3.4, [3, 4], [B, M], [12, 16], 9],
+  ];
+  for (const [side, from, to, gap, storeys, styles, widths, depth, shore] of streets) {
+    for (let s = from; s < to;) {
+      const w = widths[0] + rng() * (widths[1] - widths[0]);
+      const style = pick(styles);
+      const floors = storeys[0] + Math.floor(rng() * (storeys[1] - storeys[0] + 1));
+      let used = 5;
+      for (const [ww, dd] of [[w, depth], [w * 0.8, depth * 0.75], [11, 7.5]]) {
+        const sm = wrapS(s + ww / 2, totalLen);
+        const sp = track.sampleSmoothAtS(sm);
+        const wall = sampleMonacoWallPoint(track, sm, side) || { x: sp.x + sp.rx * side * (sp.hw + streetPad), z: sp.z + sp.rz * side * (sp.hw + streetPad), rx: sp.rx, rz: sp.rz };
+        const b = { x: wall.x + wall.rx * side * (gap + dd / 2), z: wall.z + wall.rz * side * (gap + dd / 2), nx: -wall.rx * side, nz: -wall.rz * side, w: ww, d: dd };
+        if (!shore && isInHarborOrSea(b.x, b.z, 3)) continue;
+        const yaw = Math.atan2(sp.fx, sp.fz);
+        const top = sp.y + 4 + floors * 3.6 + 4;
+        const foot = corners(b);
+        const y0 = Math.min(sp.y - 2.5, lowestGround(foot) - 1.5); // the walls may reach down to a lower street
+        if (!isBoxClearOfTrackAndPit(track, pitCfg, b.x, b.z, dd * 0.5, ww * 0.5, yaw, y0 + 1.5, top, 0.35)) continue;
+        if (!free(b, foot)) continue;
+        claim(b, foot);
+        city.building({ ...b, street: sp.y - 0.1, y0, floors, style, detail: 2, shops: gap < 8 });
+        used = ww + (rng() < 0.12 ? 5 : 0.25);
         break;
       }
-      void placed;
+      s += used;
     }
   }
 
-  // Pass B: Dense second-row & cliffside terraced Belle Époque + realistic modern Riviera skyline
-  for (let i = 0; i < 5200 && (belleBlocks.length + modernBlocks.length) < 490; i++) {
-    const x = -1140 + rng() * 1980;
-    const z = -1200 + rng() * 1880;
-    if (isInHarborOrSea(x, z, 20)) continue;
-    const baseY = track.sampleTerrainElevation(x, z);
-    if (baseY < 5.5) continue;
-    // Scale taller modern towers back onto the distant hillside slope instead of towering directly beside the track!
+  // The city on the hill: streets run across the slope and balconies look at the sea
+  // Asking for the ground height walks the whole lap, so the hill reads it from a 36 m grid filled in as it goes.
+  const gridHeights = new Map();
+  const node = (i, k) => {
+    const key = i * 4096 + k;
+    let y = gridHeights.get(key);
+    if (y === undefined) gridHeights.set(key, y = track.sampleTerrainElevation(i * 36, k * 36));
+    return y;
+  };
+  const hillAt = (x, z) => {
+    const i = Math.floor(x / 36), k = Math.floor(z / 36), u = x / 36 - i, v = z / 36 - k;
+    return (node(i, k) * (1 - u) + node(i + 1, k) * u) * (1 - v) + (node(i, k + 1) * (1 - u) + node(i + 1, k + 1) * u) * v;
+  };
+  const hillCount = IS_PHONE ? 460 : 1150;
+  for (let i = 0, n = 0; i < 12000 && n < hillCount; i++) {
+    const near = i % 3 !== 0;
+    const west = i % 4 === 1; // the slope straight behind the start, in view for a third of the lap
+    const x = west ? -800 + rng() * 420 : near ? -760 + rng() * 1130 : -1380 + rng() * 1800;
+    const z = west ? -260 + rng() * 700 : near ? -860 + rng() * 1150 : -1420 + rng() * 1900;
+    if (isInHarborOrSea(x, z, 16)) continue;
+    if (placed.some((o) => (o.x - x) ** 2 + (o.z - z) ** 2 < 121)) continue; // somebody lives here already
+    const ground = hillAt(x, z);
+    if (ground < 5.5 || ground > 235) continue;
     let minD2 = Infinity;
     for (let k = 0; k < track.count; k += 4) {
       const p = track.points[k];
-      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-      if (d2 < minD2) minD2 = d2;
+      minD2 = Math.min(minD2, (x - p.x) ** 2 + (z - p.z) ** 2);
     }
-    const isFarHillside = minD2 > 135 * 135;
-    const isModern = rng() < (isFarHillside ? 0.48 : 0.30);
-    const w = isModern ? (16 + rng() * 16) : (14 + rng() * 16);
-    const d = isModern ? (14 + rng() * 16) : (13 + rng() * 16);
-    const h = isModern
-      ? (isFarHillside ? (24 + rng() * 24) : (17 + rng() * 15))
-      : (12.5 + rng() * 12.5);
-    const halfR = Math.hypot(w, d) * 0.52;
-    if (!isClearOfTrackAndPit(track, pitCfg, x, z, halfR, baseY - 2, baseY + h, 4.2)) continue;
-    const rec = { x, y: baseY - 8.0, z, w, h: h + 8.0, d, rot: rng() * Math.PI, toneIdx: Math.floor(rng() * 7) };
-    if (isModern) modernBlocks.push(rec);
-    else belleBlocks.push(rec);
+    const dist = Math.sqrt(minD2);
+    if (rng() < (ground - 130) / 120) continue; // thins out up the mountain
+    // Downhill direction, which is where the fronts look
+    const gx = hillAt(x - 14, z) - hillAt(x + 14, z);
+    const gz = hillAt(x, z - 14) - hillAt(x, z + 14);
+    const steep = Math.hypot(gx, gz);
+    const face = steep > 1.2 ? Math.atan2(gx, gz) : Math.atan2(0.75, 0.66);
+    const a = Math.round((face + (rng() - 0.5) * 0.3) / 0.2) * 0.2;
+    const r = rng();
+    const tower = r < 0.2 && dist > 90;
+    const style = tower ? pick([M, K, O]) : pick([B, B, M, K, M]);
+    const floors = tower ? 10 + Math.floor(rng() * 9) : dist < 90 ? 4 + Math.floor(rng() * 4) : 4 + Math.floor(rng() * 6);
+    const b = { x, z, nx: Math.sin(a), nz: Math.cos(a), w: tower ? 18 + rng() * 10 : 18 + rng() * 22, d: tower ? 15 + rng() * 5 : 12 + rng() * 4 };
+    const h = floors * 3.3 + 8;
+    if (dist < 90 && !isClearOfTrackAndPit(track, pitCfg, x, z, Math.hypot(b.w, b.d) * 0.5, ground - 4, ground + h, 3)) continue;
+    const foot = corners(b);
+    if (!free(b, foot)) continue;
+    claim(b, foot);
+    const feet = foot.pts.map(([px, pz]) => hillAt(px, pz));
+    city.building({ ...b, street: Math.max(...feet) - 0.5, y0: Math.min(...feet) - 7, floors, style, detail: dist < 130 && style === M && !IS_PHONE ? 1 : 0 });
+    n++;
   }
 
-  const rivieraTints = [0xf7eedc, 0xf2dfc2, 0xf0d2b6, 0xeadbc5, 0xf9f3e8, 0xe8c5a8, 0xe5dfd5];
-  const roofTints = [0xa84b36, 0x943f2d, 0xb85a40, 0x873b2c];
-  const cTmp = new THREE.Color();
+  // Trees where the onboard shows them
+  const plant = (kind, s, side, off, size = 1) => {
+    const sm = wrapS(s, totalLen);
+    const sp = track.sampleSmoothAtS(sm);
+    off = Math.max(off, kind === 'cypress' ? 1 : 2.7 * size - 0.9); // crowns stay behind the fence
+    const x = sp.x + sp.rx * side * (sp.hw + streetPad + off), z = sp.z + sp.rz * side * (sp.hw + streetPad + off);
+    if (isInHarborOrSea(x, z, 1.5) || sampleMonacoWallPoint(track, sm, side)) return;
+    if (!isClearOfTrackAndPit(track, pitCfg, x, z, (kind === 'cypress' ? 1 : 2.7 * size) - 1.1, sp.y, sp.y + 9, 0)) return;
+    if ((track.tvCameras || []).some((c, i) => Math.sign(c.lat) === side && Math.hypot(tvSpots[i][0] - x, tvSpots[i][1] - z) < 62)) return; // keep the replay cameras' view open
+    const t = { x, z, nx: 0, nz: 1, w: 1.6, d: 1.6 };
+    if (!free({ ...t, w: 0.1, d: 0.1 }, corners(t))) return;
+    treeSpots.push({ x, y: Math.max(track.sampleTerrainElevation(x, z), sp.y - 1.2) - 0.2, z, kind, size });
+  };
+  const avenue = (kind, side, from, to, step, off, size = 1) => {
+    for (let s = from; s < to; s += step * (0.8 + rng() * 0.4)) plant(kind, s, side, off + (rng() - 0.5) * 0.8, size * (0.85 + rng() * 0.3));
+  };
+  avenue('round', -1, 3100, 3365, 24, 1.9, 0.62);
+  avenue('pine', 1, 310, 690, 27, 2.4, 0.72);
+  avenue('round', 1, 712, 872, 10, 4.6, 1.05);
+  avenue('pine', 1, 882, 972, 11, 8, 1.15);
+  avenue('round', 1, 882, 972, 9, 24, 1.2);
+  avenue('round', 1, 980, 1104, 9, 4.2, 1.1);
+  avenue('cypress', 1, 1112, 1255, 7, 4.6, 1.1);
+  avenue('round', 1, 1118, 1250, 10, 9, 1.2);
+  avenue('pine', -1, 1126, 1262, 18, 3.2, 0.9);
+  avenue('cypress', -1, 1268, 1346, 6, 4.0, 1);
+  avenue('round', -1, 1270, 1346, 8, 8, 1.1);
+  avenue('pine', 1, 1362, 1480, 13, 2.6, 0.8);
+  avenue('pine', 1, 2374, 2440, 12, 2.6, 0.85);
+  avenue('pine', 1, 2536, 2628, 22, 2.6, 0.8);
+  avenue('round', 1, 2905, 3075, 12, 1.9, 0.8);
 
-  if (belleBlocks.length) {
-    const bMat = new THREE.MeshStandardMaterial({ map: belleTex, roughness: 0.72, metalness: 0.04 });
-    const bInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bMat, belleBlocks.length);
-    const rGeo = new THREE.ConeGeometry(0.74, 0.34, 4);
-    rGeo.rotateY(Math.PI * 0.25);
-    const rInst = new THREE.InstancedMesh(rGeo, new THREE.MeshStandardMaterial({ roughness: 0.78 }), belleBlocks.length);
-    belleBlocks.forEach((b, i) => {
-      tmpObj.position.set(b.x, b.y + b.h * 0.5, b.z);
-      tmpObj.rotation.set(0, b.rot, 0);
-      tmpObj.scale.set(b.w, b.h, b.d);
-      tmpObj.updateMatrix();
-      bInst.setMatrixAt(i, tmpObj.matrix);
-      cTmp.setHex(rivieraTints[b.toneIdx % rivieraTints.length]);
-      bInst.setColorAt(i, cTmp);
-
-      const rh = Math.min(5.2, Math.min(b.w, b.d) * 0.34);
-      tmpObj.position.set(b.x, b.y + b.h + rh * 0.45, b.z);
-      tmpObj.scale.set(b.w * 1.04, rh, b.d * 1.04);
-      tmpObj.updateMatrix();
-      rInst.setMatrixAt(i, tmpObj.matrix);
-      cTmp.setHex(roofTints[i % roofTints.length]);
-      rInst.setColorAt(i, cTmp);
-    });
-    bInst.instanceColor.needsUpdate = true;
-    rInst.instanceColor.needsUpdate = true;
-    world.add(bInst, rInst);
-  }
-
-  if (modernBlocks.length) {
-    const mInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), modernMat, modernBlocks.length);
-    modernBlocks.forEach((b, i) => {
-      tmpObj.position.set(b.x, b.y + b.h * 0.5, b.z);
-      tmpObj.rotation.set(0, b.rot, 0);
-      tmpObj.scale.set(b.w, b.h, b.d);
-      tmpObj.updateMatrix();
-      mInst.setMatrixAt(i, tmpObj.matrix);
-      cTmp.setHex(i % 3 === 0 ? 0xe5edf4 : rivieraTints[b.toneIdx % rivieraTints.length]);
-      mInst.setColorAt(i, cTmp);
-    });
-    mInst.instanceColor.needsUpdate = true;
-    world.add(mInst);
+  // The climb from Sainte-Dévote looks down over the harbour: only a low stone parapet on that side
+  for (const [side, from, to] of [[1, 290, 704], [-1, 1424, 1566]]) {
+    let prev = null;
+    for (let s = from; s <= to; s += 4) {
+      const sp = track.sampleSmoothAtS(s), off = side * (sp.hw + streetPad + 1.3);
+      const q = [sp.x + sp.rx * off, sp.z + sp.rz * off, sp.y - 0.2];
+      if (prev) city.lowWall(prev[0], prev[1], q[0], q[1], prev[2], q[2], 1.25);
+      prev = q;
+    }
   }
 
   // =========================================================================
@@ -2128,7 +1921,7 @@ export function buildMonacoScenery(world, track, helpers) {
       palmSpots.push({ x: px, y: py - 0.1, z: pz, sc: 0.90 + rng() * 0.34, rot: rng() * Math.PI * 2 });
     }
   }
-  for (let s = 240; s <= 1520; s += 34) {
+  for (const s of [1412, 1428, 1500, 1514, 1528, 1542]) {
     const sp = track.sampleSmoothAtS(s);
     for (const side of [-1, 1]) {
       const off = side * (sp.hw + streetPad + 3.6);
@@ -2225,4 +2018,27 @@ export function buildMonacoScenery(world, track, helpers) {
     });
     world.add(poleInst, globeInst);
   }
+
+  // Marshals at their posts, and people along the parapets
+  const people = [];
+  const stand = (s, side, off, marshal) => {
+    const sm = wrapS(s, totalLen);
+    const sp = track.sampleSmoothAtS(sm);
+    const wall = sampleMonacoWallPoint(track, sm, side) || { x: sp.x + sp.rx * side * (sp.hw + streetPad), z: sp.z + sp.rz * side * (sp.hw + streetPad), rx: sp.rx, rz: sp.rz };
+    const x = wall.x + wall.rx * side * off, z = wall.z + wall.rz * side * off;
+    const t = { x, z, nx: 0, nz: 1, w: 0.1, d: 0.1 };
+    if (!free(t, corners(t)) || isInPitWrapSpan(sm, pitCfg.ribbonStartS - 10, pitCfg.exitRibbonEndS + 10) && side === pitCfg.side) return;
+    people.push({ x, y: sp.y - 0.1, z, yaw: Math.atan2(-wall.rx * side, -wall.rz * side), marshal });
+  };
+  for (const [s, side] of [[60, -1], [208, -1], [262, -1], [330, 1], [520, 1], [700, 1], [742, 1], [868, -1], [884, 1], [965, 1], [1090, 1], [1135, -1], [1180, -1], [1262, 1], [1300, 1], [1340, 1], [1372, -1], [1440, -1], [1490, -1], [1545, -1], [2060, 1], [2128, 1], [2185, 1], [2390, 1], [2440, 1], [2560, -1], [2612, 1], [2706, -1], [2766, 1], [2930, -1], [2960, -1], [3030, -1], [3064, -1], [3240, -1]]) {
+    for (let k = 0; k < 2 + Math.floor(rng() * 3); k++) stand(s + k * 1.1, side, 0.95 + rng() * 0.6, true);
+  }
+  for (const [side, from, to, step] of [[1, 300, 702, 1.5], [1, 884, 972, 1.0], [-1, 2230, 2520, 2.2], [-1, 2640, 2920, 2.2], [-1, 1424, 1560, 2.6]]) {
+    for (let s = from; s < to; s += step * (0.4 + rng() * 1.3)) stand(s, side, side > 0 && s < 710 ? 0.75 + rng() * 0.2 : 1.2 + rng() * 2.4, false);
+  }
+  buildMonacoPeople(world, people);
+
+  world.add(buildMonacoStreetPaint(track));
+  buildMonacoTrees(world, treeSpots);
+  city.addTo(world);
 }

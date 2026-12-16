@@ -15,8 +15,8 @@ import {
   buildMonacoCatchFences,
   createMonacoTerrainTexture,
   createMonacoSidewalkTexture,
-  createMonacoArmcoTexture,
 } from './monacoScenery.js';
+import { buildMonacoBarriers } from './monacoCity.js';
 import {
   createMonzaArmcoTexture,
   buildCircuitCatchFences,
@@ -342,6 +342,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     : tex.kerbMap;
   if (kerbTex && kerbTex.isTexture) kerbTex._isSharedCircuitTex = true;
 
+  const isMonacoScene = (track.theme?.scenery || '') === 'monaco';
   // 1. Main Banked Asphalt Ribbon (2150 C1 Catmull-Rom segments = ~2.0m arcs -> silky-smooth white lines at every hairpin!)
   const asphaltGeo = buildTrackRibbon(
     track, 0, track.totalLength, 2150,
@@ -396,6 +397,11 @@ export function buildInterlagosWorld(scene, track, tex) {
         roughnessFactor = clamp(roughnessFactor * (0.85 + rMacro * 0.26) - glint * 0.16, 0.32, 0.98);`
       );
   };
+  if (isMonacoScene) { // ordinary city streets: paler, smoother and drier than a race track
+    asphaltMat.color.setRGB(2.25, 2.14, 1.98);
+    asphaltMat.normalScale.set(0.26, 0.26);
+    asphaltMat.roughness = 1.0;
+  }
   const asphaltMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   asphaltMesh.receiveShadow = true;
   world.add(asphaltMesh);
@@ -470,9 +476,9 @@ export function buildInterlagosWorld(scene, track, tex) {
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
   const runoffMat = streetPad
     ? new THREE.MeshStandardMaterial({
-        color: 0x3b414a,
+        color: isMonacoScene ? 0x56585a : 0x3b414a,
         normalMap: tex.asphaltNormal,
-        normalScale: new THREE.Vector2(0.50, 0.50),
+        normalScale: new THREE.Vector2(0.30, 0.30),
         roughness: 0.88,
         metalness: 0.04,
         polygonOffset: true,
@@ -511,7 +517,6 @@ export function buildInterlagosWorld(scene, track, tex) {
   // - Caps inside corner width strictly below 0.58*R (prevents hairpin self-folds at T1/T2/T8/T10/T12!)
   // - Anchors outer edge to carved terrain elevation instead of extrapolating road banking (sp.ry * 35m!) skyward
   // - Explicitly clamps every vertex below any nearby non-adjacent track segment or Pit Lane corridor!
-  const isMonacoScene = (track.theme?.scenery || '') === 'monaco';
   const vergeTex = isMonacoScene ? createMonacoSidewalkTexture() : tex.grassMap.clone();
   if (!isMonacoScene) {
     vergeTex.repeat.set(1.2, 1.0);
@@ -678,7 +683,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     polygonOffsetUnits: -1,
   });
   const paintedKerbMat = new THREE.MeshStandardMaterial({
-    map: tex.kerbMap,
+    map: isMonacoScene ? kerbTex : tex.kerbMap,
     normalMap: tex.asphaltNormal,
     normalScale: new THREE.Vector2(0.18, 0.18),
     roughness: 0.78,
@@ -928,12 +933,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   // 7. True Matte Weathered Concrete Safety Barriers (or custom F1 2026 flush Armco/sponsor atlases for Monaco, Monza & Interlagos!)
   const hasFlushBarrierAtlas = isMonacoScene || isMonzaScene || isInterlagos;
   const wallMat = isMonacoScene
-    ? new THREE.MeshStandardMaterial({
-        map: createMonacoArmcoTexture(),
-        roughness: 0.46,
-        metalness: 0.34,
-        envMapIntensity: 0.85,
-      })
+    ? null // Monaco's boards change along the lap: see buildMonacoBarriers
     : isMonzaScene
       ? new THREE.MeshStandardMaterial({
           map: createMonzaArmcoTexture(),
@@ -982,6 +982,8 @@ export function buildInterlagosWorld(scene, track, tex) {
   const monacoRightPt = isMonacoScene
     ? (_, s) => sampleMonacoWallPoint(track, s, 1)
     : (isMonzaScene ? (_, s) => sampleMonzaWallPoint(track, s, 1) : null);
+  if (isMonacoScene) world.add(...buildMonacoBarriers(track, buildBarrierWall, getLeftOff, getRightOff, monacoLeftPt, monacoRightPt, 1.18));
+  else {
   const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true, monacoLeftPt);
   const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true, monacoRightPt);
   if (hasFlushBarrierAtlas) {
@@ -1000,6 +1002,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   lw.castShadow = rw.castShadow = false;
   lw.receiveShadow = rw.receiveShadow = true;
   world.add(lw, rw);
+  }
 
   // Visible Wire Catch-Fence Mesh & Steel Posts:
   // On Monaco, Monza & Interlagos, use dedicated FIA Grade 1 dark gunmetal two-tier angled catch-fences!
@@ -2504,6 +2507,11 @@ function _buildGrandstands(world, track, tex) {
       const slopeLen = Math.hypot(gs.depth, h - 2.2);
       const slopeAng = Math.atan2(h - 2.2, gs.depth);
       const seating = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.85, buildLen - 0.2), crowdMat);
+      if (track.theme?.scenery === 'monaco') {
+        // Rows of people run along the stand (the box's own mapping has them running up it)
+        const q = seating.geometry.attributes.position, t = seating.geometry.attributes.uv;
+        for (let v = 8; v < 12; v++) t.setXY(v, q.getZ(v) / 48, 0.5 - (gs.side * q.getX(v)) / slopeLen);
+      }
       seating.position.set(0, 2.2 + (h - 2.2) * 0.5, 0);
       seating.rotation.z = gs.side > 0 ? -slopeAng : slopeAng;
       seating.receiveShadow = true;
@@ -2735,6 +2743,17 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
     metalness: 0.0,
   });
   if (!isMonacoTerrain) _injectOrganicGrassShader(terrainMat);
+  if (isMonacoTerrain) { // bare paving and rock down in the town, green scrub up the mountain
+    const col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const patch = 22 * Math.sin(x * 0.021 + z * 0.013) + 14 * Math.sin(z * 0.037 - x * 0.019);
+      const k = Math.max(0, Math.min(1, (pos.getY(i) + patch - 62) / 70)) * 0.9;
+      col[i * 3] = 1 - k * 0.62; col[i * 3 + 1] = 1 - k * 0.44; col[i * 3 + 2] = 1 - k * 0.72;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    terrainMat.vertexColors = true;
+  }
   const terrain = new THREE.Mesh(geo, terrainMat);
   terrain.receiveShadow = true;
   world.add(terrain);

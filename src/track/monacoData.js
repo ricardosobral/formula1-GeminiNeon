@@ -89,13 +89,12 @@ export const BRAKING_ZONES = [
 
 // Continuous Monte-Carlo temporary grandstands framing Boulevard Albert 1er, Massenet & the full Port Hercule waterfront!
 export const GRANDSTANDS = [
-  { name: 'Tribune X (Start/Finish)', start: 3165, end: 3328, side: -1, offset: 3.6, depth: 10.5, tiers: 9, roof: true,  color: '#f1f5f9' },
-  { name: 'Tribune A (Sainte Dévote)',start: 28,   end: 184,  side: -1, offset: 3.6, depth: 10.5, tiers: 9, roof: true,  color: '#e5e7eb' },
-  { name: 'Tribune B (Massenet)',     start: 685,  end: 785,  side: -1, offset: 4.0, depth: 8.5,  tiers: 7, roof: false, color: '#f8fafc' },
+  // The main straight and Massenet have apartment blocks right behind the fence, not stands
+  { name: 'Tribune A (Sainte Dévote)',start: 128,  end: 190,  side: -1, offset: 3.6, depth: 8.5,  tiers: 8, roof: false, color: '#e5e7eb' },
   { name: 'Tribune K1-K3 (Harbor)',   start: 2215, end: 2368, side:  1, offset: 3.4, depth: 8.0,  tiers: 8, roof: false, color: '#e2e8f0' },
   { name: 'Tribune K4-K6 (Tabac)',    start: 2432, end: 2536, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: false, color: '#f1f5f9' },
   { name: 'Tribune L-M (Piscine N)',  start: 2628, end: 2716, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: false, color: '#e5e7eb' },
-  { name: 'Tribune N-O-T (Piscine S)',start: 2778, end: 2902, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: true,  color: '#f1f5f9' },
+  { name: 'Tribune N-O-T (Piscine S)',start: 2778, end: 2902, side:  1, offset: 3.6, depth: 8.5,  tiers: 9, roof: false, color: '#f1f5f9' },
 ];
 
 export const BRIDGES = [
@@ -117,7 +116,7 @@ export const TV_CAMERAS = [
   { id: '09', s: 2138, lat:  11, h: 5.6, name: 'Nouvelle Chicane' },
   { id: '10', s: 2407, lat:  11, h: 5.8, name: 'Tabac Yacht Quay' },
   { id: '11', s: 2578, lat:  11, h: 6.4, name: 'Swimming Pool S' },
-  { id: '12', s: 2947, lat: -10, h: 5.4, name: 'La Rascasse Hairpin' },
+  { id: '12', s: 2947, lat: -10, h: 7.6, name: 'La Rascasse Hairpin' },
 ];
 
 // Authentic Monaco RIGHT-SIDE (+1, between Boulevard Albert 1er & Port Hercule / Piscine!) Pit Lane!
@@ -153,7 +152,7 @@ export const PIT_CONFIG = {
 };
 
 export const THEME = {
-  kerbPalette: ['#ce1126', '#f8fafc', '#ce1126'], // Principality of Monaco Red & White kerbs!
+  kerbPalette: ['#ce1126', '#f1f2f0'], // plain red and white blocks
   flagColors: ['#ce1126', '#f8fafc', '#ce1126'],
   scenery: 'monaco',
   streetBarrierPad: 2.15, // Authentic tight Monaco Armco / concrete street walls (~14.6m wall-to-wall!)

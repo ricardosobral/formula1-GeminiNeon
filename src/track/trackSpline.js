@@ -839,9 +839,12 @@ export class TrackSpline {
         y = y * (1 - seaMask) + (-2.4) * seaMask;
       } else {
         // Steep limestone Monte-Carlo cliff backdrop north & west of the circuit
-        const northCliff = z < -495 ? smooth(-495, -1180, z) * 92.0 : 0;
-        const westCliff = x < -410 ? smooth(-410, -1120, x) * 78.0 : 0;
-        y = base + hills * 0.55 + (northCliff + westCliff) * blend;
+        // The mountain stands right behind the town: about 250 m up within a kilometre of the harbour
+        const northCliff = z < -470 ? smooth(-470, -1400, z) * 215.0 : 0;
+        const westCliff = x < -400 ? smooth(-400, -1350, x) * 205.0 : 0;
+        const gap = Math.max(0, -260 - (x + z)); // the ground between the two arms of the circuit climbs inland too
+        const ravines = 1 + 0.16 * Math.sin(x * 0.0061 + z * 0.0035) + 0.1 * Math.sin(z * 0.013 - x * 0.007);
+        y = base + hills * 0.55 + (northCliff + westCliff + Math.min(70, gap * 0.11)) * blend * ravines;
       }
     } else if (scenery === 'interlagos') {
       // Lower basin toward Guarapiranga & Billings lakes (South-East & South-West valleys)
