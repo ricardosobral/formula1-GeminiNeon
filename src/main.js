@@ -7178,8 +7178,8 @@ class InterlagosSim {
         wn.spinPivot.rotation.x = pp.wheels[i].spinAngle;
         if (wn.isFront) wn.steerPivot.rotation.y = -pp.steerAngle;
         const rawBump = pp.wheels[i].bumpY || 0;
-        const wDisp = rawBump > 0.004 ? rawBump + 0.006 : rawBump;
-        cm._wheelDispY[i] = wDisp;
+        const wTarget = rawBump + Math.min(1, rawBump / 0.008) * 0.006;
+        const wDisp = rp.playing ? cm.wheelTravel.ease(i, wTarget, Math.min(0.1, dt)) : cm.wheelTravel.snap(i, wTarget);
         wn.steerPivot.position.y = wn.baseY + wDisp;
         if (cm.brakeDiscMats[i] && !(i > 0 && cm.sharedBrakeDisc)) {
           const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 640) / 420));

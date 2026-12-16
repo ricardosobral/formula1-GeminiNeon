@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { WheelTravel, wheelTarget } from './wheelTravel.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import {
   buildFia2026UnifiedBody,
@@ -2442,8 +2443,6 @@ const VISUAL_RIDE_LIFT = 0;
 const VISUAL_RAKE_RAD = 0;
 // The bodywork sits this far back relative to the wheels (the wheels keep their places: z = 1.68 and -1.92).
 const CHASSIS_SHIFT_Z = -0.057;
-// One dial for how much the wheels move over the road's small imperfections on asphalt (1 = as tuned, 0 = none).
-const ROAD_RIPPLE = 1.0;
 const VISUAL_HUB_SHIFT = 0.031; // matches r=0.376m tire center vs 0.345m legacy nominal hub!
 
 export class F1CarModel {
@@ -2714,7 +2713,8 @@ export class F1CarModel {
     this._hRollVel = 0;
     this._hPitchVel = 0;
     this._lastSyncTime = null;
-    this._wheelDispY = [0, 0, 0, 0];
+    this.wheelTravel = new WheelTravel();
+    this._wheelDispY = this.wheelTravel.y;
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._tmpDir = new THREE.Vector3();
     this._tmpOuter = new THREE.Vector3();
@@ -4731,10 +4731,8 @@ export class F1CarModel {
       this.sidewallMat.opacity = 1.0 - blurFrac * 0.88;
     }
 
-    const speedBumpGain = Math.min(1, spd / 24);
-    const roadDt = this._lastRoadTime == null ? 1 / 60 : Math.max(0.001, Math.min(0.04, Math.abs(timeSec - this._lastRoadTime)));
+    const wheelDt = this._lastRoadTime == null ? 1 / 60 : Math.min(0.1, Math.abs(timeSec - this._lastRoadTime));
     this._lastRoadTime = timeSec;
-    if (!this._roadSlow) this._roadSlow = [0, 0, 0, 0];
     for (let i = 0; i < 4; i++) {
       const w = phys.wheels[i];
       const node = this.wheelNodes[i];
@@ -4747,45 +4745,17 @@ export class F1CarModel {
       node.steerPivot.rotation.z = node.sideSign * node.baseCamber + casterGain;
       node.spinPivot.rotation.x = w.spinAngle;
 
-      // Wheel height above the road. On a kerb the wheel climbs it and hammers over its teeth (kerbMicro belongs to
-      // that). On asphalt the wheel follows the road's own small imperfections - see roadTravel below - and the tyre
-      // flattens slightly under load. The larger movement of the suspension comes from the BODY leaning on its
-      // springs (phys.pitch / roll).
-      const kerbMicro =
-        (Math.sin(sTrack * 0.47 + i * 1.73) * 0.0042 +
-          Math.sin(sTrack * 1.38 + i * 2.91) * 0.0024 +
-          Math.sin(sTrack * 3.15 + i * 0.85) * 0.0012) *
-        speedBumpGain;
-      // No road is perfectly flat. The surface is given small ripples 3 to 12 m long (a few millimetres high), partly
-      // shared by both sides of the car and partly each side's own, rougher on some stretches of the lap than others.
-      // Each wheel reads the surface at its own place, so the rears meet a ripple just after the fronts.
-      // The suspension only takes up the QUICK part of that: anything slower than about 3.5 times a second lifts the
-      // whole car instead, so the wheels work visibly at speed and hardly at all when crawling. (Before this the
-      // wheels bobbed on a fixed rhythm that had nothing to do with the road.)
-      const wheelS = sTrack + (node.isFront ? 1.68 : -1.92);
-      const sd = node.sideSign > 0 ? 0 : 1;
-      const rough = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(wheelS * 0.0171 + 0.6) * Math.sin(wheelS * 0.0067 + 2.2));
-      const roadH =
-        (Math.sin(wheelS * 2.027) * 0.0019 +
-          Math.sin(wheelS * 0.827 + 1.1) * 0.0034 +
-          Math.sin(wheelS * 1.282 + 0.7 + sd * 2.3) * 0.0027 +
-          Math.sin(wheelS * 0.537 + 2.9 + sd * 4.1) * 0.0040) *
-        rough * ROAD_RIPPLE;
-      this._roadSlow[i] += (roadH - this._roadSlow[i]) * Math.min(1, roadDt * 22);
-      const roadTravel = (roadH - this._roadSlow[i]) * speedBumpGain;
-      const loadSquash = Math.max(-0.005, Math.min(0.005, ((w.fz || 2800) - 2800) * -0.0000007));
-      const wheelBump = w.bumpY || 0;
-      const wheelRumble = w.rumble || 0;
-      // Independent per-wheel sawtooth hammer strictly on the wheel(s) riding a raised kerb (other side stays smooth!)
-      const wheelSaw = (spd > 2.0 && wheelBump > 0.008 && wheelRumble > 0.08)
-        ? Math.max(0, Math.sin(((sTrack + (w.isFront ? 1.8 : -1.8)) / toothM) * Math.PI * 2)) * Math.min(0.011, wheelBump * 0.14)
-        : 0;
-      const rawDisp = wheelBump > 0.004
-        ? Math.max(wheelBump + 0.005, wheelBump + 0.005 + wheelSaw + kerbMicro * 0.35 + loadSquash * 0.2)
-        : wheelBump + roadTravel + loadSquash;
-      const targetDisp = Math.max(-0.014, Math.min(0.12, rawDisp));
-      const dispBlend = targetDisp > this._wheelDispY[i] ? 0.78 : 0.38;
-      this._wheelDispY[i] += (targetDisp - this._wheelDispY[i]) * dispBlend;
+      // Wheel height above the road: climbs kerbs, sways gently on asphalt. See wheelTravel.js. The larger movement
+      // of the suspension comes from the BODY leaning on its springs (phys.pitch / roll).
+      this.wheelTravel.ease(i, wheelTarget({
+        lift: w.bumpY || 0,
+        rumble: w.rumble || 0,
+        fz: w.fz || 2800,
+        s: sTrack + (node.isFront ? 1.68 : -1.92),
+        side: node.sideSign > 0 ? 0 : 1,
+        speed: spd,
+        toothM,
+      }), wheelDt);
       node.steerPivot.position.y = node.baseY + this._wheelDispY[i];
 
       if (!this.isGhost && !(i > 0 && this.sharedBrakeDisc)) {
