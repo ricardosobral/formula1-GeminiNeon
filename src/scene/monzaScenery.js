@@ -1,3 +1,4 @@
+import { IS_PHONE } from '../phone.js';
 import * as THREE from 'three';
 import { createMonacoCatchFenceTexture } from './monacoScenery.js';
 import { resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
@@ -1573,13 +1574,17 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     const nearGrandstand = (s, side) =>
       gsList.some((gs) => gs.side === side && isInPitWrapSpan(s, wrapS(gs.start - 14, totalLen), wrapS(gs.end + 14, totalLen)));
 
+    const woodRows = IS_PHONE ? 3 : 6;
+    // The same clearings the scattered park trees keep: banking, Villa Reale, paddock
+    const clearOfLandmarks = (x, z) =>
+      Math.hypot(x + 95, z - 565) > 135 && Math.hypot(x + 210, z + 560) > 125 && Math.hypot(x + 740, z + 220) > 95 && Math.hypot(x + 475, z - 260) > 68;
     const woodCorridors = [
-      [740,  1760, 14], // Curva Biassono (Curva Grande) & Biassono Straight
-      [1945, 2145, 13], // Roggia -> Lesmo 1
-      [2315, 2505, 13], // Lesmo 1 -> Lesmo 2
-      [2640, 3570, 14], // Curva del Serraglio & Banking Bridge approach
-      [3910, 4760, 16], // Rettilineo Opposto (Back Straight)
-      [5145, 5460, 18], // Parabolica exit woodland edge
+      [740,  1760, 10], // Curva Biassono (Curva Grande) & Biassono Straight
+      [1945, 2145, 10], // Roggia -> Lesmo 1
+      [2315, 2505, 10], // Lesmo 1 -> Lesmo 2
+      [2640, 3570, 10], // Curva del Serraglio & Banking Bridge approach
+      [3910, 4760, 11], // Rettilineo Opposto (Back Straight)
+      [5145, 5460, 13], // Parabolica exit woodland edge
     ];
     for (const [s0, s1, step] of woodCorridors) {
       for (let s = s0; s <= s1; s += step) {
@@ -1588,15 +1593,16 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
           if (side === pitCfg.side && isInPitWrapSpan(s, pitCfg.ribbonStartS - 25, pitCfg.exitRibbonEndS + 25)) continue;
           if (nearGrandstand(s, side)) continue;
           const hasGrav = track.hasGravelAt(s, side, 8.0);
-          // Place 2 staggered rows of towering royal oaks cleanly outside barriers & catch-fences
-          for (let row = 0; row < 2; row++) {
-            const distFromEdge = (hasGrav ? 29.0 : 22.2) + row * 12.5 + rng() * 6.5;
+          // Six staggered rows, taller towards the back: from the car the park reads as solid forest, not a row of trees
+          for (let row = 0; row < woodRows; row++) {
+            const distFromEdge = (hasGrav ? 28.0 : 20.6) + row * 8.5 + rng() * 5.5;
             const lat = side * (sp.hw + distFromEdge);
-            const tx = sp.x + sp.rx * lat + (rng() - 0.5) * 4.5;
-            const tz = sp.z + sp.rz * lat + (rng() - 0.5) * 4.5;
-            if (!isClearOfTrack(track, tx, tz, hasGrav ? 26.8 : 20.8)) continue;
+            const tx = sp.x + sp.rx * lat + sp.fx * (row % 2) * step * 0.5 + (rng() - 0.5) * 4.5;
+            const tz = sp.z + sp.rz * lat + sp.fz * (row % 2) * step * 0.5 + (rng() - 0.5) * 4.5;
+            if (!isClearOfTrack(track, tx, tz, hasGrav ? 26.0 : 19.6)) continue;
+            if (!clearOfLandmarks(tx, tz)) continue;
             const ty = track.sampleTerrainElevation(tx, tz);
-            treeSpecs.push({ x: tx, y: ty, z: tz, sc: 1.08 + rng() * 0.85, rot: rng() * Math.PI * 2 });
+            treeSpecs.push({ x: tx, y: ty, z: tz, sc: 1.25 + row * 0.16 + rng() * 0.7, rot: rng() * Math.PI * 2 });
           }
         }
       }
@@ -1605,18 +1611,15 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
       const trunkGeo = new THREE.CylinderGeometry(0.22, 0.42, 6.0, 7);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2c1e, roughness: 0.96 });
       const crownGeo = createBotanicalCanopyGeo();
-      const crownMat = new THREE.MeshStandardMaterial({
-        map: tex?.foliageMap || null,
-        alphaTest: 0.36,
-        side: THREE.DoubleSide,
-        roughness: 0.86,
-        metalness: 0.0,
+      const crownMat = new THREE.MeshLambertMaterial({
+        map: tex?.foliageMap || null, alphaTest: 0.36, side: THREE.DoubleSide,
+        emissiveMap: tex?.foliageMap || null, emissive: 0x2c3030, // daylight filtering through, so the shaded side is not black
       });
       const tInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpecs.length);
       const cInst = new THREE.InstancedMesh(crownGeo, crownMat, treeSpecs.length * 2);
       const dummy = new THREE.Object3D();
       const cTmp = new THREE.Color();
-      const oakShades = [0x9eb88c, 0x89a87a, 0x769668, 0xb0c69a, 0x6b8b5e];
+      const oakShades = [0xb4b092, 0x9c9c82, 0x8a8c74, 0xc2ba9a, 0x7e8268];
       treeSpecs.forEach((tr, i) => {
         dummy.position.set(tr.x, tr.y + 2.7 * tr.sc - 0.6, tr.z);
         dummy.rotation.set(0, tr.rot, 0);

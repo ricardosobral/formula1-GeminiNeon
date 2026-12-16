@@ -36,6 +36,56 @@ function inRangePeriodic(s, start, end, total) {
   return s >= start || s <= end;
 }
 
+/** Minimise the sum of curvature squared times length along the line, sliding each sample across the road. */
+function refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, passes) {
+  const n = lat.length;
+  const x = new Float64Array(n), z = new Float64Array(n);
+  const nx = new Float64Array(n), nz = new Float64Array(n), w = new Float64Array(n);
+  for (let i = 0; i < n; i++) { x[i] = px[i] + rx[i] * lat[i]; z[i] = pz[i] + rz[i] * lat[i]; }
+  const refresh = () => {
+    for (let i = 0; i < n; i++) {
+      const a = (i + n - 1) % n, b = (i + 1) % n;
+      const dx = x[b] - x[a], dz = z[b] - z[a];
+      const len = Math.hypot(dx, dz) || 1;
+      nx[i] = -dz / len;
+      nz[i] = dx / len;
+      const ds = Math.max(0.6, len * 0.5);
+      w[i] = 1 / (ds * ds * ds);
+    }
+  };
+  const bend = (i) => {
+    const a = (i + n - 1) % n, b = (i + 1) % n;
+    return (x[a] - 2 * x[i] + x[b]) * nx[i] + (z[a] - 2 * z[i] + z[b]) * nz[i];
+  };
+  for (const stride of [4, 2, 1]) {
+    for (let it = 0; it < passes; it++) {
+      if (it % 10 === 0) refresh();
+      for (let i0 = 0; i0 < n; i0 += stride) {
+        const i = (i0 + (it % stride)) % n;
+        // Move a smooth bump `stride` samples wide, so long gentle changes settle quickly too
+        let g = 0, h = 0;
+        for (let j = -stride; j <= stride; j++) {
+          const q = (i + j + n) % n, a = (q + n - 1) % n, b = (q + 1) % n;
+          const B = (k) => Math.max(0, 1 - Math.abs(k) / stride);
+          const d = B(j - 1) * (rx[a] * nx[q] + rz[a] * nz[q]) - 2 * B(j) * (rx[q] * nx[q] + rz[q] * nz[q])
+            + B(j + 1) * (rx[b] * nx[q] + rz[b] * nz[q]);
+          g += w[q] * bend(q) * d;
+          h += w[q] * d * d;
+        }
+        if (h < 1e-12) continue;
+        const move = -g / h;
+        for (let j = 1 - stride; j < stride; j++) {
+          const q = (i + j + n) % n;
+          const v = Math.max(-limL[q], Math.min(limR[q], lat[q] + move * (1 - Math.abs(j) / stride)));
+          lat[q] = v;
+          x[q] = px[q] + rx[q] * v;
+          z[q] = pz[q] + rz[q] * v;
+        }
+      }
+    }
+  }
+}
+
 export class TrackSpline {
   constructor(trackDef) {
     if (!trackDef || !Array.isArray(trackDef.samples) || trackDef.samples.length < 16) {
@@ -157,6 +207,7 @@ export class TrackSpline {
     const px = new Float64Array(n), pz = new Float64Array(n);
     const rx = new Float64Array(n), rz = new Float64Array(n);
     const limL = new Float64Array(n), limR = new Float64Array(n);
+    const lineCfg = this.def.racingLine || null; // optional per-track line settings (tight street circuits)
     for (let i = 0; i < n; i++) {
       px[i] = this.points[i].x;
       pz[i] = this.points[i].z;
@@ -164,8 +215,8 @@ export class TrackSpline {
       rz[i] = this.rights[i].z;
       const si = this.sValues[i];
       // Kiss painted green-yellow-white apex kerbs closely (1.30m margin where kerbs exist, 1.56m on bare wall edges!)
-      const mL = this.hasKerbAt(si, -1) ? 1.30 : 1.56;
-      const mR = this.hasKerbAt(si,  1) ? 1.30 : 1.56;
+      const mL = this.hasKerbAt(si, -1) ? lineCfg?.kerbMargin ?? 1.30 : lineCfg?.edgeMargin ?? 1.56;
+      const mR = this.hasKerbAt(si,  1) ? lineCfg?.kerbMargin ?? 1.30 : lineCfg?.edgeMargin ?? 1.56;
       limL[i] = Math.max(2.2, this.points[i].hw - mL);
       limR[i] = Math.max(2.2, this.points[i].hw - mR);
     }
@@ -206,6 +257,10 @@ export class TrackSpline {
         }
       }
     }
+
+    // The passes above bend-smooth per sample, not per metre. Round a hairpin the samples bunch up on the inside, so
+    // that makes hugging the apex look free and the line ends up far too tight. This refines it in real metres.
+    if (lineCfg?.perMetre) refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, lineCfg.passes ?? 900);
 
     // Gentle 2-pass polish filter for C2-continuous steering transitions
     let cur = Array.from(lat);
@@ -683,7 +738,8 @@ export class TrackSpline {
       }
     }
 
-    if (over <= 4.2) {
+    // How far the paved strip beside the white line reaches: most circuits have a painted apron, old Monza has grass
+    if (over <= (this.def.pavedVerge ?? 4.2)) {
       return {
         ...proj,
         surface: SURFACE.RUNOFF,

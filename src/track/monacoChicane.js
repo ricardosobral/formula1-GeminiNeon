@@ -1,6 +1,6 @@
 /**
  * Shared single-source-of-truth geometry for Monaco's open Nouvelle Chicane harbor esplanade
- * (immediately after Tunnel Louis II exit, s = 1988 .. 2212 m).
+ * (immediately after Tunnel Louis II exit, s = 1974 .. 2204 m).
  *
  * In real Monaco / F1 2026, once cars burst out of Tunnel Louis II onto Quai des États-Unis,
  * the track opens into a wide paved asphalt harbor plaza rather than tight snake walls hugging
@@ -15,8 +15,8 @@
  * - `trackSpline.js`     (smooth drivable paved asphalt surface throughout the open harbor plaza)
  */
 
-export const MONACO_CHICANE_S0 = 1988;
-export const MONACO_CHICANE_S1 = 2212;
+export const MONACO_CHICANE_S0 = 1974;
+export const MONACO_CHICANE_S1 = 2204;
 
 export function isMonacoTrack(track) {
   return (track?.theme?.scenery || '') === 'monaco';
@@ -99,7 +99,7 @@ export function getMonacoChicaneData(track) {
 
 /**
  * Samples the smooth world-space wall position & orientation at arc-length `s` for `side` (-1 left, +1 right).
- * Returns `null` outside Monaco's open Nouvelle Chicane span `[1988, 2212]`.
+ * Returns `null` outside Monaco's open Nouvelle Chicane span `[1974, 2204]`.
  */
 export function sampleMonacoWallPoint(track, s, side) {
   if (!isInMonacoOpenChicane(track, s)) return null;
@@ -181,7 +181,7 @@ export function evaluateMonacoChicaneWalls(track, px, pz, wallInset = 0.28) {
 
 /**
  * Quick test for scenery/building/palm placement: true if `(x, z)` falls within `margin` meters
- * of the open Nouvelle Chicane paved harbor esplanade (between L and R walls across s = 1988..2212).
+ * of the open Nouvelle Chicane paved harbor esplanade (between L and R walls across s = 1974..2204).
  */
 export function isInsideMonacoChicanePlaza(track, x, z, margin = 0) {
   if (!isMonacoTrack(track)) return false;

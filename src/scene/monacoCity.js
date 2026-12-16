@@ -609,22 +609,22 @@ function paintBoards() {
 
 // [from, to, left board, right board] in metres round the lap
 const BOARD_PLAN = [
-  [0, 300, 'vuitton', 'vuitton'],
-  [300, 520, 'steel', 'heuer'],
-  [520, 700, 'heuer', 'heuer'],
-  [700, 880, 'sales', 'sales'],
-  [880, 990, 'casino', 'casino'],
-  [990, 1250, 'aramcoG', 'aramcoG'],
-  [1250, 1405, 'formula', 'formula'],
-  [1405, 1574, 'amex', 'lenovo'],
-  [1574, 1980, 'tunnelL', 'steel'],
-  [1980, 2215, 'qatar', 'qatar'],
-  [2215, 2370, 'vuitton', 'sales'],
-  [2370, 2525, 'formula', 'formula'],
-  [2525, 2700, 'beer', 'beer'],
-  [2700, 2792, 'cruise', 'cruise'],
-  [2792, 2925, 'aws', 'aws'],
-  [2925, 3085, 'pirelli', 'pirelli'],
+  [0, 297, 'vuitton', 'vuitton'],
+  [297, 517, 'steel', 'heuer'],
+  [517, 698, 'heuer', 'heuer'],
+  [698, 869, 'sales', 'sales'],
+  [869, 988, 'casino', 'casino'],
+  [988, 1232, 'aramcoG', 'aramcoG'],
+  [1232, 1418, 'formula', 'formula'],
+  [1418, 1569, 'amex', 'lenovo'],
+  [1569, 1967, 'tunnelL', 'steel'],
+  [1967, 2207, 'qatar', 'qatar'],
+  [2207, 2361, 'vuitton', 'sales'],
+  [2361, 2521, 'formula', 'formula'],
+  [2521, 2699, 'beer', 'beer'],
+  [2699, 2797, 'cruise', 'cruise'],
+  [2797, 2930, 'aws', 'aws'],
+  [2930, 3085, 'pirelli', 'pirelli'],
   [3085, 3337, 'vuitton', 'vuitton'],
 ];
 
@@ -698,7 +698,7 @@ export function buildMonacoStreetPaint(track) {
   solid(2005, 2082, f(0.14)); dashed(2215, 2366, f(0.0)); solid(2444, 2520, f(-0.22)); dashed(2444, 2520, f(0.46), 1.6, 1.6);
   dashed(2625, 2694, f(0.1)); dashed(2790, 2905, f(-0.34), 3, 2); dashed(2790, 2905, f(0.4));
   dashed(2990, 3012, f(0.2));
-  for (const [s, k] of [[78, -0.35], [384, -0.45], [1016, 0.28], [1032, 0.28], [1060, -0.4], [1534, -0.05], [1610, -0.05], [1720, -0.05], [1830, -0.05], [1940, -0.05], [2250, 0.5], [2820, 0.04]]) {
+  for (const [s, k] of [[78, -0.35], [381, -0.45], [1014, 0.28], [1030, 0.28], [1058, -0.4], [1530, -0.05], [1605, -0.05], [1711, -0.05], [1818, -0.05], [1927, -0.05], [2242, 0.5], [2825, 0.04]]) {
     arrow(s, halfWidth(s) * k);
   }
 

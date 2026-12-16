@@ -17,6 +17,7 @@ export const COMPOUNDS = {
 // 8-speed F1 seamless-shift gearbox tuned for Interlagos (322 km/h base, 342 km/h DRS+ERS)
 const GEAR_RATIOS = [0, 3.15, 2.42, 1.94, 1.60, 1.35, 1.16, 1.01, 0.89];
 const FINAL_DRIVE = 3.55;
+const GEAR_TORQUE = [0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0];
 const WHEEL_RADIUS = 0.36; // 18-inch F1 wheel outer radius (720mm diameter)
 const WHEEL_INERTIA_F = 2.4;
 const WHEEL_INERTIA_R = 4.8; // includes reflected gearbox/halfshaft inertia!
@@ -60,6 +61,7 @@ export function bodyRollForAccel(ay) {
 export class F1Physics {
   constructor(track) {
     this.track = track;
+    this._applyTrackDrive();
 
     // 2025/2026 Ground-Effect F1 Physical Parameters
     this.mass = 798;        // kg
@@ -99,8 +101,23 @@ export class F1Physics {
     this.resetAtS(track.defaultTeleportS ?? 4282); // Start slightly behind Start/Finish line on grid P1!
   }
 
+  /**
+   * How the car is set up for this track (`drive` in the track's data file). A track without one drives exactly as
+   * before: the original gearbox, drag and brakes.
+   */
+  _applyTrackDrive() {
+    const d = this.track?.def?.drive || {};
+    this.gearRatios = d.gears || GEAR_RATIOS;
+    this.gearTorque = d.gearTorque || GEAR_TORQUE;
+    this.dragMul = d.drag ?? 1;
+    this.brakeMul = d.brake ?? 1;
+    this.powerMul = d.power ?? 1;
+    this.downforceMul = d.downforce ?? 1;
+  }
+
   setTrack(newTrack) {
     this.track = newTrack;
+    this._applyTrackDrive();
     this.resetAtS(newTrack.defaultTeleportS ?? 0);
   }
 
@@ -354,7 +371,7 @@ export class F1Physics {
   }
 
   _rpmFromWheelSpeed(omegaAvg, gear) {
-    const gr = gear === -1 ? 2.85 : GEAR_RATIOS[clamp(gear, 1, 8)];
+    const gr = gear === -1 ? 2.85 : this.gearRatios[clamp(gear, 1, 8)];
     const ratio = gr * FINAL_DRIVE;
     return clamp(Math.abs(omegaAvg) * ratio * (60 / (2 * Math.PI)), 4200, 13400);
   }
@@ -548,7 +565,7 @@ export class F1Physics {
     this.dirtyAir = this.slipstream * clamp(Math.abs(this.ayFilt) / 14.0, 0, 1);
 
     const q = 0.5 * this.rho * this.refArea * this.vLong * Math.abs(this.vLong);
-    const clTotal = 4.35;
+    const clTotal = 4.35 * this.downforceMul;
     const baseFrontShare = this.setup.frontWingPct / 100;
     // Pitching nose down under braking increases front aero share (+2.8%), squatting under throttle reduces it!
     const pitchAeroShift = clamp(-this.axFilt * 0.0014, -0.030, 0.030);
@@ -581,7 +598,7 @@ export class F1Physics {
     // 2026 Straight Mode dual-wing low-drag (-34% cd: 0.88 -> 0.58) stacked with slipstream tow (-17%)!
     const baseCd = this.drsActive ? 0.58 : 0.88;
     const cd = baseCd * (1 - 0.17 * this.slipstream);
-    const dragForce = q * cd;
+    const dragForce = q * cd * this.dragMul;
 
     // 6. Dynamic 4-Wheel Vertical Load Transfer (plus rear unloading onto the skid plank when straddling tall kerbs!)
     const effectiveG = Math.max(3.5, this.g + verticalCurveAccel);
@@ -765,9 +782,9 @@ export class F1Physics {
     }
     this.tcCut += (tcCutNow - this.tcCut) * Math.min(1, dt * 32);
 
-    const totalGearRatio = (inReverse ? 2.85 : GEAR_RATIOS[clamp(this.gear, 1, 8)]) * FINAL_DRIVE;
+    const totalGearRatio = (inReverse ? 2.85 : this.gearRatios[clamp(this.gear, 1, 8)]) * FINAL_DRIVE;
     // Snappy authentic F1 low-gear torque map (allows genuine standing-start & hairpin-exit wheelspin!)
-    const gearTorqueMap = inReverse ? 0.56 : ([0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0][this.gear] ?? 1.0);
+    const gearTorqueMap = inReverse ? 0.56 : (this.gearTorque[this.gear] ?? 1.0) * this.powerMul;
     let iceTorque = this._engineTorque(this.rpm, inReverse ? this.brake : effThrottle) * gearTorqueMap;
     if (!inReverse && this.launchQualityTimer > 0 && this.speed < 56) {
       const fade = Math.min(1, this.launchQualityTimer / 0.95);
@@ -813,7 +830,7 @@ export class F1Physics {
     const lockTorque = omegaDiff * (180 + 780 * diffLock) * (0.35 + 0.65 * (inReverse ? this.brake : effThrottle));
 
     // Aero-matched F1 carbon-ceramic brake calipers (in Reverse, throttle pedal serves as the service brake!)
-    const maxBrakeTotal = 16600; // N*m hydraulic + BBW total across 4 wheels
+    const maxBrakeTotal = 16600 * this.brakeMul; // N*m hydraulic + BBW total across 4 wheels
     const frontBias = this.setup.brakeBiasPct / 100;
     const activeBrakePedal = inReverse ? this.throttle : this.brake;
     const baseBrakeF = 0.5 * maxBrakeTotal * frontBias * activeBrakePedal;
@@ -1290,7 +1307,7 @@ export class F1Physics {
         }
       }
 
-      // Monaco open Nouvelle Chicane harbor plaza (s = 1988..2212): collide with wide straight outer walls
+      // Monaco open Nouvelle Chicane harbor plaza (s = 1974..2204): collide with wide straight outer walls
       // instead of tight snake Armco around the Left-Right-Left kerbs!
       if (isInMonacoOpenChicane(this.track, cp.s)) {
         const ev = evaluateMonacoChicaneWalls(this.track, px, pz, 0.28);

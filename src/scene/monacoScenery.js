@@ -145,7 +145,7 @@ export function createMonacoCatchFenceTexture() {
  * - Two-tier vertical mesh (1.02..3.25 m) + angled inward debris overhang wing (3.25..3.92 m)
  * - Dense dark galvanized vertical I-beam stanchions every 4.2 m with angled top brackets & continuous top/mid rails
  */
-export function buildMonacoCatchFences(world, track, getLeftOff, getRightOff, tunStart = 1574, tunEnd = 1976) {
+export function buildMonacoCatchFences(world, track, getLeftOff, getRightOff, tunStart = 1569, tunEnd = 1963) {
   const totalLen = track.totalLength;
   const fenceTex = createMonacoCatchFenceTexture();
   const fenceMat = new THREE.MeshStandardMaterial({
@@ -776,7 +776,7 @@ export function buildMonacoScenery(world, track, helpers) {
       polygonOffsetUnits: -6,
     });
     // Authentic Monte-Carlo painted pedestrian crossings along public city boulevards
-    for (const zs of [185, 282, 912, 976, 1362, 1515, 2905, 3076]) {
+    for (const zs of [185, 279, 905, 974, 1375, 1511, 2910, 3076]) {
       const zGeo = buildTrackRibbon(
         track, zs - 1.5, zs + 1.5, 2,
         (sp) => [-sp.hw + 0.45, sp.hw - 0.45],
@@ -888,9 +888,9 @@ export function buildMonacoScenery(world, track, helpers) {
       polygonOffsetFactor: -1,
     });
     for (const [hs0, hs1, hSide, hW] of [
-      [2088, 2144, -1, 3.8], // T10 inside left chevron island
-      [2126, 2174,  1, 4.4], // T11 inside right / escape chevron island
-      [2156, 2200, -1, 3.4], // Exit left chevron apron
+      [2074, 2135, -1, 3.8], // T10 inside left chevron island
+      [2115, 2167,  1, 4.4], // T11 inside right / escape chevron island
+      [2148, 2192, -1, 3.4], // Exit left chevron apron
     ]) {
       const hGeo = buildTrackRibbon(
         track, hs0, hs1, 20,
@@ -936,9 +936,9 @@ export function buildMonacoScenery(world, track, helpers) {
 
     const redM = [], whiteM = [], blueM = [], strapM = [];
     const tecZones = [
-      { start: 194,  end: 262,  side: -1, altBlue: false }, // Sainte-Dévote T1 outer wall
-      { start: 2088, end: 2178, side:  1, altBlue: false }, // Nouvelle Chicane T10-11 tunnel exit!
-      { start: 2714, end: 2782, side:  1, altBlue: true  }, // Piscine Chicane T15-16 inland side
+      { start: 194,  end: 259,  side: -1, altBlue: false }, // Sainte-Dévote T1 outer wall
+      { start: 2074, end: 2170, side:  1, altBlue: false }, // Nouvelle Chicane T10-11 tunnel exit!
+      { start: 2713, end: 2787, side:  1, altBlue: true  }, // Piscine Chicane T15-16 inland side
     ];
 
     for (const tz of tecZones) {
@@ -1004,7 +1004,7 @@ export function buildMonacoScenery(world, track, helpers) {
     roughness: 0.84,
     metalness: 0.03,
   });
-  const getQuayW = (s) => (s >= 2585 && s <= 2725 ? 26.5 : 9.2);
+  const getQuayW = (s) => (s >= 2585 && s <= 2724 ? 26.5 : 9.2);
 
   // Build quay deck starting cleanly OUTSIDE sampleMonacoWallPoint(-1) across the open Nouvelle Chicane!
   const quaySteps = 160;
@@ -1013,7 +1013,7 @@ export function buildMonacoScenery(world, track, helpers) {
   const qIdx = [];
   for (let i = 0; i <= quaySteps; i++) {
     const frac = i / quaySteps;
-    const s = 1990 + frac * (2945 - 1990);
+    const s = 1976 + frac * (2948 - 1976);
     const sp = track.sampleSmoothAtS(s);
     const qw = getQuayW(s);
     const mPt = sampleMonacoWallPoint(track, s, -1);
@@ -1077,7 +1077,7 @@ export function buildMonacoScenery(world, track, helpers) {
   const flagWhtGeo = new THREE.BoxGeometry(0.04, 0.42, 1.35);
   const flagPoleM = [], flagRedM = [], flagWhtM = [];
 
-  for (let s = 2005; s <= 2930; s += 16) {
+  for (let s = 1991; s <= 2934; s += 16) {
     const sp = track.sampleSmoothAtS(s);
     const qw = getQuayW(s);
     const mPt = sampleMonacoWallPoint(track, s, -1);
@@ -1089,7 +1089,7 @@ export function buildMonacoScenery(world, track, helpers) {
     tmpObj.updateMatrix();
     bollardMats.push(tmpObj.matrix.clone());
 
-    if (Math.round(s) % 32 === 5 && !(s >= 2610 && s <= 2700)) {
+    if (Math.round(s) % 32 === 5 && !(s >= 2609 && s <= 2699)) {
       const fx = mPt ? (mPt.x - mPt.rx * (qw - 1.3)) : (sp.x - sp.rx * (sp.hw + streetPad + qw - 1.3));
       const fz = mPt ? (mPt.z - mPt.rz * (qw - 1.3)) : (sp.z - sp.rz * (sp.hw + streetPad + qw - 1.3));
       const fwdX = mPt ? mPt.fx : sp.fx;
@@ -1142,7 +1142,7 @@ export function buildMonacoScenery(world, track, helpers) {
   brDownGeo.translate(0, -37.8, 0);
   world.add(new THREE.Mesh(brDownGeo, limestoneMat));
 
-  const mhDownGeo = buildBarrierWall(track, 1110, 1255, 26, (sp) => sp.hw + streetPad + 0.9, 24.0, false);
+  const mhDownGeo = buildBarrierWall(track, 1110, 1250, 36, (sp) => sp.hw + streetPad + (sp.hw < 5.3 ? 0.12 : 0.5), 24.0, false);
   mhDownGeo.translate(0, -23.8, 0);
   world.add(new THREE.Mesh(mhDownGeo, limestoneMat));
 
@@ -1153,20 +1153,20 @@ export function buildMonacoScenery(world, track, helpers) {
   const tWallM = [], tCapM = [], tHedgeM = [];
 
   for (let s = 12; s < totalLen; s += 6.0) {
-    if (s >= 1570 && s <= 1980) continue; // skip Tunnel Louis II
+    if (s >= 1566 && s <= 1967) continue; // skip Tunnel Louis II
     const sp = track.sampleSmoothAtS(s);
     const yaw = Math.atan2(sp.fx, sp.fz);
     for (const side of [-1, 1]) {
       // The real street has a planted wall only round Mirabeau and the inside of the hairpin
-      if (!((side === 1 && s >= 1112 && s <= 1262) || (side === -1 && s >= 1262 && s <= 1352) || (side === 1 && s >= 1362 && s <= 1405))) continue;
+      if (!((side === 1 && s >= 1110 && s <= 1190) || (side === -1 && s >= 1250 && s <= 1300) || (side === 1 && s >= 1375 && s <= 1418))) continue;
       // Keep Port Hercule harbor open on left (-1) from Portier to Rascasse so yachts & sea shine!
-      if (side === -1 && s >= 1510 && s <= 2965) continue;
+      if (side === -1 && s >= 1506 && s <= 2966) continue;
       // Keep pit lane corridor open on right (+1)
       if (side === pitCfg.side && isInPitWrapSpan(s, pitCfg.ribbonStartS - 14, pitCfg.exitRibbonEndS + 14)) continue;
       // Keep grandstand sightlines open
       if (isInsideGrandstandSpan(s, side)) continue;
       // Keep Sainte-Dévote Chapel front vista open
-      if (side === -1 && s >= 205 && s <= 248) continue;
+      if (side === -1 && s >= 205 && s <= 245) continue;
 
       const mPt = sampleMonacoWallPoint(track, s, side);
       const wx = mPt ? (mPt.x + mPt.rx * side * 1.55) : (sp.x + sp.rx * side * (sp.hw + streetPad + 1.52));
@@ -1208,10 +1208,10 @@ export function buildMonacoScenery(world, track, helpers) {
   }
 
   // =========================================================================
-  // 6. STADE NAUTIQUE RAINIER III — OLYMPIC SWIMMING POOL (s = 2655, left quay)
+  // 6. STADE NAUTIQUE RAINIER III — OLYMPIC SWIMMING POOL (s = 2654, left quay)
   // =========================================================================
   {
-    const spPool = track.sampleSmoothAtS(2655);
+    const spPool = track.sampleSmoothAtS(2654);
     const poolGrp = new THREE.Group();
     const poolOff = -(spPool.hw + streetPad + 13.4);
     poolGrp.position.set(spPool.x + spPool.rx * poolOff, spPool.y - 0.06, spPool.z + spPool.rz * poolOff);
@@ -1277,7 +1277,7 @@ export function buildMonacoScenery(world, track, helpers) {
     sternGlow: new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.60 }),
   };
 
-  const quayYachtS = [2025, 2065, 2105, 2185, 2225, 2265, 2305, 2345, 2385, 2435, 2475, 2515, 2555, 2745, 2785, 2825, 2865, 2905];
+  const quayYachtS = [2012, 2052, 2091, 2177, 2217, 2257, 2297, 2337, 2376, 2429, 2469, 2511, 2553, 2746, 2790, 2830, 2870, 2910];
   const yachtRng = mulberry32(192905);
   for (const ys of quayYachtS) {
     const sp = track.sampleSmoothAtS(ys);
@@ -1313,10 +1313,10 @@ export function buildMonacoScenery(world, track, helpers) {
   }
 
   // =========================================================================
-  // 8. F1 2026-GRADE TUNNEL LOUIS II (s = 1580..1970 m, ZERO catchfence inside!)
+  // 8. F1 2026-GRADE TUNNEL LOUIS II (s = 1575..1957 m, ZERO catchfence inside!)
   // =========================================================================
-  const tunStart = 1580;
-  const tunEnd = 1970;
+  const tunStart = 1575;
+  const tunEnd = 1957;
   const tunSteps = 60;
   const tunH = 6.55;
   const tunWallTex = createTunnelWallTexture();
@@ -1497,7 +1497,7 @@ export function buildMonacoScenery(world, track, helpers) {
   // 9a. ÉGLISE SAINTE-DÉVOTE CHAPEL & MULTI-ARCH RAILWAY VIADUCT (facing straight down Boulevard Albert 1er!)
   {
     const spApproach = track.sampleSmoothAtS(180);
-    const spSD = track.sampleSmoothAtS(218);
+    const spSD = track.sampleSmoothAtS(217);
     const cx = spSD.x - spSD.rx * 16.5 + spSD.fx * 11.5;
     const cz = spSD.z - spSD.rz * 16.5 + spSD.fz * 11.5;
     if (isClearOfTrackAndPit(track, pitCfg, cx, cz, 8.2, spSD.y - 2, spSD.y + 24, 1.5)) {
@@ -1566,7 +1566,7 @@ export function buildMonacoScenery(world, track, helpers) {
 
   // 9b. ORNATE GRAND CASINO DE MONTE-CARLO PALACE (authentic historic Belle Époque palace height & zero awning overhang!)
   {
-    const spCas = track.sampleSmoothAtS(925);
+    const spCas = track.sampleSmoothAtS(921);
     const casOff = -(spCas.hw + streetPad + 18.2);
     const cx = spCas.x + spCas.rx * casOff;
     const cz = spCas.z + spCas.rz * casOff;
@@ -1643,9 +1643,9 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
-  // 9d. LA RASCASSE CORNER CAFÉ PAVILION (s = 2947 m, outside left harbor side!)
+  // 9d. LA RASCASSE CORNER CAFÉ PAVILION (s = 2950 m, outside left harbor side!)
   {
-    const spR = track.sampleSmoothAtS(2947);
+    const spR = track.sampleSmoothAtS(2950);
     const rOff = -(spR.hw + streetPad + 7.4);
     const rx = spR.x + spR.rx * rOff;
     const rz = spR.z + spR.rz * rOff;
@@ -1751,11 +1751,11 @@ export function buildMonacoScenery(world, track, helpers) {
   const lowestGround = (foot) => Math.min(...foot.pts.map(([x, z]) => track.sampleTerrainElevation(x, z)));
   const pick = (a) => a[Math.floor(rng() * a.length)];
   {
-    const c = track.sampleSmoothAtS(925);
+    const c = track.sampleSmoothAtS(921);
     const off = -(c.hw + streetPad + 18.2);
     const casino = { x: c.x + c.rx * off, z: c.z + c.rz * off, nx: c.rx, nz: c.rz, w: 58, d: 24 };
     claim(casino, corners(casino));
-    const a = track.sampleSmoothAtS(180), q = track.sampleSmoothAtS(218);
+    const a = track.sampleSmoothAtS(180), q = track.sampleSmoothAtS(217);
     const chapel = { x: q.x - q.rx * 16.5 + q.fx * 11.5, z: q.z - q.rz * 16.5 + q.fz * 11.5, nx: -a.fx, nz: -a.fz, w: 16, d: 22 };
     claim(chapel, corners(chapel));
   }
@@ -1765,25 +1765,25 @@ export function buildMonacoScenery(world, track, helpers) {
   const streets = [
     [-1, 3092, 3462, 3.2, [7, 9], [M, B, M, K], [17, 25], 14],
     [-1, 3464, 3530, 14.5, [7, 9], [M, B], [17, 24], 14],
-    [-1, 276, 470, 2.2, [5, 7], [B, B, K, B], [15, 22], 12],
-    [-1, 470, 640, 2.2, [5, 7], [B, G, B, M], [16, 24], 13],
-    [-1, 640, 872, 2.6, [4, 5], [G, G, B], [24, 32], 15],
-    [1, 712, 868, 8.5, [5, 6], [B, G], [18, 26], 14],
-    [1, 880, 975, 31, [5, 6], [G, B], [20, 28], 14],
-    [-1, 978, 1122, 2.4, [6, 8], [M, B, M], [16, 24], 14],
-    [1, 980, 1104, 7.0, [5, 8], [M, K, B], [18, 26], 14],
-    [-1, 1122, 1262, 5.5, [7, 10], [M, M, K], [18, 26], 15],
-    [1, 1256, 1362, 4.2, [7, 8], [M], [13, 15], 15], // the big hotel round the hairpin
-    [-1, 1352, 1420, 4.0, [5, 7], [M, K], [15, 22], 13],
-    [1, 1400, 1568, 3.4, [5, 8], [M, B, K], [16, 24], 13],
+    [-1, 273, 467, 2.2, [5, 7], [B, B, K, B], [15, 22], 12],
+    [-1, 467, 637, 2.2, [5, 7], [B, G, B, M], [16, 24], 13],
+    [-1, 637, 861, 2.6, [4, 5], [G, G, B], [24, 32], 15],
+    [1, 710, 857, 8.5, [5, 6], [B, G], [18, 26], 14],
+    [1, 869, 973, 31, [5, 6], [G, B], [20, 28], 14],
+    [-1, 976, 1120, 2.4, [6, 8], [M, B, M], [16, 24], 14],
+    [1, 978, 1102, 7.0, [5, 8], [M, K, B], [18, 26], 14],
+    [-1, 1120, 1244, 5.5, [7, 10], [M, M, K], [18, 26], 15],
+    [1, 1238, 1375, 4.2, [7, 8], [M], [13, 15], 15], // the big hotel round the hairpin
+    [-1, 1356, 1432, 4.0, [5, 7], [M, K], [15, 22], 13],
+    [1, 1413, 1564, 3.4, [5, 8], [M, B, K], [16, 24], 13],
     [-1, 3006, 3091, 3.4, [5, 7], [B, M, B], [15, 20], 12, true], // built out over the water's edge
-    [1, 1990, 2208, 3.0, [4, 6], [M, B, K], [18, 26], 12],
-    [1, 2212, 2372, 13.5, [3, 4], [B, M, K], [18, 26], 11],
-    [1, 2372, 2430, 3.2, [4, 6], [M], [14, 20], 12],
-    [1, 2430, 2536, 14.0, [4, 5], [M, K], [18, 24], 11],
-    [1, 2536, 2628, 3.2, [4, 5], [M, M, B], [14, 20], 11],
-    [1, 2716, 2780, 3.2, [3, 4], [M], [14, 18], 9],
-    [1, 2905, 3080, 3.4, [3, 4], [B, M], [12, 16], 9],
+    [1, 1976, 2200, 3.0, [4, 6], [M, B, K], [18, 26], 12],
+    [1, 2204, 2363, 13.5, [3, 4], [B, M, K], [18, 26], 11],
+    [1, 2363, 2424, 3.2, [4, 6], [M], [14, 20], 12],
+    [1, 2424, 2532, 14.0, [4, 5], [M, K], [18, 24], 11],
+    [1, 2532, 2627, 3.2, [4, 5], [M, M, B], [14, 20], 11],
+    [1, 2715, 2785, 3.2, [3, 4], [M], [14, 18], 9],
+    [1, 2910, 3080, 3.4, [3, 4], [B, M], [12, 16], 9],
   ];
   for (const [side, from, to, gap, storeys, styles, widths, depth, shore] of streets) {
     for (let s = from; s < to;) {
@@ -1910,8 +1910,8 @@ export function buildMonacoScenery(world, track, helpers) {
   // 11. SCULPTED ARCHED FEATHERED DATE PALMS (10 curved pinnate fronds/crown!) & GLOBE LAMPS
   // =========================================================================
   const palmSpots = [];
-  for (let s = 2005; s <= 2925; s += 26) {
-    if (s >= 2612 && s <= 2698) continue;
+  for (let s = 1991; s <= 2930; s += 26) {
+    if (s >= 2611 && s <= 2697) continue;
     const sp = track.sampleSmoothAtS(s);
     const mPt = sampleMonacoWallPoint(track, s, -1);
     const px = mPt ? (mPt.x - mPt.rx * 4.4) : (sp.x - sp.rx * (sp.hw + streetPad + 4.4));
@@ -1921,7 +1921,7 @@ export function buildMonacoScenery(world, track, helpers) {
       palmSpots.push({ x: px, y: py - 0.1, z: pz, sc: 0.90 + rng() * 0.34, rot: rng() * Math.PI * 2 });
     }
   }
-  for (const s of [1412, 1428, 1500, 1514, 1528, 1542]) {
+  for (const s of [1424, 1439, 1496, 1510, 1524, 1538]) {
     const sp = track.sampleSmoothAtS(s);
     for (const side of [-1, 1]) {
       const off = side * (sp.hw + streetPad + 3.6);
@@ -1934,7 +1934,7 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
   {
-    const spCas = track.sampleSmoothAtS(925);
+    const spCas = track.sampleSmoothAtS(921);
     const gx = spCas.x + spCas.rx * (spCas.hw + streetPad + 14.5);
     const gz = spCas.z + spCas.rz * (spCas.hw + streetPad + 14.5);
     for (let k = 0; k < 8; k++) {
@@ -1995,7 +1995,7 @@ export function buildMonacoScenery(world, track, helpers) {
   for (let s = 40; s < totalLen; s += 40) {
     if (s >= tunStart - 15 && s <= tunEnd + 15) continue;
     const sp = track.sampleSmoothAtS(s);
-    const side = (s >= 1990 && s <= 2940) ? -1 : ((Math.round(s / 40) % 2 === 0) ? -1 : 1);
+    const side = (s >= 1976 && s <= 2943) ? -1 : ((Math.round(s / 40) % 2 === 0) ? -1 : 1);
     if (side === pitCfg.side && isInPitWrapSpan(s, pitCfg.ribbonStartS - 18, pitCfg.exitRibbonEndS + 18)) continue;
     const mPt = sampleMonacoWallPoint(track, s, side);
     const lx = mPt ? (mPt.x + mPt.rx * side * 1.55) : (sp.x + sp.rx * side * (sp.hw + streetPad + 1.45));
@@ -2030,10 +2030,10 @@ export function buildMonacoScenery(world, track, helpers) {
     if (!free(t, corners(t)) || isInPitWrapSpan(sm, pitCfg.ribbonStartS - 10, pitCfg.exitRibbonEndS + 10) && side === pitCfg.side) return;
     people.push({ x, y: sp.y - 0.1, z, yaw: Math.atan2(-wall.rx * side, -wall.rz * side), marshal });
   };
-  for (const [s, side] of [[60, -1], [208, -1], [262, -1], [330, 1], [520, 1], [700, 1], [742, 1], [868, -1], [884, 1], [965, 1], [1090, 1], [1135, -1], [1180, -1], [1262, 1], [1300, 1], [1340, 1], [1372, -1], [1440, -1], [1490, -1], [1545, -1], [2060, 1], [2128, 1], [2185, 1], [2390, 1], [2440, 1], [2560, -1], [2612, 1], [2706, -1], [2766, 1], [2930, -1], [2960, -1], [3030, -1], [3064, -1], [3240, -1]]) {
+  for (const [s, side] of [[60, -1], [208, -1], [259, -1], [327, 1], [517, 1], [698, 1], [740, 1], [857, -1], [873, 1], [963, 1], [1088, 1], [1133, -1], [1168, -1], [1244, 1], [1292, 1], [1330, 1], [1387, -1], [1448, -1], [1486, -1], [1541, -1], [2047, 1], [2117, 1], [2177, 1], [2381, 1], [2434, 1], [2559, -1], [2611, 1], [2705, -1], [2770, 1], [2934, -1], [2961, -1], [3029, -1], [3064, -1], [3240, -1]]) {
     for (let k = 0; k < 2 + Math.floor(rng() * 3); k++) stand(s + k * 1.1, side, 0.95 + rng() * 0.6, true);
   }
-  for (const [side, from, to, step] of [[1, 300, 702, 1.5], [1, 884, 972, 1.0], [-1, 2230, 2520, 2.2], [-1, 2640, 2920, 2.2], [-1, 1424, 1560, 2.6]]) {
+  for (const [side, from, to, step] of [[1, 297, 702, 1.5], [1, 873, 972, 1.0], [-1, 2230, 2520, 2.2], [-1, 2640, 2920, 2.2], [-1, 1424, 1560, 2.6]]) {
     for (let s = from; s < to; s += step * (0.4 + rng() * 1.3)) stand(s, side, side > 0 && s < 710 ? 0.75 + rng() * 0.2 : 1.2 + rng() * 2.4, false);
   }
   buildMonacoPeople(world, people);

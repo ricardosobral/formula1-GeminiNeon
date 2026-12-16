@@ -683,6 +683,8 @@ class InterlagosSim {
     const titleSub = document.getElementById('title-sub');
     if (titleSub) {
       titleSub.textContent = `${getTrackCatalogEntry(tr.id).lengthKm} • ${tr.turns} turns • ${tr.direction === 'CW' ? 'Clockwise' : 'Anticlockwise'} • ${tr.elevationDeltaM} m elevation`;
+      // These two roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
+      if (tr.id === 'monaco' || tr.id === 'monza') titleSub.textContent += ' • Road © OpenStreetMap contributors';
     }
     const metaEl = document.getElementById('start-track-meta');
     if (metaEl) metaEl.textContent = `${km} KM • ${tr.turns} TURNS • ${tr.direction || 'CCW'}`;
@@ -1975,9 +1977,9 @@ class InterlagosSim {
       api.setPaused(true);
       api.setWeather('golden');
       this.ai.setVisible(true);
-      api.teleport(855, 138, 0.2);
-      const spT = this.track.sampleSmoothAtS(840);
-      const spLook = this.track.sampleSmoothAtS(928);
+      api.teleport(845, 138, 0.2);
+      const spT = this.track.sampleSmoothAtS(832);
+      const spLook = this.track.sampleSmoothAtS(924);
       api.setCustomCamera(
         [spT.x - spT.fx * 10 + spT.rx * 3.0, spT.y + 4.4, spT.z - spT.fz * 10 + spT.rz * 3.0],
         [spLook.x - spLook.rx * 9.0, spLook.y + 8.5, spLook.z - spLook.rz * 9.0],
@@ -1988,9 +1990,9 @@ class InterlagosSim {
       api.setPaused(true);
       api.setWeather('afternoon');
       this.ai.setVisible(true);
-      api.teleport(2565, 182, 0.0);
-      const spT = this.track.sampleSmoothAtS(2545);
-      const spLook = this.track.sampleSmoothAtS(2660);
+      api.teleport(2564, 182, 0.0);
+      const spT = this.track.sampleSmoothAtS(2542);
+      const spLook = this.track.sampleSmoothAtS(2659);
       api.setCustomCamera(
         [spT.x - spT.fx * 14 + spT.rx * 2.5, spT.y + 4.6, spT.z - spT.fz * 14 + spT.rz * 2.5],
         [spLook.x - spLook.rx * 12.0, spLook.y + 1.8, spLook.z - spLook.rz * 12.0],
@@ -2001,9 +2003,9 @@ class InterlagosSim {
       api.setPaused(true);
       api.setWeather('golden');
       this.ai.setVisible(true);
-      api.teleport(1715, 268, 0.0);
-      const spT = this.track.sampleSmoothAtS(1698);
-      const spLook = this.track.sampleSmoothAtS(1785);
+      api.teleport(1707, 268, 0.0);
+      const spT = this.track.sampleSmoothAtS(1690);
+      const spLook = this.track.sampleSmoothAtS(1774);
       api.setCustomCamera(
         [spT.x, spT.y + 2.35, spT.z],
         [spLook.x, spLook.y + 1.65, spLook.z],

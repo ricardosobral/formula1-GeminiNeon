@@ -603,6 +603,11 @@ export class AIRivalManager {
     }
   }
 
+  /** Downforce area for this track's wing setting (m²) */
+  _clA() {
+    return AI_CLA * (this.track.def?.drive?.downforce ?? 1);
+  }
+
   _computeRacingLineCurvature() {
     const n = this.track.count;
     const linePts = new Array(n);
@@ -632,7 +637,7 @@ export class AIRivalManager {
     if (absCurv < 0.0005 || v < 6) return 1.0;
     const q = 0.5 * AI_RHO * v * v;
     const bankBonus = 1 + Math.abs(bank) * 0.65;
-    const maxLatA = (muLat * bankBonus * (AI_MASS * AI_G + q * AI_CLA)) / AI_MASS;
+    const maxLatA = (muLat * bankBonus * (AI_MASS * AI_G + q * this._clA())) / AI_MASS;
     const latA = v * v * absCurv;
     const latFrac = Math.min(0.95, latA / Math.max(1.0, maxLatA));
     return Math.max(0.30, Math.sqrt(1 - latFrac * latFrac));
@@ -642,18 +647,20 @@ export class AIRivalManager {
   _calcNetAccel(v, slope, drsOpen, powerW, tractionCapG = 1.26, slipstream = 0) {
     const vEff = Math.max(10.5, v);
     const q = 0.5 * AI_RHO * v * v;
-    const fDrive = Math.min(powerW / vEff, AI_MASS * AI_G * tractionCapG);
-    const cdEff = (drsOpen ? AI_CDA_DRS : AI_CDA) * (1 - 0.15 * slipstream);
+    const d = this.track.def?.drive; // same per-track car setup as the player's (see F1Physics._applyTrackDrive)
+    const fDrive = Math.min((powerW * (d?.power ?? 1)) / vEff, AI_MASS * AI_G * tractionCapG * (d?.traction ?? 1));
+    const cdEff = (drsOpen ? AI_CDA_DRS : AI_CDA) * (d?.drag ?? 1) * (1 - 0.15 * slipstream);
     const fDrag = q * cdEff;
-    const fRoll = AI_CRR * (AI_MASS * AI_G + q * AI_CLA);
+    const fRoll = AI_CRR * (AI_MASS * AI_G + q * this._clA());
     const fGrade = AI_MASS * AI_G * slope;
     return Math.max(0.05, (fDrive - fDrag - fRoll - fGrade) / AI_MASS);
   }
 
   /** Exact player-matched aero-assisted carbon-ceramic braking deceleration (300->80 km/h in ~75.5 m @ scale=1.0) */
   _calcBrakeDecel(v, slope, brakeScale = 1.0) {
-    const brakeG = Math.min(5.08, 2.22 + (v * v) * 0.00090) * brakeScale;
-    return Math.max(15.0, brakeG * AI_G + AI_G * slope);
+    const trackBrake = this.track.def?.drive?.brake ?? 1;
+    const brakeG = Math.min(5.08, 2.22 + (v * v) * 0.00090) * brakeScale * trackBrake;
+    return Math.max(15.0 * trackBrake, brakeG * AI_G + AI_G * slope);
   }
 
   _computeRealisticSpeedProfile(cfg = AI_DIFFICULTY.club) {
@@ -667,7 +674,7 @@ export class AIRivalManager {
     for (let i = 0; i < n; i++) {
       const absK = Math.max(0.00035, Math.abs(this.lineCurv[i]));
       // Solve m * v^2 * k = mu * (m*g + 0.5*rho*clA*v^2)
-      const denom = AI_MASS * absK - 0.5 * muLat * AI_RHO * AI_CLA;
+      const denom = AI_MASS * absK - 0.5 * muLat * AI_RHO * this._clA();
       let cornerV = denom > 0.05 ? Math.sqrt((muLat * AI_MASS * AI_G) / denom) : cfg.vCap;
       const bankBonus = 1 + Math.abs(this.track.points[i].bank) * 0.65;
       cornerV *= bankBonus;

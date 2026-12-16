@@ -497,6 +497,21 @@ export function buildInterlagosWorld(scene, track, tex) {
       });
   const isMonzaTrackEarly = (track.theme?.scenery || '') === 'monza';
   const runoffW = streetPad ? streetPad + 0.20 : 4.5;
+  let monzaGrassMat = null;
+  let monzaStripMat = null;
+  if (isMonzaTrackEarly) {
+    const gTex = tex.grassMap.clone();
+    gTex.repeat.set(0.5, 1.0);
+    gTex.needsUpdate = true;
+    monzaGrassMat = new THREE.MeshStandardMaterial({
+      map: gTex, roughness: 0.96, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
+    });
+    _injectOrganicGrassShader(monzaGrassMat);
+    monzaStripMat = new THREE.MeshStandardMaterial({
+      color: 0x1d5a3a, normalMap: tex.asphaltNormal, normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    });
+  }
   for (const side of [-1, 1]) {
     const rGeo = buildTrackRibbon(
       track, 0, track.totalLength, 1600,
@@ -508,9 +523,30 @@ export function buildInterlagosWorld(scene, track, tex) {
       0.16,
       true
     );
-    const m = new THREE.Mesh(rGeo, runoffMat);
+    const m = new THREE.Mesh(rGeo, isMonzaTrackEarly ? monzaGrassMat : runoffMat);
     m.receiveShadow = true;
     world.add(m);
+  }
+  if (isMonzaTrackEarly) {
+    // Narrow painted strip behind each kerb
+    for (const k of track.kerbs || []) {
+      if (k.start < 748 && k.end > 565) continue; // the first chicane has its own paving
+      const len = k.end - k.start;
+      const taper = (s) => Math.max(0, Math.min(1, Math.min(s - k.start + 6, k.end + 6 - s) / 8));
+      const g = buildTrackRibbon(
+        track, k.start - 6, k.end + 6, Math.max(8, Math.round(len / 3)),
+        (sp, s) => {
+          const w = k.width + 1.2 * taper(s);
+          return k.side === -1 ? [-(sp.hw + w), -sp.hw] : [sp.hw, sp.hw + w];
+        },
+        () => [-0.012, -0.012],
+        0.16,
+        false
+      );
+      const m = new THREE.Mesh(g, monzaStripMat);
+      m.receiveShadow = true;
+      world.add(m);
+    }
   }
 
   // Safe Terrain-Conforming Grass Verge Skirts:
@@ -640,6 +676,19 @@ export function buildInterlagosWorld(scene, track, tex) {
       return side === -1 ? [wx, wy, wz, ix, iy, iz] : [ix, iy, iz, wx, wy, wz];
     });
 
+    const gapToOtherRoad = (sp, s, dir) => {
+      let gap = Infinity;
+      for (let i = 0; i < track.count; i++) {
+        const along = Math.abs(track.sValues[i] - s);
+        if (Math.min(along, track.totalLength - along) < 45) continue;
+        const q = track.points[i];
+        const dx = q.x - sp.x, dz = q.z - sp.z;
+        const out = (dx * sp.rx + dz * sp.rz) * dir;
+        if (out > 0 && out < 32 && Math.abs(dx * sp.fx + dz * sp.fz) < 5) gap = Math.min(gap, out - q.hw - streetPad);
+      }
+      return gap;
+    };
+
     // Strip 2: Outer embankment skirt strictly BEHIND the barrier walls sloping down into bowl terrain
     buildStripMesh(1080, (sp, s) => {
       const mPt = isMonacoScene
@@ -659,7 +708,8 @@ export function buildInterlagosWorld(scene, track, tex) {
         ? Math.min(wallD + (streetPad ? 3.2 : 7.5), Math.max(wallD + 1.1, (streetPad ? 0.88 : 0.94) / insideCurv))
         : wallD + skirtW;
       const latWall = side * wallD;
-      const latOut = side * outerD;
+      // Where a street doubles back beside itself (below the Monaco hairpin), stop before the other road's wall
+      const latOut = side * (streetPad ? Math.min(outerD, Math.max(wallD + 0.3, gapToOtherRoad(sp, s, side) - 0.3)) : outerD);
       const wx = sp.x + sp.rx * latWall;
       const wz = sp.z + sp.rz * latWall;
       const wy = sp.y + sp.ry * latWall - 0.065;
@@ -1007,7 +1057,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   // Visible Wire Catch-Fence Mesh & Steel Posts:
   // On Monaco, Monza & Interlagos, use dedicated FIA Grade 1 dark gunmetal two-tier angled catch-fences!
   if (isMonacoScene) {
-    buildMonacoCatchFences(world, track, getLeftOff, getRightOff, 1574, 1976);
+    buildMonacoCatchFences(world, track, getLeftOff, getRightOff, 1569, 1963);
   } else if (isMonzaScene || isInterlagos) {
     buildCircuitCatchFences(world, track, getLeftOff, getRightOff, 6.5);
   } else {
@@ -1113,12 +1163,63 @@ export function buildInterlagosWorld(scene, track, tex) {
   _buildTrees(world, track, rng, tex);
 
   // 13b. Spatially-chunked lossless static geometry batching (collapses ~1,288 static world meshes -> ~100-140 draw calls!)
+  _sharePlainMaterials(world, startLightMats);
   _batchStaticWorldMeshes(world, startLightMats);
+  // Nothing in the scenery moves: skip working out every object's position again on every frame
+  world.traverse((o) => {
+    o.updateMatrix();
+    o.matrixAutoUpdate = false;
+  });
 
   // 14. Optional Dynamic Speed-Reactive F1 Racing Line Overlay (OFF | CORNERS | FULL)
   const { setRacingLineMode, updateRacingLine } = _buildDynamicRacingLine(world, track);
 
   return { world, startLightMats, setRacingLineMode, updateRacingLine };
+}
+
+/**
+ * Most scenery parts are plain painted boxes, each with its own one-colour material, and every one of them costs a
+ * separate drawing command. Move the colour into the mesh so that they can share a handful of materials, which lets
+ * the batching below join them. Anything textured, see-through, glowing or specially shaded is left alone.
+ */
+function _sharePlainMaterials(world, dynamicMats = []) {
+  const dynSet = new Set(dynamicMats || []);
+  const shared = new Map();
+  const found = [];
+  world.traverse((o) => {
+    const m = o.material;
+    if (!o.isMesh || o.isInstancedMesh || !o.visible || !m || Array.isArray(m) || dynSet.has(m)) return;
+    if (m.type !== 'MeshStandardMaterial' || m.transparent || m.alphaTest > 0 || m.vertexColors || m.wireframe) return;
+    if (m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.emissiveMap || m.aoMap || m.alphaMap || m.bumpMap) return;
+    if (m.polygonOffset || m.flatShading || !m.depthWrite || !m.depthTest || m.opacity < 1 || !m.toneMapped) return;
+    if (m.emissive.getHex() !== 0 && m.emissiveIntensity > 0) return;
+    if (Object.hasOwn(m, 'onBeforeCompile') || !o.geometry?.attributes?.position || !o.geometry.attributes.normal) return;
+    found.push(o);
+  });
+  for (const o of found) {
+    const m = o.material;
+    const rough = Math.round(m.roughness * 10) / 10;
+    const metal = Math.round(m.metalness * 10) / 10;
+    const key = `${rough}|${metal}|${m.side}|${m.envMapIntensity}`;
+    let sm = shared.get(key);
+    if (!sm) {
+      sm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal, side: m.side });
+      sm.envMapIntensity = m.envMapIntensity;
+      shared.set(key, sm);
+    }
+    const src = o.geometry;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', src.attributes.position);
+    geo.setAttribute('normal', src.attributes.normal);
+    const n = src.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) m.color.toArray(col, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    if (src.index) geo.setIndex(src.index);
+    geo.setDrawRange(src.drawRange.start, src.drawRange.count);
+    o.geometry = geo;
+    o.material = sm;
+  }
 }
 
 /**
@@ -2607,7 +2708,7 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
     for (const dd of distDefs) {
       const s = wrapS(bz.turnInS - dd.d, track.totalLength);
       // Keep boards out of Tunnel Louis II interior wall
-      if (isMonaco && s >= 1565 && s <= 1985) continue;
+      if (isMonaco && s >= 1561 && s <= 1971) continue;
       const sp = track.sampleAtS(s);
       // On tight street circuits, mount strictly outside the Armco wall (following Monaco's open chicane wall!)
       const boardW = streetPad ? 1.65 : 2.15;
@@ -2666,7 +2767,7 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   let k = 0;
   for (let s = 80; !skipFlatHoardings && s < track.totalLength - 40; s += (streetPad ? 52 : 46)) {
     // Skip inside Monaco's illuminated Louis II Tunnel
-    if (isMonaco && s >= 1565 && s <= 1985) { k++; continue; }
+    if (isMonaco && s >= 1561 && s <= 1971) { k++; continue; }
     const sp = track.sampleAtS(s);
     // Avoid flat billboard chords cutting across tight curved street Armco apexes (Sainte Dévote, Fairmont, Nouvelle Chicane)
     if (streetPad && Math.abs(sp.curvature) > 0.018) { k++; continue; }
@@ -2691,7 +2792,7 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   const hutList = isInterlagos
     ? [355, 650, 1410, 2060, 2450, 2740, 2970, 3260]
     : isMonaco
-      ? [330, 740, 1080, 1420, 2110, 2410, 2860]
+      ? [327, 738, 1078, 1432, 2097, 2403, 2865]
       : track.id === 'monza'
         ? [545, 1140, 1680, 2190, 2660, 3300, 3760, 4120]
         : [600, 1140, 1680, 2190, 2660, 3300, 3760, 4120];
@@ -3086,13 +3187,18 @@ function _buildTrees(world, track, rng, tex) {
   };
 
   const canopyGeo = makeCanopyClusterGeo();
-  const canopyMat = new THREE.MeshStandardMaterial({
-    map: tex.foliageMap,
-    alphaTest: 0.36,
-    side: THREE.DoubleSide,
-    roughness: 0.86,
-    metalness: 0.0,
-  });
+  // Monza's woods stand against the sun, where the standard material's sheen bleached whole trees white
+  const canopyMat = track.theme?.scenery === 'monza'
+    ? new THREE.MeshLambertMaterial({
+      map: tex.foliageMap, alphaTest: 0.36, side: THREE.DoubleSide, emissiveMap: tex.foliageMap, emissive: 0x2c3030,
+    })
+    : new THREE.MeshStandardMaterial({
+      map: tex.foliageMap,
+      alphaTest: 0.36,
+      side: THREE.DoubleSide,
+      roughness: 0.86,
+      metalness: 0.0,
+    });
 
   const sceneryKind = track.theme?.scenery || 'interlagos';
   // Monaco builds sculpted Mediterranean Date Palms in monacoScenery.js instead of northern-European forest blobs!

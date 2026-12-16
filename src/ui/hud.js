@@ -19,6 +19,19 @@ function formatLapTime(sec) {
   return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
+/**
+ * Write a label only when it really changes. The browser repaints an element on every write, even of the same text,
+ * and with some forty labels written per frame those repaints cost more than the whole of the scenery.
+ */
+function setText(el, text) {
+  const t = String(text);
+  if (el.textContent !== t) el.textContent = t;
+}
+
+function setClass(el, cls) {
+  if (el.className !== cls) el.className = cls;
+}
+
 function formatSector(sec) {
   if (!Number.isFinite(sec) || sec <= 0) return '--.---';
   return sec.toFixed(3);
@@ -310,8 +323,8 @@ export class TelemetryHUD {
       ctx.beginPath();
       let started = false;
       for (let i = 0; i <= pts.length; i++) {
-        const s = this.track.sValues[i % pts.length];
-        if (s >= sec.start && s <= sec.end) {
+        const s = i === pts.length ? this.track.totalLength : this.track.sValues[i]; // the closing point ends the last sector
+        if (s >= sec.start && (s <= sec.end || si === sectors.length - 1)) {
           const p = pts[i % pts.length];
           const [mx, my] = this._projectToMinimap(p.x, p.z);
           if (!started) { ctx.moveTo(mx, my); started = true; }
@@ -526,8 +539,8 @@ export class TelemetryHUD {
       return;
     }
     const c = compId === 'hard' ? 'hard' : compId === 'medium' ? 'medium' : 'soft';
-    el.className = `bt-comp mono ${c}`;
-    el.textContent = c === 'hard' ? 'H' : c === 'medium' ? 'M' : 'S';
+    setClass(el, `bt-comp mono ${c}`);
+    setText(el, c === 'hard' ? 'H' : c === 'medium' ? 'M' : 'S');
   }
 
   update(dt, timeSec, phys, timing, aiCars, camName, usingGamepad, fps, perf = null, race = null) {
@@ -546,10 +559,10 @@ export class TelemetryHUD {
     if (this._posFlashTimer > 0) this._posFlashTimer = Math.max(0, this._posFlashTimer - dt);
 
     if (this.elPos) {
-      this.elPos.textContent = prox.active ? `P${prox.pos}` : 'TT';
+      setText(this.elPos, prox.active ? `P${prox.pos}` : 'TT');
     }
     if (this.elPosTotal) {
-      this.elPosTotal.textContent = prox.active ? `/${prox.totalCars}` : '';
+      setText(this.elPosTotal, prox.active ? `/${prox.totalCars}` : '');
     }
     const posTarget = this.elPosWrap || this.elPos;
     if (posTarget) {
@@ -604,47 +617,47 @@ export class TelemetryHUD {
         // Row 1: Driver Ahead (P-1)
         this.elProxRowAhead?.classList.toggle('is-empty', !hasAhead);
         if (this.elProxAheadPos) {
-          this.elProxAheadPos.textContent = hasAhead ? (prox.isRace ? `P${prox.pos - 1}` : '▲') : '★';
+          setText(this.elProxAheadPos, hasAhead ? (prox.isRace ? `P${prox.pos - 1}` : '▲') : '★');
         }
-        if (this.elProxAheadCode) this.elProxAheadCode.textContent = hasAhead ? prox.aheadCode : 'LEAD';
+        if (this.elProxAheadCode) setText(this.elProxAheadCode, hasAhead ? prox.aheadCode : 'LEAD');
         if (this.elProxAheadDot) this.elProxAheadDot.style.background = hasAhead ? prox.aheadColor : '#ffd000';
         this._styleMiniComp(this.elProxAheadComp, hasAhead ? prox.aheadComp : null);
         if (this.elProxAheadGap) {
-          this.elProxAheadGap.textContent = hasAhead ? `-${this._smoothAheadGap.toFixed(2)}s` : 'CLEAR AHEAD';
-          this.elProxAheadGap.className = 'bt-gap mono ' + (
+          setText(this.elProxAheadGap, hasAhead ? `-${this._smoothAheadGap.toFixed(2)}s` : 'CLEAR AHEAD');
+          setClass(this.elProxAheadGap, 'bt-gap mono ' + (
             !hasAhead ? 'is-lead' :
             prox.inOvertakeWindow ? 'is-ot-window' :
             this._aheadGapRate < -0.06 ? 'is-closing-ahead' : ''
-          );
+          ));
         }
         if (this.elProxOtTag) {
           this.elProxOtTag.classList.toggle('armed', hasAhead && prox.inOvertakeWindow);
-          this.elProxOtTag.textContent = 'OT <1s';
+          setText(this.elProxOtTag, 'OT <1s');
         }
 
         // Row 2: Player Highlighted Row
-        if (this.elProxSelfPos) this.elProxSelfPos.textContent = `P${prox.pos}`;
-        if (this.elProxSelfCode) this.elProxSelfCode.textContent = this._playerCode || 'YOU';
+        if (this.elProxSelfPos) setText(this.elProxSelfPos, `P${prox.pos}`);
+        if (this.elProxSelfCode) setText(this.elProxSelfCode, this._playerCode || 'YOU');
         this._styleMiniComp(this.elProxSelfComp, phys.setup.compound || 'soft');
         if (this.elProxSelfLbl) {
-          this.elProxSelfLbl.textContent = prox.pos === 1 ? 'RACE LEADER' : 'INTERVAL';
+          setText(this.elProxSelfLbl, prox.pos === 1 ? 'RACE LEADER' : 'INTERVAL');
         }
 
         // Row 3: Driver Behind (P+1)
         this.elProxRowBehind?.classList.toggle('is-empty', !hasBehind);
         if (this.elProxBehindPos) {
-          this.elProxBehindPos.textContent = hasBehind ? (prox.isRace ? `P${prox.pos + 1}` : '▼') : '—';
+          setText(this.elProxBehindPos, hasBehind ? (prox.isRace ? `P${prox.pos + 1}` : '▼') : '—');
         }
-        if (this.elProxBehindCode) this.elProxBehindCode.textContent = hasBehind ? prox.behindCode : '---';
+        if (this.elProxBehindCode) setText(this.elProxBehindCode, hasBehind ? prox.behindCode : '---');
         if (this.elProxBehindDot) this.elProxBehindDot.style.background = hasBehind ? prox.behindColor : '#475569';
         this._styleMiniComp(this.elProxBehindComp, hasBehind ? prox.behindComp : null);
         if (this.elProxBehindGap) {
-          this.elProxBehindGap.textContent = hasBehind ? `+${this._smoothBehindGap.toFixed(2)}s` : 'CLEAR BEHIND';
-          this.elProxBehindGap.className = 'bt-gap mono ' + (
+          setText(this.elProxBehindGap, hasBehind ? `+${this._smoothBehindGap.toFixed(2)}s` : 'CLEAR BEHIND');
+          setClass(this.elProxBehindGap, 'bt-gap mono ' + (
             !hasBehind ? 'is-muted' :
             (this._smoothBehindGap < 1.25 && this._behindGapRate < -0.05) ? 'is-threat' :
             this._behindGapRate > 0.08 ? 'is-safe' : ''
-          );
+          ));
         }
       }
     }
@@ -652,41 +665,39 @@ export class TelemetryHUD {
     // Timing & Sectors (display LAP X / N during Grand Prix race!)
     if (race && race.isRace) {
       const dispLap = Math.max(1, Math.min(race.totalLaps, race.displayLap || timing.lap));
-      this.elLap.textContent = String(dispLap);
+      setText(this.elLap, String(dispLap));
       if (this.elLapTotal) {
-        this.elLapTotal.textContent = ` / ${race.totalLaps}`;
+        setText(this.elLapTotal, ` / ${race.totalLaps}`);
         this.elLapTotal.classList.remove('hidden');
       }
     } else {
-      this.elLap.textContent = String(timing.lap);
+      setText(this.elLap, String(timing.lap));
       if (this.elLapTotal) this.elLapTotal.classList.add('hidden');
     }
-    this.elModeBadge.textContent = phys.setup.handling === 'pro' ? 'PRO SIM' : 'SIM-FUN';
-    this.elLapTime.textContent = formatLapTime(timing.lapTime);
-    this.elBest.textContent = formatLapTime(timing.bestLap);
-    this.elGamepad.textContent = usingGamepad ? '🎮 PAD' : 'KB';
-    this.elCamName.textContent = camName;
-    this.elElev.textContent = `+${Math.round(phys.y)}m`;
+    setText(this.elModeBadge, phys.setup.handling === 'pro' ? 'PRO SIM' : 'SIM-FUN');
+    setText(this.elLapTime, formatLapTime(timing.lapTime));
+    setText(this.elBest, formatLapTime(timing.bestLap));
+    setText(this.elGamepad, usingGamepad ? '🎮 PAD' : 'KB');
+    setText(this.elCamName, camName);
+    setText(this.elElev, `+${Math.round(phys.y)}m`);
 
     if (Number.isFinite(timing.liveDelta)) {
       const sign = timing.liveDelta >= 0 ? '+' : '';
-      this.elDelta.textContent = `${sign}${timing.liveDelta.toFixed(3)}`;
-      this.elDelta.className = `mono lap-delta ${timing.liveDelta <= -0.02 ? 'fast' : timing.liveDelta >= 0.02 ? 'slow' : 'neutral'}`;
+      setText(this.elDelta, `${sign}${timing.liveDelta.toFixed(3)}`);
+      setClass(this.elDelta, `mono lap-delta ${timing.liveDelta <= -0.02 ? 'fast' : timing.liveDelta >= 0.02 ? 'slow' : 'neutral'}`);
     } else {
-      this.elDelta.textContent = 'LIVE';
-      this.elDelta.className = 'mono lap-delta neutral';
+      setText(this.elDelta, 'LIVE');
+      setClass(this.elDelta, 'mono lap-delta neutral');
     }
 
     for (let i = 0; i < 3; i++) {
       const val = timing.lastSectors[i];
       const best = timing.bestSectors[i];
       const pill = this.elSec[i];
-      pill.querySelector('strong').textContent = formatSector(val);
-      pill.classList.remove('purple', 'green', 'yellow');
-      if (val > 0) {
-        if (best > 0 && val <= best + 0.001) pill.classList.add('purple');
-        else pill.classList.add('yellow');
-      }
+      setText(pill.querySelector('strong'), formatSector(val));
+      const isBest = val > 0 && best > 0 && val <= best + 0.001;
+      pill.classList.toggle('purple', isBest);
+      pill.classList.toggle('yellow', val > 0 && !isBest);
     }
 
     // Recent completed laps comparison list (updates only when a new lap finishes!)
@@ -712,10 +723,10 @@ export class TelemetryHUD {
 
     // Current Interlagos corner info
     const corner = this.track.getCornerAtS(phys.trackS);
-    this.elCornerId.textContent = corner.id;
-    this.elCornerName.textContent = corner.name;
-    this.elCornerGear.textContent = `G${corner.gear}`;
-    this.elCornerNote.textContent = corner.note;
+    setText(this.elCornerId, corner.id);
+    setText(this.elCornerName, corner.name);
+    setText(this.elCornerGear, `G${corner.gear}`);
+    setText(this.elCornerNote, corner.note);
 
     // Pirelli-style Compound Ring Badge & MFD top accent color
     const comp = COMPOUNDS[phys.setup.compound] || COMPOUNDS.soft;
@@ -723,10 +734,10 @@ export class TelemetryHUD {
       this._lastCompoundId = comp.id;
       const letter = comp.id === 'soft' ? 'S' : comp.id === 'medium' ? 'M' : 'H';
       this.elCompound.innerHTML = `<i class="comp-ring">${letter}</i> ${comp.label}`;
-      this.elCompound.className = `compound-tag ${comp.id}`;
-      if (this.elMfdAccent) this.elMfdAccent.className = `mfd-accent ${comp.id}`;
-      this.elMiniCompound.textContent = letter;
-      this.elMiniCompound.className = `tm-compound ${comp.id}`;
+      setClass(this.elCompound, `compound-tag ${comp.id}`);
+      if (this.elMfdAccent) setClass(this.elMfdAccent, `mfd-accent ${comp.id}`);
+      setText(this.elMiniCompound, letter);
+      setClass(this.elMiniCompound, `tm-compound ${comp.id}`);
     }
 
     const showFull = this.tireView === 'full' && !this.minimalMode;
@@ -737,7 +748,7 @@ export class TelemetryHUD {
       const w = phys.wheels[i];
       const te = this.tireEls[i];
       const col = tempToColor(w.temp, comp.optTemp);
-      te.temp.textContent = `${Math.round(w.temp)}°`;
+      setText(te.temp, `${Math.round(w.temp)}°`);
       te.vis.style.borderColor = w.lockup > 0.25 ? '#ffffff' : w.wheelspin > 0.16 ? '#fbbf24' : col;
       const loadPct = Math.max(10, Math.min(100, (w.fz / 9500) * 100));
       te.load.style.height = `${loadPct.toFixed(0)}%`;
@@ -745,12 +756,12 @@ export class TelemetryHUD {
       te.ring.style.opacity = Math.min(0.95, Math.max(w.lockup, w.wheelspin * 0.92, w.skidIntensity * 0.55)).toFixed(2);
       const deg = Math.abs(w.alpha) * (180 / Math.PI);
       const isAlert = w.lockup > 0.28 || w.wheelspin > 0.16;
-      te.slip.textContent = w.lockup > 0.28 ? 'LOCK!' : w.wheelspin > 0.16 ? ((phys.tcCut || 0) > 0.08 ? 'TC!' : 'SPIN!') : `${deg.toFixed(1)}°`;
+      setText(te.slip, w.lockup > 0.28 ? 'LOCK!' : w.wheelspin > 0.16 ? ((phys.tcCut || 0) > 0.08 ? 'TC!' : 'SPIN!') : `${deg.toFixed(1)}°`);
       te.slip.style.color = w.lockup > 0.28 ? '#ffffff' : isAlert ? '#fbbf24' : '';
       if (te.life && te.wearFill) {
         const lifePct = Math.round(Math.max(0, Math.min(100, (1 - (w.wear || 0)) * 100)));
-        te.life.textContent = `${lifePct}%`;
-        te.life.className = lifePct <= 35 ? 'tire-life mono crit' : lifePct <= 60 ? 'tire-life mono warn' : 'tire-life mono';
+        setText(te.life, `${lifePct}%`);
+        setClass(te.life, lifePct <= 35 ? 'tire-life mono crit' : lifePct <= 60 ? 'tire-life mono warn' : 'tire-life mono');
         te.wearFill.style.width = `${lifePct}%`;
         te.wearFill.style.background = lifePct <= 35 ? '#ff4d5e' : lifePct <= 60 ? '#fbbf24' : '#00e676';
       }
@@ -763,18 +774,18 @@ export class TelemetryHUD {
     if (b < -0.14) {
       this.elBalanceBar.style.left = `${(50 - absB * 50).toFixed(1)}%`;
       this.elBalanceBar.style.background = 'linear-gradient(90deg, #0284c7, #38bdf8)';
-      this.elBalanceState.textContent = absB > 0.52 ? 'HEAVY US' : 'UNDERSTEER';
-      this.elBalanceState.className = 'balance-pill understeer';
+      setText(this.elBalanceState, absB > 0.52 ? 'HEAVY US' : 'UNDERSTEER');
+      setClass(this.elBalanceState, 'balance-pill understeer');
     } else if (b > 0.14) {
       this.elBalanceBar.style.left = '50%';
       this.elBalanceBar.style.background = 'linear-gradient(90deg, #fb923c, #ff2236)';
-      this.elBalanceState.textContent = absB > 0.52 ? 'SLIDE!' : 'OVERSTEER';
-      this.elBalanceState.className = 'balance-pill oversteer';
+      setText(this.elBalanceState, absB > 0.52 ? 'SLIDE!' : 'OVERSTEER');
+      setClass(this.elBalanceState, 'balance-pill oversteer');
     } else {
       this.elBalanceBar.style.left = '50%';
       this.elBalanceBar.style.width = '0%';
-      this.elBalanceState.textContent = 'NEUTRAL';
-      this.elBalanceState.className = 'balance-pill';
+      setText(this.elBalanceState, 'NEUTRAL');
+      setClass(this.elBalanceState, 'balance-pill');
     }
 
     // Subtle radial high-speed edge sensation ramping above 205 km/h
@@ -805,31 +816,31 @@ export class TelemetryHUD {
 
     // F1 2026 Halo-Arc Speedometer, Gear Strip & Curved Pedal Arcs
     const g = phys.gear;
-    this.elGear.textContent = gearLabel(g) || 'N';
+    setText(this.elGear, gearLabel(g) || 'N');
     this.elGear.classList.toggle('is-reverse', g === -1);
-    if (this.elGearPrev) this.elGearPrev.textContent = g > 1 ? gearLabel(g - 1) : g === 1 ? 'N' : g === 0 ? 'R' : '';
-    if (this.elGearNext) this.elGearNext.textContent = g >= 0 && g < 8 ? gearLabel(g + 1) : g === -1 ? 'N' : '';
-    this.elSpeed.textContent = String(Math.round(phys.speedKmh));
+    if (this.elGearPrev) setText(this.elGearPrev, g > 1 ? gearLabel(g - 1) : g === 1 ? 'N' : g === 0 ? 'R' : '');
+    if (this.elGearNext) setText(this.elGearNext, g >= 0 && g < 8 ? gearLabel(g + 1) : g === -1 ? 'N' : '');
+    setText(this.elSpeed, String(Math.round(phys.speedKmh)));
 
     const tcActive = (phys.tcCut || 0) > 0.08;
     const rawSpin = (phys.wheelspinAmount || 0) > 0.18;
     if (this.elSlipFlag) {
       if (tcActive) {
-        this.elSlipFlag.className = 'dial-rpm-line mono flag-tc';
-        this.elSlipFlag.textContent = 'TC ACTIVE';
+        setClass(this.elSlipFlag, 'dial-rpm-line mono flag-tc');
+        setText(this.elSlipFlag, 'TC ACTIVE');
       } else if (rawSpin) {
-        this.elSlipFlag.className = 'dial-rpm-line mono flag-spin';
-        this.elSlipFlag.textContent = 'WHEELSPIN';
+        setClass(this.elSlipFlag, 'dial-rpm-line mono flag-spin');
+        setText(this.elSlipFlag, 'WHEELSPIN');
       } else {
-        this.elSlipFlag.className = 'dial-rpm-line mono';
+        setClass(this.elSlipFlag, 'dial-rpm-line mono');
         if (!this.elSlipFlag.contains(this.elRpm)) {
           this.elSlipFlag.innerHTML = '';
           this.elSlipFlag.appendChild(this.elRpm);
           const em = document.createElement('em');
-          em.textContent = ' RPM';
+          setText(em, ' RPM');
           this.elSlipFlag.appendChild(em);
         }
-        this.elRpm.textContent = String(Math.round(phys.rpm));
+        setText(this.elRpm, String(Math.round(phys.rpm)));
       }
     }
 
@@ -859,14 +870,14 @@ export class TelemetryHUD {
       if (tcLedFlash && (i < 2 || i >= 13)) fill = '#fbbf24';
       else if (shiftFlash) fill = '#c084fc';
       else if (i < lit) fill = i < 5 ? '#00e676' : i < 10 ? '#ff2236' : '#00d8ff';
-      this.rpmLeds[i].setAttribute('fill', fill);
+      if (this.rpmLeds[i].getAttribute('fill') !== fill) this.rpmLeds[i].setAttribute('fill', fill);
     }
 
     // Active aero: wing tile (its flap lies flat while open) with the metres of straight left, and a green dial ring
     const aero = phys.drsActive ? 'on' : phys.drsAvailable ? 'ready' : 'off';
     if (aero !== this._aeroMode) {
       this._aeroMode = aero;
-      this.tileAero.className = `mode-tile aero is-${aero}`;
+      setClass(this.tileAero, `mode-tile aero is-${aero}`);
       if (this.arcAeroHalo) {
         this.arcAeroHalo.style.stroke = aero === 'on' ? 'url(#aeroGrad)' : aero === 'ready' ? 'rgba(0, 230, 118, 0.38)' : 'rgba(255,255,255,0.08)';
         this.arcAeroHalo.style.strokeWidth = aero === 'on' ? '4' : '2';
@@ -882,8 +893,8 @@ export class TelemetryHUD {
     const boost = phys.overtakeActive ? 'on is-overtake' : phys.ersActive ? 'on' : isRecharging ? 'charging' : ersPct < 3 ? 'empty' : 'ready';
     if (boost !== this._boostMode) {
       this._boostMode = boost;
-      this.tileBoost.className = `mode-tile boost is-${boost}`;
-      this.elBoostName.textContent = phys.overtakeActive ? 'OVERTAKE' : 'BOOST';
+      setClass(this.tileBoost, `mode-tile boost is-${boost}`);
+      setText(this.elBoostName, phys.overtakeActive ? 'OVERTAKE' : 'BOOST');
       this.arcBoost.classList.toggle('show', Boolean(phys.ersActive));
     }
     const boostText = phys.ersActive
@@ -894,47 +905,47 @@ export class TelemetryHUD {
     this.barErs.style.width = `${ersPct}%`;
     this.barErs.classList.toggle('is-rec', isRecharging);
     this.barErs.classList.toggle('is-dep', phys.ersActive);
-    if (this.elErsPct) this.elErsPct.textContent = `${ersPct}%`;
+    if (this.elErsPct) setText(this.elErsPct, `${ersPct}%`);
 
     if (this.pillOt) {
       const otReady = Boolean(phys.overtakeAvailable);
       if (phys.overtakeActive) {
-        this.pillOt.className = 'sp-pill ot-on';
-        this.pillOt.textContent = 'OT ON';
+        setClass(this.pillOt, 'sp-pill ot-on');
+        setText(this.pillOt, 'OT ON');
       } else if (otReady) {
-        this.pillOt.className = 'sp-pill ot-ready';
-        this.pillOt.textContent = 'OT <1s';
+        setClass(this.pillOt, 'sp-pill ot-ready');
+        setText(this.pillOt, 'OT <1s');
       } else if (phys.overtakeLockReason) {
-        this.pillOt.className = 'sp-pill ot-off';
-        this.pillOt.textContent = phys.overtakeLockReason;
+        setClass(this.pillOt, 'sp-pill ot-off');
+        setText(this.pillOt, phys.overtakeLockReason);
       } else {
-        this.pillOt.className = 'sp-pill ot-off';
-        this.pillOt.textContent = 'OT';
+        setClass(this.pillOt, 'sp-pill ot-off');
+        setText(this.pillOt, 'OT');
       }
     }
 
     // Telemetry numbers inside MFD footer
     const latG = phys.ayFilt / 9.81;
     const longG = phys.axFilt / 9.81;
-    this.elLatG.textContent = `${Math.abs(latG).toFixed(1)}G`;
-    this.elLongG.textContent = `${longG >= 0 ? '+' : ''}${longG.toFixed(1)}G`;
-    this.elBeta.textContent = `${(phys.beta * (180 / Math.PI)).toFixed(1)}°`;
-    this.elDf.textContent = `${Math.round(phys.downforceKg)} kg`;
-    this.elSurf.textContent = phys.currentSurface;
+    setText(this.elLatG, `${Math.abs(latG).toFixed(1)}G`);
+    setText(this.elLongG, `${longG >= 0 ? '+' : ''}${longG.toFixed(1)}G`);
+    setText(this.elBeta, `${(phys.beta * (180 / Math.PI)).toFixed(1)}°`);
+    setText(this.elDf, `${Math.round(phys.downforceKg)} kg`);
+    setText(this.elSurf, phys.currentSurface);
     if (this.elWake) {
       const slip = phys.slipstream || 0;
       if (slip > 0.12 && phys.speedKmh > 75) {
         const isDirty = (phys.dirtyAir || 0) > 0.22 && Math.abs(latG) > 1.4;
         this.elWake.classList.remove('hidden');
         this.elWake.classList.toggle('dirty', isDirty);
-        this.elWake.textContent = isDirty ? `DIRTY AIR -${Math.round(slip * 11)}%` : `TOW -${Math.round(slip * 17)}%`;
+        setText(this.elWake, isDirty ? `DIRTY AIR -${Math.round(slip * 11)}%` : `TOW -${Math.round(slip * 17)}%`);
       } else {
         this.elWake.classList.add('hidden');
       }
     }
 
     const fpsInt = Math.round(fps);
-    this.elFps.textContent = String(fpsInt);
+    setText(this.elFps, String(fpsInt));
     this.elFps.style.color = fpsInt >= 55 ? '#00e676' : fpsInt >= 35 ? '#ffd000' : '#ff4d5e';
 
     // Update extended frame-time & GPU/CPU diagnostic sparkline
@@ -947,20 +958,20 @@ export class TelemetryHUD {
       this._perfTextTick++;
       if (this._perfTextTick % 4 === 0 || this.frameMsCount < 5) {
         if (this.elFrameMs) {
-          this.elFrameMs.textContent = `${perf.avgFrameMs.toFixed(1)} ms`;
+          setText(this.elFrameMs, `${perf.avgFrameMs.toFixed(1)} ms`);
           this.elFrameMs.style.color = perf.avgFrameMs <= 18.2 ? '#00e676' : perf.avgFrameMs <= 28.5 ? '#ffd000' : '#ff4d5e';
         }
         if (this.elFpsLow) {
           const low = Math.round(perf.low1Fps);
-          this.elFpsLow.textContent = `${low} FPS`;
+          setText(this.elFpsLow, `${low} FPS`);
           this.elFpsLow.style.color = low >= 45 ? '#00e676' : low >= 28 ? '#ffd000' : '#ff4d5e';
         }
         if (this.elSimMs) {
-          this.elSimMs.textContent = `${perf.simMs.toFixed(2)} ms`;
+          setText(this.elSimMs, `${perf.simMs.toFixed(2)} ms`);
         }
         if (this.elGpuInfo) {
           const kTris = (perf.triangles / 1000).toFixed(0);
-          this.elGpuInfo.textContent = `${perf.calls} dc • ${kTris}kΔ`;
+          setText(this.elGpuInfo, `${perf.calls} dc • ${kTris}kΔ`);
         }
       }
       if (this.fpsCtx && (!this.elPerfPanel || !this.elPerfPanel.classList.contains('hidden'))) {
@@ -977,7 +988,7 @@ export class TelemetryHUD {
     if (this.elPenalty) {
       const pen = race && race.isRace ? (race.penaltySec || 0) : 0;
       this.elPenalty.classList.toggle('hidden', pen <= 0);
-      if (pen > 0) this.elPenalty.textContent = `+${pen}s`;
+      if (pen > 0) setText(this.elPenalty, `+${pen}s`);
     }
 
     // FIA Mandatory 1 Pit Stop + 2-Compound Strategy Pill for 18L / 36L Grand Prix races!
@@ -993,11 +1004,11 @@ export class TelemetryHUD {
         this.elStratBadge.classList.toggle('ok', legal);
         this.elStratBadge.classList.toggle('urgent', !legal && lapsLeft <= 3);
         if (legal) {
-          this.elStratBadge.textContent = `✓ ${uniq} COMP`;
+          setText(this.elStratBadge, `✓ ${uniq} COMP`);
         } else if (stops >= 1 && uniq < 2) {
-          this.elStratBadge.textContent = 'NEED 2ND COMP';
+          setText(this.elStratBadge, 'NEED 2ND COMP');
         } else {
-          this.elStratBadge.textContent = lapsLeft <= 3 ? `BOX NOW • ${lapsLeft}L` : 'PIT 0/1 • 2 COMP';
+          setText(this.elStratBadge, lapsLeft <= 3 ? `BOX NOW • ${lapsLeft}L` : 'PIT 0/1 • 2 COMP');
         }
       }
     }
@@ -1023,7 +1034,7 @@ export class TelemetryHUD {
     if (this.elFlagBanner) {
       this.elFlagBanner.classList.toggle('hidden', !yellowHazard);
       if (yellowHazard && this.elFlagDetail) {
-        this.elFlagDetail.textContent = `${yellowHazard.code} SPUN • ${yellowHazard.dist}m AHEAD`;
+        setText(this.elFlagDetail, `${yellowHazard.code} SPUN • ${yellowHazard.dist}m AHEAD`);
       }
     }
 
@@ -1141,11 +1152,11 @@ export class TelemetryHUD {
       if (state === el.state) continue;
       el.state = state;
       const col = tempToColor(w.temp, comp.optTemp);
-      el.temp.textContent = `${deg}°`;
+      setText(el.temp, `${deg}°`);
       el.temp.style.color = col === '#00e676' ? '' : col; // only stands out when it needs attention
       el.tread.style.height = `${life}%`;
       el.tread.style.background = col;
-      el.tyre.className = `tm-tyre ${alert}`;
+      setClass(el.tyre, `tm-tyre ${alert}`);
     }
   }
 

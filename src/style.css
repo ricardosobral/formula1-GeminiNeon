@@ -68,6 +68,14 @@ body {
   height: 100%;
 }
 
+/* Every part of the display that changes while driving gets its own layer, so a ticking number repaints only its own
+   small panel and the full-screen glows are drawn once and merely faded */
+#speed-rush,
+.mode-edge-glow,
+#hud > * {
+  will-change: transform, opacity;
+}
+
 #speed-rush {
   position: fixed;
   inset: 0;
@@ -113,14 +121,14 @@ body {
     inset -14px 0 34px -12px rgba(0, 152, 255, 0.36);
 }
 
-.speedo-dial-box.is-aero {
-  filter: drop-shadow(0 0 9px rgba(0, 245, 130, 0.24));
+.speedo-dial-box.is-aero::before {
+  background: radial-gradient(closest-side, rgba(3, 5, 10, 0.50) 0%, rgba(3, 5, 10, 0.40) 58%, rgba(0, 190, 105, 0.20) 82%, transparent 100%);
 }
-.speedo-dial-box.is-boost {
-  filter: drop-shadow(0 0 10px rgba(0, 180, 255, 0.32));
+.speedo-dial-box.is-boost::before {
+  background: radial-gradient(closest-side, rgba(3, 5, 10, 0.50) 0%, rgba(3, 5, 10, 0.40) 58%, rgba(0, 140, 210, 0.26) 82%, transparent 100%);
 }
-.speedo-dial-box.is-aero.is-boost {
-  filter: drop-shadow(0 0 10px rgba(0, 218, 200, 0.32));
+.speedo-dial-box.is-aero.is-boost::before {
+  background: radial-gradient(closest-side, rgba(3, 5, 10, 0.50) 0%, rgba(3, 5, 10, 0.40) 58%, rgba(0, 170, 160, 0.26) 82%, transparent 100%);
 }
 
 .mono {
@@ -996,7 +1004,8 @@ kbd {
 
 #minimap-canvas {
   display: block;
-  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.58));
+  /* a still backing, not a drop-shadow filter: the map is redrawn every frame and the blur would be too */
+  background: radial-gradient(closest-side, rgba(4, 7, 12, 0.30) 0%, rgba(4, 7, 12, 0.22) 55%, transparent 100%);
 }
 
 .minimap-caption {
@@ -1945,7 +1954,17 @@ kbd {
   height: 186px;
   display: block;
   overflow: visible;
-  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
+  position: relative;
+}
+
+/* Soft shade behind the dial. It sits still behind the moving needle and digits, so the browser draws it once;
+   as a shadow filter on the dial itself it was blurred again on every frame. */
+.speedo-dial-box::before {
+  content: '';
+  position: absolute;
+  inset: -14px -26px -34px;
+  background: radial-gradient(closest-side, rgba(3, 5, 10, 0.50) 0%, rgba(3, 5, 10, 0.40) 58%, rgba(3, 5, 10, 0.16) 80%, transparent 100%);
+  will-change: transform;
 }
 
 .svg-arc-lbl {
