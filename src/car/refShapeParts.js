@@ -167,7 +167,7 @@ function wingElement({ x0, x1, halfSpan, nu = 20, nv = 7, le, chord, topLE, topT
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Front wing: three swept elements, low inner endplates, and an outer footplate with its own small plate.
+// Front wing: three swept elements between tall endplates that curl outwards into a foot.
 // ---------------------------------------------------------------------------------------------------------------
 export const FRONT_WING = {
   flap2Hinge: { y: 0.150, z: 2.740, rest: 0.14 }, // "rest" = the angle the game holds the flap at when it is closed
@@ -196,31 +196,21 @@ export function buildRefFrontWing() {
   const fwFlap2 = aboutHinge(half(le2, chord2, top2LE, top2TE, 0.022), h2.y, h2.z, h2.rest);
   const fwFlap3 = aboutHinge(half(le3, chord3, top3LE, top3TE, 0.022), h3.y, h3.z, h3.rest);
 
-  // Inner endplate: a low plate standing on the wing's tip, its top edge rising towards the back in two steps.
-  const epTop = table([[2.85, 0.235], [2.80, 0.268], [2.60, 0.365], [2.575, 0.328], [2.40, 0.352], [2.375, 0.320]]);
-  const endplate = (s) => merge([
-    slab(18, 5,
-      (u, v) => { const z = lerp(2.85, 2.375, u); return [s * (0.728 - 0.010 * sstep(2.62, 2.85, z)), lerp(0.117, epTop(z), v), z]; },
-      () => [s * 0.012, 0, 0]),
-    // the pylon that hangs the wing from the nose
-    slab(6, 3,
-      (u, v) => { const z = lerp(2.99, 2.80, u); return [s * 0.062, lerp(0.125, lerp(0.262, 0.282, u), v), z]; },
-      () => [s * 0.010, 0, 0]),
-  ]);
+  // The pylon that hangs the wing from the nose
+  const endplate = (s) => slab(6, 3,
+    (u, v) => { const z = lerp(2.99, 2.80, u); return [s * 0.066, lerp(0.125, lerp(0.246, 0.268, u), v), z]; },
+    () => [s * 0.010, 0, 0]);
 
-  // Outside it: a footplate out to the car's full width, running back to just ahead of the tyre, with a small plate
-  // standing on its outer edge.
-  const footY = (x, z) => lerp(lerp(0.128, 0.166, sstep(0.72, 0.90, x)), 0.181, sstep(2.50, 2.66, z));
-  const outerEdge = table([[2.78, 0.760], [2.75, 0.825], [2.70, 0.924], [2.65, 0.943], [2.10, 0.945], [2.07, 0.925]]);
-  const outerPlateTop = curve([[2.635, 0.262], [2.60, 0.313], [2.40, 0.352], [2.30, 0.318], [2.20, 0.250], [2.13, 0.185]]);
-  const footplate = (s) => merge([
-    slab(16, 6,
-      (u, v) => { const z = lerp(2.78, 2.07, u), x = lerp(0.722, outerEdge(z), v); return [s * x, footY(x, z) - 0.006, z]; },
-      () => [0, 0.012, 0]),
-    slab(18, 4,
-      (u, v) => { const z = lerp(2.635, 2.130, u); return [s * 0.938, lerp(0.150, outerPlateTop(z), v), z]; },
-      () => [s * 0.012, 0, 0]),
-  ]);
+  // The endplate and its foot are one curled sheet: a tall plate on the wing's tip, highest at the back, that rolls
+  // outwards at the bottom into a foot with a raised channel, out to the car's full width.
+  const topY = curve([[0, 0.300], [0.30, 0.392], [0.75, 0.465], [1, 0.462]]);       // along the plate, front to back
+  const sheetX = easyCurve([[0, 0.752], [0.30, 0.732], [0.48, 0.734], [0.60, 0.766], [0.72, 0.822], [0.87, 0.892], [1, 0.946]]); // top edge to outer edge
+  const footY = easyCurve([[0.48, 0.172], [0.60, 0.128], [0.72, 0.130], [0.87, 0.170], [1, 0.138]]);
+  const zFrontOf = curve([[0, 2.735], [0.30, 2.800], [0.50, 2.840], [0.75, 2.790], [1, 2.670]]);
+  const zRearOf = curve([[0, 2.215], [0.50, 2.175], [1, 2.110]]);
+  const footplate = (s) => slab(20, 30,
+    (u, v) => [s * sheetX(v), v < 0.48 ? lerp(topY(u), 0.172, easyCurve([[0, 0], [0.48, 1]])(v)) : footY(v), lerp(zFrontOf(v), zRearOf(v), u)],
+    (u, v) => { const t = sstep(0.42, 0.66, v); return [s * 0.012 * (1 - t), -0.012 * t, 0]; });
 
   return {
     fwMain, fwFlap2, fwFlap3,
@@ -231,12 +221,12 @@ export function buildRefFrontWing() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rear wing: three elements that sit higher towards the tips, between endplates that stand upright beside the wing
-// and sweep inwards below it (clearing the rear tyres) to a narrow foot.
+// and sweep inwards below it (clearing the rear tyres), ending square above the gearbox.
 // ---------------------------------------------------------------------------------------------------------------
 export const REAR_WING = {
-  flapHinge: { y: 0.830, z: -2.285 }, // elements 2 and 3 hinge here (they flatten in straight-line mode)
-  endplateX: (y) => lerp(0.390, 0.606, sstep(0.47, 0.79, y)), // centre of the endplate at height y
-  top: 0.972, bottom: 0.232, rearEdge: -2.674,
+  flapHinge: { y: 0.866, z: -2.285 }, // elements 2 and 3 hinge here (they flatten in straight-line mode)
+  endplateX: (y) => lerp(0.405, 0.612, sstep(0.46, 0.82, y)), // centre of the endplate at height y
+  top: 1.010, bottom: 0.470, rearEdge: -2.690,
 };
 
 export function buildRefRearWing() {
@@ -247,13 +237,13 @@ export function buildRefRearWing() {
     le: () => le, chord: () => chord,
     topLE: (ax) => lerp(topLE0, topLE1, tip(ax)), topTE: (ax) => lerp(topTE0, topTE1, tip(ax)), thick, bow,
   });
-  const rwMain = element(-2.050, 0.228, 0.855, 0.912, 0.812, 0.874, 0.034, 0.004);
+  const rwMain = element(-2.050, 0.228, 0.891, 0.948, 0.848, 0.910, 0.034, 0.004);
   const h = REAR_WING.flapHinge;
-  const rwMidFlap = aboutHinge(element(-2.272, 0.141, 0.841, 0.903, 0.846, 0.905, 0.020, -0.004), h.y, h.z);
-  const rwTopFlap = aboutHinge(element(-2.420, 0.118, 0.890, 0.920, 0.978, 0.976, 0.016, -0.006), h.y, h.z);
+  const rwMidFlap = aboutHinge(element(-2.272, 0.141, 0.877, 0.939, 0.882, 0.941, 0.020, -0.004), h.y, h.z);
+  const rwTopFlap = aboutHinge(element(-2.420, 0.118, 0.926, 0.956, 1.014, 1.012, 0.016, -0.006), h.y, h.z);
 
-  const zFront = curve([[0.232, -2.300], [0.50, -2.215], [0.77, -2.025], [0.92, -2.045], [0.955, -2.090], [0.972, -2.170]]);
-  const zRear = curve([[0.232, -2.550], [0.50, -2.572], [0.66, -2.630], [0.79, -2.672], [0.94, -2.674], [0.972, -2.640]]);
+  const zFront = curve([[0.470, -2.190], [0.62, -2.120], [0.80, -2.035], [0.95, -2.040], [0.990, -2.065], [1.010, -2.110]]);
+  const zRear = curve([[0.470, -2.640], [0.62, -2.668], [0.80, -2.690], [0.97, -2.690], [1.010, -2.672]]);
   const endplate = (s) => slab(
     14, 22,
     (u, v) => { const y = lerp(REAR_WING.bottom, REAR_WING.top, v); return [s * REAR_WING.endplateX(y), y, lerp(zFront(y), zRear(y), u)]; },
@@ -264,7 +254,7 @@ export function buildRefRearWing() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Floor: a thin plate whose edge steps in towards the back, a deeper plank down the middle, a strip reaching forward
-// under each wheel-wake board, and the boards themselves (tall plates curving in from behind the front tyres).
+// under each wheel-wake board, and the boards themselves (stacked slats behind the front tyres).
 // ---------------------------------------------------------------------------------------------------------------
 const FLOOR_TOP = 0.102;
 const floorEdge = table([
@@ -292,37 +282,30 @@ export function buildRefFloor() {
   );
   const floor = merge([plate, strip(1), strip(-1), plank]);
 
-  // Wheel-wake boards
+  // Wheel-wake boards: three slats stacked above the floor's edge, each set a little further in than the one below,
+  // held by two upright fences.
   const boardX = curve([[1.35, 0.889], [1.075, 0.900], [1.04, 0.918], [0.95, 0.925], [0.78, 0.912], [0.64, 0.871], [0.50, 0.816], [0.38, 0.789]]);
-  const boardTop = easyCurve([[1.35, 0.108], [1.20, 0.205], [1.075, 0.300], [1.04, 0.430], [1.00, 0.495], [0.95, 0.513], [0.86, 0.450], [0.78, 0.392], [0.64, 0.385], [0.50, 0.300], [0.40, 0.170], [0.38, 0.125]]);
-  // Sample points are spread evenly ALONG the outline, not evenly along the car: the steep rise at the front gets
-  // as many as the long slopes, so the top edge is a smooth line from every angle.
-  const Z0 = 1.35, Z1 = 0.38, FINE = 400;
-  const along = [0];
-  for (let i = 1; i <= FINE; i++) {
-    const za = lerp(Z0, Z1, (i - 1) / FINE), zb = lerp(Z0, Z1, i / FINE);
-    along.push(along[i - 1] + Math.hypot(zb - za, boardTop(zb) - boardTop(za)));
-  }
-  const zAt = (u) => {
-    const target = u * along[FINE];
-    let i = 1;
-    while (i < FINE && along[i] < target) i++;
-    return lerp(Z0, Z1, (i - 1 + (target - along[i - 1]) / Math.max(1e-9, along[i] - along[i - 1])) / FINE);
-  };
-  // Texture by real distance, so the carbon weave is the same size all over the board (stretching it from the floor
-  // to the top edge made it coarse where the board is tall and fine where it is low). The thin edge gets the
-  // weave's average colour, like the rim of every other sheet (see slab).
-  const WEAVE = 1.0; // metres of board per repeat of the texture
-  const boardUv = (u, v, side, edge = 0) => {
-    const z = zAt(u);
-    return [(Z0 - z) / WEAVE + (edge < 0 ? 37 : 0), (lerp(FLOOR_TOP - 0.004, boardTop(z), v) - FLOOR_TOP) / WEAVE + (edge < 0 ? 37 : 0)];
-  };
-  const board = (s) => slab(
-    84, 6,
-    (u, v) => { const z = zAt(u); return [s * boardX(z), lerp(FLOOR_TOP - 0.004, boardTop(z), v), z]; },
-    () => [s * 0.012, 0, 0],
-    boardUv
-  );
+  const slatX = curve([[1.06, 0.880], [0.90, 0.894], [0.70, 0.868], [0.50, 0.812], [0.29, 0.742]]); // a smoother line than the floor's edge under it
+  const weave = (z, y, edge) => [(1.35 - z) + (edge < 0 ? 37 : 0), y + (edge < 0 ? 37 : 0)]; // one repeat of the carbon weave per metre; the rim gets its average colour
+  const SLATS = [ // front end, back end, lower edge at front and back, height, how far in
+    { z0: 1.060, z1: 0.290, y0: 0.128, y1: 0.140, h: 0.066, inset: 0.000 },
+    { z0: 1.030, z1: 0.330, y0: 0.212, y1: 0.224, h: 0.064, inset: 0.022 },
+    { z0: 0.990, z1: 0.380, y0: 0.296, y1: 0.306, h: 0.062, inset: 0.044 },
+  ];
+  const board = (s) => merge([
+    ...SLATS.map((b) => {
+      const at = (u, v) => {
+        const z = lerp(b.z0, b.z1, u) - 0.018 * v * (1 - u); // the front end is raked back a little
+        const h = b.h * (0.80 + 0.20 * sstep(0, 0.12, u)) * (1 - 0.35 * sstep(0.80, 1, u));
+        return [s * (slatX(z) - b.inset - 0.022 * v), lerp(b.y0, b.y1, u) + h * v, z];
+      };
+      return slab(26, 3, at, () => [s * 0.010, 0.003, 0], (u, v, side, edge = 0) => { const p = at(u, v); return weave(p[2], p[1], edge); });
+    }),
+    ...[0.80, 0.50].map((z) => {
+      const at = (u, v) => [s * (boardX(z) - 0.012 - 0.055 * v - 0.075 * u), lerp(FLOOR_TOP - 0.004, 0.345, v), z - 0.05 * u];
+      return slab(3, 5, at, () => [0, 0, 0.008], (u, v, side, edge = 0) => { const p = at(u, v); return weave(p[0], p[1], edge); });
+    }),
+  ]);
   return { floor, bargeboardL: board(1), bargeboardR: board(-1) };
 }
 
@@ -330,11 +313,11 @@ export function buildRefFloor() {
 // The thin blade that carries the fin's line on behind it, and the low deck between the rear wheels.
 // ---------------------------------------------------------------------------------------------------------------
 export function buildRefFinBlade() {
-  const top = table([[-0.62, 1.062], [-0.85, 1.002], [-1.43, 0.843], [-1.68, 0.843]]);
-  const foot = table([[-0.62, 0.86], [-0.90, 0.80], [-1.10, 0.76], [-1.30, 0.72], [-1.55, 0.675], [-1.68, 0.655]]); // inside the body
+  const top = curve([[-0.46, 1.068], [-0.85, 1.056], [-1.25, 1.018], [-1.745, 0.948]]); // long and tall, cut off square ahead of the rear wing
+  const foot = table([[-0.46, 1.00], [-0.68, 0.97], [-0.90, 0.90], [-1.10, 0.82], [-1.30, 0.74], [-1.55, 0.64], [-1.745, 0.60]]); // inside the body
   return slab(
     22, 4,
-    (u, v) => { const z = lerp(-0.62, -1.68, u); return [0, lerp(foot(z), top(z), v), z]; },
+    (u, v) => { const z = lerp(-0.46, -1.745, u); return [0, lerp(foot(z), top(z), v), z]; },
     () => [0.012, 0, 0]
   );
 }

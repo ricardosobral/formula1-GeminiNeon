@@ -283,7 +283,7 @@ export const LIVERIES = {
   },
   cobalt: {
     name: 'Midnight Bull',
-    design: 'rb', // deep gloss navy, yellow nose tip with a red band, a yellow sun crossed by a red blade on the cover
+    design: 'rb', // deep gloss navy, long yellow nose, yellow roll hoop and a red sweep along the engine cover
     clearcoat: 1,
     primary: 0x0e183b,
     secondary: 0xfacc15,
@@ -1749,19 +1749,17 @@ function getLiveryBodyTexture(liveryKey, liv) {
         [0.020, 956], [-0.002, 978], [-0.010, 1045], [-0.016, 1180], [-0.028, 1420], [-0.028, 2048]];
       fill([...edge, [-0.125, 2048], [-0.125, 40]], liv.hexAccent);
       stripe(edge, 4, '#f3f4f6');
-      fill([[0.262, 1215], [0.262, 1300], [0.215, 1330], [0.215, 1560], [0.190, 1700], [0.150, 1780], [0.120, 1560], [0.105, 1380], [0.118, 1270], [0.160, 1215]], '#f3f4f6');
+      fill([[0.262, 1215], [0.262, 1300], [0.200, 1340], [0.172, 1400], [0.170, 1560], [0.160, 1700], [0.140, 1780], [0.120, 1560], [0.105, 1380], [0.118, 1270], [0.160, 1215]], '#f3f4f6');
     } else if (design === 'rb') {
-      // I: deep navy all over; yellow nose tip, then a red band; fine yellow and red lines nose to tail; on each side
-      // of the engine cover a yellow sun crossed by a red blade.
-      fill([[0.262, 0], [0.262, 84], [-0.25, 84], [-0.25, 0]], liv.hexSecondary);
-      fill([[0.262, 84], [0.262, 132], [-0.25, 132], [-0.25, 84]], liv.hexAccent);
-      stripe(lineHi.filter(([, y]) => y > 132), 5, liv.hexSecondary);
-      stripe(lineLo.filter(([, y]) => y > 132), 9, liv.hexAccent);
-      for (const cx of [0.145 * 1024, (0.5 - 0.145) * 1024]) {
-        ctx.fillStyle = liv.hexSecondary;
-        ctx.beginPath(); ctx.ellipse(cx, 1560, 46, 80, 0, 0, Math.PI * 2); ctx.fill();
-      }
-      fill([[0.070, 1370], [0.120, 1500], [0.165, 1640], [0.205, 1800], [0.150, 1690], [0.105, 1560], [0.060, 1430]], liv.hexAccent);
+      // I: deep navy all over; a long yellow nose edged in red; the roll hoop and the front of the engine cover yellow,
+      // followed by a red sweep that tapers back along the cover.
+      fill([[0.262, 0], [0.262, 236], [0.170, 214], [0.095, 178], [0.020, 120], [-0.25, 110], [-0.25, 0]], liv.hexSecondary);
+      fill([[0.262, 236], [0.262, 262], [0.170, 262], [0.095, 244], [0.010, 190], [-0.02, 118], [0.020, 120], [0.095, 178], [0.170, 214]], liv.hexAccent);
+      fill([[0.262, 1270], [0.262, 1430], [0.205, 1410], [0.178, 1385], [0.178, 1300], [0.200, 1270]], liv.hexSecondary);
+      const sweepLow = easyCurve([[1385, 0.180], [1430, 0.158], [1500, 0.146], [1580, 0.152], [1670, 0.180], [1760, 0.218], [1850, 0.262]]); // its curved lower edge
+      const sweep = [[0.262, 1430], [0.205, 1410]];
+      for (let y = 1385; y <= 1850; y += 15) sweep.push([sweepLow(y), y]);
+      fill(sweep, liv.hexAccent);
     } else if (design === 'vcarb') {
       // J: white; royal blue underbody that climbs the engine cover towards the tail, breaking up into a field of
       // dots where it meets the white; a fine red line along the nose.
@@ -2286,13 +2284,24 @@ function getSharedGeos() {
   const { rwMain, rwMidFlap, rwTopFlap, rwEndplateL, rwEndplateR } = buildRefRearWing();
   // Badge panels that follow the curve of the front endplates: a small grid of points, each pushed onto the plate's
   // outer face (found by shooting a ray at the plate from outside).
-  const makeEndplateBadge = (plateGeo, side) => {
-    const plate = new THREE.Mesh(plateGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const makeEndplateBadge = (plateGeo, side, [CZ, CY, LEN, HGT] = [2.440, 0.335, 0.215, 0.126]) => {
+    // Only the triangles on this side and near the badge are tried: testing the whole body shell took 0.15 s
+    const P = plateGeo.attributes.position, ix = plateGeo.index, near = [];
+    for (let t = 0; t < ix.count; t += 3) {
+      const tri = [ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)];
+      const zs = tri.map((i) => P.getZ(i)), ys = tri.map((i) => P.getY(i));
+      if (tri.every((i) => P.getX(i) * side < 0.001)) continue;
+      if (Math.min(...zs) > CZ + LEN / 2 || Math.max(...zs) < CZ - LEN / 2 || Math.min(...ys) > CY + HGT / 2 || Math.max(...ys) < CY - HGT / 2) continue;
+      near.push(...tri);
+    }
+    const part = new THREE.BufferGeometry();
+    part.setAttribute('position', P);
+    part.setIndex(near);
+    const plate = new THREE.Mesh(part, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const ray = new THREE.Raycaster();
-    // Placed on the small outer plate that stands on the footplate's edge
-    const NX = 10, NY = 7, CZ = 2.500, CY = 0.252, LEN = 0.170, HGT = 0.100;
+    const NX = 10, NY = 7;
     const pos = [], uvs = [], idx = [];
-    let lastX = side * 0.944;
+    let lastX = side * 0.74;
     for (let j = 0; j <= NY; j++) {
       for (let i = 0; i <= NX; i++) {
         const z = CZ + (i / NX - 0.5) * LEN, y = CY + (j / NY - 0.5) * HGT;
@@ -2317,6 +2326,9 @@ function getSharedGeos() {
   };
   const fwBadgeL = makeEndplateBadge(fwFootplateL, 1);
   const fwBadgeR = makeEndplateBadge(fwFootplateR, -1);
+  // The race number on the engine cover lies on its curved flank in the same way
+  const coverBadgeL = makeEndplateBadge(fuselage, 1, [-0.700, 0.915, 0.300, 0.170]);
+  const coverBadgeR = makeEndplateBadge(fuselage, -1, [-0.700, 0.915, 0.300, 0.170]);
 
   // 6. Lowered Flat-Blade Aero FIA 2026 Halo w/ Sculpted Y-Fillet!
   const halo = buildFia2026Halo();
@@ -2397,6 +2409,8 @@ function getSharedGeos() {
     floor,
     bargeboardL,
     bargeboardR,
+    coverBadgeL,
+    coverBadgeR,
     finBlade,
     rearDeck,
     fwMain,
@@ -3281,19 +3295,9 @@ export class F1CarModel {
     // The thin blade that carries the fin's line on towards the rear wing
     this.chassis.add(this._shadow(new THREE.Mesh(this.geos.finBlade, this.solidPaintMat)));
 
-    // Race number (roundel on the FIA car) on each side of the fin: a panel lying just clear of the fin's side
+    // Race number (roundel on the FIA car) on each side of the engine cover
     if (this.finNumMat) {
-      for (const s of [-1, 1]) {
-        const zF = -0.40, zR = -0.72, yB = 0.826, yT = 1.012, xB = s * 0.1335, xT = s * 0.1135;
-        const g = new THREE.BufferGeometry();
-        // seen from outside, the nose is to the left on the car's left side and to the right on its right side
-        const uF = s > 0 ? 0 : 1, uR = 1 - uF;
-        g.setAttribute('position', new THREE.Float32BufferAttribute([xB, yB, zF, xB, yB, zR, xT, yT, zF, xT, yT, zR], 3));
-        g.setAttribute('uv', new THREE.Float32BufferAttribute([uF, 0, uR, 0, uF, 1, uR, 1], 2));
-        g.setIndex(s > 0 ? [0, 1, 2, 1, 3, 2] : [0, 2, 1, 1, 2, 3]);
-        g.computeVertexNormals();
-        this.chassis.add(new THREE.Mesh(g, this.finNumMat));
-      }
+      for (const g of [this.geos.coverBadgeL, this.geos.coverBadgeR]) this.chassis.add(new THREE.Mesh(g, this.finNumMat));
     }
 
     // Nose cameras: a small pod on a short blade each side of the nose, level with its deck
@@ -3481,7 +3485,7 @@ export class F1CarModel {
         new THREE.Vector3(s * 0.064, 0.450, -2.050),
         new THREE.Vector3(s * 0.068, 0.600, -2.090),
         new THREE.Vector3(s * 0.070, 0.720, -2.140),
-        new THREE.Vector3(s * 0.070, 0.812, -2.180),
+        new THREE.Vector3(s * 0.070, 0.848, -2.180),
       ]);
       const swan = this._shadow(new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 14, 0.016, 8, false), this.carbonMat));
       swan.scale.set(0.50, 1.0, 1.0);
@@ -3490,8 +3494,8 @@ export class F1CarModel {
     }
 
     // Cross-beam between the endplates' feet
-    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.024, 0.120), this.carbonMat));
-    lowerCrossbar.position.set(0, 0.262, -2.47);
+    const lowerCrossbar = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.81, 0.020, 0.120), this.carbonMat));
+    lowerCrossbar.position.set(0, 0.486, -2.47);
     rwGroup.add(lowerCrossbar);
 
     for (const s of [-1, 1]) {
@@ -3501,13 +3505,13 @@ export class F1CarModel {
       // Roundel (FIA car) or race number (team cars) on the outer face of each rear wing endplate
       if (this.finNumMat) {
         const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.232, 0.145), this.finNumMat);
-        badge.position.set(s * (REAR_WING.endplateX(0.88) + 0.0085), 0.880, -2.36);
+        badge.position.set(s * (REAR_WING.endplateX(0.905) + 0.0105), 0.905, -2.36);
         badge.rotation.y = s * Math.PI * 0.5;
         rwGroup.add(badge);
       }
 
       // Red rear safety light strip along the endplate's rear edge, following the plate as it sweeps inwards
-      const LED_BOTTOM = 0.80, LED_TOP = 0.94, LED_PIECES = 3; // the upright part of the plate, where its rear edge is straight
+      const LED_BOTTOM = 0.83, LED_TOP = 0.97, LED_PIECES = 3; // the upright part of the plate, where its rear edge is straight
       const pieceH = (LED_TOP - LED_BOTTOM) / LED_PIECES;
       for (let k = 0; k < LED_PIECES; k++) {
         const y0 = LED_BOTTOM + k * pieceH, y1 = y0 + pieceH;

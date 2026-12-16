@@ -13,6 +13,11 @@ None of that model's mesh is included in this project. The game's car is generat
 the model taken in Sketchfab's viewer, scaled to this game's 3.60 m wheelbase. It is an adaptation, not a copy: parts
 the game needs and the model does not have (open cockpit, driver, suspension, brakes) are the game's own.
 
+The engine cover, sidepods, nose, wings and floor slats were later reshaped by eye to look like the 2026 Red Bull RB22,
+using pictures of the model **"RedBull RB22 2026"** shared by **vecarz** on Sketchfab as a visual reference only:
+https://sketchfab.com/3d-models/redbull-rb22-2026-wwwvecarzcom-5089705e00c14c87ac78808910cc2ed4 . No file, mesh, texture or
+logo from that model is included.
+
 ## Liveries
 
 Six liveries are styled after 2026 team cars as shown in turntable videos by OpticalDreamSoft: "Silver Arrow"
