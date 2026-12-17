@@ -1,5 +1,6 @@
 import { F1CarModel } from './carModel.js';
-import { wrapS } from '../track/trackSpline.js';
+import { wrapS, SOFT_GROUND } from '../track/trackSpline.js';
+import { isInMonzaOpenChicane } from '../track/monzaChicane.js';
 import {
   PIT_LIMIT_MPS,
   MANDATORY_PIT_MIN_LAPS,
@@ -54,6 +55,7 @@ function aiWearSpeedMult(wear) {
 
 // Exact shared Interlagos physical envelope matching player's F1Physics car
 const AI_MASS = 798;              // kg
+const AI_TURN_RADIUS = 7.5;       // m, tightest circle on full lock
 const AI_G = 9.81;                // m/s²
 const AI_RHO = 1.13;              // kg/m³ (São Paulo 780 m altitude)
 const AI_CLA = 4.35 * 1.42;       // 6.177 m² ground-effect downforce area
@@ -164,11 +166,9 @@ export class AIRivalManager {
         spinVel: 0,
         latKnockVel: 0,
         contactThrottleHold: 0,
-        recoveryPhase: 'none', // 'none' | 'skid' | 'pause' | 'reverse' | 'flick' | 'rollout'
+        recoveryPhase: 'none', // 'none' | 'skid' | 'pause' | 'turn' | 'rollout'
         recoveryTimer: 0,
         flickSpinActive: false,
-        flickDir: 0,
-        revSteer: 0,
         hadContactSinceLaunch: false,
         lastPassDir: 0,
         stuckTimer: 0,
@@ -274,8 +274,6 @@ export class AIRivalManager {
       c.recoveryPhase = 'none';
       c.recoveryTimer = 0;
       c.flickSpinActive = false;
-      c.flickDir = 0;
-      c.revSteer = 0;
       c.hadContactSinceLaunch = false;
       c.lastPassDir = 0;
       c.stuckTimer = 0;
@@ -336,12 +334,14 @@ export class AIRivalManager {
     this.setupRollingPack();
   }
 
-  _getTrackWallBounds(sp, s) {
+  /** How far across rivals may go. A car that is out of control or finding its way back may use the run-off as well. */
+  _getTrackWallBounds(sp, s, car = null) {
     const total = this.track.totalLength;
     const pitCfg = resolvePitConfig(this.track);
     const pitSide = pitCfg.side ?? -1;
     const streetPad = this.track.theme?.streetBarrierPad || 0;
-    const outerPad = streetPad > 0 ? Math.max(0.55, streetPad - 1.05) : 2.8;
+    const astray = car && car.recoveryPhase && car.recoveryPhase !== 'none';
+    const outerPad = streetPad > 0 ? Math.max(0.55, streetPad - 1.05) : astray ? 6.8 : 2.8;
     let leftWall = -(sp.hw + outerPad);
     let rightWall = sp.hw + outerPad;
 
@@ -414,8 +414,6 @@ export class AIRivalManager {
       c.recoveryPhase = 'none';
       c.recoveryTimer = 0;
       c.flickSpinActive = false;
-      c.flickDir = 0;
-      c.revSteer = 0;
       c.hadContactSinceLaunch = false;
       c.lastPassDir = 0;
       c.stuckTimer = 0;
@@ -538,8 +536,6 @@ export class AIRivalManager {
     const ax = spA.x + spA.rx * (c.pitLat + dLatDs * halfSpan);
     const az = spA.z + spA.rz * (c.pitLat + dLatDs * halfSpan);
     const targetYaw = Math.atan2(ax - bx, az - bz);
-    const targetPitch = -Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
-    const targetRoll = -sp.bank;
 
     if (c.yaw === null) {
       c.pathYaw = targetYaw;
@@ -551,9 +547,7 @@ export class AIRivalManager {
       c.yaw += dy * (1 - Math.exp(-12 * dt));
       c.pathYaw = c.yaw;
     }
-    const angAlpha = 1 - Math.exp(-14 * dt);
-    c.pitch = (c.pitch || 0) + (targetPitch - (c.pitch || 0)) * angAlpha;
-    c.roll = (c.roll || 0) + (targetRoll - (c.roll || 0)) * angAlpha;
+    c.kerbLift = 0;
 
     c.worldX = x;
     c.worldY = y;
@@ -737,10 +731,49 @@ export class AIRivalManager {
   getCarWorldVelocity(c) {
     const sp = this.track.sampleSmoothAtS(c.s);
     const latV = (c.avoidVel || 0) + (c.latKnockVel || 0);
+    if (c.recoveryPhase === 'turn') {
+      const v = c.turnV || 0; // driving itself round: it goes where its nose or tail points
+      return { vx: Math.sin(c.yaw ?? 0) * v + sp.rx * latV, vz: Math.cos(c.yaw ?? 0) * v + sp.rz * latV };
+    }
     return {
       vx: sp.fx * c.speed + sp.rx * latV,
       vz: sp.fz * c.speed + sp.rz * latV,
     };
+  }
+
+  /** The grass or sand under a car, or null on anything paved. */
+  _softGroundAt(s, lat, hw) {
+    const over = Math.abs(lat) - hw;
+    if (over <= (this.track.def?.pavedVerge ?? 4.2) || this.track.theme?.streetBarrierPad) return null;
+    if (isInMonzaOpenChicane(this.track, s)) return null;
+    return this.track.hasGravelAt(s, lat < 0 ? -1 : 1, over) ? SOFT_GROUND.GRAVEL : SOFT_GROUND.GRASS;
+  }
+
+  /** Is anyone about to come past at speed? */
+  _trafficComing(c, playerPhys, playerInPit, playerFwdSpeed) {
+    const total = this.track.totalLength;
+    const near = (s, v) => {
+      let behind = c.s - s;
+      if (behind < -total * 0.5) behind += total;
+      if (behind > total * 0.5) behind -= total;
+      return v > 12 && behind > -4 && behind < v * 2.2 + 8;
+    };
+    if (playerPhys && !playerInPit && near(playerPhys.trackS, playerFwdSpeed)) return true;
+    return this.cars.some((o) => o !== c && !o.hidden && !o.inPit && near(o.s, o.speed));
+  }
+
+  /** Is another car within reach of the end this one is driving towards (dir 1 = nose, -1 = tail)? */
+  _carInTheWay(c, dir, room, playerPhys) {
+    const fx = Math.sin(c.yaw ?? 0) * dir;
+    const fz = Math.cos(c.yaw ?? 0) * dir;
+    const hit = (x, z) => {
+      const dx = x - c.worldX;
+      const dz = z - c.worldZ;
+      const ahead = dx * fx + dz * fz;
+      return ahead > 1.5 && ahead < 5.4 + room && Math.abs(dz * fx - dx * fz) < 2.3;
+    };
+    if (playerPhys && hit(playerPhys.x, playerPhys.z)) return true;
+    return this.cars.some((o) => o !== c && !o.hidden && !o.inPit && hit(o.worldX, o.worldZ));
   }
 
   /**
@@ -796,7 +829,7 @@ export class AIRivalManager {
     c.raceDist += ds;
 
     const spNew = this.track.sampleSmoothAtS(c.s);
-    const [minLatBound, maxLatBound] = this._getTrackWallBounds(spNew, c.s);
+    const [minLatBound, maxLatBound] = this._getTrackWallBounds(spNew, c.s, c);
     const nextLat = Math.max(minLatBound, Math.min(maxLatBound, curLat + sepRgt));
     c.avoidOffset = nextLat - spNew.racingLine;
 
@@ -804,6 +837,7 @@ export class AIRivalManager {
     const kerbLift = this.track.getKerbHeightAt(c.s, nextLat, spNew.hw, 0.90);
     c.worldX = spNew.x + spNew.rx * nextLat;
     c.worldY = spNew.y + spNew.ry * nextLat + kerbLift;
+    c.kerbLift = kerbLift;
     c.worldZ = spNew.z + spNew.rz * nextLat;
     return {
       appliedX: c.worldX - prevX,
@@ -985,22 +1019,36 @@ export class AIRivalManager {
         this.track.isInDrsZone(c.s) && c.speed > 54 && targetV >= c.speed - 0.5;
       const prevSpeed = c.speed;
 
-      // Authentic physical crash recovery & F1 180° burnout "flick-spin" state machine
-      // (ZERO magic in-place turntable rotation while wheels are stopped!)
-      const [leftWallPre, rightWallPre] = this._getTrackWallBounds(spPre, c.s);
-      const chooseFlickDir = (angle, curLatNow) => {
-        // Near ±180°, swing the nose inward toward open track center instead of toward the nearest barrier!
-        if (Math.abs(angle) > 2.45) {
-          return curLatNow >= 0 ? 1 : -1; // +spinVel rotates nose LEFT (-rgt)
-        }
+      // After a crash: slide to a stop, gather, drive round to face the right way, drive off. Once the slide is over a
+      // car only ever turns by rolling on its wheels.
+      const [leftWallPre, rightWallPre] = this._getTrackWallBounds(spPre, c.s, c);
+      const chooseTurnDir = (angle, curLatNow) => {
+        // Facing almost straight back, swing the nose across the road rather than at the nearest barrier
+        if (Math.abs(angle) > 2.45) return curLatNow >= 0 ? -1 : 1; // + turns the nose left
         return angle >= 0 ? -1 : 1;
+      };
+      // Which way the drawn nose points along and across the road, so the car goes where it is seen to point
+      const noseOnRoad = () => {
+        const yaw = c.yaw ?? Math.atan2(spPre.fx, spPre.fz) + c.spinAngle;
+        const fx = Math.sin(yaw);
+        const fz = Math.cos(yaw);
+        return [fx * spPre.fx + fz * spPre.fz, fx * spPre.rx + fz * spPre.rz];
+      };
+      const startTurn = (dir, gear = 1, back = 4.2) => {
+        c.recoveryPhase = 'turn';
+        c.turnDir = dir;
+        c.turnGear = gear;
+        c.turnBack = back;
+        c.turnV = 0;
+        c.turnLock = 0;
+        c.turnMoved = 0;
+        c.turnWait = 0;
+        c.turnStuck = 0;
       };
 
       c.spinAngle = wrapPi(c.spinAngle || 0);
-      c.flickSpinActive = false;
       let recoveryMovedManually = false;
       let recoverySteerTarget = null;
-      let rearOverspinNow = false;
 
       if ((!c.recoveryPhase || c.recoveryPhase === 'none') &&
           (Math.abs(c.spinAngle) > 0.16 || Math.abs(c.spinVel || 0) > 0.68)) {
@@ -1017,32 +1065,35 @@ export class AIRivalManager {
         c.s = wrapS(c.s + ds, total);
         c.raceDist += ds;
         const spAfter = this.track.sampleSmoothAtS(c.s);
-        const [minW, maxW] = this._getTrackWallBounds(spAfter, c.s);
+        const [minW, maxW] = this._getTrackWallBounds(spAfter, c.s, c);
         const nextLat = Math.max(minW, Math.min(maxW, curLat + stepRight));
         c.avoidOffset = nextLat - spAfter.racingLine;
         return nextLat;
       };
 
       const phase = c.recoveryPhase || 'none';
-      const slipSin = Math.abs(Math.sin(c.spinAngle));
+      const slipSin = phase === 'turn' || phase === 'pause' ? 0 : Math.abs(Math.sin(c.spinAngle)); // sideways sliding, not parking
 
       if (phase === 'skid') {
         // 1) Pure impact momentum spin & scrub — NO invisible centering spring twisting the car while stopped!
         c.spinAngle = wrapPi(c.spinAngle + (c.spinVel || 0) * dt);
-        c.spinVel = (c.spinVel || 0) * Math.exp(-2.15 * dt);
+        // Tyres dragged round on the spot stop a car quickly: it must not keep turning once it has stopped moving
+        c.spinVel = (c.spinVel || 0) * Math.exp(-(2.15 + 6 * Math.max(0, 1 - c.speed / 10)) * dt);
         const absAng = Math.abs(c.spinAngle);
         const absW = Math.abs(c.spinVel);
         if (absAng < 0.64 && c.speed > 5.0 && absW < 1.15) {
           // Small enough angle while rolling -> driver catches slide & rolls straight out!
           c.recoveryPhase = 'rollout';
           c.recoveryTimer = 0;
-        } else if (c.speed < 7.0 && absW < 0.62) {
+        } else if (c.speed < 7.0 && absW < 0.62 && Math.abs(c.latKnockVel || 0) < 2) {
           c.recoveryPhase = 'pause';
-          c.recoveryTimer = 0.28; // brief human beat to grab 1st/Reverse gear & steering lock
+          c.recoveryTimer = 0.6 + (c.gridSlot % 4) * 0.15; // the driver gathers their wits and finds a gear
+          c.waited = 0;
         }
       } else if (phase === 'pause') {
-        // 2) Stationary driver gear-selection pause — car sits still, zero ghostly spinning!
+        // 2) The car sits still while the driver finds a gear, and lets fast traffic by before pulling across the road
         c.recoveryTimer -= dt;
+        c.waited = (c.waited || 0) + dt;
         c.spinVel = (c.spinVel || 0) * Math.exp(-8.5 * dt);
         c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
         c.speed = Math.max(0, c.speed - 22.0 * dt);
@@ -1050,111 +1101,97 @@ export class AIRivalManager {
         c.spin += (c.speed / 0.36) * dt;
         c.rearSpin = c.spin;
         if (c.recoveryTimer <= 0) {
-          const absAng = Math.abs(c.spinAngle);
-          if (absAng < 0.54) {
-            c.recoveryPhase = 'rollout';
-            c.recoveryTimer = 0;
-          } else {
-            const curLatNow = spPre.racingLine + c.avoidOffset;
-            const noseRight = -Math.sin(c.spinAngle);
-            const noseTipLat = curLatNow + noseRight * 2.60;
-            const pinnedToWall = noseTipLat > rightWallPre - 1.15 || noseTipLat < leftWallPre + 1.15;
-            if (pinnedToWall) {
-              c.recoveryPhase = 'reverse';
-              c.recoveryTimer = 1.05;
-              // +spinVel rotates nose LEFT (-rx), -spinVel rotates nose RIGHT (+rx) — swing nose AWAY from wall!
-              c.revSteer = curLatNow >= 0 ? 1 : -1;
-            } else {
-              c.recoveryPhase = 'flick';
-              c.recoveryTimer = 2.40;
-              c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
-            }
-          }
-        }
-      } else if (phase === 'reverse') {
-        // 3) Pinned nose-first near barrier -> actually REVERSE away along rear vector before flicking!
-        c.recoveryTimer -= dt;
-        const revSpeed = Math.min(4.8, (1.05 - c.recoveryTimer) * 10.5 + 1.2);
-        c.speed = 0; // forward race-speed readout stays 0 while backing up
-        const noseAlong = Math.cos(c.spinAngle);
-        const noseRight = -Math.sin(c.spinAngle);
-        const backAlong = -noseAlong * revSpeed;
-        const backRight = -noseRight * revSpeed;
-        const curLatNow = applyManualWorldMove(backAlong * dt, backRight * dt);
-        c.avoidVel = 0;
-        // Ackermann yaw strictly coupled to real reverse wheel rolling speed!
-        c.spinVel = revSpeed * 0.21 * (c.revSteer || 1);
-        c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
-        c.spin -= (revSpeed / 0.36) * dt;
-        c.rearSpin = c.spin;
-        recoverySteerTarget = -(c.revSteer || 1) * 0.38;
-        recoveryMovedManually = true;
-
-        const nextNoseTip = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
-        const clearOfWall = nextNoseTip < rightWallPre - 2.25 && nextNoseTip > leftWallPre + 2.25;
-        if ((clearOfWall && c.recoveryTimer < 0.62) || c.recoveryTimer <= 0) {
           if (Math.abs(c.spinAngle) < 0.54) {
             c.recoveryPhase = 'rollout';
+            c.recoveryTimer = 0;
+          } else if (c.waited < 4 && this._trafficComing(c, playerPhys, playerInPit, playerFwdSpeed)) {
+            c.recoveryTimer = 0.25;
           } else {
-            c.recoveryPhase = 'flick';
-            c.recoveryTimer = 2.40;
-            c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
+            startTurn(chooseTurnDir(c.spinAngle, spPre.racingLine + c.avoidOffset));
           }
         }
-      } else if (phase === 'flick') {
-        // 4) Authentic F1 180° Burnout "Flick-Spin": lock front wheels, overspin rear slicks, whip tail around!
-        c.recoveryTimer -= dt;
-        c.flickSpinActive = true;
-        rearOverspinNow = true;
-        const flickDir = c.flickDir || chooseFlickDir(c.spinAngle, spPre.racingLine + c.avoidOffset);
-        const targetFlickW = flickDir * 3.25;
-        c.spinVel = (c.spinVel || 0) + (targetFlickW - (c.spinVel || 0)) * Math.min(1, dt * 11.5);
+      } else if (phase === 'turn') {
+        // 3) Drive round to face the right way, as a driver would: full lock, and the car only turns as fast as its
+        //    wheels carry it round. Where there is no room it stops, backs up on the opposite lock and goes again.
+        const curLat = spPre.racingLine + c.avoidOffset;
+        const [noseAlong, noseRight] = noseOnRoad();
+        const gear = c.turnGear;
+        const stopDist = (c.turnV * c.turnV) / 16 + 0.5;
+        // The end of the car that leads, and whether a wall or another car is in its way
+        const leadLat = curLat + noseRight * gear * (gear > 0 ? 2.95 : 2.5);
+        const toWall = noseRight * gear * stopDist;
+        // The barriers stand further out than rivals ever drive, except in a street and along the pit wall
+        const spare = (bound) => (!this.track.theme?.streetBarrierPad && Math.abs(bound) > spPre.hw + 2.7 ? 2.9 : 0.75);
+        const blocked = leadLat + toWall > rightWallPre + spare(rightWallPre) ||
+          leadLat + toWall < leftWallPre - spare(leftWallPre) ||
+          ((c.turnStuck || 0) < 2.5 && this._carInTheWay(c, gear, stopDist, playerPhys));
+        const enoughBack = gear < 0 && c.turnMoved > c.turnBack;
+        const backLimit = gear < 0 && c.turnMoved > 7;
+        if (c.turnWait > 0) {
+          c.turnWait -= dt;
+          c.turnV = 0;
+        } else if (blocked || enoughBack || backLimit) {
+          c.turnV -= Math.sign(c.turnV) * Math.min(Math.abs(c.turnV), 9 * dt);
+          if (Math.abs(c.turnV) < 0.05) {
+            c.turnStuck = c.turnMoved < 0.4 ? (c.turnStuck || 0) + dt + 0.35 : 0;
+            c.turnV = 0;
+            c.turnGear = -gear;
+            c.turnMoved = 0;
+            c.turnBack = 4.2;
+            c.turnWait = 0.35; // changing between first and reverse takes a moment
+          }
+        } else {
+          const soft = this._softGroundAt(c.s, curLat, spPre.hw);
+          const topV = gear > 0 ? (soft ? 5.2 : 7.4) : 3.6;
+          c.turnV += Math.max(-9 * dt, Math.min((soft ? 2.2 : 4.4) * dt, topV - Math.abs(c.turnV))) * gear;
+        }
+        // The wheel takes time to wind from lock to lock; the same way round needs opposite lock in reverse
+        const wantLock = -c.turnDir * c.turnGear;
+        c.turnLock += Math.max(-3.2 * dt, Math.min(3.2 * dt, wantLock - c.turnLock));
+        c.spinVel = -(c.turnV / AI_TURN_RADIUS) * c.turnLock;
         c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
-
-        // Realistic front-axle pivot arc along the car's nose (~3.2 m/s across the asphalt, NOT a static turntable!)
-        const arcSpeed = 3.2;
-        c.speed = arcSpeed;
-        const noseAlong = Math.cos(c.spinAngle);
-        const noseRight = -Math.sin(c.spinAngle);
-        const stepFwd = noseAlong * arcSpeed * dt;
-        const stepLat = noseRight * arcSpeed * dt;
-        applyManualWorldMove(stepFwd, stepLat);
+        applyManualWorldMove(noseAlong * c.turnV * dt, noseRight * c.turnV * dt);
+        c.turnMoved += Math.abs(c.turnV) * dt;
         c.avoidVel = 0;
-        c.spin += (arcSpeed / 0.36) * dt;
-        c.rearSpin = (c.rearSpin ?? c.spin) + 56.0 * dt; // violent rear-wheel burnout spin!
-        recoverySteerTarget = -flickDir * 0.42;
+        c.speed = Math.max(0, c.turnV * noseAlong);
+        c.spin += (c.turnV / 0.36) * dt;
+        // Pulling away hard in first with the wheel turned lights up the rear tyres a little
+        c.rearSpin = (c.rearSpin ?? c.spin) + ((c.turnV * (gear > 0 ? 1.25 : 1)) / 0.36) * dt;
+        recoverySteerTarget = c.turnLock * 0.42;
         recoveryMovedManually = true;
 
-        if (Math.abs(c.spinAngle) < 0.28 || c.recoveryTimer <= 0) {
-          // Rear tires hook up traction -> launch smoothly forward into rollout!
-          c.flickSpinActive = false;
+        const facing = Math.abs(c.spinAngle);
+        if (gear > 0 && c.turnV > 1.5 && facing < 0.5) {
           c.recoveryPhase = 'rollout';
           c.recoveryTimer = 0;
-          c.spinVel *= 0.22;
-          c.speed = Math.max(c.speed, 6.8);
+          c.speed = c.turnV;
+        } else if (gear < 0 && c.turnWait <= 0 && enoughBack && facing < 0.5 && Math.abs(c.turnV) < 0.3) {
+          c.recoveryPhase = 'rollout';
+          c.recoveryTimer = 0;
+          c.speed = 0.5;
         }
       } else if (phase === 'rollout') {
         // 5) Drive forward out of recovery position: yaw straightening is strictly proportional to rolling speed!
+        const curLatNow = spPre.racingLine + c.avoidOffset;
         if (Math.abs(c.spinAngle) >= 0.72) {
-          // If knocked sideways again or flick timed out at >41°, re-enter reverse/flick instead of stalling!
-          const curLatNow = spPre.racingLine + c.avoidOffset;
-          const noseTipLat = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
-          const pinned = noseTipLat > rightWallPre - 1.15 || noseTipLat < leftWallPre + 1.15;
-          if (pinned) {
-            c.recoveryPhase = 'reverse';
-            c.recoveryTimer = 0.90;
-            c.revSteer = curLatNow >= 0 ? 1 : -1;
-          } else {
-            c.recoveryPhase = 'flick';
-            c.recoveryTimer = 2.20;
-            c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
-          }
+          // Knocked sideways again: at speed it is a slide, at a crawl the driver turns the car round
+          if (c.speed > 9) c.recoveryPhase = 'skid';
+          else startTurn(chooseTurnDir(c.spinAngle, curLatNow));
         } else {
-          const rollAuth = Math.min(1.0, Math.max(0.0, c.speed / 8.5));
-          const targetW = Math.max(-2.6, Math.min(2.6, -c.spinAngle * 4.2 * rollAuth));
-          c.spinVel = (c.spinVel || 0) + (targetW - (c.spinVel || 0)) * Math.min(1, dt * (3.0 + 7.5 * rollAuth));
+          // Steer back towards the road first when off it, then straighten up. The nose can only come round as fast
+          // as the car rolls.
+          const edge = Math.max(spPre.hw - 1.4, Math.abs(spPre.racingLine) + 0.3);
+          const offBy = curLatNow > edge ? curLatNow - edge : curLatNow < -edge ? curLatNow + edge : 0;
+          const aimMax = Math.max(0.05, 0.42 - c.speed * 0.013);
+          const aim = Math.max(-aimMax, Math.min(aimMax, offBy * 0.12));
+          const maxW = Math.min(2.2, c.speed / AI_TURN_RADIUS);
+          const targetW = Math.max(-maxW, Math.min(maxW, (aim - c.spinAngle) * 3.4));
+          c.spinVel = (c.spinVel || 0) + (targetW - (c.spinVel || 0)) * Math.min(1, dt * 9);
           c.spinAngle = wrapPi(c.spinAngle + c.spinVel * dt);
-          if (Math.abs(c.spinAngle) < 0.025 && Math.abs(c.spinVel) < 0.06) {
+          recoverySteerTarget = c.speed > 14 && Math.abs(c.spinAngle) > 0.1
+            ? Math.max(-0.42, Math.min(0.42, c.spinAngle * 0.65)) // catching the slide
+            : Math.max(-0.42, Math.min(0.42, (-c.spinVel / Math.max(2, c.speed)) * 3.4));
+          if (offBy === 0 && Math.abs(c.spinAngle) < 0.025 && Math.abs(c.spinVel) < 0.06) {
             c.spinAngle = 0;
             c.spinVel = 0;
             c.recoveryPhase = 'none';
@@ -1191,14 +1228,10 @@ export class AIRivalManager {
           const noseTipLat = curLatNow + (-Math.sin(c.spinAngle)) * 2.60;
           const wallPinned = noseTipLat > rightWallPre - 1.25 || noseTipLat < leftWallPre + 1.25;
           if (Math.abs(c.spinAngle) >= 0.45 && !noseBlocked && !wallPinned) {
-            c.recoveryPhase = 'flick';
-            c.recoveryTimer = 2.20;
-            c.flickDir = chooseFlickDir(c.spinAngle, curLatNow);
+            startTurn(chooseTurnDir(c.spinAngle, curLatNow));
           } else {
-            c.recoveryPhase = 'reverse';
-            c.recoveryTimer = 0.92;
-            // +spinVel swings nose LEFT (-rx); -spinVel swings nose RIGHT (+rx)
-            c.revSteer = wantRight ? -1 : 1;
+            // Back out with the nose swinging to the open side (+ turns it left)
+            startTurn(wantRight ? -1 : 1, -1, 3);
             c.lastPassDir = wantRight ? 1 : -1;
           }
         }
@@ -1291,7 +1324,13 @@ export class AIRivalManager {
         // Full emergency braking headroom when avoiding a slower car right ahead
         const brakeMult = followBraking ? 1.14 : 1.04;
         const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult);
-        const rate = targetV > c.speed ? maxAccel : maxBrake;
+        // Grass and sand hold rivals back just as they do the player
+        const soft = this._softGroundAt(c.s, myLatPre, spPre.hw);
+        if (soft) {
+          maxAccel *= soft.grip;
+          c.speed = Math.max(Math.min(c.speed, 4), c.speed - 9.81 * (soft.hold + soft.rush * c.speed) * dt);
+        }
+        const rate = targetV > c.speed ? maxAccel : maxBrake * (soft ? 0.45 : 1);
         c.speed += Math.sign(targetV - c.speed) * Math.min(Math.abs(targetV - c.speed), rate * dt);
 
         // Sideways tire scrub dramatically decelerates a skidding car (skipped during controlled 'rollout' where wheels roll along nose!)
@@ -1310,8 +1349,7 @@ export class AIRivalManager {
       const prevDist = c.raceDist;
       if (!recoveryMovedManually) {
         // During rollout (angled nose), drive along the actual nose direction instead of sliding crabwise!
-        const driveCos = c.recoveryPhase === 'rollout' ? Math.cos(c.spinAngle) : 1.0;
-        const driveSin = c.recoveryPhase === 'rollout' ? -Math.sin(c.spinAngle) : 0.0;
+        const [driveCos, driveSin] = c.recoveryPhase === 'rollout' ? noseOnRoad() : [1, 0];
         const stepAlong = c.speed * driveCos * dt;
         if (driveSin !== 0 || c.recoveryPhase === 'skid') {
           applyManualWorldMove(stepAlong, c.speed * driveSin * dt);
@@ -1482,8 +1520,9 @@ export class AIRivalManager {
       // Integrate lateral contact knockback / slide momentum damped by tire scrub, bounded inside barriers
       if (Math.abs(c.latKnockVel || 0) > 1e-4) {
         c.avoidOffset += c.latKnockVel * dt;
-        c.latKnockVel *= Math.exp(-3.4 * dt);
-        const [leftWallLat, rightWallLat] = this._getTrackWallBounds(spNow, c.s);
+        const parked = c.recoveryPhase === 'pause' || c.recoveryPhase === 'turn'; // tyres no longer sliding: they bite
+        c.latKnockVel *= Math.exp(-(parked ? 11 : 3.4) * dt);
+        const [leftWallLat, rightWallLat] = this._getTrackWallBounds(spNow, c.s, c);
         const curLat = spNow.racingLine + c.avoidOffset;
         if (curLat > rightWallLat) {
           c.avoidOffset = rightWallLat - spNow.racingLine;
@@ -1502,15 +1541,16 @@ export class AIRivalManager {
       const sp = spNow;
       const spBack = this.track.sampleSmoothAtS(c.s - halfSpan);
       const spAhead = this.track.sampleSmoothAtS(c.s + halfSpan);
-      const [leftBound, rightBound] = this._getTrackWallBounds(sp, c.s);
-      const [leftBoundB, rightBoundB] = this._getTrackWallBounds(spBack, wrapS(c.s - halfSpan, total));
-      const [leftBoundA, rightBoundA] = this._getTrackWallBounds(spAhead, wrapS(c.s + halfSpan, total));
+      const [leftBound, rightBound] = this._getTrackWallBounds(sp, c.s, c);
+      const [leftBoundB, rightBoundB] = this._getTrackWallBounds(spBack, wrapS(c.s - halfSpan, total), c);
+      const [leftBoundA, rightBoundA] = this._getTrackWallBounds(spAhead, wrapS(c.s + halfSpan, total), c);
       const lat = Math.max(leftBound, Math.min(rightBound, sp.racingLine + c.avoidOffset));
       c.avoidOffset = lat - sp.racingLine;
       const latB = Math.max(leftBoundB, Math.min(rightBoundB, spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan));
       const latA = Math.max(leftBoundA, Math.min(rightBoundA, spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan));
 
       const kerbLift = this.track.getKerbHeightAt(c.s, lat, sp.hw, 0.90);
+      c.kerbLift = kerbLift;
       const x = sp.x + sp.rx * lat;
       const y = sp.y + sp.ry * lat + kerbLift;
       const z = sp.z + sp.rz * lat;
@@ -1523,22 +1563,16 @@ export class AIRivalManager {
       const ax = spAhead.x + spAhead.rx * latA;
       const az = spAhead.z + spAhead.rz * latA;
       const pathYaw = Math.atan2(ax - bx, az - bz);
-      const targetPitch = -Math.asin(sp.fy);
-      const targetRoll = -sp.bank;
 
       // Smooth tangent pathYaw independently of spinAngle so c.yaw is 100% continuous across every spin threshold!
       if (c.yaw === null || c.pathYaw === null) {
         c.pathYaw = pathYaw;
         c.yaw = pathYaw + (c.spinAngle || 0);
-        c.pitch = targetPitch;
-        c.roll = targetRoll;
       } else {
         const dyPath = wrapPi(pathYaw - c.pathYaw);
         const angAlpha = 1 - Math.exp(-16 * dt);
         c.pathYaw = wrapPi(c.pathYaw + dyPath * angAlpha);
         c.yaw = c.pathYaw + (c.spinAngle || 0);
-        c.pitch += (targetPitch - c.pitch) * angAlpha;
-        c.roll += (targetRoll - c.roll) * angAlpha;
       }
 
       const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
@@ -1553,7 +1587,6 @@ export class AIRivalManager {
       const aiHeat = heavyDecel * c.speed * 0.16;
       const aiCool = ((c.brakeTemp ?? 180) - 45) * (0.020 + c.speed * 0.00095);
       c.brakeTemp = Math.max(45, Math.min(1080, (c.brakeTemp ?? 180) + (aiHeat - aiCool) * dt));
-      void rearOverspinNow;
     }
     void timeSec;
   }
@@ -1569,7 +1602,13 @@ export class AIRivalManager {
         continue;
       }
 
-      c.model.root.position.set(c.worldX, c.worldY ?? 0, c.worldZ);
+      // Stand the car on the ground under its own four wheels (a steep, tight corner slopes differently at each one)
+      const seat = this.track.seatCar(c.worldX, c.worldZ, c.yaw ?? 0, c.s, this._seat || (this._seat = {}));
+      c.worldY = seat.y + (c.kerbLift || 0);
+      c.pitch = -seat.pitch;
+      c.roll = -seat.bank;
+      c.model.placeWheels(seat.warp);
+      c.model.root.position.set(c.worldX, c.worldY, c.worldZ);
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.y = c.yaw ?? 0;
       c.model.root.rotation.x = c.pitch ?? 0;

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { SURFACE } from '../track/trackSpline.js';
+import { CrashDebris, crashAmounts } from './crashDebris.js';
 
 const MAX_SKID_QUADS = 2200;
 const MAX_SMOKE = 260;
-const MAX_SPARKS = 80;
-const MAX_DEBRIS = 72;
+const MAX_SPARKS = 140;
 
 export class VFXSystem {
   constructor(scene, smokeMap, skidMap) {
@@ -83,103 +83,88 @@ export class VFXSystem {
     this.sparkCursor = 0;
     this._hideAllSparks();
 
-    // 4. Flying Tumbling Carbon-Fiber & Livery Paint Debris Chips on heavy impacts (1 InstancedMesh draw call!)
-    const shardShape = new THREE.Shape();
-    shardShape.moveTo(-0.085, -0.032);
-    shardShape.lineTo(0.068, -0.048);
-    shardShape.lineTo(0.095, 0.018);
-    shardShape.lineTo(-0.015, 0.052);
-    shardShape.lineTo(-0.092, 0.022);
-    shardShape.closePath();
-    const debrisGeo = new THREE.ExtrudeGeometry(shardShape, {
-      depth: 0.012,
-      bevelEnabled: false,
-    });
-    debrisGeo.center();
-    const debrisMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-    });
-    this.debrisInst = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
-    this.debrisInst.frustumCulled = false;
-    this.debrisInst.visible = false;
-    this._debrisDummy = new THREE.Object3D();
-    this._debrisColor = new THREE.Color();
-    scene.add(this.debrisInst);
-
-    this.debris = Array.from({ length: MAX_DEBRIS }, () => ({
-      active: false,
-      x: 0, y: -999, z: 0, groundY: 0,
-      vx: 0, vy: 0, vz: 0,
-      rx: 0, ry: 0, rz: 0,
-      vrx: 0, vry: 0, vrz: 0,
-      sx: 1, sy: 1, sz: 1,
-      flutterPhase: 0,
-      age: 0, life: 2.8,
-    }));
-    this.debrisCursor = 0;
-    this.activeDebrisCount = 0;
-    this._hideAllDebris();
+    // 4. Pieces that fly off in a crash
+    this.debris = new CrashDebris(scene);
+    this._hits = new Map();
+    this._hitClock = 0;
+    this._carBoxes = [];
   }
 
-  _hideAllDebris() {
-    this._debrisDummy.position.set(0, -999, 0);
-    this._debrisDummy.scale.set(0.0001, 0.0001, 0.0001);
-    this._debrisDummy.updateMatrix();
-    this._debrisColor.setHex(0x1f242d);
-    for (let i = 0; i < MAX_DEBRIS; i++) {
-      this.debrisInst.setMatrixAt(i, this._debrisDummy.matrix);
-      this.debrisInst.setColorAt(i, this._debrisColor);
+  /**
+   * One car touching another car or a wall. How much is thrown up follows the strength of the hit, `sev` (0 to 1):
+   * a brush leaves a puff of dust, a knock a few sparks and chips, a hard hit larger pieces, a crash a shower of them.
+   * `key` names the pair of cars, so one crash that lasts several steps is not counted several times.
+   */
+  emitCrash(key, hit) {
+    const { x, y, z, sev, velA, velB } = hit;
+    if (!(sev > 0.03)) return;
+    let h = this._hits.get(key);
+    if (!h || this._hitClock - h.last > 0.45) {
+      h = { last: 0, dust: -1, sparks: 0, done: { chips: 0, parts: 0 }, puffs: 0 };
+      this._hits.set(key, h);
     }
-    this.debrisInst.instanceMatrix.needsUpdate = true;
-    if (this.debrisInst.instanceColor) this.debrisInst.instanceColor.needsUpdate = true;
-    this.debrisInst.visible = false;
+    h.last = this._hitClock;
+    const mx = velB ? 0.5 * (velA.x + velB.x) : velA.x * 0.7;
+    const mz = velB ? 0.5 * (velA.z + velB.z) : velA.z * 0.7;
+    const want = crashAmounts(sev);
+    const spread = 2.5 + sev * 13;
+    const metal = hit.kindA === 'tire' && hit.kindB === 'tire' ? 0.25 : 1; // rubber on rubber hardly sparks
+    for (const n = Math.round(want.sparks * metal); h.sparks < n; h.sparks++) {
+      this._spawnSpark(
+        x + (Math.random() - 0.5) * 0.25, y + 0.16 + Math.random() * 0.26, z + (Math.random() - 0.5) * 0.25,
+        mx * 0.6 + (Math.random() - 0.5) * spread,
+        0.8 + Math.random() * (1.6 + sev * 5),
+        mz * 0.6 + (Math.random() - 0.5) * spread
+      );
+    }
+    this.debris.burst(hit, h.done);
+    // Dust: one small puff at a time while the cars rub, a cloud for a crash
+    const puffs = sev < 0.42 ? 1 : Math.round(1 + sev * 6);
+    if (h.puffs < puffs || this._hitClock - h.dust > 0.12) {
+      const n = Math.max(1, puffs - h.puffs);
+      for (let i = 0; i < n; i++) {
+        this._spawnSmoke(
+          x + (Math.random() - 0.5) * 0.5 * (1 + sev), y + 0.25, z + (Math.random() - 0.5) * 0.5 * (1 + sev),
+          mx * 0.3 + (Math.random() - 0.5) * (1 + sev * 5), 0.5 + Math.random() * (0.5 + sev * 1.6),
+          mz * 0.3 + (Math.random() - 0.5) * (1 + sev * 5),
+          0.22 + sev * 0.5, 0.8 + sev * 2.6, Math.min(0.5, 0.12 + sev * 0.5),
+          metal < 1 ? 0x8b9099 : 0xcbd5e1, 0.35 + sev * 0.7
+        );
+      }
+      h.puffs = Math.max(h.puffs, puffs);
+      h.dust = this._hitClock;
+    }
   }
 
-  /** Scatter fluttering, tumbling carbon-fiber & painted livery shards on firm/heavy impacts (cosmetic only — no car damage!) */
-  emitCarbonDebris(x, groundY, z, vx, vz, intensity = 0.6, tintHexA = 0x0b7a3e, tintHexB = 0x252c37) {
-    const k = Math.max(0.15, Math.min(1.0, intensity));
-    const count = Math.min(28, Math.max(3, Math.round(3 + k * 23)));
-    const carbonPalette = [0x171b22, 0x212731, 0x2d3542, 0x11141a];
-    for (let i = 0; i < count; i++) {
-      const idx = this.debrisCursor;
-      this.debrisCursor = (this.debrisCursor + 1) % MAX_DEBRIS;
-      const p = this.debris[idx];
-      if (!p.active) this.activeDebrisCount++;
-      p.active = true;
-      const spreadAng = Math.random() * Math.PI * 2;
-      const burstSpd = (1.6 + Math.random() * (4.8 + k * 8.2));
-      p.x = x + (Math.random() - 0.5) * 0.42;
-      p.groundY = groundY;
-      p.y = groundY + 0.16 + Math.random() * 0.42;
-      p.z = z + (Math.random() - 0.5) * 0.42;
-      p.vx = vx * (0.35 + Math.random() * 0.45) + Math.cos(spreadAng) * burstSpd;
-      p.vy = 2.1 + Math.random() * (3.6 + k * 4.8);
-      p.vz = vz * (0.35 + Math.random() * 0.45) + Math.sin(spreadAng) * burstSpd;
-      p.rx = Math.random() * Math.PI * 2;
-      p.ry = Math.random() * Math.PI * 2;
-      p.rz = Math.random() * Math.PI * 2;
-      p.vrx = (Math.random() - 0.5) * 24;
-      p.vry = (Math.random() - 0.5) * 24;
-      p.vrz = (Math.random() - 0.5) * 24;
-      const baseSz = 0.48 + Math.random() * (0.85 + k * 0.55);
-      p.sx = baseSz * (0.7 + Math.random() * 0.85);
-      p.sy = baseSz * (0.55 + Math.random() * 0.75);
-      p.sz = 0.7 + Math.random() * 0.6;
-      p.flutterPhase = Math.random() * Math.PI * 2;
-      p.age = 0;
-      p.life = 2.2 + Math.random() * 1.6;
+  /** Takes every loose piece off the track (new session, replay). */
+  clearDebris() {
+    this.debris.clear();
+    this._hits.clear();
+  }
 
-      // ~68% raw dark carbon-fiber weave shards + ~32% painted livery flecks from the two cars!
-      const roll = Math.random();
-      const hex = roll < 0.68
-        ? carbonPalette[i % carbonPalette.length]
-        : (roll < 0.84 ? tintHexA : tintHexB);
-      this._debrisColor.setHex(hex);
-      this.debrisInst.setColorAt(idx, this._debrisColor);
+  _updateDebris(dt, phys, ai) {
+    this._hitClock += dt;
+    if (this._hits.size > 40) {
+      for (const [k, h] of this._hits) if (this._hitClock - h.last > 1) this._hits.delete(k);
     }
-    if (this.debrisInst.instanceColor) this.debrisInst.instanceColor.needsUpdate = true;
-    this.debrisInst.visible = true;
+    if (!this.debris.active) return;
+    const boxes = this._carBoxes;
+    let n = 0;
+    const add = (x, y, z, yaw, vx, vz) => {
+      const b = boxes[n] || (boxes[n] = {});
+      n++;
+      b.x = x; b.y = y; b.z = z; b.fx = Math.sin(yaw); b.fz = Math.cos(yaw); b.vx = vx; b.vz = vz;
+    };
+    add(phys.x, phys.y, phys.z, phys.yaw, phys.vx, phys.vz);
+    if (ai?.visible && ai.cars) {
+      for (const c of ai.cars) {
+        if (c.hidden || !Number.isFinite(c.worldX)) continue;
+        const v = c.netControlled ? { vx: c.netVx || 0, vz: c.netVz || 0 } : ai.getCarWorldVelocity(c);
+        add(c.worldX, c.worldY ?? 0, c.worldZ, c.yaw ?? 0, v.vx, v.vz);
+      }
+    }
+    boxes.length = n;
+    this.debris.update(dt, phys.track, boxes);
   }
 
   _hideAllSparks() {
@@ -194,32 +179,6 @@ export class VFXSystem {
     this.prevWheel = [null, null, null, null];
   }
 
-  /** Burst of titanium/carbon sparks & rubber dust right at a car-to-car contact point */
-  emitContactSparks(x, y, z, vx, vz, intensity = 0.5) {
-    const k = Math.max(0.15, Math.min(1.0, intensity));
-    const count = Math.min(12, Math.max(2, Math.round(k * 10)));
-    for (let i = 0; i < count; i++) {
-      this._spawnSpark(
-        x + (Math.random() - 0.5) * 0.25,
-        y + 0.18 + Math.random() * 0.24,
-        z + (Math.random() - 0.5) * 0.25,
-        vx * 0.55 + (Math.random() - 0.5) * (6 + k * 7),
-        1.6 + Math.random() * (2.6 + k * 2.5),
-        vz * 0.55 + (Math.random() - 0.5) * (6 + k * 7)
-      );
-    }
-    if (k > 0.28) {
-      this._spawnSmoke(
-        x, y + 0.25, z,
-        vx * 0.22 + (Math.random() - 0.5) * 2.4,
-        1.1 + Math.random() * 0.9,
-        vz * 0.22 + (Math.random() - 0.5) * 2.4,
-        0.48, 2.25, Math.min(0.48, 0.18 + k * 0.30),
-        0xcbd5e1, 0.58
-      );
-    }
-  }
-
   /** Dramatic swirling rubber smoke plumes behind spinning, sliding, or hard-locking AI rival cars! */
   emitAISmoke(dt, aiManager, weatherPreset = 'golden') {
     if (!aiManager || !aiManager.visible || !aiManager.cars || !aiManager.cars.length) return;
@@ -228,7 +187,7 @@ export class VFXSystem {
     for (let i = 0; i < aiManager.cars.length; i++) {
       const c = aiManager.cars[i];
       if (!c || c.gridHold || c.speed < 4.5) continue;
-      const slipSin = Math.abs(Math.sin(c.spinAngle || 0));
+      const slipSin = c.recoveryPhase === 'turn' ? 0 : Math.abs(Math.sin(c.spinAngle || 0)); // turning round is not sliding
       const spinAmt = Math.max(0, Math.min(1, (slipSin - 0.16) / 0.52));
       const slideAmt = Math.max(0, Math.min(1, (Math.abs(c.latKnockVel || 0) - 2.6) / 6.2));
       const lockAmt = Math.max(0, Math.min(1, ((c.decelNow || 0) - 39) / 15)) * 0.42;
@@ -243,7 +202,7 @@ export class VFXSystem {
     for (let i = 0; i < aiManager.cars.length; i++) {
       const c = aiManager.cars[i];
       if (!c || c.gridHold || c.speed < 4.5) continue;
-      const slipSin = Math.abs(Math.sin(c.spinAngle || 0));
+      const slipSin = c.recoveryPhase === 'turn' ? 0 : Math.abs(Math.sin(c.spinAngle || 0)); // turning round is not sliding
       const spinAmt = Math.max(0, Math.min(1, (slipSin - 0.16) / 0.52));
       const slideAmt = Math.max(0, Math.min(1, (Math.abs(c.latKnockVel || 0) - 2.6) / 6.2));
       const lockAmt = Math.max(0, Math.min(1, ((c.decelNow || 0) - 39) / 15)) * 0.42;
@@ -564,78 +523,6 @@ export class VFXSystem {
     }
     this.sparkInst.instanceMatrix.needsUpdate = true;
 
-    // 4. Update tumbling carbon-fiber debris chips (0 CPU/GPU cost when none are active!)
-    if (this.activeDebrisCount > 0) {
-      const dd = this._debrisDummy;
-      const drag = Math.exp(-1.45 * dt);
-      let alive = 0;
-      for (let i = 0; i < MAX_DEBRIS; i++) {
-        const p = this.debris[i];
-        if (!p.active) continue;
-        p.age += dt;
-        if (p.age >= p.life) {
-          p.active = false;
-          dd.position.set(0, -999, 0);
-          dd.scale.set(0.0001, 0.0001, 0.0001);
-          dd.updateMatrix();
-          this.debrisInst.setMatrixAt(i, dd.matrix);
-          continue;
-        }
-        alive++;
-        const airborne = p.y > p.groundY + 0.016 || p.vy > 0.1;
-        if (airborne) {
-          // Ballistic gravity + subtle aerodynamic wafer flutter lift
-          const flutter = Math.sin(p.flutterPhase + p.age * 16.0) * 1.35;
-          p.vy -= (11.5 - flutter) * dt;
-          p.vx *= drag;
-          p.vz *= drag;
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          p.z += p.vz * dt;
-          p.rx += p.vrx * dt;
-          p.ry += p.vry * dt;
-          p.rz += p.vrz * dt;
-          if (p.y <= p.groundY + 0.012) {
-            p.y = p.groundY + 0.012;
-            if (Math.abs(p.vy) > 0.75) {
-              // Crisp asphalt skip bounce!
-              p.vy = Math.abs(p.vy) * 0.34;
-              p.vx *= 0.62;
-              p.vz *= 0.62;
-              p.vrx *= 0.65;
-              p.vry *= 0.70;
-              p.vrz *= 0.65;
-            } else {
-              // Settle flat onto the tarmac
-              p.vy = 0;
-              p.rx = Math.PI * 0.5;
-              p.rz = 0;
-              p.vrx = 0;
-              p.vrz = 0;
-              p.vry *= 0.25;
-            }
-          }
-        } else {
-          // Slide gently to rest along asphalt
-          const groundScrub = Math.exp(-5.5 * dt);
-          p.vx *= groundScrub;
-          p.vz *= groundScrub;
-          p.vry *= groundScrub;
-          p.x += p.vx * dt;
-          p.z += p.vz * dt;
-          p.ry += p.vry * dt;
-        }
-        const rem = p.life - p.age;
-        const shrink = rem < 0.45 ? Math.max(0.01, rem / 0.45) : 1.0;
-        dd.position.set(p.x, p.y, p.z);
-        dd.rotation.set(p.rx, p.ry, p.rz);
-        dd.scale.set(p.sx * shrink, p.sy * shrink, p.sz * shrink);
-        dd.updateMatrix();
-        this.debrisInst.setMatrixAt(i, dd.matrix);
-      }
-      this.activeDebrisCount = alive;
-      this.debrisInst.instanceMatrix.needsUpdate = true;
-      if (alive === 0) this.debrisInst.visible = false;
-    }
+    this._updateDebris(dt, phys, aiCars);
   }
 }

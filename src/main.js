@@ -123,8 +123,9 @@ import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './i
 import { TouchControls } from './input/touchControls.js';
 import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.js';
 import { VFXSystem } from './scene/vfx.js';
+import { crashSeverity } from './scene/crashDebris.js';
 import { ModeFx } from './car/modeFx.js';
-import { F1Audio } from './audio/f1Audio.js';
+import { F1Audio, ENGINE_SOUNDS } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu } from './ui/mainMenu.js';
@@ -616,6 +617,7 @@ class InterlagosSim {
       this.ai.setTrack(this.track);
       this.hud.setTrack(this.track);
       this.vfx.resetMarks();
+      this.vfx.clearDebris();
       this.ghost.resetSession();
       this._clearReplayBuffer();
 
@@ -1465,6 +1467,7 @@ class InterlagosSim {
       c.model.root.position.set(wx, wy, wz);
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.set(pitch, rec.yaw, roll);
+      c.model.placeWheels(this.track.seatCar(wx, wz, rec.yaw, rec.s, this._seatTmp || (this._seatTmp = {})).warp);
 
       // Signed wheel spin (rotates backward when reversing!), steer angle, dirty-checked brake glow & DRS flap!
       const signedSpd = c.netVx * sinY + c.netVz * cosY;
@@ -1554,21 +1557,14 @@ class InterlagosSim {
     const severity = Math.min(1.0, effImp / 10.5);
     if (severity > 0.05) {
       p.barrierHit = Math.max(p.barrierHit || 0, severity);
-      if (this.vfx?.emitContactSparks) {
-        this.vfx.emitContactSparks(
-          Number.isFinite(evt.cpX) ? evt.cpX : p.x,
-          p.y,
-          Number.isFinite(evt.cpZ) ? evt.cpZ : p.z,
-          p.vx * 0.6,
-          p.vz * 0.6,
-          Math.min(1.0, severity * 1.15)
-        );
-      }
-      if (severity >= 0.24 && this.vfx?.emitCarbonDebris && (this._debrisCd || 0) <= 0) {
-        const pTint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
-        this.vfx.emitCarbonDebris(p.x, p.y, p.z, p.vx * 0.5, p.vz * 0.5, severity, pTint, 0xffd000);
-        this._debrisCd = 0.22;
-      }
+      const hx = Number.isFinite(evt.cpX) ? evt.cpX : p.x;
+      const hz = Number.isFinite(evt.cpZ) ? evt.cpZ : p.z;
+      const dv = Math.hypot(dvx, dvz) || 1;
+      const tint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
+      this.vfx?.emitCrash('net', {
+        x: hx, y: p.y, z: hz, s: p.trackS, nx: dvx / dv, nz: dvz / dv, sev: crashSeverity(effImp), kindA: 'body', kindB: 'body',
+        velA: { x: p.vx - dvx, z: p.vz - dvz }, velB: { x: p.vx, z: p.vz }, tintA: tint, tintB: 0xffd000,
+      });
     }
     if (this.race && effImp > 0.45) {
       if ((this.race.contactDebouncer || 0) <= 0) {
@@ -1887,8 +1883,11 @@ class InterlagosSim {
       });
       const mx = 0.5 * (this.physics.x + rival.worldX);
       const mz = 0.5 * (this.physics.z + rival.worldZ);
-      this.vfx.emitContactSparks(mx, this.physics.y, mz, spC.fx * 18, spC.fz * 18, 0.95);
-      this.vfx.emitCarbonDebris(mx, this.physics.y, mz, spC.fx * 12, spC.fz * 12, 0.95, 0x0b7a3e, 0xef4444);
+      const going = { x: spC.fx * 18, z: spC.fz * 18 };
+      this.vfx.emitCrash('shot', {
+        x: mx, y: this.physics.y, z: mz, s: this.physics.trackS, nx: spC.rx, nz: spC.rz, sev: 0.95,
+        kindA: 'wing', kindB: 'body', velA: going, velB: going, tintA: 0x0b7a3e, tintB: 0xef4444,
+      });
       for (let k = 0; k < 14; k++) this.vfx.update(0.016, this.physics, 'afternoon', this.ai);
       this._updateCamera(0.016);
     } else if (shot === 'pit_entry') {
@@ -2548,6 +2547,8 @@ class InterlagosSim {
             this._seekReplayTo(0);
           } else if (kb.matches('mute', e.code)) {
             this._toggleAudio();
+          } else if (kb.matches('engineSound', e.code)) {
+            this._cycleEngineSound();
           }
           this.keys.add(e.code);
           return;
@@ -2561,6 +2562,7 @@ class InterlagosSim {
         }
         if (kb.matches('reset', e.code) && this.started) this.resetOnTrack();
         if (kb.matches('mute', e.code)) this._toggleAudio();
+        if (kb.matches('engineSound', e.code)) this._cycleEngineSound();
         if (kb.matches('setup', e.code)) this._toggleSetupDrawer();
         const setupOpenNow = !document.getElementById('setup-drawer')?.classList.contains('hidden');
         if ((kb.matches('pause', e.code) || e.code === 'Pause') && this.started && !this.menuOpen && !setupOpenNow) {
@@ -2963,11 +2965,9 @@ class InterlagosSim {
       this._saveSetupToStorage();
       this.hud.showToast(val === 'manual' ? 'GEARBOX: MANUAL (SPACE)' : 'GEARBOX: AUTO + SPACE', 1.6);
     });
-    this._bindPillGroup('setup-sound', (val) => {
-      this.audio.setProfile(val);
-      this._scheduleCloudSettings();
-      this.hud.showToast(val === 'v10' ? 'AUDIO: CLASSIC 3.0L V10 SCREAM' : 'AUDIO: 2025 1.6L V6 TURBO HYBRID', 1.8);
-    });
+    this._bindPillGroup('setup-sound', (val) => this._setEngineSound(val));
+    this._setEngineSound(this.audio.profile, false);
+    document.getElementById('btn-engine-sound').addEventListener('click', () => this._cycleEngineSound());
 
     // Live setup sliders (auto-persisted to localStorage)
     const bindSlider = (id, labelId, key) => {
@@ -3354,6 +3354,7 @@ class InterlagosSim {
     this.physics.resetTires(92);
     this.physics.gear = 1;
     this.vfx.resetMarks();
+    this.vfx.clearDebris();
     this.camSmoothYaw = this.physics.yaw;
     this.camSmoothPitch = this.physics.roadPitch || 0;
 
@@ -3806,18 +3807,16 @@ class InterlagosSim {
       };
     };
 
-    const emitImpactFx = (x, y, z, midVx, midVz, severity, kindA, kindB, tintA, tintB, allowDebris) => {
+    // What a contact throws up, by how fast the two parts met. The push itself builds up softly over several steps, so
+    // it would show a hard crash as a light one at first: the closing speed says straight away how hard the hit is.
+    const showHit = (key, contact, imp, y, s, vA, vB, tintA, tintB) => {
       if (!this.vfx) return;
-      const isWing = kindA === 'wing' || kindB === 'wing';
-      if (severity >= 0.08 && this.vfx.emitContactSparks) {
-        this.vfx.emitContactSparks(x, y, z, midVx, midVz, Math.min(1.0, severity * 1.15));
-      }
-      // Tier 2/3 flying carbon-fiber & painted livery debris chips (cooldown-guarded to 1 dramatic burst per hit!)
-      const debrisThresh = isWing ? 0.16 : 0.24;
-      if (allowDebris && severity >= debrisThresh && this.vfx.emitCarbonDebris && (this._debrisCd || 0) <= 0) {
-        this.vfx.emitCarbonDebris(x, y, z, midVx, midVz, Math.min(1.0, (severity - 0.10) * 1.25), tintA, tintB);
-        this._debrisCd = 0.22;
-      }
+      const sev = crashSeverity(imp.impactSpeed, contact.kindA, contact.kindB);
+      this.vfx.emitCrash(key, {
+        x: contact.cpX, y, z: contact.cpZ, s, nx: contact.nx, nz: contact.nz, sev,
+        kindA: contact.kindA, kindB: contact.kindB,
+        velA: { x: vA.vx, z: vA.vz }, velB: { x: vB.vx, z: vB.vz }, tintA, tintB,
+      });
     };
 
     // 1. Player vs AI / remote human rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane / ghosted cars!)
@@ -3883,6 +3882,7 @@ class InterlagosSim {
 
       let aiMoved = null;
       if (imp) {
+        const velBefore = { vx: p.vx, vz: p.vz };
         // Player gets +J; in 'realistic' MP collisions apply full shunt momentum & spin transfer (no 5.5 m/s soft cap!)
         let dvx = imp.jx * invM * realPushScale;
         let dvz = imp.jz * invM * realPushScale;
@@ -3951,13 +3951,8 @@ class InterlagosSim {
         const severity = Math.min(1.0, effImp / 11.5);
         if (severity > 0.045) {
           p.barrierHit = Math.max(p.barrierHit, severity);
-          emitImpactFx(
-            contact.cpX, p.y, contact.cpZ,
-            0.5 * (p.vx + cVel.vx), 0.5 * (p.vz + cVel.vz),
-            severity, contact.kindA, contact.kindB,
-            playerTint, parseColorHex(c.dotColor, 0x252c37), true
-          );
         }
+        showHit(`p${i}`, contact, imp, p.y, p.trackS, velBefore, cVel, playerTint, parseColorHex(c.dotColor, 0x252c37));
       } else if (corr > 0 && !c.netControlled) {
         aiMoved = this.ai.applyContactImpulse(c, 0, 0, 0, 0, -halfSepX, -halfSepZ, 0);
       }
@@ -3998,13 +3993,10 @@ class InterlagosSim {
         if (imp) {
           movedA = this.ai.applyContactImpulse(a, imp.jx, imp.jz, imp.rAx * imp.yawScale, imp.rAz * imp.yawScale, sx, sz, imp.effectiveImpact);
           movedB = this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale, -sx, -sz, imp.effectiveImpact);
-          const aiSev = Math.min(1.0, imp.effectiveImpact / 11.5);
-          if (aiSev >= 0.20) {
-            emitImpactFx(
-              contact.cpX, a.worldY ?? p.y, contact.cpZ,
-              0.5 * (vA.vx + vB.vx), 0.5 * (vA.vz + vB.vz),
-              aiSev, contact.kindA, contact.kindB,
-              parseColorHex(a.dotColor, 0x252c37), parseColorHex(b.dotColor, 0x252c37), true
+          if (imp.impactSpeed > 1.2) {
+            showHit(
+              `${i}-${j}`, contact, imp, a.worldY ?? p.y, a.s, vA, vB,
+              parseColorHex(a.dotColor, 0x252c37), parseColorHex(b.dotColor, 0x252c37)
             );
           }
         } else if (corr > 0) {
@@ -4986,7 +4978,7 @@ class InterlagosSim {
       tcLevel: s.tcLevel,
       absLevel: s.absLevel,
       gearbox: s.gearbox,
-      audioProfile: this.audio?.profile === 'v10' ? 'v10' : 'v6',
+      engineSound: this.audio?.profile || 'deep',
       audioVolumes: this.audio ? this.audio.getVolumes() : {},
     };
   }
@@ -5054,9 +5046,11 @@ class InterlagosSim {
       this._syncPillGroup('setup-gearbox', s.gearbox);
       this._saveSetupToStorage();
 
-      if (d.audioProfile === 'v6' || d.audioProfile === 'v10') {
-        this.audio.setProfile(d.audioProfile);
-        this._syncPillGroup('setup-sound', d.audioProfile);
+      // 'audioProfile' is from before there was a choice of three: 'v6' then only meant nothing had been picked
+      const sound = d.engineSound || (d.audioProfile === 'v10' ? 'v10' : null);
+      if (ENGINE_SOUNDS[sound]) {
+        this._setEngineSound(sound, false);
+        this.audio.saveProfile();
       }
       if (d.audioVolumes && typeof d.audioVolumes === 'object') {
         for (const [ch, val] of Object.entries(d.audioVolumes)) {
@@ -5834,8 +5828,7 @@ class InterlagosSim {
     p.prevTrackS = p.trackS;
     p.trackS = pit.s;
     p.trackLat = pit.lat;
-    p.roadPitch = Math.asin(Math.max(-0.35, Math.min(0.35, spNow.fy)));
-    p.roadBank = spNow.bank;
+    p.sitOnRoad();
     p.vx = Math.sin(p.yaw) * pit.speed;
     p.vz = Math.cos(p.yaw) * pit.speed;
     p.vLong = pit.speed;
@@ -5926,8 +5919,7 @@ class InterlagosSim {
     p.prevTrackS = p.trackS;
     p.trackS = nextS;
     p.trackLat = nextLat;
-    p.roadPitch = Math.asin(Math.max(-0.35, Math.min(0.35, sp.fy)));
-    p.roadBank = sp.bank;
+    p.sitOnRoad();
 
     const sinY = Math.sin(p.yaw), cosY = Math.cos(p.yaw);
     p.vx = sinY * nextV;
@@ -5972,6 +5964,25 @@ class InterlagosSim {
     const drawer = document.getElementById('setup-drawer');
     if (!drawer) return;
     this._setSetupDrawerOpen(drawer.classList.contains('hidden'));
+  }
+
+  /** Picks how the engine sounds: 'deep', 'v6' or 'v10'. Remembered on this device and in the player's account. */
+  _setEngineSound(val, announce = true) {
+    this.audio.setProfile(val);
+    const now = this.audio.profile;
+    this._syncPillGroup('setup-sound', now);
+    const label = document.getElementById('hud-engine-sound');
+    if (label) label.textContent = ENGINE_SOUNDS[now].short;
+    if (!announce) return;
+    this.audio.saveProfile();
+    this._scheduleCloudSettings();
+    this.hud.showToast(`ENGINE SOUND: ${ENGINE_SOUNDS[now].name}`, 1.8);
+  }
+
+  _cycleEngineSound() {
+    this.audio.init();
+    const all = Object.keys(ENGINE_SOUNDS);
+    this._setEngineSound(all[(all.indexOf(this.audio.profile) + 1) % all.length]);
   }
 
   _toggleAudio() {
@@ -6809,6 +6820,7 @@ class InterlagosSim {
       this.hud.showToast('📺 DRIVE A SECOND FIRST TO RECORD REPLAY', 1.8);
       return;
     }
+    this.vfx.clearDebris(); // the replay does not record loose pieces: do not leave them hanging in it
     // Snapshot live visual transforms so exiting replay returns seamlessly without a glitch!
     rp.savedLive = {
       px: this.carModel.root.position.x,
@@ -7109,6 +7121,7 @@ class InterlagosSim {
     pp.roadBank  = lerp(ba[oa + 8],  bb[ob + 8],  frac);
     pp.heave     = lerp(ba[oa + 9],  bb[ob + 9],  frac);
     pp.trackS    = bb[ob + 10];
+    pp.roadWarp  = this.track.seatCar(pp.x, pp.z, pp.yaw, pp.trackS, this._seatTmp || (this._seatTmp = {})).warp;
     pp.speedKmh  = lerp(ba[oa + 11], bb[ob + 11], frac);
     pp.speed     = pp.speedKmh / 3.6;
     pp.vLong     = pp.speed;
@@ -7180,7 +7193,7 @@ class InterlagosSim {
         const rawBump = pp.wheels[i].bumpY || 0;
         const wTarget = rawBump + Math.min(1, rawBump / 0.008) * 0.006;
         const wDisp = rp.playing ? cm.wheelTravel.ease(i, wTarget, Math.min(0.1, dt)) : cm.wheelTravel.snap(i, wTarget);
-        wn.steerPivot.position.y = wn.baseY + wDisp;
+        cm._wheelDispY[i] = wDisp;
         if (cm.brakeDiscMats[i] && !(i > 0 && cm.sharedBrakeDisc)) {
           const glow = Math.max(0, Math.min(1, (pp.wheels[i].brakeTemp - 640) / 420));
           cm.brakeDiscMats[i].emissiveIntensity = Math.pow(glow, 2.3) * 4.4;
@@ -7188,6 +7201,7 @@ class InterlagosSim {
         }
       }
       // Keep double-wishbone & pushrod arms accurately linked to lifted/raked chassis & wheel kerb lift in exterior replays!
+      cm.placeWheels(pp.roadWarp);
       cm.updateSuspensionLinks(rVisY, rRotX, rRotZ);
     }
 
@@ -7224,6 +7238,7 @@ class InterlagosSim {
       c.model.root.position.set(ax, ay, az);
       c.model.root.rotation.order = 'YXZ';
       c.model.root.rotation.set(apit, ayaw, arol);
+      c.model.placeWheels(this.track.seatCar(ax, az, ayaw, as, this._seatTmp).warp);
       if (c.model.drsFlap) c.model.drsFlap.rotation.x = adrs ? -0.46 : 0;
       c.model.setFrontFlaps(adrs);
       if (c.model.rainLightMat) {
@@ -7796,16 +7811,16 @@ class InterlagosSim {
         if (!holdingGrid) {
           this._updateLapTiming(rawDt);
           this._updateRaceProgress(rawDt);
-          this._debrisCd = Math.max(0, (this._debrisCd || 0) - rawDt);
-          // Heavy guardrail/barrier hits also burst tumbling carbon-fiber debris chips (cosmetic only!)
-          if (this.physics.barrierHit >= 0.44 && this._debrisCd <= 0 && this.vfx?.emitCarbonDebris) {
-            const pTint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
-            this.vfx.emitCarbonDebris(
-              this.physics.x, this.physics.y, this.physics.z,
-              this.physics.vx * 0.45, this.physics.vz * 0.45,
-              this.physics.barrierHit, pTint, 0xffd000
-            );
-            this._debrisCd = 0.28;
+          const wall = this.physics.wallStrike;
+          if (wall?.fresh) {
+            wall.fresh = false;
+            const ph = this.physics;
+            this.vfx.emitCrash('wall', {
+              x: wall.x, y: ph.y, z: wall.z, s: ph.trackS, nx: wall.nx, nz: wall.nz, sev: crashSeverity(wall.speed),
+              kindA: wall.lx > 2.2 || wall.lx < -2.1 ? 'wing' : Math.abs(wall.lx) > 1.2 ? 'tire' : 'body', kindB: 'wall',
+              velA: { x: ph.vx, z: ph.vz }, velB: null,
+              tintA: this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e, tintB: 0x252c37,
+            });
           }
           this.vfx.update(rawDt, this.physics, this.sky.currentPreset, this.ai);
           this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);

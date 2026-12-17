@@ -2443,6 +2443,8 @@ const VISUAL_RIDE_LIFT = 0;
 const VISUAL_RAKE_RAD = 0;
 // The bodywork sits this far back relative to the wheels (the wheels keep their places: z = 1.68 and -1.92).
 const CHASSIS_SHIFT_Z = -0.057;
+// Which way the road's twist moves each wheel: front left and rear right up, the other two down
+const WARP_SIGN = [1, -1, -1, 1];
 const VISUAL_HUB_SHIFT = 0.031; // matches r=0.376m tire center vs 0.345m legacy nominal hub!
 
 export class F1CarModel {
@@ -2715,6 +2717,7 @@ export class F1CarModel {
     this._lastSyncTime = null;
     this.wheelTravel = new WheelTravel();
     this._wheelDispY = this.wheelTravel.y;
+    this.roadWarp = 0;
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._tmpDir = new THREE.Vector3();
     this._tmpOuter = new THREE.Vector3();
@@ -2772,12 +2775,25 @@ export class F1CarModel {
     return rawHeave < 0 ? rawHeave * 0.55 : rawHeave;
   }
 
+  /**
+   * Sets the height of the four wheels: their own travel, plus the twist of the road under the car (`warp`, see
+   * TrackSpline.seatCar), so all four stay on the ground where a steep road turns tightly.
+   */
+  placeWheels(warp = 0) {
+    this.roadWarp = Math.max(-0.09, Math.min(0.09, warp || 0));
+    for (let i = 0; i < 4; i++) {
+      const node = this.wheelNodes[i];
+      if (node) node.steerPivot.position.y = node.baseY + this._wheelDispY[i] + WARP_SIGN[i] * this.roadWarp;
+    }
+  }
+
   /** Re-aim all 18 double-wishbone & pushrod arms from lifted/raked chassis inner mounts to wheel uprights */
   updateSuspensionLinks(chassisY, chassisRotX, chassisRotZ) {
     for (let li = 0; li < this.suspLinks.length; li++) {
       const link = this.suspLinks[li];
       const relY =
         (this._wheelDispY[link.wheelIdx] || 0) +
+        WARP_SIGN[link.wheelIdx] * this.roadWarp +
         VISUAL_HUB_SHIFT -
         chassisY -
         link.outerBase.x * chassisRotZ +
@@ -4756,7 +4772,6 @@ export class F1CarModel {
         speed: spd,
         toothM,
       }), wheelDt);
-      node.steerPivot.position.y = node.baseY + this._wheelDispY[i];
 
       if (!this.isGhost && !(i > 0 && this.sharedBrakeDisc)) {
         const glow = Math.max(0, Math.min(1, (w.brakeTemp - 640) / 420));
@@ -4765,6 +4780,7 @@ export class F1CarModel {
       }
     }
 
+    this.placeWheels(phys.roadWarp);
     // Re-aim all 18 carbon double-wishbone & pushrod arms dynamically to live single-wheel travel & raked chassis!
     this.updateSuspensionLinks(visHeaveY, visRotX, visRotZ);
 

@@ -3963,7 +3963,7 @@ kbd {
 }
 .g-sound-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px;
 }
 .g-sound-card {
@@ -3974,6 +3974,9 @@ kbd {
   padding: 14px 16px !important;
   border-radius: 10px !important;
   text-align: left;
+}
+.g-sound-card.active span {
+  color: rgba(255, 255, 255, 0.86);
 }
 .g-sound-card strong {
   font-size: 14px;

@@ -16,6 +16,15 @@ export const SURFACE = {
  * wheel sawtooth vibration, grip/drag, stereo audio pitch, and floor-plank straddling!).
  * Per-zone `height` (meters) overrides `peakH` when specified in a circuit's `KERB_ZONES`.
  */
+/**
+ * What leaving the road costs. `grip` is the share of the road's grip that is left. The tyres also sink in and push
+ * the ground ahead of them, which slows the car by `hold` (in g) even at a crawl, plus `rush` for every m/s of speed.
+ */
+export const SOFT_GROUND = {
+  GRASS: { grip: 0.35, hold: 0.04, rush: 0.0022 },
+  GRAVEL: { grip: 0.38, hold: 0.17, rush: 0.0065 },
+};
+
 export const KERB_PROFILES = {
   painted:  { peakH: 0.008, innerRatio: 0.50, toothM: 0.45, rippleAmp: 0.0006, grip: 0.94, drag: 1.02, rumbleBase: 0.12, rumbleVar: 0.08 },
   low:      { peakH: 0.028, innerRatio: 0.30, toothM: 0.72, rippleAmp: 0.0028, grip: 0.91, drag: 1.06, rumbleBase: 0.34, rumbleVar: 0.18 },
@@ -84,6 +93,22 @@ function refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, passes) {
       }
     }
   }
+}
+
+// Where the wheels touch the ground, measured from the middle of the car (metres)
+const FRONT_AXLE = 1.68;
+const REAR_AXLE = -1.92;
+const HALF_TRACK = 0.84;
+
+/** The plane through the ground heights under the four wheels. See TrackSpline.seatCar. */
+export function seatOnWheels(fl, fr, rl, rr, out = {}) {
+  const rise = (fl + fr - rl - rr) / 2 / (FRONT_AXLE - REAR_AXLE);
+  const tilt = (fr + rr - fl - rl) / 2 / (2 * HALF_TRACK);
+  out.y = (fl + fr + rl + rr) / 4 - rise * (FRONT_AXLE + REAR_AXLE) / 2;
+  out.pitch = Math.asin(Math.max(-0.4, Math.min(0.4, rise)));
+  out.bank = Math.asin(Math.max(-0.4, Math.min(0.4, tilt)));
+  out.warp = (fl - fr - rl + rr) / 4;
+  return out;
 }
 
 export class TrackSpline {
@@ -606,6 +631,45 @@ export class TrackSpline {
     return (hInner + (hOuter - hInner) * u) * backFade;
   }
 
+  /**
+   * Exact road height under (x, z), given what projectPoint found there. On the inside of a very tight bend
+   * projectPoint stops short (up to 0.7 m along the lap), which on a steep hill is centimetres of height.
+   */
+  exactGroundY(x, z, proj) {
+    let { s, lat, sample } = proj;
+    if (sample.curvature * lat < 0.12) return proj.groundY;
+    for (let i = 0; i < 8; i++) {
+      const along = (x - sample.x) * sample.fx + (z - sample.z) * sample.fz;
+      if (Math.abs(along) < 0.002) break;
+      // A step along the road's middle covers less ground on the inside of the bend, so more of it is needed
+      const step = along / Math.max(0.2, 1 - sample.curvature * lat);
+      s += Math.max(-1, Math.min(1, step));
+      sample = this.sampleSmoothAtS(wrapS(s, this.totalLength));
+      lat = (x - sample.x) * sample.rx + (z - sample.z) * sample.rz;
+    }
+    return sample.y + lat * sample.ry;
+  }
+
+  /**
+   * How a car standing at (x, z) and pointing along `yaw` sits on the road: the plane through the ground under its
+   * four wheels. Using the slope at the middle of the road instead buries a wheel wherever the road climbs round a
+   * tight corner, because the inside of the corner is much steeper than the middle.
+   * Returns height, nose-up pitch, right-side-up bank, and `warp`: how far the ground at one diagonal pair of wheels
+   * (front left, rear right) is above that plane; it is the same amount below it at the other pair.
+   */
+  seatCar(x, z, yaw, hintS, out = {}) {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const at = (lx, lz) => {
+      const px = x + fx * lx - fz * lz;
+      const pz = z + fz * lx + fx * lz;
+      return this.exactGroundY(px, pz, this.projectPoint(px, pz, hintS));
+    };
+    return seatOnWheels(
+      at(FRONT_AXLE, -HALF_TRACK), at(FRONT_AXLE, HALF_TRACK), at(REAR_AXLE, -HALF_TRACK), at(REAR_AXLE, HALF_TRACK), out
+    );
+  }
+
   /** Returns surface type, grip multiplier, rolling drag multiplier, kerb metadata, and vertical bump height */
   queryWheelSurface(x, z, hintS) {
     const proj = this.projectPoint(x, z, hintS);
@@ -757,8 +821,9 @@ export class TrackSpline {
       return {
         ...proj,
         surface: SURFACE.GRAVEL,
-        grip: 0.44,
-        drag: 7.5,
+        grip: SOFT_GROUND.GRAVEL.grip,
+        drag: 1.0,
+        sink: SOFT_GROUND.GRAVEL,
         bumpY: -0.03 + ripple,
         rumble: 0.85,
         leftBarrier,
@@ -770,8 +835,9 @@ export class TrackSpline {
     return {
       ...proj,
       surface: SURFACE.GRASS,
-      grip: 0.43,
-      drag: 3.6,
+      grip: SOFT_GROUND.GRASS.grip,
+      drag: 1.0,
+      sink: SOFT_GROUND.GRASS,
       bumpY: -0.03 + grassBump,
       rumble: 0.45,
       leftBarrier,

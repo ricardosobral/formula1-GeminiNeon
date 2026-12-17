@@ -34,6 +34,7 @@ export const ACTION_DEFS = [
   { id: 'perf',       label: 'Perf Profiler',        short: 'Perf',           group: 'system', hold: false },
   { id: 'reset',      label: 'Reset On Track',       short: 'Reset',          group: 'system', hold: false },
   { id: 'mute',       label: 'Mute / Unmute Audio',  short: 'Mute',           group: 'system', hold: false },
+  { id: 'engineSound',label: 'Change Engine Sound',  short: 'Engine Sound',   group: 'system', hold: false },
 ];
 
 export const DEFAULT_BINDINGS = {
@@ -58,6 +59,7 @@ export const DEFAULT_BINDINGS = {
   perf:       'KeyF',
   reset:      'KeyR',
   mute:       'KeyM',
+  engineSound: 'KeyN',
 };
 
 export const KEY_PRESETS = {
@@ -166,7 +168,7 @@ export function isValidBindCode(code) {
 }
 
 // Keys handed to an action whose usual key is already taken
-const SPARE_KEYS = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyN', 'KeyX', 'KeyY', 'Semicolon', 'Quote', 'Slash', 'KeyZ'];
+const SPARE_KEYS = ['KeyU', 'KeyK', 'KeyI', 'KeyJ', 'KeyX', 'KeyY', 'Semicolon', 'Quote', 'Slash', 'KeyZ'];
 
 export class KeyBindingsManager {
   constructor() {

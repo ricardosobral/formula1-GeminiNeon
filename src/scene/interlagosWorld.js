@@ -2481,7 +2481,7 @@ function _buildStartGantry(world, track, tex, circuitBoards) {
   // 5 Hooded FIA Starting Light Pods (4 vertical LED lenses each — DARK when lights go out, RED on grid!)
   const startLightMats = [];
   for (let i = 0; i < 5; i++) {
-    const px = (i - 2) * 1.48;
+    const px = (2 - i) * 1.48; // the first light is on the driver's left, which is +X here
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.38, 0.36), steel);
     pod.position.set(px, 6.72, -0.35);
     g.add(pod);

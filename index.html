@@ -423,6 +423,10 @@
             <kbd data-kb-badge="tireView">Y</kbd>
           </div>
           <div class="qt-item">
+            <button id="btn-engine-sound" class="qt-btn" title="Engine Sound: deep, V6 or V10 (N)"><span>ENGINE</span><strong id="hud-engine-sound" class="mono">DEEP</strong></button>
+            <kbd data-kb-badge="engineSound">N</kbd>
+          </div>
+          <div class="qt-item">
             <button id="btn-hud-mode" class="qt-btn" title="Toggle HUD Layout (H)">HUD</button>
             <kbd data-kb-badge="hudMode">H</kbd>
           </div>
@@ -1071,9 +1075,13 @@
                   <span class="mono g-card-sub">REAL-TIME AUDIOWORKLET + TV DOPPLER</span>
                 </div>
                 <div class="g-sound-grid" id="setup-sound">
-                  <button class="pill g-sound-card active" data-val="v6">
+                  <button class="pill g-sound-card active" data-val="deep">
+                    <strong>Deep V6</strong>
+                    <span>Same engine in a lower range, with the gearbox, turbo &amp; electric whine turned down in pitch</span>
+                  </button>
+                  <button class="pill g-sound-card" data-val="v6">
                     <strong>2025 1.6L V6 Turbo Hybrid</strong>
-                    <span>Deep modern bass, MGU-K electric whine, turbo spool &amp; wastegate flutter</span>
+                    <span>The original, higher note: MGU-K electric whine, turbo spool &amp; wastegate flutter</span>
                   </button>
                   <button class="pill g-sound-card" data-val="v10">
                     <strong>Classic 3.0L V10 Scream</strong>

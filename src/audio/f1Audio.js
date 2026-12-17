@@ -28,6 +28,8 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       { name: 'limiter', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'tcCut', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'v10Mode', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'pitch', defaultValue: 1, minValue: 0.3, maxValue: 1.5, automationRate: 'k-rate' }, // engine note
+      { name: 'whine', defaultValue: 1, minValue: 0.3, maxValue: 1.5, automationRate: 'k-rate' }, // gearbox, turbo, electric motor
     ];
   }
 
@@ -90,7 +92,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
     this.prevUpshift = 0;
 
     // Physical unequal primary header + titanium collector waveguide delay lines (with LP damping!)
-    const maxDelay = 256;
+    const maxDelay = 1024;
     this.hdrBufL = new Float32Array(maxDelay);
     this.hdrBufR = new Float32Array(maxDelay);
     this.pipeBufL = new Float32Array(maxDelay);
@@ -136,6 +138,8 @@ class F1EngineProcessor extends AudioWorkletProcessor {
     const limiter = parameters.limiter[0];
     const tcCut = parameters.tcCut[0];
     const isV10 = parameters.v10Mode[0] > 0.5;
+    const pitch = parameters.pitch[0];
+    const whine = parameters.whine[0];
 
     const nCyl = isV10 ? 10 : 6;
     const effTargetRpm = isV10 ? 4800 + (targetRpm - 4200) * 1.48 : targetRpm;
@@ -151,11 +155,11 @@ class F1EngineProcessor extends AudioWorkletProcessor {
     const mask = this.bufMask;
 
     // Unequal collector & tailpipe standing-wave delays (hot titanium acoustic velocity ~560 m/s)
-    const pipeDelayL = Math.max(16, Math.min(mask - 2, Math.round(sr * (isV10 ? 0.00108 : 0.00162))));
-    const pipeDelayR = Math.max(16, Math.min(mask - 2, Math.round(sr * (isV10 ? 0.00124 : 0.00189))));
-    const hdrTap1 = Math.max(10, Math.min(mask - 2, Math.round(sr * (isV10 ? 0.00052 : 0.00074))));
-    const hdrTap2 = Math.max(10, Math.min(mask - 2, Math.round(sr * (isV10 ? 0.00083 : 0.00119))));
-    const hdrTap3 = Math.max(10, Math.min(mask - 2, Math.round(sr * (isV10 ? 0.00112 : 0.00153))));
+    const pipeDelayL = Math.max(16, Math.min(mask - 2, Math.round((sr / pitch) * (isV10 ? 0.00108 : 0.00162))));
+    const pipeDelayR = Math.max(16, Math.min(mask - 2, Math.round((sr / pitch) * (isV10 ? 0.00124 : 0.00189))));
+    const hdrTap1 = Math.max(10, Math.min(mask - 2, Math.round((sr / pitch) * (isV10 ? 0.00052 : 0.00074))));
+    const hdrTap2 = Math.max(10, Math.min(mask - 2, Math.round((sr / pitch) * (isV10 ? 0.00083 : 0.00119))));
+    const hdrTap3 = Math.max(10, Math.min(mask - 2, Math.round((sr / pitch) * (isV10 ? 0.00112 : 0.00153))));
 
     for (let i = 0; i < outL.length; i++) {
       // Smooth RPM / load followers + tiny organic flame-front micro-wander (clean & musical, zero broken jitter!)
@@ -173,7 +177,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       const idleAmt = Math.max(0, 1 - (this.sRpm - 4200) / 1200);
       const lope = 1.0 + idleAmt * (Math.sin(this.crankPhase * 6.2831853) * 0.0085 + Math.sin(this.crankPhase * 12.56637) * 0.0035);
 
-      const cycleHz = (this.sRpm * lope * (1.0 + this.rpmWander)) / 120;
+      const cycleHz = (this.sRpm * pitch * lope * (1.0 + this.rpmWander)) / 120;
       const fireHz = cycleHz * nCyl;
 
       this.crankPhase += cycleHz * invSr;
@@ -362,7 +366,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
 
       // 8. Realistic Straight-Cut Sequential Gearbox Mesh (gritty shaft-modulated tooth harmonics, NOT pure sine!)
       const gearToothMult = 1.0 + (8 - gear) * 0.06;
-      const transHz = 340 + speed * 27.5 * gearToothMult;
+      const transHz = (340 + speed * 27.5 * gearToothMult) * whine;
       this.gearPhase += transHz * invSr;
       this.gearShaftPhase += (18 + speed * 1.45) * invSr;
       if (this.gearPhase >= 1) this.gearPhase -= 1;
@@ -376,7 +380,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       // 9. Realistic Turbulent Air-Whoosh Turbocharger + Lift-Off Wastegate Flutter ("stutututu", NOT sine whistle!)
       let turboSig = 0;
       if (!isV10 && (this.sTurbo > 0.02 || boostLift > 0.02)) {
-        const tHz = 2500 + this.sTurbo * 3400 + rpmNorm * 850;
+        const tHz = (2500 + this.sTurbo * 3400 + rpmNorm * 850) * whine;
         this.turboPhase += tHz * invSr;
         if (this.turboPhase >= 1) this.turboPhase -= 1;
         // Resonant narrowband filtered compressor air hiss
@@ -405,7 +409,7 @@ class F1EngineProcessor extends AudioWorkletProcessor {
       const passiveAct = Math.max(autoDeploy, regen);
       if (this.sErs > 0.004 || passiveAct > 0.01) {
         const otPitchBoost = Math.max(0, this.sErs - 1.0) * 260;
-        const mHz = 690 + speed * 25.0 + otPitchBoost;
+        const mHz = (690 + speed * 25.0 + otPitchBoost) * whine;
         this.mgukPhase += mHz * invSr;
         this.mgukSubPhase += (mHz * 0.5) * invSr;
         if (this.mgukPhase >= 1) this.mgukPhase -= 1;
@@ -567,6 +571,17 @@ export const DEFAULT_AUDIO_MIX = {
 };
 
 const AUDIO_MIX_STORAGE_KEY = 'interlagos_audio_mix_v2';
+const ENGINE_SOUND_KEY = 'f1_gn_engine_sound_v1';
+
+/**
+ * The engine sounds to choose from. `pitch` lowers or raises the engine's note and `whine` the gearbox, turbo and
+ * electric motor; `warm` is where the treble starts to fade and `exhaust` the note the exhaust rings at (Hz).
+ */
+export const ENGINE_SOUNDS = {
+  deep: { name: 'DEEP V6', short: 'DEEP', v10: false, pitch: 0.6, whine: 0.5, warm: 1900, exhaust: 520, q: 1.1, body: 0.74 },
+  v6: { name: 'V6 TURBO HYBRID', short: 'V6', v10: false, pitch: 1, whine: 1, warm: 2600, exhaust: 790, q: 1.22, body: 0.58 },
+  v10: { name: 'CLASSIC V10', short: 'V10', v10: true, pitch: 1, whine: 1, warm: 3550, exhaust: 1120, q: 1.55, body: 0.58 },
+};
 
 export class F1Audio {
   constructor() {
@@ -574,7 +589,13 @@ export class F1Audio {
     this.muted = false;
     this.ready = false;
     this.initializing = false;
-    this.profile = 'v6'; // 'v6' | 'v10'
+    this.profile = 'deep'; // a key of ENGINE_SOUNDS
+    try {
+      const picked = localStorage.getItem(ENGINE_SOUND_KEY);
+      if (ENGINE_SOUNDS[picked]) this.profile = picked;
+    } catch (_e) {
+      // ignore storage errors
+    }
 
     // Per-channel user mixer levels (persisted to localStorage!)
     this.volumes = { ...DEFAULT_AUDIO_MIX };
@@ -642,21 +663,38 @@ export class F1Audio {
   }
 
   setProfile(profileKey) {
-    this.profile = profileKey === 'v10' ? 'v10' : 'v6';
+    this.profile = ENGINE_SOUNDS[profileKey] ? profileKey : 'deep';
     if (!this.ready || !this.ctx) return;
     const t = this.ctx.currentTime;
-    const isV10 = this.profile === 'v10';
-    if (this.workletNode) {
-      this.workletNode.parameters.get('v10Mode').setValueAtTime(isV10 ? 1 : 0, t);
-    }
+    const snd = ENGINE_SOUNDS[this.profile];
+    this._sendEngineSound(t);
     // Retune warm exhaust collector formant (wider, non-piercing Q!)
     if (this.fExhaust) {
-      this.fExhaust.frequency.setTargetAtTime(isV10 ? 1120 : 790, t, 0.06);
-      this.fExhaust.Q.setTargetAtTime(isV10 ? 1.55 : 1.22, t, 0.06);
+      this.fExhaust.frequency.setTargetAtTime(snd.exhaust, t, 0.06);
+      this.fExhaust.Q.setTargetAtTime(snd.q, t, 0.06);
     }
     if (this.engineWarmLp) {
-      this.engineWarmLp.frequency.setTargetAtTime(isV10 ? 3550 : 2600, t, 0.06);
+      this.engineWarmLp.frequency.setTargetAtTime(snd.warm, t, 0.06);
     }
+    if (this.gBody) this.gBody.gain.setTargetAtTime(snd.body, t, 0.06);
+  }
+
+  /** Remember the chosen engine sound on this device. */
+  saveProfile() {
+    try {
+      localStorage.setItem(ENGINE_SOUND_KEY, this.profile);
+    } catch (_e) {
+      // ignore storage errors
+    }
+  }
+
+  _sendEngineSound(t) {
+    if (!this.workletNode) return;
+    const snd = ENGINE_SOUNDS[this.profile];
+    const p = this.workletNode.parameters;
+    p.get('v10Mode').setValueAtTime(snd.v10 ? 1 : 0, t);
+    p.get('pitch').setValueAtTime(snd.pitch, t);
+    p.get('whine').setValueAtTime(snd.whine, t);
   }
 
   async init() {
@@ -681,7 +719,7 @@ export class F1Audio {
     // Dedicated warm lowpass + camera-relative trackside distance gain & stereo flyby panner on player engine bus
     this.engineWarmLp = ctx.createBiquadFilter();
     this.engineWarmLp.type = 'lowpass';
-    this.engineWarmLp.frequency.value = this.profile === 'v10' ? 3550 : 2600;
+    this.engineWarmLp.frequency.value = ENGINE_SOUNDS[this.profile].warm;
     this.engineWarmLp.Q.value = 0.55;
     this.engineCamGain = ctx.createGain();
     this.engineCamGain.gain.value = 1.0;
@@ -739,7 +777,7 @@ export class F1Audio {
     this.fBody.type = 'lowpass';
     this.fBody.frequency.value = 245;
     this.gBody = ctx.createGain();
-    this.gBody.gain.value = 0.58;
+    this.gBody.gain.value = ENGINE_SOUNDS[this.profile].body;
     this.engIn.connect(this.fBody).connect(this.gBody).connect(this.busEngine);
 
     // 2) Overhead Carbon Airbox Intake Bark (broad smooth Q!)
@@ -754,8 +792,8 @@ export class F1Audio {
     // 3) Warm Exhaust Collector Formant (broad, rounded Q -> smooth non-piercing tone!)
     this.fExhaust = ctx.createBiquadFilter();
     this.fExhaust.type = 'bandpass';
-    this.fExhaust.frequency.value = this.profile === 'v10' ? 1120 : 790;
-    this.fExhaust.Q.value = this.profile === 'v10' ? 1.55 : 1.22;
+    this.fExhaust.frequency.value = ENGINE_SOUNDS[this.profile].exhaust;
+    this.fExhaust.Q.value = ENGINE_SOUNDS[this.profile].q;
     this.gExhaust = ctx.createGain();
     this.gExhaust.gain.value = 0.42;
     this.engIn.connect(this.fExhaust).connect(this.gExhaust);
@@ -799,7 +837,7 @@ export class F1Audio {
           numberOfOutputs: 1,
           outputChannelCount: [2],
         });
-        this.workletNode.parameters.get('v10Mode').setValueAtTime(this.profile === 'v10' ? 1 : 0, ctx.currentTime);
+        this._sendEngineSound(ctx.currentTime);
         this.workletNode.connect(this.engIn);
       }
     } catch (_err) {
@@ -1295,7 +1333,7 @@ export class F1Audio {
   update(phys, camMode = 'T-CAM', dt = 0.016, aiManager = null, camListener = null) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
-    const isV10 = this.profile === 'v10';
+    const snd = ENGINE_SOUNDS[this.profile];
 
     // Camera-aware acoustic perspective mixing!
     const isChase = camMode === 'CHASE';
@@ -1306,7 +1344,7 @@ export class F1Audio {
     let playerDoppler = 1.0;
     let playerDistAtten = 1.0;
     let playerPan = 0.0;
-    const baseWarmHz = isV10 ? 3550 : 2600;
+    const baseWarmHz = snd.warm;
     let warmCutoffHz = baseWarmHz;
     let reverbWet = isTrackside ? 0.42 : isChase ? 0.24 : 0.12;
     const useCamMic = Boolean(isTrackside && camListener && Number.isFinite(camListener.x) && Number.isFinite(camListener.z));
@@ -1357,7 +1395,7 @@ export class F1Audio {
     // Throttle-coupled carbon airbox intake (strong onboard right behind driver head; softer on external trackside mic!)
     const airboxOpen = 0.28 + phys.throttle * 0.88 + (phys.downshiftTimer > 0 ? 0.45 : 0);
     this.gAirbox.gain.setTargetAtTime(airboxOpen * (isOnboard ? 0.78 : isChase ? 0.46 : 0.22), t, 0.025);
-    this.fAirbox.frequency.setTargetAtTime(440 + phys.throttle * 210 + (phys.rpm / 13000) * 160, t, 0.03);
+    this.fAirbox.frequency.setTargetAtTime((440 + phys.throttle * 210 + (phys.rpm / 13000) * 160) * Math.sqrt(snd.pitch), t, 0.03);
 
     // Exhaust warm mid-bark & spatial ambience (external TV mics capture rich tailpipe roar + stadium reflections!)
     this.gExhaust.gain.setTargetAtTime(isTrackside ? 0.72 : isChase ? 0.58 : 0.42, t, 0.04);
@@ -1382,9 +1420,8 @@ export class F1Audio {
       p.get('boostLift').setValueAtTime(phys.boostLiftTimer > 0 ? phys.boostLiftTimer / 0.34 : 0, t);
       p.get('limiter').setValueAtTime(phys.limiterCut ? 1 : 0, t);
       p.get('tcCut').setValueAtTime(phys.tcCut || 0, t);
-      p.get('v10Mode').setValueAtTime(isV10 ? 1 : 0, t);
     } else if (this.fbOsc1) {
-      const fireHz = (heardRpm / 60) * (isV10 ? 5.0 * 1.38 : 3.0);
+      const fireHz = (heardRpm / 60) * (snd.v10 ? 5.0 * 1.38 : 3.0) * snd.pitch;
       this.fbOsc1.frequency.setTargetAtTime(fireHz, t, 0.015);
       this.fbOsc2.frequency.setTargetAtTime(fireHz * 0.502, t, 0.015);
       this.fbGain.gain.setTargetAtTime(0.18 + phys.throttle * 0.28, t, 0.02);
@@ -1517,10 +1554,11 @@ export class F1Audio {
     }
 
     // --- 3-Voice Spatialized Stereo Doppler AI Rival Car Engine Pass-Bys (heard from TV camera when trackside!) ---
-    this._updateRivals(t, phys, aiManager, isV10, useCamMic ? camListener : null);
+    this._updateRivals(t, phys, aiManager, snd, useCamMic ? camListener : null);
   }
 
-  _updateRivals(t, phys, aiManager, isV10, camListener = null) {
+  _updateRivals(t, phys, aiManager, snd, camListener = null) {
+    const isV10 = snd.v10;
     if (!this.rivalVoices.length) return;
     if (!aiManager || !aiManager.visible || !aiManager.cars || !aiManager.cars.length || this.volumes.rivals <= 0.001) {
       for (const rv of this.rivalVoices) rv.gain.gain.setTargetAtTime(0, t, 0.05);
@@ -1590,7 +1628,7 @@ export class F1Audio {
       const gLo = gearTops[g - 1] * 0.72;
       const gFrac = Math.max(0, Math.min(1, (spdKmh - gLo) / Math.max(30, gearTops[g] - gLo)));
       const baseRpm = (isV10 ? 9600 + gFrac * 5400 : 6800 + gFrac * 3900) * (0.97 + (idx % 4) * 0.02);
-      const fireHz = (baseRpm / 120) * (isV10 ? 10 : 6) * doppler;
+      const fireHz = (baseRpm / 120) * (isV10 ? 10 : 6) * doppler * snd.pitch;
 
       // Natural open-air acoustic pressure rolloff (boosted slightly on TV mics so rival flybys roar past!)
       const edgeFade = Math.max(0, Math.min(1, (maxRange - dist) / 85));
@@ -1603,7 +1641,7 @@ export class F1Audio {
       rv.osc1.frequency.setTargetAtTime(Math.max(70, Math.min(2200, fireHz)), t, 0.04);
       rv.osc2.frequency.setTargetAtTime(Math.max(35, Math.min(1100, fireHz * 0.502)), t, 0.04);
       rv.nBp.frequency.setTargetAtTime(Math.max(260, Math.min(820, 320 + rSpd * 5.2)), t, 0.05);
-      rv.formant.frequency.setTargetAtTime(isV10 ? 580 : 410, t, 0.06);
+      rv.formant.frequency.setTargetAtTime((isV10 ? 580 : 410) * Math.sqrt(snd.pitch), t, 0.06);
       rv.distLp.frequency.setTargetAtTime(airCutoff, t, 0.05);
       rv.gain.gain.setTargetAtTime(amp, t, 0.045);
       if (rv.panner) rv.panner.pan.setTargetAtTime(pan, t, 0.04);

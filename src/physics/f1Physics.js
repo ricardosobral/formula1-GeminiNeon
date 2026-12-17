@@ -1,4 +1,4 @@
-import { SURFACE, wrapS } from '../track/trackSpline.js';
+import { SURFACE, wrapS, seatOnWheels } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
 import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from '../track/monacoChicane.js';
 import { isInMonzaOpenChicane, evaluateMonzaChicaneWalls, isTouchingMonzaSlalomBoard } from '../track/monzaChicane.js';
@@ -121,6 +121,16 @@ export class F1Physics {
     this.resetAtS(newTrack.defaultTeleportS ?? 0);
   }
 
+  /** Puts the car flat on the road where it stands (used while the game drives it: pit lane, cool-down lap). */
+  sitOnRoad() {
+    const seat = this.track.seatCar(this.x, this.z, this.yaw, this.trackS, this._seat || (this._seat = {}));
+    this._seatLift = seat.y - this.y;
+    this.y = seat.y;
+    this.roadPitch = seat.pitch;
+    this.roadBank = seat.bank;
+    this.roadWarp = seat.warp;
+  }
+
   _makeWheel(name, lx, lz, isFront) {
     return {
       name,
@@ -188,6 +198,8 @@ export class F1Physics {
     this._loadRollVel = 0;
     this.roadPitch = Math.asin(clamp(sample.fy, -0.4, 0.4));
     this.roadBank = sample.bank;
+    this.roadWarp = 0;  // twist of the road under the four wheels (see TrackSpline.seatCar); for drawing only
+    this._seatLift = 0; // how far the middle of the car sits above the road right below it; for drawing only
 
     // Powertrain state
     this.gear = initialSpeedKmh > 10 ? this._idealGearForSpeed(v) : 1;
@@ -544,17 +556,13 @@ export class F1Physics {
     this.trackLat = proj.lat;
     const s = proj.sample;
 
-    // Align road slope & banking into car's local frame (gentler filter off-track so tight inside-hairpin projection never jerks pitch/roll!)
+    // Align road slope & banking into car's local frame (for the forces; how the car is drawn on the slope is worked out from its wheels below)
     const alignFwd = fwdX * s.fx + fwdZ * s.fz;
     this.headingAlign = alignFwd;
     const alignRgt = rgtX * s.fx + rgtZ * s.fz;
     const roadSlopeFwd = alignFwd * s.fy + (fwdX * s.rx + fwdZ * s.rz) * s.ry;
     const roadSlopeRgt = alignRgt * s.fy + (rgtX * s.rx + rgtZ * s.rz) * s.ry;
-    const slopeRate = Math.abs(this.trackLat) > s.hw + 1.5 ? 11 : 22;
-
-    this.roadPitch += (Math.asin(clamp(roadSlopeFwd, -0.35, 0.35)) - this.roadPitch) * Math.min(1, dt * slopeRate);
-    this.roadBank += (Math.asin(clamp(roadSlopeRgt, -0.35, 0.35)) - this.roadBank) * Math.min(1, dt * slopeRate);
-    this.y = proj.groundY;
+    this.y = proj.groundY + this._seatLift;
 
     // Vertical crest/dip dynamic g-force (cresting Senna S unloads tires; dipping Mergulho compresses!)
     const verticalCurveAccel = clamp(this.vLong * this.vLong * s.pitchRate * alignFwd, -4.5, 5.5);
@@ -879,6 +887,7 @@ export class F1Physics {
       w.kerbType = surf.kerbType || null;
       w.worldX = wx;
       w.worldZ = wz;
+      w.groundY = this.track.exactGroundY(wx, wz, surf);
       w.worldY = surf.groundY + surf.bumpY;
 
       if (surf.rumble > maxRumble) maxRumble = surf.rumble;
@@ -1003,6 +1012,14 @@ export class F1Physics {
       // Rotate forces back to body frame
       w.fx = fxTire * cs - fyTire * ss;
       w.fy = fxTire * ss + fyTire * cs;
+      if (surf.sink) {
+        // Grass and sand hold the car back directly. As rolling resistance the tyre's own grip would cancel it out.
+        const going = Math.hypot(vPatchLong, vPatchLat);
+        const weight = this.mass * 9.81 * 0.25;
+        const pull = (weight * (surf.sink.hold + surf.sink.rush * going) * clamp(going / 0.6, 0, 1)) / Math.max(going, 0.05);
+        w.fx -= pull * vPatchLong;
+        w.fy -= pull * vPatchLat;
+      }
 
       sumFx += w.fx;
       sumFy += w.fy;
@@ -1199,6 +1216,9 @@ export class F1Physics {
 
       this.x += this.vx * dt;
       this.z += this.vz * dt;
+      // Carry the height along with this step's movement, or the car is drawn centimetres low on a fast climb
+      const overRoad = (this.vx * s.fx + this.vz * s.fz) * dt;
+      this.y += (overRoad * s.fy) / Math.max(0.25, s.fx * s.fx + s.fz * s.fz);
 
       const yawAccel = sumMz / this.iz;
       this.yawRate += yawAccel * dt;
@@ -1407,6 +1427,19 @@ export class F1Physics {
         const yawDeflect = hitSide * (hitLx / 2.9) * clamp(vOut * 0.14, 0, 1.45);
         this.yawRate = clamp(this.yawRate * 0.45 + yawDeflect, -2.6, 2.6);
         this.barrierHit = vOut > 0.65 ? clamp(vOut / 13, 0.08, 1) : 0;
+        // Where and how hard the wall was struck, for the pieces that fly off (drawing only)
+        if (vOut > 0.4) {
+          const w = this.wallStrike || (this.wallStrike = {});
+          if (!w.fresh || vOut > w.speed) {
+            w.fresh = true;
+            w.speed = vOut;
+            w.x = this.x + Math.sin(this.yaw) * hitLx + hitRx * hitSide * 0.9;
+            w.z = this.z + Math.cos(this.yaw) * hitLx + hitRz * hitSide * 0.9;
+            w.nx = -hitRx * hitSide;
+            w.nz = -hitRz * hitSide;
+            w.lx = hitLx;
+          }
+        }
       } else {
         // Gentle lateral wall slide friction while scraping parallel along barrier
         this.vx *= 0.992;
@@ -1417,8 +1450,18 @@ export class F1Physics {
       const clampedProj = this.track.projectPoint(this.x, this.z, this.trackS);
       this.trackS = clampedProj.s;
       this.trackLat = clampedProj.lat;
-      this.y = clampedProj.groundY;
+      this.y = clampedProj.groundY + this._seatLift;
     }
+
+    // How the car sits on the slope, from the ground under its own four wheels (drawing only). Eased gently well off
+    // the track, where the nearest piece of road can change suddenly inside a tight hairpin.
+    const ws = this.wheels;
+    const seat = seatOnWheels(ws[0].groundY, ws[1].groundY, ws[2].groundY, ws[3].groundY, this._seat || (this._seat = {}));
+    const seatK = Math.min(1, dt * (Math.abs(this.trackLat) > s.hw + 1.5 ? 11 : 60));
+    this.roadPitch += (seat.pitch - this.roadPitch) * seatK;
+    this.roadBank += (seat.bank - this.roadBank) * seatK;
+    this.roadWarp += (seat.warp - this.roadWarp) * seatK;
+    this._seatLift += (seat.y - proj.groundY - this._seatLift) * seatK;
 
     // 11. Stiff Ground-Effect F1 Suspension & Load-Transfer Response (< 0.65° roll, zero rally wallow!)
     const filtRate = Math.min(1, dt * 28);
