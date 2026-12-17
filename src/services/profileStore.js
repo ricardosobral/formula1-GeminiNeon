@@ -2,6 +2,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
   addDoc,
   deleteDoc,
   collection,
@@ -13,6 +14,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import {
+  firebaseConfig,
   auth,
   db,
   googleProvider,
@@ -66,6 +68,7 @@ function defaultCareerState() {
     fastestLaps: 0,
     reputation: 10,
     unlockedTracks: ['interlagos', 'imola', 'silverstone', 'monza', 'monaco'],
+    lapsByTrack: {}, // experience: every full lap driven, per circuit
   };
 }
 
@@ -142,6 +145,33 @@ function sanitizeDriverCard(raw, user = null) {
   };
 }
 
+function sanitizeLaps(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, n] of Object.entries(raw).slice(0, 32)) {
+    if (/^[a-z0-9_-]{2,32}$/.test(id) && Number.isFinite(n) && n > 0) out[id] = sanitizeInt(n, 0, 1000000, 0);
+  }
+  return out;
+}
+
+/** Combine lap counts that may overlap (this device, the cloud, old race results): the highest one per circuit is right. */
+function mergeLaps(...counts) {
+  const out = {};
+  for (const c of counts) {
+    for (const [id, n] of Object.entries(sanitizeLaps(c))) out[id] = Math.max(out[id] || 0, n);
+  }
+  return out;
+}
+
+/** Laps driven in the saved race results, for drivers who raced before laps were counted. */
+function lapsFromHistory(history) {
+  const out = {};
+  for (const r of Array.isArray(history) ? history : []) {
+    if (typeof r?.trackId === 'string') out[r.trackId] = (out[r.trackId] || 0) + (Array.isArray(r.lapTimes) ? r.lapTimes.length : 0);
+  }
+  return out;
+}
+
 function sanitizeCareer(raw) {
   const base = defaultCareerState();
   const c = raw && typeof raw === 'object' ? raw : {};
@@ -164,6 +194,7 @@ function sanitizeCareer(raw) {
     fastestLaps: sanitizeInt(c.fastestLaps, 0, 100000, base.fastestLaps),
     reputation: sanitizeInt(c.reputation, 0, 100, base.reputation),
     unlockedTracks: tracks,
+    lapsByTrack: sanitizeLaps(c.lapsByTrack),
   };
 }
 
@@ -197,6 +228,17 @@ function unflattenGhostFrames(ghost) {
   return out;
 }
 
+/** Firestore's web format wraps every value in its type: { bestLap: { doubleValue: 72.3 } } → { bestLap: 72.3 }. */
+function plainValue(v) {
+  if ('integerValue' in v || 'doubleValue' in v) return Number(v.integerValue ?? v.doubleValue);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(plainValue);
+  return v.stringValue ?? v.timestampValue ?? v.booleanValue ?? null;
+}
+
+function plainFields(fields = {}) {
+  return Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, plainValue(v)]));
+}
+
 function toIsoDate(ts) {
   if (!ts) return new Date().toISOString();
   if (typeof ts === 'string') return ts;
@@ -220,6 +262,10 @@ export class ProfileStore {
     this.driver = sanitizeDriverCard(readJson(LOCAL_DRIVER_KEY, null));
     this.career = sanitizeCareer(readJson(LOCAL_CAREER_KEY, null));
     this.history = Array.isArray(readJson(LOCAL_HISTORY_KEY, [])) ? readJson(LOCAL_HISTORY_KEY, []) : [];
+    this.career.lapsByTrack = mergeLaps(this.career.lapsByTrack, lapsFromHistory(this.history));
+    this._boards = new Map(); // fastest laps already fetched, by `${trackId}_${handling}`
+    this._lapsTimer = null;
+    this._boardLapsDenied = false; // the database does not accept lap counts on the leaderboard yet
     this.trackRecords = {}; // keyed by `${trackId}_${handling}`
     this._hasCreatedDoc = false;
     this._hydratePromise = null;
@@ -370,6 +416,7 @@ export class ProfileStore {
           this.driver.portraitUrl = sanitizeHttpUrl(user.photoURL, null);
         }
         this.career = sanitizeCareer(data.career || localCareer);
+        this.career.lapsByTrack = mergeLaps(this.career.lapsByTrack, readJson(LOCAL_CAREER_KEY, null)?.lapsByTrack);
         writeJson(LOCAL_DRIVER_KEY, this.driver);
         writeJson(LOCAL_CAREER_KEY, this.career);
 
@@ -424,6 +471,9 @@ export class ProfileStore {
 
       // Fetch recent 30 cloud race history records and reconcile career totals if prior career updates failed
       await this.refreshHistory();
+      this.career.lapsByTrack = mergeLaps(this.career.lapsByTrack, lapsFromHistory(this.history));
+      writeJson(LOCAL_CAREER_KEY, this.career);
+      this._scheduleLapsSync();
       if (this.history.length > this.career.racesCompleted) {
         let sumPts = 0;
         let sumWins = 0;
@@ -577,6 +627,54 @@ export class ProfileStore {
     }
   }
 
+  /** Laps driven: on one circuit, or everywhere when no circuit is given. */
+  getExperience(trackId = null) {
+    const laps = this.career.lapsByTrack || {};
+    return trackId ? laps[trackId] || 0 : Object.values(laps).reduce((sum, n) => sum + n, 0);
+  }
+
+  /** A full lap was driven. Every one counts, also when it went over the track limits. */
+  countLap(trackId) {
+    const id = sanitizeTrackId(trackId);
+    this.career.lapsByTrack = { ...this.career.lapsByTrack, [id]: this.getExperience(id) + 1 };
+    writeJson(LOCAL_CAREER_KEY, this.career);
+    this._emit();
+    this._scheduleLapsSync(id);
+  }
+
+  /** Sends the lap counts to the cloud a few seconds after the last lap, so a race does not write at every line crossing. */
+  _scheduleLapsSync(trackId = null) {
+    if (!this.user || !db) return;
+    if (trackId) (this._lapsChanged ||= new Set()).add(trackId);
+    clearTimeout(this._lapsTimer);
+    this._lapsTimer = setTimeout(() => this._syncLaps(), 5000);
+  }
+
+  async _syncLaps() {
+    if (!this.user || !db || !this._hasCreatedDoc) return;
+    const uid = this.user.uid;
+    const changed = [...(this._lapsChanged || [])];
+    this._lapsChanged?.clear();
+    try {
+      await setDoc(doc(db, 'users', uid), { career: this.career, updatedAt: serverTimestamp() }, { merge: true });
+    } catch (err) {
+      console.warn('[ProfileStore] lap count sync error:', err);
+    }
+    for (const id of changed) {
+      for (const mode of ['simfun', 'pro']) {
+        if (this._boardLapsDenied || !this.trackRecords[`${id}_${mode}`]) continue;
+        try {
+          await updateDoc(doc(db, 'leaderboards', `${id}_${mode}`, 'entries', uid), {
+            laps: this.getExperience(id),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          this._boardLapsDenied = true;
+        }
+      }
+    }
+  }
+
   async saveTrackRecord(trackId, handling, payload) {
     const safeTrackId = sanitizeTrackId(trackId);
     const mode = handling === 'pro' ? 'pro' : 'simfun';
@@ -617,7 +715,7 @@ export class ProfileStore {
       const lbSnap = await getDoc(lbRef);
       const prevLbBest = lbSnap.exists() ? lbSnap.data()?.bestLap : Infinity;
       if (!(typeof prevLbBest === 'number' && prevLbBest < this.trackRecords[recId].bestLap)) {
-        await setDoc(lbRef, {
+        const entry = {
           uid: this.user.uid,
           driverName: this.driver.name,
           driverCode: this.driver.code,
@@ -629,7 +727,14 @@ export class ProfileStore {
           bestLap: this.trackRecords[recId].bestLap,
           bestSectors: cleanSectors,
           updatedAt: serverTimestamp(),
-        });
+        };
+        try {
+          await setDoc(lbRef, { ...entry, laps: this.getExperience(safeTrackId) });
+        } catch (err) {
+          if (err?.code !== 'permission-denied') throw err;
+          await setDoc(lbRef, entry); // database rules without lap counts: the time still counts
+        }
+        this._boards.delete(recId);
       }
       this._setSyncState('synced');
     } catch (err) {
@@ -642,6 +747,7 @@ export class ProfileStore {
     const mode = handling === 'pro' ? 'pro' : 'simfun';
     const recId = `${trackId}_${mode}`;
     delete this.trackRecords[recId];
+    this._boards.delete(recId);
     this._emit();
     if (!this.user || !db) return;
     try {
@@ -783,23 +889,49 @@ export class ProfileStore {
     }
   }
 
-  async fetchLeaderboard(trackId = DEFAULT_TRACK_ID, handling = 'simfun', maxRows = 25) {
-    if (!this.configured || !db) return [];
-    const mode = handling === 'pro' ? 'pro' : 'simfun';
-    const boardId = `${trackId}_${mode}`;
+  /** The fastest drivers on a circuit, kept for a minute so browsing the menu does not ask for them again and again. */
+  async fetchBoard(trackId, handling) {
+    const key = `${trackId}_${handling === 'pro' ? 'pro' : 'simfun'}`;
+    const known = this._boards.get(key);
+    if (known && performance.now() - known.at < 60000) return known.rows;
+    const rows = await this.fetchLeaderboard(trackId, handling, 50, true);
+    this._boards.set(key, { rows, at: performance.now() });
+    return rows;
+  }
+
+  /**
+   * A plain web request instead of the Firestore client: the times are public, and the client's streaming connection
+   * sometimes never answers when a circuit has no times yet.
+   */
+  async fetchLeaderboard(trackId = DEFAULT_TRACK_ID, handling = 'simfun', maxRows = 25, throwErrors = false) {
+    if (!this.configured) return [];
+    const boardId = `${sanitizeTrackId(trackId)}_${handling === 'pro' ? 'pro' : 'simfun'}`;
+    const { projectId, apiKey } = firebaseConfig;
+    const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/leaderboards/${boardId}:runQuery?key=${apiKey}`;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 8000);
     try {
-      const q = query(
-        collection(db, 'leaderboards', boardId, 'entries'),
-        orderBy('bestLap', 'asc'),
-        limit(Math.min(50, maxRows))
-      );
-      const snap = await getDocs(q);
-      const rows = [];
-      snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
-      return rows;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'entries' }],
+            orderBy: [{ field: { fieldPath: 'bestLap' }, direction: 'ASCENDING' }],
+            limit: Math.min(50, maxRows),
+          },
+        }),
+        signal: stop.signal,
+      });
+      if (!res.ok) throw new Error(`leaderboard request failed (${res.status})`);
+      const found = (await res.json()).filter((r) => r.document);
+      return found.map(({ document: d }) => ({ id: d.name.split('/').pop(), ...plainFields(d.fields) }));
     } catch (err) {
       console.warn('[ProfileStore] fetchLeaderboard error:', err);
+      if (throwErrors) throw err;
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

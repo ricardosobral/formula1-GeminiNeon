@@ -1062,6 +1062,7 @@ export class TelemetryHUD {
         speed: Math.max(36, phys.speed || 55),
         isPlayer: true,
         inPit,
+        hurt: phys.damage?.effects.worst >= 0.35,
         hasPB: Number.isFinite(timing.bestLap) && timing.bestLap < 90,
       },
     ];
@@ -1076,6 +1077,7 @@ export class TelemetryHUD {
           speed: Math.max(36, c.speed || 55),
           isPlayer: false,
           inPit: Boolean(c.inPit),
+          hurt: c.damage?.effects.worst >= 0.35,
           hasPB: false,
           handlingTag: c.handlingTag || '',
         });
@@ -1104,7 +1106,7 @@ export class TelemetryHUD {
           `<div class="st-row${e.isPlayer ? ' player' : ''}${idx === 0 ? ' p1' : ''}">` +
           `<span class="st-pos mono">P${idx + 1}</span>` +
           `<span class="st-bar" style="background:${esc(e.color)}"></span>` +
-          `<span class="st-code">${esc(e.code)}${hBadge}</span>` +
+          `<span class="st-code">${esc(e.code)}${hBadge}${e.hurt ? '<em class="st-hurt" title="Damaged">✚</em>' : ''}</span>` +
           `<span class="st-tyre ${esc(e.compound)}">${l}</span>` +
           `<span class="${gapCls}">${gapTxt}</span>` +
           `</div>`

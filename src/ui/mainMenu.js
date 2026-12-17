@@ -1,6 +1,7 @@
 // Game-style main menu controller: circuit carousel (3 visible, rotates through all),
 // session mode cards (Just Drive / Race / Full Weekend), step-2 session setup, and the in-session pause menu.
 // All game state still lives in the app; this module only drives the menu views and calls existing app hooks.
+import { FastestLaps } from './fastestLaps.js';
 import { TRACK_CATALOG, loadTrackDefinition } from '../track/trackRegistry.js';
 
 const MENU_PREF_KEY = 'f1_gn_menu_v1';
@@ -33,6 +34,11 @@ export class MainMenu {
       // ignore corrupt menu prefs
     }
     if (!this.root || !this.stage) return;
+    this.board = new FastestLaps(document.getElementById('gm-board'), {
+      tracks: this.tracks,
+      handling: () => (app.physics?.setup?.handling === 'pro' ? 'pro' : 'simfun'),
+      pickTrack: (i) => this.goTo(i),
+    });
     this._buildCarousel();
     this._bind();
     this._layoutCarousel();
@@ -83,6 +89,7 @@ export class MainMenu {
       card.tabIndex = pos === 'center' || pos === 'left' || pos === 'right' ? 0 : -1;
     });
     [...this.dots.children].forEach((d, i) => d.classList.toggle('active', i === this.index));
+    this.board.showTrack(this.index);
     this._refreshPbChips();
   }
 
@@ -186,6 +193,7 @@ export class MainMenu {
     this.view = view;
     this.root.dataset.view = view;
     if (view !== 'home') this.setControlsOpen(false);
+    this.board?.setVisible(view === 'home');
   }
 
   /** Called from the app when the overlay switches between main menu and in-session pause menu. */

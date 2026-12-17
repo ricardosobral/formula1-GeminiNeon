@@ -1,3 +1,4 @@
+import { CarDamage } from './damage.js';
 import { F1CarModel } from './carModel.js';
 import { wrapS, SOFT_GROUND } from '../track/trackSpline.js';
 import { isInMonzaOpenChicane } from '../track/monzaChicane.js';
@@ -194,8 +195,11 @@ export class AIRivalManager {
         finished: false,
         finishTime: 0,
         bestLap: 0,
+        damage: new CarDamage(),
+        repairTime: 0,
       };
     });
+    this.onWallHit = null; // (car, speed, ahead, right): a rival was knocked into a barrier
     this.raceTargetDist = Infinity;
     this.raceClock = 0;
     this.raceTotalLaps = 5;
@@ -310,7 +314,7 @@ export class AIRivalManager {
       }
       c.brakeTemp = 180;
       for (let w = 0; w < 4; w++) {
-        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = 0;
+        if (w < 2) c.model.steerWheel(w, 0);
         c.model.brakeDiscMats[w].emissiveIntensity = 0;
       }
       c.model.rainLightMat.emissiveIntensity = 1.4;
@@ -470,11 +474,15 @@ export class AIRivalManager {
         c.speed = 0;
         c.pitPhase = 'service';
         c.pitServiceTimer = 0;
+        c.repairTime = c.damage.any ? c.damage.repairTime() : 0;
       }
     } else if (c.pitPhase === 'service') {
       c.speed = 0;
       c.pitServiceTimer += dt;
-      if (c.pitServiceTimer >= (c.pitServiceDur || 2.55)) {
+      if (c.pitServiceTimer >= (c.pitServiceDur || 2.55) + (c.repairTime || 0)) {
+        const stopTime = (c.pitServiceDur || 2.55) + (c.repairTime || 0);
+        if (c.repairTime) c.damage.repair();
+        c.repairTime = 0;
         const prevComp = c.compound || 'soft';
         const nextComp = c.plannedNextCompound || (prevComp === 'soft' ? 'hard' : 'medium');
         c.compound = nextComp;
@@ -492,7 +500,7 @@ export class AIRivalManager {
             code: c.code,
             fromComp: prevComp,
             toComp: nextComp,
-            duration: c.pitServiceDur || 2.55,
+            duration: stopTime,
             lap: lapNum,
           });
         }
@@ -845,6 +853,28 @@ export class AIRivalManager {
     };
   }
 
+  /** Tells the game which part of a rival met the barrier on side `side` (+1 right), and how fast. */
+  _knockedIntoWall(c, sp, side) {
+    const speed = Math.abs(c.latKnockVel || 0);
+    if (speed < 2 || !this.onWallHit) return;
+    const yaw = c.yaw ?? Math.atan2(sp.fx, sp.fz);
+    const wx = sp.rx * side;
+    const wz = sp.rz * side;
+    const ahead = Math.sin(yaw) * wx + Math.cos(yaw) * wz; // how far the nose points at the wall
+    const right = -Math.cos(yaw) * wx + Math.sin(yaw) * wz;
+    this.onWallHit(c, speed, ahead * 2.6, right * 0.9, wx, wz);
+  }
+
+  /** Would a stop for repairs win back more time than it costs before the end? */
+  _worthRepairing(c, total) {
+    if (!c.damage.any) return false;
+    const e = c.damage.effects;
+    const lapsLeft = Number.isFinite(this.raceTargetDist) ? (this.raceTargetDist - c.raceDist) / total - 1 : 4;
+    const lapTime = total / 62;
+    const lostPerLap = lapTime * ((1 - e.cornerPace) * 0.9 + (1 - e.power) * 0.2);
+    return lostPerLap * lapsLeft > 19 + c.damage.repairTime();
+  }
+
   /** Step all local AI kinematics, strategy & recovery at fixed substep `dt` (no Three.js material/DOM work). */
   stepPhysics(dt, timeSec, playerPhys = null) {
     if (!this.visible) return;
@@ -886,15 +916,14 @@ export class AIRivalManager {
       const spPre = this.track.sampleSmoothAtS(c.s);
       if (
         c.pitPhase === 'none' &&
-        c.plannedPitLap !== null &&
         !c.finished &&
-        c.pitStops === 0 &&
         c.s >= entryStart &&
         c.s <= entryStart + 75 &&
         Math.abs(c.spinAngle || 0) < 0.08
       ) {
         const aiLap = Math.floor(Math.max(0, c.raceDist) / total) + 1;
-        if (aiLap >= c.plannedPitLap) {
+        const planned = c.plannedPitLap !== null && c.pitStops === 0 && aiLap >= c.plannedPitLap;
+        if (planned || this._worthRepairing(c, total)) {
           c.pitPhase = 'entry';
           c.inPit = true;
           c.pitLat = spPre.racingLine + c.avoidOffset;
@@ -924,6 +953,12 @@ export class AIRivalManager {
       const effRel = c.relPace * compPace;
       const paceFactor = isBrakingSlope ? (0.55 + 0.45 * effRel) : effRel;
       let targetV = c.finished ? Math.min(34, baseV * 0.52) : baseV * paceFactor;
+      const hurt = c.damage.effects;
+      if (hurt.worst > 0) {
+        // Damage costs a rival speed where grip counts: in the corners and on the way into them, not flat out
+        const cornering = isBrakingSlope ? 1 : Math.max(0, Math.min(1, (diffCfg.vCap * 0.98 - baseV) / (diffCfg.vCap * 0.3)));
+        targetV *= 1 - (1 - hurt.cornerPace) * cornering;
+      }
 
       const myLatPre = spPre.racingLine + c.avoidOffset;
       const baseBrakeDecel = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * 0.96);
@@ -1014,7 +1049,7 @@ export class AIRivalManager {
         targetV += aiSlipstream * 3.4;
       }
 
-      const drsOpenNow = !followBraking && c.contactThrottleHold <= 0 &&
+      const drsOpenNow = !followBraking && hurt.straightMode && c.contactThrottleHold <= 0 &&
         Math.abs(c.spinAngle || 0) < 0.15 &&
         this.track.isInDrsZone(c.s) && c.speed > 54 && targetV >= c.speed - 0.5;
       const prevSpeed = c.speed;
@@ -1321,9 +1356,10 @@ export class AIRivalManager {
         } else if (inRollout) {
           maxAccel *= 0.65 + 0.35 * Math.max(0, Math.cos(c.spinAngle));
         }
+        maxAccel *= 1 - (1 - hurt.power) * 1.15; // less power at the same drag
         // Full emergency braking headroom when avoiding a slower car right ahead
         const brakeMult = followBraking ? 1.14 : 1.04;
-        const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult);
+        const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult) * hurt.brakePace;
         // Grass and sand hold rivals back just as they do the player
         const soft = this._softGroundAt(c.s, myLatPre, spPre.hw);
         if (soft) {
@@ -1526,9 +1562,11 @@ export class AIRivalManager {
         const curLat = spNow.racingLine + c.avoidOffset;
         if (curLat > rightWallLat) {
           c.avoidOffset = rightWallLat - spNow.racingLine;
+          this._knockedIntoWall(c, spNow, 1);
           c.latKnockVel = -Math.abs(c.latKnockVel) * 0.22;
         } else if (curLat < leftWallLat) {
           c.avoidOffset = leftWallLat - spNow.racingLine;
+          this._knockedIntoWall(c, spNow, -1);
           c.latKnockVel = Math.abs(c.latKnockVel) * 0.22;
         }
         if (Math.abs(c.latKnockVel) < 0.03) c.latKnockVel = 0;
@@ -1633,7 +1671,7 @@ export class AIRivalManager {
       const inPitVis = c.pitPhase && c.pitPhase !== 'none';
       for (let w = 0; w < 4; w++) {
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : (c.rearSpin ?? c.spin);
-        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -c.steerVisual;
+        if (w < 2) c.model.steerWheel(w, c.steerVisual);
         if (w > 0 && c.model.sharedBrakeDisc) continue; // one disc material for the four wheels: the front sets it
         if (inPitVis) {
           c.model.brakeDiscMats[w].emissiveIntensity = 0;

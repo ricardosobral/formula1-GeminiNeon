@@ -145,12 +145,18 @@ import {
   getPitExitTarget,
 } from './track/pitLanePath.js';
 import { profileStore } from './services/profileStore.js';
+import { DamageDirector } from './car/damageDirector.js';
+import { DAMAGE_LEVELS, describeDamage } from './car/damage.js';
 
 const SETUP_PRESETS = {
   highdf:   { label: 'High DF',  frontWingPct: 50, brakeBiasPct: 57, arbFrontPct: 50, diffLockPct: 55 },
   balanced: { label: 'Balanced', frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60 },
   lowdrag:  { label: 'Low Drag', frontWingPct: 39, brakeBiasPct: 59, arbFrontPct: 58, diffLockPct: 70 },
 };
+
+// Rows of buttons for the same choice in the main menu, the race setup and the garage
+const PRESET_ROWS = ['setup-preset', 'menu-preset', 'start-preset'];
+const DAMAGE_ROWS = ['setup-damage', 'menu-damage', 'start-damage'];
 
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
 const REPLAY_CAMS = ['tv', 'heli', 'low', 'tcam', 'chase'];
@@ -309,6 +315,7 @@ class InterlagosSim {
     this.pitCrewRig = null; // Lazy-loaded on first pit entry -> 0 GPU draw calls during normal racing!
     this.ghost = new GhostCar(this.scene, this.textures.carbonMap);
     this.hud = new TelemetryHUD(this.track);
+    this.damage = new DamageDirector(this);
 
     // State
     this.started = false;
@@ -928,6 +935,8 @@ class InterlagosSim {
           `📻 ${evt.code} BOXED FOR ${String(evt.toComp || 'hard').toUpperCase()} TIRES (${evt.duration}s)`,
           2.4
         );
+      } else if (evt.type === 'car_damage' && this._mpActive && this.started) {
+        this.damage.receive(evt);
       } else if (evt.type === 'car_hit' && this._mpActive && this.started) {
         this._applyIncomingCarHit(evt);
       } else if (evt.type === 'race_results_update' && this._mpActive) {
@@ -975,6 +984,7 @@ class InterlagosSim {
         this.physics.setup.compound = comp;
         this.carModel.setCompound(comp);
         this._syncPillGroup?.('setup-compound', comp);
+        this._syncPillGroup?.('menu-compound', comp);
       },
       onLocalHandlingChange: (h) => {
         if (!h) return;
@@ -1291,6 +1301,7 @@ class InterlagosSim {
     this.physics.setup.compound = myComp;
     this.carModel.setCompound(myComp);
     this._syncPillGroup?.('setup-compound', myComp);
+    this._syncPillGroup?.('menu-compound', myComp);
 
     const myLivery = me?.driver?.livery || this._currentLivery || 'silver';
     this._currentLivery = myLivery;
@@ -1477,7 +1488,7 @@ class InterlagosSim {
       const glowDirty = Math.abs(glow - (c._lastNetGlow ?? -1)) > 0.015;
       if (glowDirty) c._lastNetGlow = glow;
       for (let w = 0; w < 4; w++) {
-        if (w < 2) c.model.wheelNodes[w].steerPivot.rotation.y = -rec.steerAngle;
+        if (w < 2) c.model.steerWheel(w, rec.steerAngle);
         c.model.wheelNodes[w].spinPivot.rotation.x = w < 2 ? c.spin : c.rearSpin;
         if (glowDirty && c.model.brakeDiscMats?.[w]) c.model.brakeDiscMats[w].emissiveIntensity = glow;
       }
@@ -1498,6 +1509,17 @@ class InterlagosSim {
         if (c.model.rainLightMat.emissiveIntensity !== tgtRain) c.model.rainLightMat.emissiveIntensity = tgtRain;
       }
     }
+  }
+
+  /** A crash seen on another driver's computer. `car` is the AI car it was with, or null for our own. */
+  _damageFromNet(car, evt) {
+    if (!Number.isFinite(evt.cpX) || !Number.isFinite(evt.cpZ)) return;
+    // The same crash may also have been felt here: the same name makes it count once
+    const from = this.ai.cars.indexOf(this._mpSlotToCar.get(evt.fromSlotId));
+    const kind = evt.kind || 'body';
+    const against = evt.against || 'body';
+    const sev = crashSeverity(evt.closing ?? evt.impactSpeed ?? 0, kind, against);
+    this.damage.contact(`p${from}`, car, { netControlled: true }, { cpX: evt.cpX, cpZ: evt.cpZ, kindA: kind, kindB: against }, sev);
   }
 
   /**
@@ -1523,6 +1545,7 @@ class InterlagosSim {
         aiCar.flickSpinActive = false;
         aiCar.recoveryTimer = 0;
       }
+      this._damageFromNet(aiCar, evt);
       return;
     }
 
@@ -1553,6 +1576,7 @@ class InterlagosSim {
     p.speed = Math.hypot(p.vx, p.vz);
     p.speedKmh = p.speed * 3.6;
 
+    this._damageFromNet(null, evt);
     const effImp = (evt.impactSpeed || Math.hypot(dvx, dvz)) * scale;
     const severity = Math.min(1.0, effImp / 10.5);
     if (severity > 0.05) {
@@ -2692,6 +2716,10 @@ class InterlagosSim {
       this.carModel.setLivery(val);
       this._syncPillGroup('start-livery', val);
       this._syncPillGroup('setup-livery', val);
+      this._syncPillGroup('menu-livery', val);
+      const named = document.querySelector('#menu-livery .active');
+      const nameEl = document.getElementById('menu-livery-name');
+      if (named && nameEl) nameEl.textContent = named.title;
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
     };
@@ -2703,6 +2731,7 @@ class InterlagosSim {
     this._bindPillGroup('setup-weather', setWeather);
     this._bindPillGroup('start-livery', setLivery);
     this._bindPillGroup('setup-livery', setLivery);
+    this._bindPillGroup('menu-livery', setLivery);
 
     // Driver helmet: "Team" wears the helmet that goes with the chosen livery; the others are fixed paint schemes.
     // The choice is remembered on this device.
@@ -2871,14 +2900,18 @@ class InterlagosSim {
       document.getElementById('title-overlay')?.classList.remove('hidden');
     });
 
-    this._bindPillGroup('setup-compound', (val) => {
+    const setCompound = (val) => {
       this.physics.setup.compound = val;
       this.physics.resetTires(92);
       this.carModel.setCompound(val);
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
-      this.hud.showToast(`FRESH ${val.toUpperCase()} TIRES FITTED (100%)`, 1.7);
-    });
+      this._syncPillGroup('setup-compound', val);
+      this._syncPillGroup('menu-compound', val);
+      if (this.started) this.hud.showToast(`FRESH ${val.toUpperCase()} TIRES FITTED (100%)`, 1.7);
+    };
+    this._bindPillGroup('setup-compound', setCompound);
+    this._bindPillGroup('menu-compound', setCompound);
     document.getElementById('btn-fresh-tires')?.addEventListener('click', () => {
       this.physics.resetTires(92);
       this.hud.showToast(`FRESH ${(this.physics.setup.compound || 'soft').toUpperCase()} SET FITTED (100%)`, 1.6);
@@ -2896,6 +2929,15 @@ class InterlagosSim {
     };
     this._setTireWearUI = setTireWearRate;
     this._bindPillGroup('setup-wear', (val) => setTireWearRate(val, true));
+    const setDamageLevel = (val, announce = true) => {
+      this.damage.choose(val);
+      for (const id of DAMAGE_ROWS) this._syncPillGroup(id, this.damage.choice);
+      this._scheduleCloudSettings();
+      if (announce && this.started) this.hud.showToast(`CAR DAMAGE: ${DAMAGE_LEVELS[this.damage.choice].name.toUpperCase()}`, 1.5);
+    };
+    this._setDamageUI = setDamageLevel;
+    for (const id of DAMAGE_ROWS) this._bindPillGroup(id, (val) => setDamageLevel(val));
+    setDamageLevel(this.damage.choice, false);
     let savedWear = 1;
     try {
       const sw = localStorage.getItem('interlagos_tire_wear_v1');
@@ -2990,7 +3032,7 @@ class InterlagosSim {
     bindSlider('sl-diff', 'val-diff', 'diffLockPct');
     bindSlider('sl-steersens', 'val-steersens', 'steerSensPct');
 
-    this._bindPillGroup('setup-preset', (val) => {
+    const setPreset = (val) => {
       const pre = SETUP_PRESETS[val];
       if (!pre) return;
       Object.assign(this.physics.setup, {
@@ -3002,12 +3044,15 @@ class InterlagosSim {
       this._syncSetupSlidersFromPhysics();
       this._saveSetupToStorage();
       this._updateGarageBlueprint?.();
-      this.hud.showToast(`SETUP PRESET: ${pre.label.toUpperCase()}`, 1.5);
-    });
+      if (this.started) this.hud.showToast(`SETUP PRESET: ${pre.label.toUpperCase()}`, 1.5);
+    };
+    for (const id of PRESET_ROWS) this._bindPillGroup(id, setPreset);
     document.getElementById('btn-clear-pb')?.addEventListener('click', () => {
       this._clearPersonalBest();
     });
     this._loadSetupFromStorage();
+    this._syncPresetUI();
+    this._syncPillGroup('menu-compound', this.physics.setup.compound || 'soft');
     this._loadPersonalBest(this.physics.setup.handling);
 
     // Pit compound selector inside #pit-overlay
@@ -3059,6 +3104,7 @@ class InterlagosSim {
     const teleportToS = (s, label) => {
       if (this.pit.phase !== 'none' || this.race.inPitLane) this._resetPitState();
       this.physics.resetAtS(s, s === 4260 ? 0 : 190, 0);
+      if (!this.race.isRace) this.physics.damage.repair();
       this.vfx.resetMarks();
       this.camSmoothYaw = this.physics.yaw;
       this.camSmoothPitch = this.physics.roadPitch || 0;
@@ -3263,6 +3309,7 @@ class InterlagosSim {
     document.getElementById('race-lights')?.classList.add('hidden');
     // Park the car back on the grid so the title camera orbits it cleanly
     this.physics.resetAtS(this.track.defaultTeleportS ?? 0);
+    this.damage.repairAll();
     this.carModel.syncFromPhysics(this.physics, this.simTime);
     this._setMenuPausedChrome(false);
     document.getElementById('title-overlay')?.classList.remove('hidden');
@@ -3310,6 +3357,7 @@ class InterlagosSim {
     this.timing.sessionLapsCompleted = 0;
     this.timing.sessionBestLap = Infinity;
     this.ghost.resetSession();
+    this.damage.repairAll();
     this._clearReplayBuffer();
     document.getElementById('race-lights')?.classList.add('hidden');
     if (!instant) {
@@ -3381,6 +3429,7 @@ class InterlagosSim {
 
     // Place all 9 AI rivals into the remaining 9 staggered grid boxes
     this.ai.setupStandingGrid(slot, laps);
+    this.damage.repairAll();
 
     this.race.isRace = true;
     this.race.phase = 'lights';
@@ -3726,7 +3775,7 @@ class InterlagosSim {
    * - Uses exact 8-primitive F1 silhouette (4 open wheels, front wing, nosecone, sidepod core, rear wing)
    * - Progressive penetration compliance: 1mm micro-graze = gentle elastic rub (~8% impulse), >=5cm or fast slam = 100% impact!
    * - Part-specific material properties: compliant low-friction carbon wings, grippy tire-on-tire sidewalls, smooth body rub
-   * - 3-tier sparks, audio, camera shake & tumbling carbon-fiber debris chips (cosmetic only — no mechanical car damage!)
+   * - 3-tier sparks, audio, camera shake & tumbling carbon-fiber debris chips ; what it breaks is worked out in damageDirector.js
    */
   _resolveCarContacts() {
     if (!this.ai || !this.ai.visible || !this.ai.cars.length) return;
@@ -3816,7 +3865,7 @@ class InterlagosSim {
 
     // What a contact throws up, by how fast the two parts met. The push itself builds up softly over several steps, so
     // it would show a hard crash as a light one at first: the closing speed says straight away how hard the hit is.
-    const showHit = (key, contact, imp, y, s, vA, vB, tintA, tintB) => {
+    const showHit = (key, carA, carB, contact, imp, y, s, vA, vB, tintA, tintB) => {
       if (!this.vfx) return;
       const sev = crashSeverity(imp.impactSpeed, contact.kindA, contact.kindB);
       this.vfx.emitCrash(key, {
@@ -3824,6 +3873,7 @@ class InterlagosSim {
         kindA: contact.kindA, kindB: contact.kindB,
         velA: { x: vA.vx, z: vA.vz }, velB: { x: vB.vx, z: vB.vz }, tintA, tintB,
       });
+      this.damage.contact(key, carA, carB, contact, sev);
     };
 
     // 1. Player vs AI / remote human rival multi-part compliant contacts (skip across concrete pit wall / inside pit lane / ghosted cars!)
@@ -3954,6 +4004,9 @@ class InterlagosSim {
                 impactSpeed: effImp * realPushScale,
                 cpX: contact.cpX,
                 cpZ: contact.cpZ,
+                closing: imp.impactSpeed, // for the damage, worked out by whoever drives that car
+                kind: contact.kindB,
+                against: contact.kindA,
               });
             }
           }
@@ -3964,7 +4017,7 @@ class InterlagosSim {
         if (severity > 0.045) {
           p.barrierHit = Math.max(p.barrierHit, severity);
         }
-        showHit(`p${i}`, contact, imp, p.y, p.trackS, velBefore, cVel, playerTint, parseColorHex(c.dotColor, 0x252c37));
+        showHit(`p${i}`, null, c, contact, imp, p.y, p.trackS, velBefore, cVel, playerTint, parseColorHex(c.dotColor, 0x252c37));
       } else if (corr > 0 && !c.netControlled) {
         aiMoved = this.ai.applyContactImpulse(c, 0, 0, 0, 0, -halfSepX, -halfSepZ, 0);
       }
@@ -4007,7 +4060,7 @@ class InterlagosSim {
           movedB = this.ai.applyContactImpulse(b, -imp.jx, -imp.jz, imp.rBx * imp.yawScale, imp.rBz * imp.yawScale, -sx, -sz, imp.effectiveImpact);
           if (imp.impactSpeed > 1.2) {
             showHit(
-              `${i}-${j}`, contact, imp, a.worldY ?? p.y, a.s, vA, vB,
+              `${i}-${j}`, a, b, contact, imp, a.worldY ?? p.y, a.s, vA, vB,
               parseColorHex(a.dotColor, 0x252c37), parseColorHex(b.dotColor, 0x252c37)
             );
           }
@@ -4605,6 +4658,7 @@ class InterlagosSim {
       this._resetPitState();
     }
     this.physics.resetAtS(this.physics.trackS, 0, 0);
+    if (!this.race.isRace) this.physics.damage.repair(); // in a race, repairs are made in the pits
     this.vfx.resetMarks();
     this.camSmoothYaw = this.physics.yaw;
     this.timing.lastTrackS = this.physics.trackS;
@@ -4864,7 +4918,17 @@ class InterlagosSim {
     }
   }
 
+  /** Marks the preset the car is on. Sliders moved away from all three: none is marked, and the menu says "Custom". */
+  _syncPresetUI() {
+    const s = this.physics.setup;
+    const keys = ['frontWingPct', 'brakeBiasPct', 'arbFrontPct', 'diffLockPct'];
+    const on = Object.keys(SETUP_PRESETS).find((id) => keys.every((k) => SETUP_PRESETS[id][k] === s[k])) || '';
+    for (const id of PRESET_ROWS) this._syncPillGroup(id, on);
+    document.getElementById('menu-preset-custom')?.classList.toggle('hidden', Boolean(on));
+  }
+
   _saveSetupToStorage() {
+    this._syncPresetUI();
     const s = this.physics.setup;
     try {
       localStorage.setItem('interlagos_setup_v1', JSON.stringify({
@@ -4980,6 +5044,7 @@ class InterlagosSim {
       compound: s.compound || 'soft',
       racingLineMode: this.racingLineMode || 'off',
       tireWearRate: s.tireWearRate ?? 1,
+      damage: this.damage?.choice || 'off',
       ghostEnabled: Boolean(this.ghostEnabled),
       radarMode: this.radarMode || 'auto',
       frontWingPct: s.frontWingPct,
@@ -5024,13 +5089,14 @@ class InterlagosSim {
       if (d.weather && ['afternoon', 'golden', 'overcast'].includes(d.weather)) {
         this._setWeatherUI?.(d.weather);
       }
-      if (d.livery && ['brasil', 'crimson', 'papaya', 'silver', 'fia2026'].includes(d.livery)) {
+      if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
         this._setLiveryUI?.(d.livery);
       }
       if (d.compound && ['soft', 'medium', 'hard'].includes(d.compound)) {
         s.compound = d.compound;
         this.carModel.setCompound(d.compound);
         this._syncPillGroup('setup-compound', d.compound);
+        this._syncPillGroup('menu-compound', d.compound);
       }
       if (d.racingLineMode) {
         this._applyRacingLineMode(d.racingLineMode, false, true);
@@ -5038,6 +5104,7 @@ class InterlagosSim {
       if ([0, 1, 2].includes(Number(d.tireWearRate))) {
         this._setTireWearUI?.(Number(d.tireWearRate), false);
       }
+      if (DAMAGE_LEVELS[d.damage]) this._setDamageUI?.(d.damage, false);
       if (typeof d.ghostEnabled === 'boolean') {
         this._setGhostEnabled(d.ghostEnabled, false);
       }
@@ -5279,6 +5346,7 @@ class InterlagosSim {
     const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     setTxt('pm-pts-val', String(c.points || 0));
     setTxt('pm-k-races', String(c.racesCompleted || 0));
+    setTxt('pm-k-laps', `${profileStore.getExperience()} laps`);
     setTxt('pm-k-wins', String(c.wins || 0));
     setTxt('pm-k-pods', String(c.podiums || 0));
     setTxt('pm-k-poles', String(c.poles || 0));
@@ -5583,9 +5651,12 @@ class InterlagosSim {
       trackEl?.classList.add('hidden');
     } else if (this.pit.phase === 'service') {
       ov.classList.add('in-pit');
-      const rem = Math.max(0, this.pit.serviceDuration - this.pit.serviceTimer);
-      const pct = Math.min(100, (this.pit.serviceTimer / this.pit.serviceDuration) * 100);
-      if (tag) tag.textContent = '🔧 CHANGING TIRES';
+      const repairLeft = Math.max(0, this.pit.repairLeft || 0);
+      const whole = this.pit.serviceDuration + (this.pit.repairTotal || 0);
+      const rem = Math.max(0, this.pit.serviceDuration - this.pit.serviceTimer) + repairLeft;
+      const pct = Math.min(100, (1 - rem / whole) * 100);
+      const repairing = repairLeft > 0 && this.pit.serviceTimer >= 1.0;
+      if (tag) tag.textContent = repairing ? `🔧 REPAIRING ${this.pit.repairing.toUpperCase()}` : '🔧 CHANGING TIRES';
       if (timer) timer.textContent = `${rem.toFixed(2)}s`;
       if (sub) sub.textContent = `Jacks up • Swapping ${this.pit.prevCompound.toUpperCase()} → ${this.pit.nextCompound.toUpperCase()} slicks…`;
       trackEl?.classList.remove('hidden');
@@ -5682,6 +5753,9 @@ class InterlagosSim {
         pit.speed = 0;
         pit.phase = 'service';
         pit.serviceTimer = 0;
+        pit.repairTotal = p.damage.any ? p.damage.repairTime() : 0;
+        pit.repairLeft = pit.repairTotal;
+        pit.repairing = describeDamage(p.damage.parts)[0]?.name || '';
         pit.gunsFired = 0;
         pit.prevCompound = p.setup.compound || 'soft';
         if (this.carModel) this.carModel._pitSwappedCompound = null;
@@ -5690,7 +5764,16 @@ class InterlagosSim {
       pit.speed = 0;
       pit.entryLatOffset = 0;
       pit.entryYawOffset = 0;
-      pit.serviceTimer += dt;
+      if (pit.repairLeft > 0 && pit.serviceTimer >= 1.0) {
+        // Repairs: the car waits on its jacks, wheels off, until they are done
+        pit.repairLeft -= dt;
+        if (pit.repairLeft <= 0) {
+          p.damage.repair();
+          this.damage.syncModels();
+        }
+      } else {
+        pit.serviceTimer += dt;
+      }
       // 4 crisp stereo-panned pneumatic F1 wheel-gun bursts timed to wheel detach & re-tighten!
       const gunTimes = [0.22, 0.38, 1.66, 1.82];
       const gunPans = [-0.72, 0.72, -0.72, 0.72];
@@ -5706,10 +5789,11 @@ class InterlagosSim {
         this.carModel.setCompound(nextC);
         this.carModel._pitSwappedCompound = nextC;
         this._syncPillGroup('setup-compound', nextC);
+        this._syncPillGroup('menu-compound', nextC);
         pit.stops++;
         if (this.race && this.race.isRace) {
           const lapNum = this.race.displayLap || this.timing.lap || 1;
-          const dur = Number(pit.serviceDuration.toFixed(1));
+          const dur = Number((pit.serviceDuration + pit.repairTotal).toFixed(1));
           const pL = prevC[0].toUpperCase();
           const nL = nextC[0].toUpperCase();
           this.race.pitLog.push({ lap: lapNum, fromComp: prevC, toComp: nextC, duration: dur });
@@ -5725,7 +5809,7 @@ class InterlagosSim {
         pit.entryLatOffset = 0;
         pit.entryYawOffset = 0;
         this.audio.triggerStartLightTone(true);
-        this.hud.showToast(`🟢 ${pit.serviceDuration.toFixed(1)}s STOP — FRESH ${nextC.toUpperCase()} TIRES!`, 2.4);
+        this.hud.showToast(`🟢 ${(pit.serviceDuration + pit.repairTotal).toFixed(1)}s STOP — FRESH ${nextC.toUpperCase()} TIRES${pit.repairTotal ? ' & CAR REPAIRED' : ''}!`, 2.4);
       }
     } else if (pit.phase === 'exit') {
       const raceFinished = Boolean(this.race?.isRace && this.race.phase === 'finished');
@@ -6075,7 +6159,7 @@ class InterlagosSim {
     const m = Math.floor(sec / 60);
     const rem = sec - m * 60;
     const s = Math.floor(rem);
-    const ms = Math.floor((rem - s) * 1000);
+    const ms = Math.floor((rem - s) * 1000 + 1e-6); // saved times are exact thousandths: do not lose one to rounding
     return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
   }
 
@@ -6183,6 +6267,7 @@ class InterlagosSim {
         const isNewSessionBest = t.lapValid && crossLapTime < t.sessionBestLap;
         if (isNewSessionBest) t.sessionBestLap = crossLapTime;
         t.sessionLapsCompleted = (t.sessionLapsCompleted || 0) + 1;
+        profileStore.countLap(this.trackId);
         this.ghost.commitLap(isNewBest, isNewSessionBest);
         if (isNewBest) this._savePersonalBest();
         t.lapValid = true;
@@ -6543,6 +6628,7 @@ class InterlagosSim {
     rp.accum = 0;
     rp.recClock = 0;
     rp.cursorSec = 0;
+    this.damage?.clearLog();
     // Shrink back to 1 initial 60s chunk on new race so memory stays lean
     if (rp.chunks.length > 1) rp.chunks.length = 1;
   }
@@ -6576,6 +6662,7 @@ class InterlagosSim {
     if (rp.accum < step && rp.count > 0) return;
     rp.accum = rp.accum >= step ? Math.min(step * 0.5, rp.accum - step) : 0;
 
+    this.damage.record(rp.recClock);
     const idx = rp.count;
     const ci = Math.floor(idx / REPLAY_CHUNK_FRAMES);
     if (ci >= rp.chunks.length) {
@@ -6948,6 +7035,7 @@ class InterlagosSim {
       });
       rp.savedLive = null;
     }
+    this.damage.syncModels();
     this.carModel.syncFromPhysics(this.physics, this.simTime);
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
@@ -7096,6 +7184,7 @@ class InterlagosSim {
     const clamped = Math.max(0, Math.min(dur, sec));
     const t0 = this._getReplayTimeAt(0);
     const targetT = t0 + clamped;
+    this.damage.showAt(targetT);
 
     // O(log N) binary search over true monotonic wall-clock timestamps across chunked Float32Arrays
     let lo = 0;
@@ -7201,7 +7290,7 @@ class InterlagosSim {
         const wn = cm.wheelNodes[i];
         if (!wn) continue;
         wn.spinPivot.rotation.x = pp.wheels[i].spinAngle;
-        if (wn.isFront) wn.steerPivot.rotation.y = -pp.steerAngle;
+        if (wn.isFront) this.carModel.steerWheel(i, pp.steerAngle);
         const rawBump = pp.wheels[i].bumpY || 0;
         const wTarget = rawBump + Math.min(1, rawBump / 0.008) * 0.006;
         const wDisp = rp.playing ? cm.wheelTravel.ease(i, wTarget, Math.min(0.1, dt)) : cm.wheelTravel.snap(i, wTarget);
@@ -7265,7 +7354,7 @@ class InterlagosSim {
         const wn = c.model.wheelNodes[wi];
         if (!wn) continue;
         wn.spinPivot.rotation.x = aspin;
-        if (wn.isFront) wn.steerPivot.rotation.y = -asteer;
+        if (wn.isFront) c.model.steerWheel(wi, asteer);
         if (c.model.brakeDiscMats[wi]) c.model.brakeDiscMats[wi].emissiveIntensity = abrkFlag ? 1.85 : 0;
       }
 
@@ -7827,6 +7916,7 @@ class InterlagosSim {
           if (wall?.fresh) {
             wall.fresh = false;
             const ph = this.physics;
+            this.damage.hit(null, 'wall', wall.ahead, wall.right, wall.kind, crashSeverity(wall.speed, wall.kind, 'wall'), 'wall');
             this.vfx.emitCrash('wall', {
               x: wall.x, y: ph.y, z: wall.z, s: ph.trackS, nx: wall.nx, nz: wall.nz, sev: crashSeverity(wall.speed, wall.kind, 'wall'),
               kindA: wall.kind, kindB: 'wall',
@@ -7834,6 +7924,7 @@ class InterlagosSim {
               tintA: this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e, tintB: 0x252c37,
             });
           }
+          this.damage.update(rawDt);
           this.vfx.update(rawDt, this.physics, this.sky.currentPreset, this.ai);
           this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
           // 180° F1 Burnout Flick-Spin feedback & wrong-way recovery hint toast

@@ -11,7 +11,7 @@
  *     blocked so players automatically converge into the active race instead of splitting queues!
  *     (Private friend rooms remain creatable at any time.)
  * - Lobby options: Track (interlagos | imola), Laps (3/5/10/18/36), Weather, AI Grid Padding (ON/OFF + difficulty),
- *   Collisions (soft | ghost, damage: 'off' future hook), Handling Parity (open | simfun | pro)
+ *   Collisions (soft | ghost, damage: off | low | high), Handling Parity (open | simfun | pro)
  * - Synchronized RTT/2 clock, authoritative 5-red-lights timestamp, host-synced AI fill bots & automatic host migration!
  */
 
@@ -44,6 +44,9 @@ const ALLOWED_TRACKS = new Set(['interlagos', 'imola', 'silverstone', 'monza', '
 const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
 const ALLOWED_WEATHER = new Set(['afternoon', 'golden', 'overcast']);
 const ALLOWED_AI_DIFF = new Set(['rookie', 'club', 'pro', 'legend']);
+const ALLOWED_DAMAGE = new Set(['off', 'low', 'high']);
+const CAR_PARTS = ['wing', 'tire', 'body'];
+const DAMAGE_PART_COUNT = 9; // DAMAGE_PARTS in src/car/damage.js
 const ALLOWED_COLLISIONS = new Set(['realistic', 'soft', 'ghost']);
 const ALLOWED_PARITY = new Set(['open', 'simfun', 'pro']);
 const ALLOWED_COMPOUNDS = new Set(['soft', 'medium', 'hard']);
@@ -181,7 +184,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiFill: true,
     aiDifficulty: 'club',
     collisions: 'soft',
-    damage: 'off', // future damage hook
+    damage: 'off',
     handlingParity: 'open',
   };
   const visibility = raw.visibility === 'private' ? 'private' : raw.visibility === 'public' ? 'public' : base.visibility;
@@ -192,6 +195,7 @@ function sanitizeConfig(raw = {}, prev = null) {
   const aiFill = typeof raw.aiFill === 'boolean' ? raw.aiFill : base.aiFill;
   const aiDifficulty = ALLOWED_AI_DIFF.has(raw.aiDifficulty) ? raw.aiDifficulty : base.aiDifficulty;
   const collisions = ALLOWED_COLLISIONS.has(raw.collisions) ? raw.collisions : base.collisions;
+  const damage = ALLOWED_DAMAGE.has(raw.damage) ? raw.damage : base.damage;
   const handlingParity = ALLOWED_PARITY.has(raw.handlingParity) ? raw.handlingParity : base.handlingParity;
   const defaultName =
     trackId === 'monaco'
@@ -213,7 +217,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiFill,
     aiDifficulty,
     collisions,
-    damage: 'off',
+    damage,
     handlingParity,
   };
 }
@@ -281,6 +285,7 @@ function serializeRoomSummary(room) {
     aiFill: room.config.aiFill,
     aiDifficulty: room.config.aiDifficulty,
     collisions: room.config.collisions,
+    damage: room.config.damage,
     handlingParity: room.config.handlingParity,
     humanCount: room.players.size,
     maxPlayers: MAX_GRID_SIZE,
@@ -1078,8 +1083,27 @@ wss.on('connection', (ws, req) => {
             impactSpeed: Number(impactSpeed.toFixed(2)),
             cpX: Number.isFinite(msg.cpX) ? Number(msg.cpX) : null,
             cpZ: Number.isFinite(msg.cpZ) ? Number(msg.cpZ) : null,
+            closing: Number.isFinite(msg.closing) ? Math.max(0, Math.min(90, Number(msg.closing))) : impactSpeed,
+            kind: CAR_PARTS.includes(msg.kind) ? msg.kind : 'body',
+            against: CAR_PARTS.includes(msg.against) ? msg.against : 'body',
           });
         }
+        break;
+      }
+
+      case 'car_damage': {
+        // Everyone reports the car they drive; the host also reports the AI cars
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'racing' || room.config.damage === 'off') return;
+        const slotId = Number(msg.slotId);
+        if (!Number.isInteger(slotId) || slotId < 0 || slotId >= MAX_GRID_SIZE) return;
+        if (slotId !== client.slotId) {
+          const human = [...room.players.values()].some((p) => p.slotId === slotId);
+          if (human || !room.config.aiFill || client.id !== room.hostId) return;
+        }
+        if (!Array.isArray(msg.parts) || msg.parts.length !== DAMAGE_PART_COUNT) return;
+        const parts = msg.parts.map((v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0))));
+        broadcastRoomJson(room, { type: 'car_damage', slotId, parts }, client.id);
         break;
       }
 

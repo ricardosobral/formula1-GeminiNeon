@@ -25,7 +25,8 @@ rules_version = '2';
 //                    Known optional keys validated when present:
 //                      season (int 1..99), round (int 1..50), points / racesCompleted /
 //                      wins / podiums / poles / fastestLaps (int 0..100000),
-//                      reputation (int 0..100), unlockedTracks (list <= 40)
+//                      reputation (int 0..100), unlockedTracks (list <= 40),
+//                      lapsByTrack (map of circuit id to laps driven)
 //   - createdAt:     timestamp (required, IMMUTABLE on update)
 //   - updatedAt:     timestamp (required)
 //   - lastLoginAt:   timestamp | null (optional)
@@ -102,6 +103,7 @@ rules_version = '2';
 //   - handling:     string (required, 'simfun' | 'pro', immutable)
 //   - bestLap:      number (required, > 38 && < 600; on update must be <= resource.data.bestLap)
 //   - bestSectors:  list (required, size == 3; each item null or number > 0 && < 600)
+//   - laps:         int (optional, 0..1000000) - laps driven on this circuit ("experience")
 //   - updatedAt:    timestamp (required)
 //
 // ===============================================================
@@ -409,8 +411,9 @@ service cloud.firestore {
     function isValidLeaderboardEntry(data, boardId, uid) {
       return hasOnlyAllowedFields(data, [
           'uid', 'driverName', 'driverCode', 'driverNumber', 'photoURL',
-          'livery', 'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt'
+          'livery', 'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt', 'laps'
         ]) &&
+        isValidIntInRange(data.get('laps', 0), 0, 1000000) &&
         hasRequiredFields(data, [
           'uid', 'driverName', 'driverCode', 'driverNumber', 'livery',
           'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt'

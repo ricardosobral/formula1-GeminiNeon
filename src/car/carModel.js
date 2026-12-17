@@ -14,6 +14,7 @@ import {
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
+import { WING_END_GONE, WING_GONE } from './damage.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
 import { IS_PHONE } from '../phone.js';
@@ -2447,6 +2448,48 @@ const CHASSIS_SHIFT_Z = -0.057;
 const WARP_SIGN = [1, -1, -1, 1];
 const VISUAL_HUB_SHIFT = 0.031; // matches r=0.376m tire center vs 0.345m legacy nominal hub!
 
+const brokenShapes = new WeakMap(); // whole shape -> damage key -> the same shape without its broken parts
+
+/**
+ * The shape without the triangles of broken wing parts. `key` has one digit each for the front wing's left and right
+ * half and the rear wing: 0 whole, 1 the end (front) or the upper flaps (rear) gone, 2 all gone. `toCar` puts the
+ * shape in car coordinates (+z nose, +x the car's left, y up).
+ */
+function withoutBrokenParts(whole, key, toCar) {
+  let byKey = brokenShapes.get(whole);
+  if (!byKey) brokenShapes.set(whole, byKey = new Map());
+  if (byKey.has(key)) return byKey.get(key);
+  const [left, right, rear] = [...key].map(Number);
+  const pos = whole.attributes.position;
+  const index = whole.index;
+  const n = index ? index.count : pos.count;
+  const corner = (k) => (index ? index.getX(k) : k);
+  const v = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  const kept = [];
+  for (let k = 0; k + 2 < n; k += 3) {
+    const a = corner(k), b = corner(k + 1), c = corner(k + 2);
+    mid.fromBufferAttribute(pos, a).add(v.fromBufferAttribute(pos, b)).add(v.fromBufferAttribute(pos, c)).divideScalar(3).applyMatrix4(toCar);
+    const half = mid.x > 0 ? left : right;
+    const across = Math.abs(mid.x);
+    // The foot of the endplate reaches back to just ahead of the tyre
+    const frontGone = half > 0 && ((across > 0.60 && mid.z > 2.06) || (half === 2 && across > 0.20 && mid.z > 2.28));
+    const rearGone = rear === 2 && mid.z < -1.98 && mid.y > 0.72;
+    if (!frontGone && !rearGone) kept.push(a, b, c);
+  }
+  let shape = whole;
+  if (kept.length < n) {
+    shape = new THREE.BufferGeometry();
+    for (const name in whole.attributes) shape.setAttribute(name, whole.attributes[name]);
+    shape.setIndex(new THREE.BufferAttribute(pos.count > 65535 ? new Uint32Array(kept) : new Uint16Array(kept), 1));
+    if (!whole.boundingSphere) whole.computeBoundingSphere();
+    shape.boundingSphere = whole.boundingSphere;
+    shape.boundingBox = whole.boundingBox;
+  }
+  byKey.set(key, shape);
+  return shape;
+}
+
 export class F1CarModel {
   constructor(carbonMap, options = {}) {
     this.isGhost = Boolean(options.ghost);
@@ -3198,13 +3241,69 @@ export class F1CarModel {
       this.root.updateWorldMatrix(true, true);
       this.root.traverse((o) => {
         if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
-        const g = o.geometry;
+        const g = o.userData.whole ?? o.geometry; // the car may already be damaged by the time this runs
         const pos = g?.attributes?.position;
         if (!pos || !g.index || g.index.count < 3000 * 3 || pos.isInterleavedBufferAttribute) return;
         const lite = makeLiteGeometry(g);
-        if (lite) this._detailPairs.push({ mesh: o, full: g, lite });
+        if (lite) this._detailPairs.push({ mesh: o, full: g, lite, wholeFull: g, wholeLite: lite });
       });
+      if (this._brokenKey) this._showBroken();
     }).catch(() => {});
+  }
+
+  /**
+   * Shows the damage of damage.js on the car: missing pieces of wing and bent wheels. The wings are merged with other
+   * parts of the car, so a missing piece is left out of the list of triangles to draw. That costs no extra draws, and
+   * every car with the same damage shares the same list.
+   */
+  setDamage(parts) {
+    const gone = (v) => (v >= WING_GONE ? 2 : v >= WING_END_GONE ? 1 : 0);
+    const key = `${gone(parts.wingL)}${gone(parts.wingR)}${gone(parts.rear)}`;
+    if (key !== (this._brokenKey || '000')) {
+      this._brokenKey = key === '000' ? '' : key;
+      this._showBroken();
+    }
+    // A bent arm leaves the wheel leaning in at the top and pointing a little outwards
+    [parts.fl, parts.fr, parts.rl, parts.rr].forEach((bent, i) => {
+      const node = this.wheelNodes[i];
+      if (!node) return;
+      if (node.soundCamber === undefined) node.soundCamber = node.baseCamber;
+      node.toe = node.sideSign * 0.10 * bent;
+      node.baseCamber = node.soundCamber + 0.15 * bent;
+      node.steerPivot.rotation.z = node.sideSign * node.baseCamber;
+      if (!node.isFront) node.steerPivot.rotation.y = node.toe;
+    });
+  }
+
+  /** Points wheel `i` along the steering angle (+ right), as far as its suspension still holds it straight. */
+  steerWheel(i, angle) {
+    const node = this.wheelNodes[i];
+    node.steerPivot.rotation.y = -angle + (node.toe || 0);
+  }
+
+  _showBroken() {
+    const key = this._brokenKey;
+    if (this.drsFlap) this.drsFlap.visible = !key || key[2] === '0';
+    this.root.updateWorldMatrix(true, true);
+    const toCar = new THREE.Matrix4().copy(this.chassis.matrixWorld).invert();
+    const at = new THREE.Matrix4();
+    this.chassis.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
+      const pair = this._detailPairs?.find((p) => p.mesh === o);
+      const whole = o.userData.whole ?? (pair ? pair.wholeFull : o.geometry);
+      const pos = whole?.attributes?.position;
+      if (!pos || pos.isInterleavedBufferAttribute) return;
+      o.userData.whole = whole;
+      at.multiplyMatrices(toCar, o.matrixWorld);
+      const broken = key ? withoutBrokenParts(whole, key, at) : whole;
+      if (pair) {
+        pair.full = broken;
+        pair.lite = key ? withoutBrokenParts(pair.wholeLite, key, at) : pair.wholeLite;
+        o.geometry = this._detailLite ? pair.lite : pair.full;
+      } else {
+        o.geometry = broken;
+      }
+    });
   }
 
   _shadow(mesh) {
@@ -4755,7 +4854,7 @@ export class F1CarModel {
 
       // Use exact physics front wheel angle (f1Physics already applies subtle physical Ackermann — no double-stacked split!)
       const steer = node.isFront ? w.steerAngle : 0;
-      node.steerPivot.rotation.y = -steer;
+      this.steerWheel(i, steer);
       // Subtle dynamic caster camber gain (avoids exaggerating outside-tire lean to 6°+ in wide-angle T-CAM!)
       const casterGain = node.isFront ? w.steerAngle * 0.045 : 0;
       node.steerPivot.rotation.z = node.sideSign * node.baseCamber + casterGain;

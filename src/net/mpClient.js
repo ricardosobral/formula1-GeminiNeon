@@ -430,6 +430,11 @@ export class MultiplayerClient {
     this._sendJson({ type: 'car_hit', ...hit });
   }
 
+  /** `parts`: how hurt each part of the car is, 0 to 100, in the order of DAMAGE_PARTS (car/damage.js). */
+  sendCarDamage(slotId, parts) {
+    this._sendJson({ type: 'car_damage', slotId, parts });
+  }
+
   sendCarBatch(records) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !records.length) return;
     // Prevent TCP bufferbloat queueing stale positions during momentary Wi-Fi drops

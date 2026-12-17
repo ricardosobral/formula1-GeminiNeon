@@ -1228,6 +1228,28 @@ kbd {
   transform-origin: bottom left;
   opacity: 0.86;
 }
+/* ---- damage to your car, beside the tires ---- */
+.hud-damage {
+  position: absolute;
+  bottom: calc(16px * var(--ui-scale));
+  left: calc(178px * var(--ui-scale));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 10px;
+  border-left: 3px solid #ff3b3b;
+  background: rgba(8, 11, 17, 0.72);
+  font-size: 13px;
+  transform: scale(var(--ui-scale));
+  transform-origin: bottom left;
+}
+.hud.tires-full .hud-damage { left: calc(282px * var(--ui-scale)); }
+.hud:not(.tires-full):not(.tires-slim) .hud-damage { left: calc(16px * var(--ui-scale)); }
+.hud-damage.hidden { display: none; }
+.hud-damage svg { width: 44px; height: 76px; }
+.hud-damage svg [data-part] { fill: var(--hurt, #7c8796); stroke: rgba(8, 11, 17, 0.9); stroke-width: 1.5; }
+.dmg-list div { display: flex; justify-content: space-between; gap: 14px; line-height: 1.45; }
+.dmg-fix { margin-top: 3px; font-size: 11.5px; color: #a8b2c0; }
 .tm-cell { display: flex; align-items: center; gap: 6px; }
 .tm-temp {
   min-width: 34px;
@@ -3267,7 +3289,7 @@ kbd {
 }
 .pm-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, 1fr) repeat(2, 1.35fr);
   gap: 8px;
 }
 @media (max-width: 680px) {
@@ -4470,6 +4492,7 @@ kbd {
   border-color: #34d399;
   color: #a7f3d0;
 }
+.st-hurt { margin-left: 5px; font-style: normal; font-size: 0.85em; color: #ff5a4d; }
 .st-hbadge {
   font-style: normal;
   font-size: 8px;
@@ -4961,7 +4984,8 @@ kbd {
    Laid out in "virtual px" on a >=1280x720 canvas scaled by --ui-scale.
    Rules: one accent (red) for selection and primary actions, flat
    near-opaque panels with a hairline border, one 3px radius, heavy
-   italic only for the circuit name and screen titles.
+   italic only for the circuit name and screen titles. The home screen
+   itself has no panels: text on shading, with thin lines to divide it.
    ===================================================================== */
 .overlay.gm {
   --gm-panel: rgba(11, 14, 20, 0.93);
@@ -4969,10 +4993,15 @@ kbd {
   --gm-dim: #93a0b2;
   --gm-accent: var(--f1-red-bright);
   display: block;
-  background: linear-gradient(180deg, rgba(4, 6, 10, 0.80) 0%, rgba(4, 6, 10, 0.18) 34%, rgba(4, 6, 10, 0.22) 60%, rgba(4, 6, 10, 0.88) 100%);
+  /* the home screen has no boxes: shading along the edges carries the text, the car stays in the clear */
+  background:
+    linear-gradient(90deg, rgba(4, 6, 10, 0.90) 0%, rgba(4, 6, 10, 0.72) 24%, rgba(4, 6, 10, 0) 50%),
+    linear-gradient(180deg, rgba(4, 6, 10, 0.82) 0%, rgba(4, 6, 10, 0.64) 26%, rgba(4, 6, 10, 0) 46%, rgba(4, 6, 10, 0) 60%, rgba(4, 6, 10, 0.90) 92%);
 }
 .overlay.gm[data-view="setup"] {
-  background: linear-gradient(90deg, rgba(4, 6, 10, 0.50) 0%, rgba(4, 6, 10, 0.20) 50%, rgba(4, 6, 10, 0.80) 100%);
+  background:
+    linear-gradient(180deg, rgba(4, 6, 10, 0.82) 0%, rgba(4, 6, 10, 0.62) 22%, rgba(4, 6, 10, 0) 44%),
+    linear-gradient(90deg, rgba(4, 6, 10, 0.40) 0%, rgba(4, 6, 10, 0.12) 50%, rgba(4, 6, 10, 0.70) 100%);
 }
 .overlay.gm[data-view="pause"] {
   background: linear-gradient(90deg, rgba(4, 6, 10, 0.94) 0%, rgba(4, 6, 10, 0.72) 42%, rgba(4, 6, 10, 0.46) 100%);
@@ -5012,12 +5041,11 @@ kbd {
 .gm-brand-name span { color: var(--gm-accent); }
 .gm-top .account-bar {
   margin: 0;
-  padding: 5px 6px 5px 8px;
+  padding: 0;
   gap: 12px;
   flex-wrap: nowrap;
-  background: var(--gm-panel);
-  border: 1px solid var(--gm-line);
-  border-radius: 3px;
+  background: none;
+  border: 0;
 }
 .gm-top .acct-actions { flex-wrap: nowrap; }
 .gm-top .acct-tag { display: none; }
@@ -5031,7 +5059,7 @@ kbd {
 .gm-hero {
   position: absolute;
   left: 40px;
-  bottom: 62px;
+  top: 74px;
   width: 384px;
   text-align: left;
   pointer-events: none;
@@ -5039,43 +5067,41 @@ kbd {
   z-index: 2;
 }
 .gm-hero .title-eyebrow { color: #cbd5e1; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; margin-bottom: 2px; white-space: nowrap; }
-.gm-hero .title-main { font-size: 46px; letter-spacing: -1px; }
-.gm-hero .title-sub { margin-top: 4px; font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+.gm-hero .title-main { font-size: 54px; letter-spacing: -1px; }
+.gm-hero .title-sub { margin-top: 4px; font-size: 12px; line-height: 1.35; color: #cbd5e1; }
 
 /* ---- circuit carousel ---- */
 .gm-carousel {
   position: absolute;
-  top: 66px;
-  left: 50%;
-  width: 840px;
-  transform: translateX(-50%);
+  top: 70px;
+  right: 40px;
+  width: 780px;
   z-index: 3;
 }
 .gm-car-row {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 4px;
 }
 .gm-car-stage {
   position: relative;
-  width: 730px;
+  width: 690px;
   height: 140px;
 }
 .gm-car-arrow {
   width: 36px;
   height: 56px;
-  border-radius: 3px;
-  border: 1px solid var(--gm-line);
-  background: var(--gm-panel);
-  color: #fff;
-  font-size: 26px;
+  border: 0;
+  background: none;
+  color: #cbd5e1;
+  font-size: 30px;
   font-weight: 300;
   line-height: 1;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: color 0.14s ease;
 }
-.gm-car-arrow:hover { border-color: #fff; background: rgba(30, 36, 48, 0.95); }
+.gm-car-arrow:hover { color: #fff; }
 .gm-card {
   position: absolute;
   left: 50%;
@@ -5088,10 +5114,8 @@ kbd {
   align-items: stretch;
   text-align: left;
   color: var(--text-main);
-  border-radius: 3px;
-  border: 1px solid var(--gm-line);
-  border-top: 3px solid transparent;
-  background: rgb(13, 16, 23);
+  border: 0;
+  background: none;
   cursor: pointer;
   transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.26, 1), opacity 0.28s ease, border-color 0.18s ease;
 }
@@ -5100,8 +5124,6 @@ kbd {
   transform: translate(-50%, -50%) scale(1);
   z-index: 3;
   cursor: default;
-  border-color: rgba(255, 255, 255, 0.28);
-  border-top-color: var(--gm-accent);
 }
 .gm-card[data-pos="left"] { transform: translate(calc(-50% - 236px), -50%) scale(0.84); z-index: 2; }
 .gm-card[data-pos="right"] { transform: translate(calc(-50% + 236px), -50%) scale(0.84); z-index: 2; }
@@ -5129,19 +5151,19 @@ kbd {
 }
 .gm-card-foot {
   display: flex;
+  justify-content: center;
   align-items: baseline;
   gap: 7px;
 }
 .gm-card-flag { font-size: 14px; line-height: 1; }
 .gm-card-name { font-size: 15px; font-weight: 800; letter-spacing: 0.4px; }
-.gm-card-pb { margin-left: auto; font-size: 10.5px; font-weight: 700; color: var(--f1-purple); }
+.gm-card-pb { margin-left: 4px; font-size: 10.5px; font-weight: 700; color: var(--f1-purple); }
 .gm-card-loading {
   display: none;
   position: absolute;
   inset: 0;
   align-items: center;
   justify-content: center;
-  background: rgba(8, 10, 15, 0.86);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -5167,12 +5189,52 @@ kbd {
 }
 .gm-dot.active { background: var(--gm-accent); }
 
+/* ---- fastest laps and experience ---- */
+.gm-board {
+  position: absolute;
+  left: 40px;
+  top: 196px;
+  width: 372px;
+  z-index: 3;
+}
+.gm-board-head { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--gm-line); }
+.gm-board-tab,
+.gm-board-mode { padding: 9px 0 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--gm-dim); font-size: 12px; font-weight: 700; cursor: pointer; }
+.gm-board-tab.active { color: #fff; border-bottom-color: var(--gm-accent); }
+.gm-board-mode { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
+.gm-board-tab:hover,
+.gm-board-mode:hover { color: #fff; }
+/* as tall as five drivers, less on a short screen, where it scrolls instead of covering the circuit name */
+.gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 488px)); padding: 5px 0; overflow-y: auto; scrollbar-width: none; }
+.gm-board-list.is-all .gm-board-row { grid-template-columns: 20px 96px minmax(0, 1fr) 66px; }
+.gm-board-list.no-exp .gm-board-row { grid-template-columns: 20px minmax(0, 1fr) 66px; }
+.gm-board-list.no-exp .gm-board-exp { display: none; }
+.gm-board-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 62px 66px; gap: 8px; align-items: center; height: 24px; padding: 0 6px 0 0; font-size: 12.5px; }
+.gm-board-row.is-head { height: 20px; font-size: 10.5px; color: var(--gm-dim); }
+.gm-board-row.is-me { background: rgba(255, 255, 255, 0.08); }
+.gm-board-row.is-apart { margin-top: 4px; }
+.gm-board-row.is-link { cursor: pointer; }
+.gm-board-row.is-link:hover { background: rgba(255, 255, 255, 0.08); }
+.gm-board-pos { font-weight: 800; color: var(--gm-dim); }
+.gm-board-row:nth-child(2) .gm-board-pos { color: #fff; }
+.gm-board-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-board-exp { color: var(--gm-dim); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-board-time { font-weight: 700; text-align: right; }
+.is-head .gm-board-name,
+.is-head .gm-board-time { font-weight: 400; font-family: inherit; }
+.gm-board-note { padding: 14px 0; font-size: 12.5px; color: var(--gm-dim); }
+.gm-board-foot { display: flex; align-items: center; justify-content: space-between; min-height: 34px; }
+.gm-board-xp { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--gm-dim); }
+.gm-board-xp strong { color: #fff; font-size: 14px; }
+.gm-board-join { padding: 5px 10px; border: 1px solid var(--gm-line); border-radius: 3px; background: none; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; }
+.gm-board-join:hover { border-color: #fff; }
+
 /* ---- session mode cards ---- */
 .gm-modes {
   position: absolute;
   right: 40px;
-  bottom: 56px;
-  width: 800px;
+  bottom: 50px;
+  width: 780px;
   z-index: 3;
 }
 .gm-mode-row {
@@ -5181,33 +5243,30 @@ kbd {
   gap: 12px;
 }
 .gm-mode {
-  min-height: 104px;
-  padding: 14px 16px 13px;
+  min-height: 92px;
+  padding: 12px 14px 8px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 5px;
   text-align: left;
   color: var(--text-main);
-  border-radius: 3px;
-  border: 1px solid var(--gm-line);
-  border-top: 3px solid transparent;
-  background: var(--gm-panel);
+  border: 0;
+  border-top: 3px solid rgba(255, 255, 255, 0.30);
+  background: none;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 /* the session you played last is the default choice (Enter) and carries the accent */
-.gm-mode.active { border-top-color: var(--gm-accent); border-color: rgba(255, 255, 255, 0.28); border-top-color: var(--gm-accent); }
+.gm-mode.active { border-top-color: var(--gm-accent); background: linear-gradient(180deg, rgba(225, 6, 0, 0.34), rgba(225, 6, 0, 0)); }
 .gm-mode:not(.gm-mode-soon):hover,
 .gm-mode:not(.gm-mode-soon):focus-visible {
-  transform: translateY(-3px);
-  border-color: #fff;
   border-top-color: var(--gm-accent);
-  background: rgb(20, 25, 34);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0));
   outline: none;
 }
 .gm-mode-name { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; }
-.gm-mode-desc { font-size: 12px; line-height: 1.4; color: var(--gm-dim); }
+.gm-mode-desc { font-size: 12px; line-height: 1.4; color: #b6c0ce; }
 .gm-mode-soon { cursor: default; }
 .gm-mode-soon .gm-mode-name,
 .gm-mode-soon .gm-mode-desc { opacity: 0.5; }
@@ -5215,23 +5274,18 @@ kbd {
 
 /* ---- multiplayer: its own button, away from the single-player flow ---- */
 .gm-fab-mp {
-  position: absolute;
-  right: 40px;
-  top: calc(50% - 40px);
-  padding: 13px 22px;
-  font-size: 13px;
+  margin-left: auto;
+  padding: 8px 10px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 1.6px;
+  letter-spacing: 1.4px;
   color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  border-radius: 3px;
-  background: var(--gm-panel);
+  border: 0;
+  background: none;
   cursor: pointer;
-  z-index: 5;
-  transition: border-color 0.14s ease, background 0.14s ease;
 }
 .gm-fab-mp:hover,
-.gm-fab-mp:focus-visible { border-color: #fff; background: rgb(24, 29, 40); outline: none; }
+.gm-fab-mp:focus-visible { text-decoration: underline; text-decoration-color: var(--gm-accent); text-decoration-thickness: 2px; text-underline-offset: 6px; outline: none; }
 
 /* ---- utility dock ---- */
 .gm-dock {
@@ -5239,23 +5293,41 @@ kbd {
   left: 40px;
   bottom: 18px;
   display: flex;
-  gap: 8px;
+  gap: 10px;
   z-index: 5;
 }
 .gm-dock-btn {
-  padding: 7px 13px;
-  font-size: 11px;
+  padding: 12px 22px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 1px;
   color: #dbe2ea;
-  border: 1px solid var(--gm-line);
+  border: 1px solid rgba(255, 255, 255, 0.30);
   border-radius: 3px;
-  background: var(--gm-panel);
+  background: none;
   cursor: pointer;
   transition: border-color 0.14s ease, color 0.14s ease;
 }
 .gm-dock-btn:hover,
 .gm-dock-btn.active { border-color: #fff; color: #fff; }
+#btn-menu-setup { background: #ffc928; border-color: #ffc928; color: #14171d; font-weight: 800; }
+#btn-menu-setup:hover,
+#btn-menu-setup.active { background: #ffdb6b; border-color: #ffdb6b; color: #14171d; }
+
+/* ---- your car: small text choices just above the garage ---- */
+.gm-yc { position: absolute; left: 40px; bottom: 74px; width: 400px; z-index: 3; }
+.gm-yc-row { display: flex; align-items: center; height: 23px; }
+.gm-yc-label { flex: 0 0 58px; font-size: 11.5px; color: var(--gm-dim); }
+.gm-yc-opts { display: flex; gap: 14px; }
+.gm-yc-team { margin-left: 14px; font-size: 11.5px; font-weight: 700; color: #fff; }
+.gm-yc-team.hidden { display: none; }
+.gm .gm-yc .pill { flex: none; min-width: 0; height: 23px; padding: 0; border: 0; background: none; color: var(--gm-dim); font-size: 11.5px; white-space: nowrap; }
+.gm .gm-yc .pill:hover { color: #fff; }
+.gm .gm-yc .pill.active:not(.gm-yc-swatch) { background: none; color: #fff; font-weight: 700; text-decoration: underline; text-decoration-color: var(--gm-accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#menu-livery { gap: 7px; }
+.gm .gm-yc .gm-yc-swatch { width: 20px; height: 14px; border-radius: 2px; opacity: 0.75; }
+.gm .gm-yc .gm-yc-swatch:hover { opacity: 1; }
+.gm .gm-yc .gm-yc-swatch.active { opacity: 1; box-shadow: 0 0 0 2px #0b0e14, 0 0 0 3.5px #fff; }
 .gm-keyhint {
   position: absolute;
   right: 40px;
@@ -5424,6 +5496,8 @@ kbd {
 
 /* ---- view switching ---- */
 .gm[data-view="setup"] .gm-setup { display: flex; }
+.gm[data-view="setup"] .gm-board,
+.gm[data-view="setup"] .gm-yc,
 .gm[data-view="setup"] .gm-carousel,
 .gm[data-view="setup"] .gm-modes,
 .gm[data-view="setup"] .gm-fab-mp,
@@ -5431,6 +5505,8 @@ kbd {
 .gm[data-view="pause"] .gm-pause { display: flex; }
 .gm[data-view="pause"] .gm-top,
 .gm[data-view="pause"] .gm-hero,
+.gm[data-view="pause"] .gm-board,
+.gm[data-view="pause"] .gm-yc,
 .gm[data-view="pause"] .gm-carousel,
 .gm[data-view="pause"] .gm-modes,
 .gm[data-view="pause"] .gm-fab-mp,
@@ -5525,3 +5601,10 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 /* messages sit below the pause / camera / reset buttons */
 .touch-mode .hud-toast { top: 52px; }
 .touch-mode .pit-overlay { top: 52px; }
+/* the bottom left corner is the throttle: the damage goes under the lap times */
+/* between the dash and the steering pad: the left side belongs to the pedals and the tyres */
+.touch-mode #hud-damage { left: calc(50% + 156px * var(--ui-scale)); }
+/* fingers need taller rows */
+.touch-mode .gm-yc-row, .touch-mode .gm .gm-yc .pill:not(.gm-yc-swatch) { height: 27px; }
+.touch-mode .gm .gm-yc .gm-yc-swatch { width: 24px; height: 20px; }
+.touch-mode .gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 504px)); }

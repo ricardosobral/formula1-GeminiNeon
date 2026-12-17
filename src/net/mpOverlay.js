@@ -5,7 +5,7 @@
  * - Public & Private lobby browser (live updates from Google Cloud Run WebSocket server)
  * - Smart low-population queue consolidation UI (locks extra public lobby creation below threshold)
  * - Private 6-character invite code creation, join-by-code & ?join=CODE URL deep-link
- * - AI grid-fill toggle, Collision policy toggle (Soft Contact + Auto-Ghost vs Ghost; Damage coming soon),
+ * - AI grid-fill toggle, Collision policy toggle (Soft Contact + Auto-Ghost vs Ghost) and car damage,
  *   and Handling Parity control (Open + SF/PRO badge | Lock Sim-Fun | Lock Pro Sim)
  * - 10-slot live F1 starting grid preview, ready-up state, host config updates & sanitized paddock chat
  */
@@ -56,6 +56,7 @@ export class MultiplayerOverlay {
       aiFill: true,
       aiDifficulty: 'club',
       collisions: 'soft',
+      damage: 'off',
       handlingParity: 'open',
     };
     this.pendingInviteCode = null;
@@ -242,6 +243,7 @@ export class MultiplayerOverlay {
     bindPills('mp-aifill-pills', 'aiFill', (v) => v === 'true');
     bindPills('mp-aidiff-pills', 'aiDifficulty');
     bindPills('mp-coll-pills', 'collisions');
+    bindPills('mp-damage-pills', 'damage');
     bindPills('mp-parity-pills', 'handlingParity');
 
     const nameIn = this._q('mp-room-name');
@@ -335,6 +337,7 @@ export class MultiplayerOverlay {
     bindRoomSel('mp-room-aifill', 'aiFill', (v) => v === 'true');
     bindRoomSel('mp-room-aidiff', 'aiDifficulty');
     bindRoomSel('mp-room-coll', 'collisions');
+    bindRoomSel('mp-room-damage', 'damage');
     bindRoomSel('mp-room-parity', 'handlingParity');
 
     // Live paddock chat
@@ -466,7 +469,8 @@ export class MultiplayerOverlay {
         const statusLbl = r.status === 'lobby' ? 'IN PADDOCK' : r.status === 'lights' ? 'LIGHTS' : 'RACING';
         const trackLbl = TRACK_LABELS[r.trackId] || r.trackId;
         const aiLbl = r.aiFill ? `AI FILL (${String(r.aiDifficulty || 'club').toUpperCase()})` : 'HUMANS ONLY';
-        const collLbl = r.collisions === 'ghost' ? 'GHOST' : r.collisions === 'realistic' ? '💥 REALISTIC' : 'SOFT CONTACT';
+        const dmgLbl = r.damage === 'high' ? ' • HIGH DAMAGE' : r.damage === 'low' ? ' • LOW DAMAGE' : '';
+        const collLbl = (r.collisions === 'ghost' ? 'GHOST' : r.collisions === 'realistic' ? '💥 REALISTIC' : 'SOFT CONTACT') + dmgLbl;
         const parLbl = PARITY_LABELS[r.handlingParity] || 'OPEN';
         const pitTag = r.laps >= 18 ? ' • 2-COMP' : '';
         return (
@@ -531,6 +535,7 @@ export class MultiplayerOverlay {
     setSel('mp-room-aifill', cfg.aiFill);
     setSel('mp-room-aidiff', cfg.aiDifficulty);
     setSel('mp-room-coll', cfg.collisions);
+    setSel('mp-room-damage', cfg.damage || 'off');
     setSel('mp-room-parity', cfg.handlingParity);
 
     // Local driver compound & handling pills

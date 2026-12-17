@@ -29,6 +29,7 @@
               <span class="s-blue" id="flag-s3"></span>
             </div>
           </div>
+          <button id="btn-multiplayer" class="gm-fab-mp" title="Public &amp; private real-time multiplayer lobbies">MULTIPLAYER</button>
           <div class="account-bar" id="account-bar">
             <div class="acct-identity">
               <div id="acct-avatar" class="acct-avatar mono">YOU</div>
@@ -73,6 +74,9 @@
           </div>
           <div id="gm-car-dots" class="gm-car-dots"></div>
         </section>
+
+        <!-- Fastest drivers on the selected circuit, and laps driven -->
+        <section id="gm-board" class="gm-board" aria-label="Fastest laps"></section>
 
         <!-- HOME 2/2: session mode cards -->
         <section class="gm-modes" aria-label="Choose session">
@@ -144,6 +148,22 @@
               </div>
             </div>
             <div class="selector-group">
+              <label>CAR SETUP</label>
+              <div class="pill-row" id="start-preset">
+                <button class="pill" data-val="highdf">High downforce</button>
+                <button class="pill" data-val="balanced">Balanced</button>
+                <button class="pill" data-val="lowdrag">Low drag</button>
+              </div>
+            </div>
+            <div class="selector-group">
+              <label>CAR DAMAGE</label>
+              <div class="pill-row" id="start-damage">
+                <button class="pill active" data-val="off">No damage</button>
+                <button class="pill" data-val="low">Low damage</button>
+                <button class="pill" data-val="high">High damage</button>
+              </div>
+            </div>
+            <div class="selector-group">
               <label>WEATHER / TIME</label>
               <div class="pill-row" id="start-weather">
                 <button class="pill" data-val="afternoon">São Paulo Sun</button>
@@ -190,8 +210,48 @@
           </div>
         </section>
 
-        <!-- Floating multiplayer entry (home view) -->
-        <button id="btn-multiplayer" class="gm-fab-mp" title="Public &amp; private real-time multiplayer lobbies">MULTIPLAYER</button>
+        <!-- Your car: what you will drive, changeable without starting a session -->
+        <section class="gm-yc" aria-label="Your car">
+          <div class="gm-yc-row">
+            <span class="gm-yc-label">Team</span>
+            <div class="gm-yc-opts" id="menu-livery">
+              <button class="pill gm-yc-swatch" data-val="brasil" title="Brasil Emerald" aria-label="Brasil Emerald" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="crimson" title="Scuderia Red" aria-label="Scuderia Red" style="background:linear-gradient(125deg,#990610 0%,#d90a17 50%,#f3f4f6 50%,#f3f4f6 64%,#18181b 64%,#18181b 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="papaya" title="Papaya Gold" aria-label="Papaya Gold" style="background:linear-gradient(125deg,#cc5f00 0%,#ff7a00 56%,#22d3ee 56%,#22d3ee 59%,#11151d 59%,#11151d 100%)"></button>
+              <button class="pill gm-yc-swatch active" data-val="silver" title="Silver Arrow" aria-label="Silver Arrow" style="background:linear-gradient(125deg,#050607 0%,#0b0d10 52%,#00d2be 52%,#00d2be 56%,#c5cad1 56%,#8b929b 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="cobalt" title="Midnight Bull" aria-label="Midnight Bull" style="background:linear-gradient(125deg,#070c20 0%,#0e183b 52%,#facc15 52%,#facc15 57%,#dc2626 57%,#dc2626 62%,#0e183b 62%,#070c20 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="sauber" title="Titan Lava" aria-label="Titan Lava" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="bulls" title="Faenza White" aria-label="Faenza White" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></button>
+              <button class="pill gm-yc-swatch" data-val="fia2026" title="FIA 2026 Concept" aria-label="FIA 2026 Concept" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></button>
+            </div>
+            <span id="menu-livery-name" class="gm-yc-team">Silver Arrow</span>
+          </div>
+          <div class="gm-yc-row">
+            <span class="gm-yc-label">Setup</span>
+            <div class="gm-yc-opts" id="menu-preset">
+              <button class="pill" data-val="highdf" title="High downforce: more grip in the corners, slower on the straights">High downforce</button>
+              <button class="pill" data-val="balanced" title="Balanced">Balanced</button>
+              <button class="pill" data-val="lowdrag" title="Low drag: faster on the straights, less grip in the corners">Low drag</button>
+            </div>
+            <span id="menu-preset-custom" class="gm-yc-team hidden" title="Your own slider settings from the Garage">Custom</span>
+          </div>
+          <div class="gm-yc-row">
+            <span class="gm-yc-label">Tires</span>
+            <div class="gm-yc-opts" id="menu-compound">
+              <button class="pill" data-val="soft">Soft</button>
+              <button class="pill" data-val="medium">Medium</button>
+              <button class="pill" data-val="hard">Hard</button>
+            </div>
+          </div>
+          <div class="gm-yc-row">
+            <span class="gm-yc-label">Damage</span>
+            <div class="gm-yc-opts" id="menu-damage">
+              <button class="pill active" data-val="off" title="Crashes never hurt the cars">No</button>
+              <button class="pill" data-val="low" title="Parts bend and lose an end, but are never destroyed">Low</button>
+              <button class="pill" data-val="high" title="Parts can break off completely">High</button>
+            </div>
+          </div>
+        </section>
 
         <!-- Floating utility dock (bottom-left) -->
         <div class="gm-dock">
@@ -454,6 +514,19 @@
         <span id="tm-compound" class="tm-compound soft">S</span>
         <div class="tm-cell" data-tm="rl"><span class="tm-temp mono">92°</span><i class="tm-tyre"><b></b></i></div>
         <div class="tm-cell right" data-tm="rr"><i class="tm-tyre"><b></b></i><span class="tm-temp mono">92°</span></div>
+      </div>
+
+      <!-- Damage to your car: shown only while something is broken -->
+      <div id="hud-damage" class="hud-damage hidden" title="Damage to your car">
+        <svg viewBox="0 0 60 104" aria-hidden="true">
+          <path data-part="wingL" d="M28 6 H8 V15 H28 Z"/><path data-part="wingR" d="M32 6 H52 V15 H32 Z"/>
+          <path data-part="floor" d="M27 15 H33 L35 36 L42 46 V76 H18 V46 L25 36 Z"/>
+          <path data-part="engine" d="M26 56 H34 V82 H26 Z"/>
+          <path data-part="rear" d="M14 90 H46 V99 H14 Z"/>
+          <rect data-part="fl" x="6" y="21" width="9" height="18" rx="2"/><rect data-part="fr" x="45" y="21" width="9" height="18" rx="2"/>
+          <rect data-part="rl" x="4" y="67" width="11" height="20" rx="2"/><rect data-part="rr" x="45" y="67" width="11" height="20" rx="2"/>
+        </svg>
+        <div><div class="dmg-list"></div><div class="dmg-fix"></div></div>
       </div>
 
       <!-- Bottom-Left: F1 2026 MFD (4-Tire Car Schematic, G-G Friction Circle, Aero Balance & Compact Telemetry) -->
@@ -951,6 +1024,17 @@
                       <button class="pill pill-stack" data-val="legend"><span>Legend</span><small class="pill-sub mono">1:07</small></button>
                     </div>
                   </div>
+                  <div class="setup-section">
+                    <label class="label-split">
+                      <span>CAR DAMAGE</span>
+                      <span class="label-meta mono">ALL CARS • REPAIRED IN THE PITS</span>
+                    </label>
+                    <div class="pill-row" id="setup-damage">
+                      <button class="pill active" data-val="off">No damage</button>
+                      <button class="pill" data-val="low">Low damage</button>
+                      <button class="pill" data-val="high">High damage</button>
+                    </div>
+                  </div>
                   <div class="setup-section" style="margin-bottom:0;">
                     <label>WEATHER / LIGHTING</label>
                     <div class="pill-row" id="setup-weather">
@@ -1298,6 +1382,7 @@
         </div>
 
         <div class="pm-kpi-strip" id="pm-kpis">
+          <div class="pm-kpi" title="Every full lap you have driven, on all circuits"><span class="pm-kpi-l">EXPERIENCE</span><strong id="pm-k-laps" class="mono">0</strong></div>
           <div class="pm-kpi"><span class="pm-kpi-l">RACES</span><strong id="pm-k-races" class="mono">0</strong></div>
           <div class="pm-kpi"><span class="pm-kpi-l">WINS</span><strong id="pm-k-wins" class="mono">0</strong></div>
           <div class="pm-kpi"><span class="pm-kpi-l">PODIUMS</span><strong id="pm-k-pods" class="mono">0</strong></div>
@@ -1483,11 +1568,20 @@
               </div>
 
               <div class="mp-field mp-span2">
-                <label>COLLISIONS <small class="mono">(CAR DAMAGE COMING SOON)</small></label>
+                <label>COLLISIONS</label>
                 <div class="pill-row" id="mp-coll-pills">
                   <button class="pill" data-val="realistic">💥 Realistic (Push / Shunt)</button>
                   <button class="pill active" data-val="soft">Soft Contact + Auto-Ghost</button>
                   <button class="pill" data-val="ghost">Ghost (No Contact)</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
+                <label>CAR DAMAGE</label>
+                <div class="pill-row" id="mp-damage-pills">
+                  <button class="pill active" data-val="off">No damage</button>
+                  <button class="pill" data-val="low">Low damage</button>
+                  <button class="pill" data-val="high">High damage</button>
                 </div>
               </div>
 
@@ -1546,7 +1640,8 @@
                   <label><span>AI Padding</span><select id="mp-room-aifill"><option value="true">Auto-Fill to 10</option><option value="false">Humans Only</option></select></label>
                   <label><span>AI Level</span><select id="mp-room-aidiff"><option value="rookie">Rookie</option><option value="club">Club</option><option value="pro">Pro</option><option value="legend">Legend</option></select></label>
                   <label><span>Collisions</span><select id="mp-room-coll"><option value="realistic">Realistic (Full Push &amp; Spin)</option><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
-                  <label class="mp-span2"><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
+                  <label><span>Car Damage</span><select id="mp-room-damage"><option value="off">No damage</option><option value="low">Low damage</option><option value="high">High damage</option></select></label>
+                  <label><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
                 </div>
               </div>
 

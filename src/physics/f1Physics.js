@@ -1,3 +1,4 @@
+import { CarDamage } from '../car/damage.js';
 import { SURFACE, wrapS, seatOnWheels } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
 import { isInMonacoOpenChicane, evaluateMonacoChicaneWalls } from '../track/monacoChicane.js';
@@ -99,6 +100,7 @@ export class F1Physics {
       this._makeWheel('RR', -this.b,  this.halfTrackR, false),
     ];
 
+    this.damage = new CarDamage(); // stays through resetAtS(): only a repair clears it
     this.resetAtS(track.defaultTeleportS ?? 4282); // Start slightly behind Start/Finish line on grid P1!
   }
 
@@ -535,8 +537,8 @@ export class F1Physics {
     w.rub = Math.max(w.rub || 0, clamp(speed / 5, 0, 1));
   }
 
-  /** Where and how hard the wall was struck, for the dust and pieces (drawing only). */
-  _noteWallStrike(speed, lx, nx, nz, kind) {
+  /** Where and how hard the wall was struck, for the dust and pieces and for the damage. */
+  _noteWallStrike(speed, lx, lz, nx, nz, kind) {
     if (speed <= 0.4) return;
     const w = this.wallStrike || (this.wallStrike = {});
     if (w.fresh && speed <= w.speed) return;
@@ -544,6 +546,8 @@ export class F1Physics {
     w.speed = speed;
     w.x = this.x + Math.sin(this.yaw) * lx + nx * 0.9;
     w.z = this.z + Math.cos(this.yaw) * lx + nz * 0.9;
+    w.ahead = lx;
+    w.right = lz;
     w.nx = -nx;
     w.nz = -nz;
     w.kind = kind;
@@ -569,7 +573,8 @@ export class F1Physics {
     this._conditionSteering(dt, rawSteer, usingGamepad, isPro, vAbs);
 
     // 2. 2026 FIA Active Aero (Straight Mode / Corner Mode) — available to EVERY driver on designated straights (NO <1s gap!)
-    this.drsAvailable = this.track.isInDrsZone(this.trackS) && vAbs > 36;
+    const hurt = this.damage.effects;
+    this.drsAvailable = this.track.isInDrsZone(this.trackS) && vAbs > 36 && hurt.straightMode;
     if (this.launchQualityTimer > 0) {
       this.launchQualityTimer = Math.max(0, this.launchQualityTimer - dt);
       if (this.launchQualityTimer === 0) {
@@ -656,8 +661,8 @@ export class F1Physics {
     // Dirty air strips more front-wing downforce (-11%) than rear (-5%) -> authentic cornering understeer in wake!
     const smFrontFactor = this.drsActive ? 0.72 : 1.0;
     const smRearFactor = this.drsActive ? 0.70 : 1.0;
-    const rawDfFront = Math.max(0, q * clTotal * frontAeroShare * smFrontFactor * (1 - 0.11 * this.slipstream));
-    const rawDfRear = Math.max(0, q * clTotal * (1 - frontAeroShare) * smRearFactor * (1 - 0.05 * this.slipstream));
+    const rawDfFront = Math.max(0, q * clTotal * frontAeroShare * smFrontFactor * (1 - 0.11 * this.slipstream)) * hurt.frontDf;
+    const rawDfRear = Math.max(0, q * clTotal * (1 - frontAeroShare) * smRearFactor * (1 - 0.05 * this.slipstream)) * hurt.rearDf;
     const rawTotalDf = rawDfFront + rawDfRear;
 
     // Ground-effect center-floor / skid-plank straddling over raised kerbs:
@@ -679,7 +684,7 @@ export class F1Physics {
     // 2026 Straight Mode dual-wing low-drag (-34% cd: 0.88 -> 0.58) stacked with slipstream tow (-17%)!
     const baseCd = this.drsActive ? 0.58 : 0.88;
     const cd = baseCd * (1 - 0.17 * this.slipstream);
-    const dragForce = q * cd * this.dragMul;
+    const dragForce = q * cd * this.dragMul * hurt.drag;
 
     // 6. Dynamic 4-Wheel Vertical Load Transfer (plus rear unloading onto the skid plank when straddling tall kerbs!)
     const effectiveG = Math.max(3.5, this.g + verticalCurveAccel);
@@ -865,7 +870,7 @@ export class F1Physics {
 
     const totalGearRatio = (inReverse ? 2.85 : this.gearRatios[clamp(this.gear, 1, 8)]) * FINAL_DRIVE;
     // Snappy authentic F1 low-gear torque map (allows genuine standing-start & hairpin-exit wheelspin!)
-    const gearTorqueMap = inReverse ? 0.56 : (this.gearTorque[this.gear] ?? 1.0) * this.powerMul;
+    const gearTorqueMap = inReverse ? 0.56 : (this.gearTorque[this.gear] ?? 1.0) * this.powerMul * hurt.power;
     let iceTorque = this._engineTorque(this.rpm, inReverse ? this.brake : effThrottle) * gearTorqueMap;
     if (!inReverse && this.launchQualityTimer > 0 && this.speed < 56) {
       const fade = Math.min(1, this.launchQualityTimer / 0.95);
@@ -1053,7 +1058,7 @@ export class F1Physics {
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
       const flickMuScale = !w.isFront && this.flickSpinActive ? 0.44 : 1.0;
-      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0));
+      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
       if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
@@ -1094,6 +1099,9 @@ export class F1Physics {
         w.fx -= pull * vPatchLong;
         w.fy -= pull * vPatchLat;
       }
+
+      // A bent corner drags, which also pulls the car towards that side
+      if (hurt.scrub[i]) w.fx -= hurt.scrub[i] * clamp(vPatchLong / 12, -1, 1);
 
       sumFx += w.fx;
       sumFy += w.fy;
@@ -1492,7 +1500,7 @@ export class F1Physics {
       const rubbing = this._wheelOnWall(hFwdX, hFwdZ, hRgtX, hRgtZ, hitRx * hitSide, hitRz * hitSide, hitLx, hitLz);
       if (vOut > 0 && rubbing) {
         this._rubWall(rubbing, vOut, hitRx * hitSide, hitRz * hitSide, hitTireWall);
-        this._noteWallStrike(vOut, rubbing.lx, hitRx * hitSide, hitRz * hitSide, 'tire');
+        this._noteWallStrike(vOut, rubbing.lx, rubbing.lz, hitRx * hitSide, hitRz * hitSide, 'tire');
       } else if (vOut > 0) {
         const restitution = hitTireWall ? 0.14 : 0.22;
         this.vx -= hitRx * hitSide * vOut * (1 + restitution);
@@ -1506,7 +1514,7 @@ export class F1Physics {
         const yawDeflect = hitSide * (hitLx / 2.9) * clamp(vOut * 0.14, 0, 1.45);
         this.yawRate = clamp(this.yawRate * 0.45 + yawDeflect, -2.6, 2.6);
         this.barrierHit = vOut > 0.65 ? clamp(vOut / 13, 0.08, 1) : 0;
-        this._noteWallStrike(vOut, hitLx, hitRx * hitSide, hitRz * hitSide, Math.abs(hitLx) > 2.2 ? 'wing' : 'body');
+        this._noteWallStrike(vOut, hitLx, hitLz, hitRx * hitSide, hitRz * hitSide, Math.abs(hitLx) > 2.2 ? 'wing' : 'body');
       } else {
         // Gentle lateral wall slide friction while scraping parallel along barrier
         this.vx *= 0.992;
