@@ -19,7 +19,8 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay.
+1. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
+   and equipment redone after a video of a real stop.
 2. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
 3. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
 4. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
@@ -115,7 +116,8 @@ own driver; the server counts the seconds and tells the others.
 **Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
 The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
 with the car's wheels exactly at the hub. Repairs stop the clock at 1.0 s, so keep that a moment when everyone stands still.
-The whole crew is one skinned mesh. Only the player's own stop is animated; the replay redraws it from `replay.pitLog`.
+The whole crew is one skeleton with two meshes (cloth, glossy) and one picture, `CrewPicture`, which is repainted in the colours
+of the car (`crewColours`). `PLACE` says which part of the picture a body part uses. The helmet's shape is `helmetPoint`. Only the player's own stop is animated; the replay redraws it from `replay.pitLog`.
 
 **Reset settings** (Garage, bottom bar; `_resetAllSettings`). Puts everything back to `DEFAULT_SETTINGS` in `src/main.js`, here and
 in the account. Add new settings there. Lap times, history, driver and the car's look stay; not available in an online race.

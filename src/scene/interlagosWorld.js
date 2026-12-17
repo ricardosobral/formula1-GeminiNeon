@@ -2119,18 +2119,23 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     c.width = 256;
     c.height = 512;
     const g = c.getContext('2d');
-    g.fillStyle = 'rgba(0, 140, 74, 0.28)';
+    // Bare concrete, a little lighter and worn, with a white frame and yellow marks where the front wheels stop
+    g.fillStyle = 'rgba(176, 180, 184, 0.22)';
     g.fillRect(0, 0, 256, 512);
-    g.strokeStyle = '#00e676';
-    g.lineWidth = 14;
-    g.strokeRect(10, 10, 236, 492);
-    g.fillStyle = '#ffd000';
-    g.fillRect(26, 26, 204, 18); // front wheel stop line!
+    g.strokeStyle = 'rgba(240, 243, 246, 0.85)';
+    g.lineWidth = 7;
+    g.strokeRect(8, 8, 240, 496);
+    g.fillStyle = '#e8c71a';
+    for (const z of [1.68 + 0.42, -1.92 + 0.42]) { // just ahead of the front and rear wheels
+      const y = Math.round(512 * (0.5 - z / 9));
+      g.fillRect(22, y, 58, 7);
+      g.fillRect(176, y, 58, 7);
+    }
     g.fillStyle = 'rgba(255, 255, 255, 0.92)';
     g.font = '900 italic 44px -apple-system, sans-serif';
     g.textAlign = 'center';
     g.fillText('BOX #12', 128, 252);
-    g.fillStyle = '#00e676';
+    g.fillStyle = 'rgba(240, 243, 246, 0.6)';
     g.font = '800 21px -apple-system, sans-serif';
     g.fillText(
       track.id === 'monaco' ? 'MONACO GP'
@@ -2142,19 +2147,21 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
       292
     );
     const boxTex = new THREE.CanvasTexture(c);
+    boxTex.colorSpace = THREE.SRGBColorSpace;
     boxTex.anisotropy = 4;
     const pitBoxGeo = buildTrackRibbon(
       track, pitCfg.playerBoxS - 4.5, pitCfg.playerBoxS + 4.5, 4,
       (sp) => orderLatPair(pitSide * (sp.hw + 11.1), pitSide * (sp.hw + 7.7)),
       () => [0.032, 0.032],
-      1,
+      1 / 9, // the picture once over the 9 m
       false
     );
     const pitBoxMesh = new THREE.Mesh(
       pitBoxGeo,
-      new THREE.MeshBasicMaterial({ map: boxTex, transparent: true, depthWrite: false })
+      new THREE.MeshStandardMaterial({ map: boxTex, transparent: true, depthWrite: false, roughness: 0.92 })
     );
     pitBoxMesh.renderOrder = 3;
+    pitBoxMesh.receiveShadow = true;
     world.add(pitBoxMesh);
 
     // Subtle white/yellow pit-stop target frames for the 9 staggered AI garage stalls
