@@ -404,17 +404,18 @@ export class TelemetryHUD {
   }
 
   /** 'slim' = small tire overlay, 'full' = the whole chassis & tires panel, 'off' = neither. */
-  setTireView(view) {
+  setTireView(view, remember = false) {
     this.tireView = TIRE_VIEWS.includes(view) ? view : 'slim';
     for (const v of TIRE_VIEWS) this.root.classList.toggle(`tires-${v}`, v === this.tireView);
     if (this.elTireViewName) this.elTireViewName.textContent = this.tireView.toUpperCase();
+    if (!remember) return;
+    try { localStorage.setItem(TIRE_VIEW_KEY, this.tireView); } catch {}
   }
 
   cycleTireView() {
     // Phones have no room for the full panel, so there it is just on / off
     const views = document.documentElement.classList.contains('touch-mode') ? ['slim', 'off'] : TIRE_VIEWS;
-    this.setTireView(views[(views.indexOf(this.tireView) + 1) % views.length]);
-    try { localStorage.setItem(TIRE_VIEW_KEY, this.tireView); } catch {}
+    this.setTireView(views[(views.indexOf(this.tireView) + 1) % views.length], true);
     return this.tireView;
   }
 

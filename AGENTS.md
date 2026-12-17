@@ -2,7 +2,7 @@
 
 Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
 has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
-sources. Last updated **2026-12-17**, at commit `24c9411`.
+sources. Last updated **2026-12-17**.
 
 **Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
 other personal details in it.
@@ -29,7 +29,7 @@ Most recent work, newest first:
 
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
-- **Penalties have not been tried by real people online.** The limits (about 14 and 40 km/h) may need adjusting.
+- **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
 - **Silverstone, Imola and Interlagos** have not been matched to real map data and onboard video. The owner said
   references for them would come later.
@@ -49,7 +49,7 @@ Most recent work, newest first:
 
 Preferences the owner has expressed:
 
-- Touching wheels is racing, not a crash. Effects must match the size of the hit; debris from small contacts stays small.
+- Touching wheels is racing, not a crash, and racing incidents get no penalty. Effects must match the size of the hit; debris from small contacts stays small.
 - Subtle effects: boost and active aero are light trails, the tyre display is a slim overlay.
 - Spun cars should drive their way out, not turn round by themselves.
 - Grass and sand are slippery.
@@ -103,10 +103,15 @@ phones the old circuit is removed first, because there is no memory for two. New
 **Weather.** Each circuit has a default in `trackRegistry.js`. A player's own choice is kept per circuit in the browser and
 deliberately not synced through the account. A room's weather applies only to that race.
 
-**Penalties.** +5 s from about 4 m/s of closing speed, or for slowing down by pushing the car ahead; +10 s from 11 m/s. A
-speed difference along the road counts against the car behind, sideways movement against whoever moved across; 65% of the
-closing must be one driver's doing. Hitting a spinning or nearly stopped car, or whatever you hit within 2.5 s of being hit
-yourself, is excused. Each player's game judges only its own driver; the server counts the seconds and tells the others.
+**Penalties.** Only for obvious crashes; the first version was too strict for the owner ("racing incidents should not count").
+By closing speed: +10 s from 15 m/s; +5 s from 9 m/s; from 5 m/s +5 s only if the other car then spins or leaves the road;
++5 s for shedding 9 m/s by pushing the car ahead (using it as a brake). A speed difference along the road counts against the
+car behind, sideways movement against whoever moved across; 75% of the closing must be one driver's doing. Hitting a spinning
+or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Each player's game judges only its
+own driver; the server counts the seconds and tells the others.
+
+**Reset settings** (Garage, bottom bar; `_resetAllSettings`). Puts everything back to `DEFAULT_SETTINGS` in `src/main.js`, here and
+in the account. Add new settings there. Lap times, history, driver and the car's look stay; not available in an online race.
 
 **Online in general.** Each game drives its own car. The host also drives the computer cars. A hit is sent to the owner of the
 car that was struck, which then applies it. Qualifying runs on the server's clock, and the race starts 15 s after the last lap.
@@ -123,7 +128,7 @@ There is no test suite. Useful tools in `tools/ai/`:
 
 | Tool | What it does |
 | :--- | :--- |
-| `stewards-test.mjs` | Who is at fault in 14 made-up crashes |
+| `stewards-test.mjs` | Who is at fault in made-up crashes |
 | `server-test.mjs` | Two simulated drivers go through a room on the local server |
 | `drive-lap.mjs <circuit> <pace>` | Drives laps on the real physics in Node. Pace 0.85 in Monaco gives about 75 to 76 s, on the road |
 | `track-fingerprint.mjs` | A checksum per circuit, to prove that a rewrite changed no road |

@@ -3605,6 +3605,8 @@ kbd {
   font-size: 14px;
   font-weight: 800;
 }
+@media (max-width: 900px) { .garage-footer .acct-sync { display: none; } .garage-footer-actions { margin-left: auto; } }
+.garage-reset.is-asking { background: var(--f1-red, #e10600); border-color: transparent; color: #fff; }
 .garage-close:hover {
   background: rgba(225, 6, 0, 0.28);
   border-color: rgba(255, 68, 78, 0.55);

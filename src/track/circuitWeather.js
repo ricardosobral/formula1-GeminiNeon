@@ -17,6 +17,15 @@ export function circuitWeather(trackId) {
   return ['afternoon', 'golden', 'overcast'].includes(pick) ? pick : own;
 }
 
+/** Every circuit back to its own weather. */
+export function forgetWeather() {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
 export function rememberWeather(trackId, weather) {
   try {
     localStorage.setItem(KEY, JSON.stringify({ ...picked(), [trackId]: weather }));

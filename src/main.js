@@ -127,10 +127,10 @@ import { crashSeverity, isWheelRub } from './scene/crashDebris.js';
 import { Qualifying } from './race/qualifying.js';
 import { Stewards } from './race/stewards.js';
 import { Crossfade } from './ui/crossfade.js';
-import { circuitWeather, rememberWeather } from './track/circuitWeather.js';
+import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitWeather.js';
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
-import { F1Audio, ENGINE_SOUNDS } from './audio/f1Audio.js';
+import { F1Audio, DEFAULT_AUDIO_MIX, ENGINE_SOUNDS } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu, circuitLine } from './ui/mainMenu.js';
@@ -161,6 +161,12 @@ const SETUP_PRESETS = {
 
 // Rows of buttons for the same choice in the main menu, the race setup and the garage
 const PRESET_ROWS = ['setup-preset', 'menu-preset', 'start-preset'];
+/** What "Reset settings" in the Garage goes back to: the values a new player starts with. */
+const DEFAULT_SETTINGS = {
+  handling: 'simfun', aiLevel: 'club', racingLineMode: 'off', tireWearRate: 1, damage: 'off', ghostEnabled: true, radarMode: 'auto',
+  frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
+  engineSound: 'deep',
+};
 const DAMAGE_ROWS = ['setup-damage', 'menu-damage', 'start-damage'];
 
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
@@ -265,7 +271,7 @@ class InterlagosSim {
     bootMark('track');
     this.textures = createTrackTextures(maxAniso);
     bootMark('textures');
-    this.stewards = new Stewards((sec, car) => this._givePenalty(sec, 'collision', car));
+    this.stewards = new Stewards((sec, car) => this._givePenalty(sec, 'collision', car), (car) => this._isOut(car));
     this.crossfade = new Crossfade(this.canvas);
     this._currentWeather = circuitWeather(this.trackId);
     this.sky = new SkyAndLighting(this.scene, this.renderer, this._currentWeather);
@@ -3225,6 +3231,30 @@ class InterlagosSim {
       });
     }
     this._syncAudioSlidersUI = syncAudioSliders;
+
+    // Asks once more before it resets: the second press within a few seconds does it
+    const resetAll = document.getElementById('btn-reset-all');
+    const resetLabel = resetAll?.textContent;
+    let sureTimer = 0;
+    const calm = () => {
+      clearTimeout(sureTimer);
+      resetAll.classList.remove('is-asking');
+      resetAll.textContent = resetLabel;
+    };
+    resetAll?.addEventListener('click', () => {
+      if (this._mpActive) {
+        this.hud.showToast('SETTINGS CAN BE RESET AFTER THE ONLINE RACE', 2.2);
+      } else if (resetAll.classList.contains('is-asking')) {
+        calm();
+        this._resetAllSettings();
+        resetAll.textContent = '✓ SETTINGS RESET';
+        sureTimer = setTimeout(calm, 2500);
+      } else {
+        resetAll.classList.add('is-asking');
+        resetAll.textContent = 'PRESS AGAIN TO RESET';
+        sureTimer = setTimeout(calm, 4000);
+      }
+    });
     syncAudioSliders();
     this._initGarageHub();
     this._initAccountAndCloudSync();
@@ -3441,6 +3471,14 @@ class InterlagosSim {
     const why = evt.reason === 'collision' ? `COLLISION WITH ${hit}` : 'TRACK LIMITS';
     this.race.events.push({ lap: this.race.displayLap, kind: 'warn', text: `${evt.code} +${evt.sec}s ${why}` });
     this.hud.showToast(`🟥 ${evt.code} +${evt.sec}s PENALTY — ${why}`, 3);
+  }
+
+  /** Is that car off the road, or turned well away from the way it should go? */
+  _isOut(car) {
+    const q = this.track.sampleSmoothAtS(car.s || 0);
+    const yaw = car.yaw ?? Math.atan2(q.fx, q.fz);
+    const lat = (car.worldX - q.x) * q.rx + (car.worldZ - q.z) * q.rz;
+    return Math.abs(lat) > q.hw + 1.2 || Math.sin(yaw) * q.fx + Math.cos(yaw) * q.fz < 0.7;
   }
 
   /** A contact between our car and `car`, for the stewards. `n` points from that car to ours. */
@@ -5252,6 +5290,23 @@ class InterlagosSim {
       engineSound: this.audio?.profile || 'deep',
       audioVolumes: this.audio ? this.audio.getVolumes() : {},
     };
+  }
+
+  /** Everything back to how the game comes, here and in the account. Lap times, history, driver and car's look stay. */
+  _resetAllSettings() {
+    const d = { ...DEFAULT_SETTINGS, audioVolumes: { ...DEFAULT_AUDIO_MIX } };
+    if (!this.started) Object.assign(d, { totalLaps: 5, gridSlot: 4, compound: 'soft' }); // not in the middle of a race
+    this._applyCloudSettings(d);
+    this._setListeningKeyAction(null);
+    this.keyBindings.resetDefaults();
+    this._syncKeybindUI();
+    this.hud.setTireView('slim', true);
+    this.hud.toggleMinimalMode(false);
+    forgetWeather();
+    this._useWeather(circuitWeather(this.trackId));
+    this._updateGarageBlueprint();
+    this._scheduleCloudSettings();
+    this.hud.showToast('ALL SETTINGS ARE BACK TO DEFAULT', 2.4);
   }
 
   _scheduleCloudSettings() {
