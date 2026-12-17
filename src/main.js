@@ -123,7 +123,7 @@ import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './i
 import { TouchControls } from './input/touchControls.js';
 import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.js';
 import { VFXSystem } from './scene/vfx.js';
-import { crashSeverity } from './scene/crashDebris.js';
+import { crashSeverity, isWheelRub } from './scene/crashDebris.js';
 import { ModeFx } from './car/modeFx.js';
 import { F1Audio, ENGINE_SOUNDS } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
@@ -1560,9 +1560,13 @@ class InterlagosSim {
       const hx = Number.isFinite(evt.cpX) ? evt.cpX : p.x;
       const hz = Number.isFinite(evt.cpZ) ? evt.cpZ : p.z;
       const dv = Math.hypot(dvx, dvz) || 1;
+      // Struck next to one of our wheels: a wheel rub
+      const ahead = (hx - p.x) * sinY + (hz - p.z) * cosY;
+      const across = Math.abs((hz - p.z) * sinY - (hx - p.x) * cosY);
+      const kindA = across > 0.6 && (Math.abs(ahead - 1.68) < 0.5 || Math.abs(ahead + 1.92) < 0.5) ? 'tire' : 'body';
       const tint = this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e;
       this.vfx?.emitCrash('net', {
-        x: hx, y: p.y, z: hz, s: p.trackS, nx: dvx / dv, nz: dvz / dv, sev: crashSeverity(effImp), kindA: 'body', kindB: 'body',
+        x: hx, y: p.y, z: hz, s: p.trackS, nx: dvx / dv, nz: dvz / dv, sev: crashSeverity(effImp, kindA), kindA, kindB: 'body',
         velA: { x: p.vx - dvx, z: p.vz - dvz }, velB: { x: p.vx, z: p.vz }, tintA: tint, tintB: 0xffd000,
       });
     }
@@ -3691,6 +3695,7 @@ class InterlagosSim {
     const brx = -bfz, brz = bfx;
 
     let best = null;
+    let wheel = null; // deepest contact where only wheels are involved
     for (let i = 0; i < parts.length; i++) {
       const pa = parts[i];
       const pax = ax + afx * pa.lx + arx * pa.lz;
@@ -3704,14 +3709,16 @@ class InterlagosSim {
         const rSum = pa.r + pb.r;
         if (dx * dx + dz * dz >= rSum * rSum) continue;
         const c = this._computeObbContact(pax, paz, aYaw, pbx, pbz, bYaw, pa.hl, pa.hw, pb.hl, pb.hw);
-        if (c && (!best || c.pen > best.pen)) {
-          c.kindA = pa.kind;
-          c.kindB = pb.kind;
-          best = c;
-        }
+        if (!c) continue;
+        c.kindA = pa.kind;
+        c.kindB = pb.kind;
+        c.wheelA = pa.kind === 'tire' ? i : -1; // same order as the wheels of the car: FL, FR, RL, RR
+        if (!best || c.pen > best.pen) best = c;
+        if (isWheelRub(pa.kind, pb.kind) && (!wheel || c.pen > wheel.pen)) wheel = c;
       }
     }
-    return best;
+    // A wheel pressed in as far as the rest, give or take a few centimetres, is what carries the touch
+    return wheel && wheel.pen > best.pen - 0.04 ? wheel : best;
   }
 
   /**
@@ -3898,7 +3905,12 @@ class InterlagosSim {
         p.vx += dvx;
         p.vz += dvz;
         const netYawMult = c.netControlled ? (mpRealisticRoom ? 1.05 * realYawBoost : 0.55) : realYawBoost;
-        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale * netYawMult;
+        // A rubbed wheel upsets the car by how much weight is on it, and holds the road less well for a moment
+        const rub = isWheelRub(contact.kindA, contact.kindB);
+        const rubbed = rub && contact.wheelA >= 0 ? p.wheels[contact.wheelA] : null;
+        const onWheel = rubbed ? p.loadOn(rubbed) : 1;
+        if (rubbed) p.rubWheel(rubbed, imp.impactSpeed);
+        const tauP = (imp.rAz * imp.jx - imp.rAx * imp.jz) * imp.yawScale * netYawMult * onWheel;
         p.yawRate = Math.max(-6.2, Math.min(6.2, p.yawRate + tauP * invI));
 
         // Sync body-local velocity telemetry immediately inside this substep
@@ -3948,7 +3960,7 @@ class InterlagosSim {
         }
 
         // 3-tier sensory feedback: subtle brush (0.05..0.18), firm rub (0.18..0.44), heavy crash (>=0.44)
-        const severity = Math.min(1.0, effImp / 11.5);
+        const severity = rub ? Math.min(0.32, effImp / 24) : Math.min(1.0, effImp / 11.5); // a rub has no crash sound
         if (severity > 0.045) {
           p.barrierHit = Math.max(p.barrierHit, severity);
         }
@@ -7816,8 +7828,8 @@ class InterlagosSim {
             wall.fresh = false;
             const ph = this.physics;
             this.vfx.emitCrash('wall', {
-              x: wall.x, y: ph.y, z: wall.z, s: ph.trackS, nx: wall.nx, nz: wall.nz, sev: crashSeverity(wall.speed),
-              kindA: wall.lx > 2.2 || wall.lx < -2.1 ? 'wing' : Math.abs(wall.lx) > 1.2 ? 'tire' : 'body', kindB: 'wall',
+              x: wall.x, y: ph.y, z: wall.z, s: ph.trackS, nx: wall.nx, nz: wall.nz, sev: crashSeverity(wall.speed, wall.kind, 'wall'),
+              kindA: wall.kind, kindB: 'wall',
               velA: { x: ph.vx, z: ph.vz }, velB: null,
               tintA: this.carModel?.solidPaintMat?.color?.getHex?.() ?? 0x0b7a3e, tintB: 0x252c37,
             });

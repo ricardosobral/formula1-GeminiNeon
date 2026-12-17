@@ -18,6 +18,7 @@ export const COMPOUNDS = {
 const GEAR_RATIOS = [0, 3.15, 2.42, 1.94, 1.60, 1.35, 1.16, 1.01, 0.89];
 const FINAL_DRIVE = 3.55;
 const GEAR_TORQUE = [0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0];
+const RUB_FRICTION = 0.6; // tyre sidewall dragging along a wall
 const WHEEL_RADIUS = 0.36; // 18-inch F1 wheel outer radius (720mm diameter)
 const WHEEL_INERTIA_F = 2.4;
 const WHEEL_INERTIA_R = 4.8; // includes reflected gearbox/halfshaft inertia!
@@ -299,6 +300,7 @@ export class F1Physics {
       w.skidIntensity = 0;
       w.rumble = 0;
       w.bumpY = 0;
+      w.rub = 0;
       w.surface = SURFACE.ASPHALT;
       w.temp = 93;
       w.brakeTemp = 200;
@@ -477,6 +479,74 @@ export class F1Physics {
     for (const w of this.wheels) {
       w.steerAngle = w.isFront ? this.steerAngle + (w.lz < 0 ? -ackermann : ackermann) : 0;
     }
+  }
+
+  /**
+   * The wheel that takes a wall contact, or null when the bodywork does. (nx, nz) points into the wall and (lx, lz) is
+   * the part of the car that went deepest. The wheels stick out furthest, and a wing tip bends a little: if a wheel is
+   * within a hand's width of the wall too, the wheel is what rubs.
+   */
+  _wheelOnWall(fx, fz, rx, rz, nx, nz, lx, lz) {
+    const reach = (a, b) => (fx * a + rx * b) * nx + (fz * a + rz * b) * nz;
+    const deepest = reach(lx, lz);
+    let best = null;
+    let bestReach = deepest - 0.12;
+    for (const w of this.wheels) {
+      const r = reach(w.isFront ? 1.72 : -1.94, Math.sign(w.lz) * (w.isFront ? 1.02 : 1.05));
+      if (r > bestReach) {
+        bestReach = r;
+        best = w;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * A wheel rubs along a wall: no crash, but the car is upset. The push goes in at that wheel, so a front wheel turns
+   * the nose away from the wall and a rear wheel turns it in. The tyre drags on the wall, and loses some of its hold
+   * on the road for a moment. A wheel carrying much of the car's weight unsettles it more than a light one.
+   */
+  _rubWall(w, vOut, nx, nz, tireWall) {
+    const bounce = tireWall ? 0.08 : 0.12;
+    const hit = vOut * (1 + bounce);
+    this.vx -= nx * hit;
+    this.vz -= nz * hit;
+    const along = Math.hypot(this.vx, this.vz);
+    const drag = Math.min(0.12 * along, RUB_FRICTION * hit);
+    if (along > 0.1) {
+      this.vx *= 1 - drag / along;
+      this.vz *= 1 - drag / along;
+    }
+    const side = Math.sign(w.lz); // which side of the car is against the wall
+    const kick = side * (w.lx - RUB_FRICTION * Math.sign(this.vLong || 1)) * hit * 0.12 * this.loadOn(w);
+    this.yawRate = clamp(this.yawRate * 0.85 + clamp(kick, -0.9, 0.9), -2.6, 2.6);
+    this.rubWheel(w, vOut);
+    this.barrierHit = vOut > 0.3 ? clamp(vOut / 26, 0.05, 0.32) : 0;
+  }
+
+  /** How much of the car this wheel carries compared with the other three: 1 is an even share. */
+  loadOn(w) {
+    const mean = this.wheels.reduce((sum, o) => sum + o.fz, 0) / 4;
+    return clamp(w.fz / Math.max(1, mean), 0.5, 1.6);
+  }
+
+  /** A wheel was knocked sideways at `speed` m/s: it holds the road less well for a moment. */
+  rubWheel(w, speed) {
+    w.rub = Math.max(w.rub || 0, clamp(speed / 5, 0, 1));
+  }
+
+  /** Where and how hard the wall was struck, for the dust and pieces (drawing only). */
+  _noteWallStrike(speed, lx, nx, nz, kind) {
+    if (speed <= 0.4) return;
+    const w = this.wallStrike || (this.wallStrike = {});
+    if (w.fresh && speed <= w.speed) return;
+    w.fresh = true;
+    w.speed = speed;
+    w.x = this.x + Math.sin(this.yaw) * lx + nx * 0.9;
+    w.z = this.z + Math.cos(this.yaw) * lx + nz * 0.9;
+    w.nx = -nx;
+    w.nz = -nz;
+    w.kind = kind;
   }
 
   /** Step physics by fixed substep dt (recommended 1/240s) */
@@ -983,7 +1053,8 @@ export class F1Physics {
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
       const flickMuScale = !w.isFront && this.flickSpinActive ? 0.44 : 1.0;
-      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale;
+      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0));
+      if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
       const effPeakAlpha = compound.peakAlpha * (isPro ? 1.0 : 1.05) * (1 - 0.10 * (w.wear || 0));
@@ -1249,6 +1320,7 @@ export class F1Physics {
     let worstPen = 0;
     let hitSide = 0; // -1 = left barrier, +1 = right barrier
     let hitLx = 0;
+    let hitLz = 0;
     let hitRx = baseSp.rx;
     let hitRz = baseSp.rz;
     let hitTireWall = false;
@@ -1338,7 +1410,7 @@ export class F1Physics {
           if (ev.penL > worstPen) {
             worstPen = ev.penL;
             hitSide = -1;
-            hitLx = lx;
+            hitLx = lx; hitLz = lz;
             hitRx = ev.nxL;
             hitRz = ev.nzL;
             hitTireWall = false;
@@ -1346,7 +1418,7 @@ export class F1Physics {
           if (ev.penR > worstPen) {
             worstPen = ev.penR;
             hitSide = 1;
-            hitLx = lx;
+            hitLx = lx; hitLz = lz;
             hitRx = -ev.nxR;
             hitRz = -ev.nzR;
             hitTireWall = cp.s >= 2075 && cp.s <= 2188;
@@ -1363,7 +1435,7 @@ export class F1Physics {
           if (ev.penL > worstPen) {
             worstPen = ev.penL;
             hitSide = -1;
-            hitLx = lx;
+            hitLx = lx; hitLz = lz;
             hitRx = ev.nxL;
             hitRz = ev.nzL;
             hitTireWall = true;
@@ -1371,7 +1443,7 @@ export class F1Physics {
           if (ev.penR > worstPen) {
             worstPen = ev.penR;
             hitSide = 1;
-            hitLx = lx;
+            hitLx = lx; hitLz = lz;
             hitRx = -ev.nxR;
             hitRz = -ev.nzR;
             hitTireWall = false;
@@ -1385,7 +1457,7 @@ export class F1Physics {
         if (pen > worstPen) {
           worstPen = pen;
           hitSide = -1;
-          hitLx = lx;
+          hitLx = lx; hitLz = lz;
           hitRx = cp.sample.rx;
           hitRz = cp.sample.rz;
           hitTireWall = leftIsConcretePit ? false : hasLeftTire;
@@ -1395,7 +1467,7 @@ export class F1Physics {
         if (pen > worstPen) {
           worstPen = pen;
           hitSide = 1;
-          hitLx = lx;
+          hitLx = lx; hitLz = lz;
           hitRx = cp.sample.rx;
           hitRz = cp.sample.rz;
           hitTireWall = rightIsConcretePit ? false : hasRightTire;
@@ -1417,7 +1489,11 @@ export class F1Physics {
       this.z += hitRz * pushDir * worstPen;
 
       const vOut = (this.vx * hitRx + this.vz * hitRz) * hitSide; // > 0 means moving INTO the wall
-      if (vOut > 0) {
+      const rubbing = this._wheelOnWall(hFwdX, hFwdZ, hRgtX, hRgtZ, hitRx * hitSide, hitRz * hitSide, hitLx, hitLz);
+      if (vOut > 0 && rubbing) {
+        this._rubWall(rubbing, vOut, hitRx * hitSide, hitRz * hitSide, hitTireWall);
+        this._noteWallStrike(vOut, rubbing.lx, hitRx * hitSide, hitRz * hitSide, 'tire');
+      } else if (vOut > 0) {
         const restitution = hitTireWall ? 0.14 : 0.22;
         this.vx -= hitRx * hitSide * vOut * (1 + restitution);
         this.vz -= hitRz * hitSide * vOut * (1 + restitution);
@@ -1430,19 +1506,7 @@ export class F1Physics {
         const yawDeflect = hitSide * (hitLx / 2.9) * clamp(vOut * 0.14, 0, 1.45);
         this.yawRate = clamp(this.yawRate * 0.45 + yawDeflect, -2.6, 2.6);
         this.barrierHit = vOut > 0.65 ? clamp(vOut / 13, 0.08, 1) : 0;
-        // Where and how hard the wall was struck, for the pieces that fly off (drawing only)
-        if (vOut > 0.4) {
-          const w = this.wallStrike || (this.wallStrike = {});
-          if (!w.fresh || vOut > w.speed) {
-            w.fresh = true;
-            w.speed = vOut;
-            w.x = this.x + Math.sin(this.yaw) * hitLx + hitRx * hitSide * 0.9;
-            w.z = this.z + Math.cos(this.yaw) * hitLx + hitRz * hitSide * 0.9;
-            w.nx = -hitRx * hitSide;
-            w.nz = -hitRz * hitSide;
-            w.lx = hitLx;
-          }
-        }
+        this._noteWallStrike(vOut, hitLx, hitRx * hitSide, hitRz * hitSide, Math.abs(hitLx) > 2.2 ? 'wing' : 'body');
       } else {
         // Gentle lateral wall slide friction while scraping parallel along barrier
         this.vx *= 0.992;

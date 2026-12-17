@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SURFACE } from '../track/trackSpline.js';
-import { CrashDebris, crashAmounts } from './crashDebris.js';
+import { CrashDebris, crashAmounts, isWheelRub } from './crashDebris.js';
 
 const MAX_SKID_QUADS = 2200;
 const MAX_SMOKE = 260;
@@ -96,8 +96,10 @@ export class VFXSystem {
    * `key` names the pair of cars, so one crash that lasts several steps is not counted several times.
    */
   emitCrash(key, hit) {
-    const { x, y, z, sev, velA, velB } = hit;
-    if (!(sev > 0.03)) return;
+    const { x, y, z, velA, velB } = hit;
+    const rub = isWheelRub(hit.kindA, hit.kindB);
+    if (!(hit.sev > (rub ? 0.006 : 0.03))) return;
+    const sev = rub ? Math.max(0.12, hit.sev) : hit.sev; // even a light rub leaves a wisp of tyre smoke
     let h = this._hits.get(key);
     if (!h || this._hitClock - h.last > 0.45) {
       h = { last: 0, dust: -1, sparks: 0, done: { chips: 0, parts: 0 }, puffs: 0 };
@@ -106,10 +108,9 @@ export class VFXSystem {
     h.last = this._hitClock;
     const mx = velB ? 0.5 * (velA.x + velB.x) : velA.x * 0.7;
     const mz = velB ? 0.5 * (velA.z + velB.z) : velA.z * 0.7;
-    const want = crashAmounts(sev);
+    const want = crashAmounts(hit.sev, rub);
     const spread = 2.5 + sev * 13;
-    const metal = hit.kindA === 'tire' && hit.kindB === 'tire' ? 0.25 : 1; // rubber on rubber hardly sparks
-    for (const n = Math.round(want.sparks * metal); h.sparks < n; h.sparks++) {
+    for (; h.sparks < want.sparks; h.sparks++) {
       this._spawnSpark(
         x + (Math.random() - 0.5) * 0.25, y + 0.16 + Math.random() * 0.26, z + (Math.random() - 0.5) * 0.25,
         mx * 0.6 + (Math.random() - 0.5) * spread,
@@ -119,7 +120,7 @@ export class VFXSystem {
     }
     this.debris.burst(hit, h.done);
     // Dust: one small puff at a time while the cars rub, a cloud for a crash
-    const puffs = sev < 0.42 ? 1 : Math.round(1 + sev * 6);
+    const puffs = rub || sev < 0.42 ? 1 : Math.round(1 + sev * 6);
     if (h.puffs < puffs || this._hitClock - h.dust > 0.12) {
       const n = Math.max(1, puffs - h.puffs);
       for (let i = 0; i < n; i++) {
@@ -128,7 +129,7 @@ export class VFXSystem {
           mx * 0.3 + (Math.random() - 0.5) * (1 + sev * 5), 0.5 + Math.random() * (0.5 + sev * 1.6),
           mz * 0.3 + (Math.random() - 0.5) * (1 + sev * 5),
           0.22 + sev * 0.5, 0.8 + sev * 2.6, Math.min(0.5, 0.12 + sev * 0.5),
-          metal < 1 ? 0x8b9099 : 0xcbd5e1, 0.35 + sev * 0.7
+          rub ? 0x8b9099 : 0xcbd5e1, 0.35 + sev * 0.7
         );
       }
       h.puffs = Math.max(h.puffs, puffs);

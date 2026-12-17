@@ -32,13 +32,18 @@ const ramp = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
 
 const FULL_CRASH = 15; // m/s: the closing speed (54 km/h) that counts as the hardest hit
 
+/** Only a wheel touched (another wheel, a wall or bodywork): a rub, not a crash. A wheel against a wing breaks the wing. */
+export function isWheelRub(kindA, kindB) {
+  return (kindA === 'tire' || kindB === 'tire') && kindA !== 'wing' && kindB !== 'wing';
+}
+
 /**
  * How hard a hit is, 0 to 1, from how fast the two parts met (m/s, straight into each other). It rises slowly at
  * first: cars racing side by side often touch at 5 to 15 km/h, and that must stay a light touch.
  * `kindA` / `kindB` are what touched: tyres give, and wings bend before they break.
  */
 export function crashSeverity(closing, kindA = 'body', kindB = 'body') {
-  const tyres = kindA === 'tire' && kindB === 'tire';
+  const tyres = isWheelRub(kindA, kindB);
   const wing = kindA === 'wing' || kindB === 'wing';
   return Math.min(1, ((closing * (tyres ? 0.8 : wing ? 0.88 : 1)) / FULL_CRASH) ** 1.35);
 }
@@ -46,8 +51,17 @@ export function crashSeverity(closing, kindA = 'body', kindB = 'body') {
 /**
  * What a hit of strength `sev` throws off. Up to 0.14 (about 13 km/h) it is a brush: dust only. Then a knock: a few
  * small chips. From 0.42 (about 28 km/h) a real hit, with the first larger piece. From 0.62 a crash, with several.
+ * A wheel rub (`rub`) leaves tyre smoke and a few crumbs of rubber. Only a blow that would break the suspension
+ * (from 0.6, about 46 km/h straight in) throws off a larger piece or two.
  */
-export function crashAmounts(sev) {
+export function crashAmounts(sev, rub = false) {
+  if (rub) {
+    return {
+      sparks: sev < 0.4 ? 0 : Math.round(sev * 8),
+      chips: sev < 0.14 ? 0 : Math.round(1 + sev * 6),
+      parts: sev < 0.6 ? 0 : sev < 0.8 ? 1 : 2,
+    };
+  }
   return {
     sparks: Math.round(sev < 0.14 ? sev * 14 : 2 + sev * 29),
     chips: sev < 0.14 ? 0 : Math.round(1 + (sev - 0.14) * 30 + Math.max(0, sev - 0.45) * 64),
@@ -377,10 +391,10 @@ export class CrashDebris {
    */
   burst(hit, done = { chips: 0, parts: 0 }) {
     const { x, y, z, s, nx, nz, sev, kindA, kindB, velA, velB, tintA, tintB } = hit;
-    const want = crashAmounts(sev);
+    const rub = isWheelRub(kindA, kindB);
+    const want = crashAmounts(sev, rub);
     const scale = IS_PHONE ? 0.5 : 1;
     const speed = FULL_CRASH * sev ** (1 / 1.35);
-    const tyres = kindA === 'tire' && kindB === 'tire';
     const sides = velB ? 2 : 1;
     const from = (i) => (sides === 2 && i % 2 ? 1 : 0);
     const one = (kind, i, color, size) => {
@@ -395,7 +409,7 @@ export class CrashDebris {
     };
     for (let i = done.chips; i < Math.round(want.chips * scale); i++) {
       const tint = from(i) ? tintB : tintA;
-      const rubber = tyres ? Math.random() < 0.65 : (kindA === 'tire' || kindB === 'tire') && Math.random() < 0.25;
+      const rubber = rub ? sev < 0.6 || Math.random() < 0.65 : (kindA === 'tire' || kindB === 'tire') && Math.random() < 0.25;
       if (rubber) one('rubber', i, RUBBER[i % 2], rnd(0.3 + sev * 0.2, 0.45 + sev * 1.0));
       else one('shard', i, Math.random() < 0.5 ? CARBON[i % 4] : tint, rnd(0.2 + sev * 0.3, 0.35 + sev * 1.6));
     }

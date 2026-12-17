@@ -229,7 +229,7 @@ export const TRACK_DEF = {
     drag: 1.60,
     brake: 0.62,
     power: 1.15,
-    hairpinLock: 0.14, // rad of extra steering at low speed: the Fairmont hairpin is tighter than the normal rack can turn
+    hairpinLock: 0.08, // rad of extra steering at low speed: the Fairmont hairpin is tighter than the normal rack can turn
     traction: 1.25, // rivals only: how hard they can put the power down out of slow corners
   },
   // Cars here use every centimetre: over the kerbs, and to within a hand of the wall
