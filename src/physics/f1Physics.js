@@ -409,7 +409,10 @@ export class F1Physics {
     // Unlock full physical rack travel when counter-steering out of a slide so snaps up to ~18° are genuinely catchable!
     const counterSteering = rawSteer * this.beta > 0 && Math.abs(this.beta) > 0.06;
     const rackLimit = counterSteering ? Math.max(baseLock, Math.min(0.36, Math.abs(this.beta) + 0.14)) : baseLock;
-    const maxLock = rackLimit * (usingGamepad || isPro ? 1.22 : 1.0);
+    // Some tracks need a special rack with more lock for their hairpins. It only adds angle at low speed.
+    const slow = clamp((24 - vAbs) / 12, 0, 1);
+    const extraLock = (this.track?.def?.drive?.hairpinLock || 0) * slow * slow * (3 - 2 * slow);
+    const maxLock = rackLimit * (usingGamepad || isPro ? 1.22 : 1.0) + extraLock;
     const sens = clamp((this.setup.steerSensPct ?? 100) / 100, 0.40, 1.80);
     const reversingSteer = rawSteer * this.steerInput < -0.02;
     if (usingGamepad) {
@@ -455,7 +458,7 @@ export class F1Physics {
       const slipAssist = usingGamepad ? 0.24 : (releasingWheel ? 0.72 : 0.60);
       selfAlign = clamp(excessBeta * slipAssist, -0.24, 0.24);
     }
-    this.steerAngle = clamp(this.steerInput * maxLock + selfAlign, -0.44, 0.44);
+    this.steerAngle = clamp(this.steerInput * maxLock + selfAlign, -0.44 - extraLock, 0.44 + extraLock);
   }
 
   /** How much more the inside front wheel turns than the outside one. */
