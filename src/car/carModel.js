@@ -418,6 +418,13 @@ export const LIVERIES = {
   },
 };
 
+/** The colour that tells a team apart in a list: the first of its colours that shows on a dark background. */
+export function liveryMark(key) {
+  const l = LIVERIES[key] || LIVERIES.silver;
+  const shows = (hex) => [1, 3, 5].some((i) => parseInt(hex.slice(i, i + 2), 16) > 0x70);
+  return [l.hexPrimary, l.hexAccent, l.hexSecondary].find(shows) || '#cbd5e1';
+}
+
 /**
  * Driver helmet paint schemes. base = main colour; a / b / pin = the colours of the pattern laid over it.
  * pattern: 'bands' (rings above and below the visor), 'stripe' (chin-to-nape stripe over the crown), 'cap' (coloured top).

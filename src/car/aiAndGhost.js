@@ -207,7 +207,8 @@ export class AIRivalManager {
   }
 
   /** Arrange all 9 AI cars into authentic staggered F1 starting grid boxes around the player's grid slot (0=P1 .. 9=P10) */
-  setupStandingGrid(playerSlot = 4, totalLaps = 5) {
+  /** `order` (after qualifying): for each grid box, which of our cars stands there. */
+  setupStandingGrid(playerSlot = 4, totalLaps = 5, order = null) {
     const total = this.track.totalLength;
     const clampedPlayer = Math.max(0, Math.min(9, Math.round(playerSlot)));
     this.raceTotalLaps = totalLaps;
@@ -222,8 +223,9 @@ export class AIRivalManager {
     let aiIdx = 0;
     for (let slot = 0; slot < 10 && aiIdx < this.cars.length; slot++) {
       if (slot === clampedPlayer) continue;
-      const carIdx = aiIdx;
-      const c = this.cars[aiIdx++];
+      const carIdx = order ? order[slot] : aiIdx;
+      const c = this.cars[carIdx];
+      aiIdx++;
       const backDist = 14 + slot * 8.0; // exact match with painted staggered white grid boxes!
       const gs = wrapS(total - backDist, total);
       const sp = this.track.sampleSmoothAtS(gs);

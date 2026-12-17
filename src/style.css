@@ -5259,18 +5259,14 @@ kbd {
 }
 /* the session you played last is the default choice (Enter) and carries the accent */
 .gm-mode.active { border-top-color: var(--gm-accent); background: linear-gradient(180deg, rgba(225, 6, 0, 0.34), rgba(225, 6, 0, 0)); }
-.gm-mode:not(.gm-mode-soon):hover,
-.gm-mode:not(.gm-mode-soon):focus-visible {
+.gm-mode:hover,
+.gm-mode:focus-visible {
   border-top-color: var(--gm-accent);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0));
   outline: none;
 }
 .gm-mode-name { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; }
 .gm-mode-desc { font-size: 12px; line-height: 1.4; color: #b6c0ce; }
-.gm-mode-soon { cursor: default; }
-.gm-mode-soon .gm-mode-name,
-.gm-mode-soon .gm-mode-desc { opacity: 0.5; }
-.gm-mode-note { margin-top: auto; font-size: 11px; color: var(--gm-dim); }
 
 /* ---- multiplayer: its own button, away from the single-player flow ---- */
 .gm-fab-mp {
@@ -5378,7 +5374,9 @@ kbd {
   margin: 16px 0 18px;
 }
 .gm-setup-grid .selector-group { grid-column: 1 / -1; }
-.gm[data-mode="race"] .drive-only-group { display: none; }
+.gm[data-mode="race"] .drive-only-group,
+.gm[data-mode="weekend"] .drive-only-group,
+.gm[data-mode="weekend"] #start-grid-opts { display: none; }
 .gm-setup-foot { display: flex; }
 
 /* shared pills and primary button, restyled flat inside the menu */
@@ -5608,3 +5606,82 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .touch-mode .gm-yc-row, .touch-mode .gm .gm-yc .pill:not(.gm-yc-swatch) { height: 27px; }
 .touch-mode .gm .gm-yc .gm-yc-swatch { width: 24px; height: 20px; }
 .touch-mode .gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 504px)); }
+
+/* ==================== RACE WEEKEND: QUALIFYING ==================== */
+.quali-countdown {
+  position: fixed;
+  top: 20%;
+  left: 50%;
+  transform: translateX(-50%) scale(var(--ui-scale));
+  transform-origin: top center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #fff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+  z-index: 30;
+}
+.quali-countdown span { font-size: 17px; font-weight: 600; }
+.quali-countdown strong { font-size: 104px; line-height: 1; font-weight: 800; }
+
+.quali-results {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 9, 14, 0.42);
+  z-index: 40;
+}
+.ql-card {
+  width: 760px;
+  max-height: calc(var(--stage-h, 100dvh) * 0.96 / var(--ui-scale));
+  overflow-y: auto;
+  flex: none;
+  transform: scale(var(--ui-scale));
+  padding: 20px 24px 18px;
+  color: #fff;
+  background: rgba(10, 13, 20, 0.94);
+  border-top: 3px solid var(--f1-red);
+  border-radius: 4px;
+}
+.ql-head { display: flex; align-items: center; gap: 20px; }
+.ql-big { font-size: 60px; line-height: 1; font-weight: 800; }
+.ql-head h2 { margin: 0; font-size: 14px; font-weight: 600; color: #b6c0ce; }
+.ql-lap { font-size: 26px; font-weight: 700; }
+.ql-head p, .ql-note { margin: 2px 0 0; font-size: 13px; color: #b6c0ce; }
+.ql-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin: 16px 0 14px; }
+.ql-cols h3 { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+.ql-cols .ql-note { margin-top: 8px; }
+.ql-row {
+  display: grid;
+  grid-template-columns: 34px 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 13.5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ql-row.is-me { background: #fff; color: #0a0d14; }
+.ql-row.is-apart { margin-top: 8px; }
+.ql-pos { color: #93a0b2; }
+.is-me .ql-pos { color: inherit; }
+.ql-dot { width: 4px; height: 15px; }
+.ql-code { font-weight: 700; }
+.ql-foot { display: flex; align-items: center; gap: 12px; }
+.ql-clock { margin-right: auto; font-size: 16px; font-weight: 700; }
+.ql-foot button {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 11px 22px;
+  font-size: 14px;
+  font-weight: 700;
+  font-style: normal;
+  letter-spacing: 0.5px;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.ql-foot .btn-primary { background: var(--f1-red); color: #fff; }
+.ql-foot .btn-primary:hover { background: var(--f1-red-bright); transform: none; box-shadow: none; }

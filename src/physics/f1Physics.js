@@ -23,6 +23,7 @@ const RUB_FRICTION = 0.6; // tyre sidewall dragging along a wall
 const WHEEL_RADIUS = 0.36; // 18-inch F1 wheel outer radius (720mm diameter)
 const WHEEL_INERTIA_F = 2.4;
 const WHEEL_INERTIA_R = 4.8; // includes reflected gearbox/halfshaft inertia!
+const DAMAGE_PULL = 0.08; // how hard a one-sided front wing turns the car, for each unit of air pressure on it
 
 // Exact peak-normalized Pacejka Magic Formula: hits 1.000 at u = 1.0 (NOT 2.17!)
 // For C = 1.48, E = 0.28: tan((pi/2)/C) = 1.790 -> x_peak ≈ 2.095!
@@ -925,7 +926,7 @@ export class F1Physics {
     // 8. Per-Wheel Combined-Slip Pacejka Forces!
     let sumFx = -dragForce - this.mass * this.g * roadSlopeFwd;
     let sumFy = -this.mass * this.g * roadSlopeRgt;
-    let sumMz = 0;
+    let sumMz = q * DAMAGE_PULL * hurt.pull;
 
     let maxRumble = 0;
     let offCount = 0;

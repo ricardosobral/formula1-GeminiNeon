@@ -22,6 +22,12 @@ export const WING_GONE = 0.8;
 const SAME_BLOW = 0.45; // s: a crash lasts several steps of the simulation; this long without contact ends it
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
+/** Bent parts break more easily: the same knock does up to this much more to a part that is nearly gone. */
+const WEAKENED = 0.8;
+/** A scuffed wing drives like a new one. From here on every further bit of damage is felt. */
+const LIGHT = 0.15;
+const felt = (x) => clamp01((x - LIGHT) / (1 - LIGHT)) ** 0.8;
+
 /**
  * What one blow does to a car. `ahead` and `right` (m) say where on the car it landed, `kind` which part met it
  * ('wing' | 'tire' | 'body'), `sev` how hard it was. A front wing is fragile, a suspension arm is not.
@@ -112,7 +118,7 @@ export class CarDamage {
       if (more <= 0.004) continue;
       blow.done[part] = want[part] * lv.rate;
       const before = this.parts[part];
-      const after = Math.min(lv.cap, before + more);
+      const after = Math.min(lv.cap, before + more * (1 + WEAKENED * before));
       if (after <= before) continue;
       this.parts[part] = after;
       (changes || (changes = {}))[part] = [before, after];
@@ -150,22 +156,30 @@ export class CarDamage {
   _changed() {
     this.version++;
     const p = this.parts;
-    const wing = (p.wingL + p.wingR) / 2;
+    const left = felt(p.wingL), right = felt(p.wingR), rear = felt(p.rear);
+    const wing = (left + right) / 2;
     const e = this.effects;
     e.worst = Math.max(...DAMAGE_PARTS.map((k) => p[k]));
     // --- on the player's car ---
-    e.frontDf = (1 - 0.50 * wing) * (1 - 0.16 * p.floor);
-    e.rearDf = (1 - 0.34 * p.rear) * (1 - 0.22 * p.floor);
-    e.drag = 1 + 0.05 * wing + 0.06 * p.floor - 0.10 * p.rear; // torn edges drag; a missing rear wing does not
+    // No front wing: the nose washes wide, more so the faster the corner. No rear wing: the tail steps out.
+    e.frontDf = (1 - 0.56 * wing) * (1 - 0.16 * p.floor);
+    e.rearDf = (1 - 0.33 * rear) * (1 - 0.22 * p.floor);
+    e.drag = 1 + 0.05 * wing + 0.06 * p.floor - 0.10 * rear; // torn edges drag; a missing rear wing does not
     e.power = 1 - 0.32 * p.engine;
     e.grip = WHEELS.map((k) => 1 - (k[0] === 'f' ? 0.18 : 0.11) * p[k]); // a loose rear axle is much harder to hold
+    // The tyre behind a broken wing end loses its load, so the car turns worse one way than the other...
+    e.grip[0] *= 1 - 0.10 * left;
+    e.grip[1] *= 1 - 0.10 * right;
+    // ...and pulls towards the side that still has its wing: above 0 to the left
+    e.pull = right - left;
+    e.shake = Math.max(wing, 0.8 * rear); // loose bodywork shaking in the wind
     e.scrub = WHEELS.map((k) => 420 * p[k]); // N: a bent wheel drags, which also pulls the car to that side
     e.straightMode = p.rear < WING_END_GONE; // a broken rear wing can no longer flatten its flaps
     // --- on a rival, whose speed comes from a table instead of forces ---
     const bent = (p.fl + p.fr + p.rl + p.rr) / 4;
     const worstWheel = Math.max(p.fl, p.fr, p.rl, p.rr);
-    e.cornerPace = Math.max(0.72, 1 - 0.085 * wing - 0.075 * p.rear - 0.055 * p.floor - 0.06 * bent - 0.05 * worstWheel);
-    e.brakePace = 1 - 0.14 * wing - 0.08 * p.rear - 0.12 * bent;
+    e.cornerPace = Math.max(0.72, 1 - 0.105 * wing - 0.09 * rear - 0.055 * p.floor - 0.06 * bent - 0.05 * worstWheel);
+    e.brakePace = 1 - 0.16 * wing - 0.10 * rear - 0.12 * bent;
   }
 }
 

@@ -10,6 +10,7 @@
  *     is below MIN_ONLINE_FOR_EXTRA_PUBLIC_LOBBY (default: 10), creating a second public race is
  *     blocked so players automatically converge into the active race instead of splitting queues!
  *     (Private friend rooms remain creatable at any time.)
+ * - Optional qualifying: one flying lap each at the same time, then lights out 15 s after the last one
  * - Lobby options: Track (interlagos | imola), Laps (3/5/10/18/36), Weather, AI Grid Padding (ON/OFF + difficulty),
  *   Collisions (soft | ghost, damage: off | low | high), Handling Parity (open | simfun | pro)
  * - Synchronized RTT/2 clock, authoritative 5-red-lights timestamp, host-synced AI fill bots & automatic host migration!
@@ -37,6 +38,11 @@ const STALE_GHOST_MS = 320;
 const HIGH_PING_GHOST_MS = 280;
 const MAX_WS_BACKPRESSURE_BYTES = 32 * 1024;
 const PODIUM_RETURN_DELAY_MS = 6400;     // 6.0s podium countdown + 0.4s grace
+const QUALI_LEAD_MS = 8000;              // time to load the circuit and roll towards the line, the same for everyone
+const QUALI_AFTER_FIRST_MS = 45_000;     // the others get this long once the first driver has set a time
+const QUALI_MAX_MS = 210_000;            // a driver who never reaches the line does not hold up the rest
+const QUALI_TO_LIGHTS_OUT_MS = 15_000;   // from the last flying lap to lights out
+const AI_CARS = 9;
 const FIRST_FINISHER_GRACE_MS = 25_000;  // finish race cleanly if last racer is way behind / AFK
 const CAR_HIT_PAIR_COOLDOWN_MS = 55;
 const MAX_LEGAL_SPEED_MPS = 114; // ~410 km/h anti-cheat sanity ceiling
@@ -185,6 +191,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiDifficulty: 'club',
     collisions: 'soft',
     damage: 'off',
+    qualifying: false,
     handlingParity: 'open',
   };
   const visibility = raw.visibility === 'private' ? 'private' : raw.visibility === 'public' ? 'public' : base.visibility;
@@ -196,6 +203,7 @@ function sanitizeConfig(raw = {}, prev = null) {
   const aiDifficulty = ALLOWED_AI_DIFF.has(raw.aiDifficulty) ? raw.aiDifficulty : base.aiDifficulty;
   const collisions = ALLOWED_COLLISIONS.has(raw.collisions) ? raw.collisions : base.collisions;
   const damage = ALLOWED_DAMAGE.has(raw.damage) ? raw.damage : base.damage;
+  const qualifying = typeof raw.qualifying === 'boolean' ? raw.qualifying : Boolean(base.qualifying);
   const handlingParity = ALLOWED_PARITY.has(raw.handlingParity) ? raw.handlingParity : base.handlingParity;
   const defaultName =
     trackId === 'monaco'
@@ -218,6 +226,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiDifficulty,
     collisions,
     damage,
+    qualifying,
     handlingParity,
   };
 }
@@ -286,6 +295,7 @@ function serializeRoomSummary(room) {
     aiDifficulty: room.config.aiDifficulty,
     collisions: room.config.collisions,
     damage: room.config.damage,
+    qualifying: room.config.qualifying,
     handlingParity: room.config.handlingParity,
     humanCount: room.players.size,
     maxPlayers: MAX_GRID_SIZE,
@@ -326,7 +336,27 @@ function serializeRoomDetail(room) {
     chat: room.chat.slice(-24),
     raceMeta: room.raceMeta,
     results: room.results,
+    quali: room.quali
+      ? { goEpochMs: room.quali.goEpochMs, lightsOutEpochMs: room.quali.lightsOutEpochMs, rows: qualifyingOrder(room) }
+      : null,
   };
+}
+
+/**
+ * Everyone in the order they will start: lap times first, then whoever has none. Each row is either a driver in the
+ * room or one of the nine AI cars (`ai`: which one), so every computer puts the same car on the same grid box.
+ */
+function qualifyingOrder(room) {
+  const rows = [...room.players.values()].map((p) => ({
+    id: p.id, code: p.driver.code, livery: p.driver.livery, lapSec: p.qualiSec, done: p.qualiDone,
+  }));
+  if (room.config.aiFill) {
+    for (let ai = room.players.size - 1; ai < AI_CARS; ai++) {
+      rows.push({ ai, lapSec: room.quali?.aiTimes?.[ai] ?? null, done: true });
+    }
+  }
+  const timed = rows.filter((r) => r.lapSec).sort((a, b) => a.lapSec - b.lapSec);
+  return [...timed, ...rows.filter((r) => !r.lapSec && r.ai !== undefined), ...rows.filter((r) => !r.lapSec && r.ai === undefined)];
 }
 
 function broadcastRoomJson(room, msg, excludeId = null) {
@@ -381,7 +411,7 @@ function createRoom(hostClient, rawConfig) {
   const room = {
     id: genId('room'),
     code,
-    status: 'lobby', // 'lobby' | 'lights' | 'racing' | 'finished'
+    status: 'lobby', // 'lobby' | 'quali' | 'grid' | 'lights' | 'racing' | 'finished'
     hostId: hostClient.id,
     config,
     createdAt: Date.now(),
@@ -392,6 +422,8 @@ function createRoom(hostClient, rawConfig) {
     serverSeq: 0,
     raceMeta: null,
     results: null,
+    quali: null, // while qualifying: { goEpochMs, lightsOutEpochMs, aiTimes, firstDone }
+    qualiTimer: null,
     autoLobbyTimer: null,
     finishGraceTimer: null,
   };
@@ -410,6 +442,8 @@ function createRoom(hostClient, rawConfig) {
 
 function clearRoomTimers(room) {
   if (!room) return;
+  clearTimeout(room.qualiTimer);
+  room.qualiTimer = null;
   if (room.autoLobbyTimer) {
     clearTimeout(room.autoLobbyTimer);
     room.autoLobbyTimer = null;
@@ -463,6 +497,8 @@ function addClientToRoom(client, room) {
   client.pitStops = 0;
   client.stints = [client.driver.compound || 'soft'];
   client.lastStateAt = 0;
+  client.qualiSec = null;
+  client.qualiDone = false;
 
   // Enforce handling parity immediately when locked
   if (room.config.handlingParity === 'simfun') client.driver.handling = 'simfun';
@@ -508,6 +544,7 @@ function removeClientFromCurrentRoom(client) {
   }
 
   broadcastRoomJson(room, { type: 'room_state', room: serializeRoomDetail(room) });
+  if (room.status === 'quali') checkQualifyingDone(room);
   // If everyone still in the room has already crossed the finish line, finalize & schedule auto-return!
   if (room.status === 'racing' && room.players.size > 0 && Array.from(room.players.values()).every((p) => p.finished)) {
     finalizeRoomAndScheduleLobby(room);
@@ -515,13 +552,66 @@ function removeClientFromCurrentRoom(client) {
   scheduleDirectoryBroadcast();
 }
 
-function startRoomRace(room) {
+const lightsHoldSec = () => Number((0.75 + crypto.randomInt(0, 1400) / 1000).toFixed(3));
+
+/** One flying lap each, at the same time, for the order on the grid. */
+function startQualifying(room) {
   if (room.status !== 'lobby') return;
   clearRoomTimers(room);
   const now = Date.now();
-  const holdDurationSec = Number((0.75 + crypto.randomInt(0, 1400) / 1000).toFixed(3));
-  const lightsStartEpochMs = now + 1300;
-  const lightsOutEpochMs = lightsStartEpochMs + 5000 + Math.round(holdDurationSec * 1000);
+  room.status = 'quali';
+  room.carStates.clear();
+  room.results = null;
+  room.raceMeta = null;
+  room.quali = { goEpochMs: now + QUALI_LEAD_MS, lightsOutEpochMs: null, aiTimes: null, firstDone: false };
+  for (const p of room.players.values()) {
+    p.qualiSec = null;
+    p.qualiDone = false;
+  }
+  room.qualiTimer = setTimeout(() => endQualifying(room), QUALI_LEAD_MS + QUALI_MAX_MS);
+  broadcastRoomJson(room, { type: 'quali_start', serverNowMs: now, room: serializeRoomDetail(room) });
+  scheduleDirectoryBroadcast();
+}
+
+function checkQualifyingDone(room) {
+  const all = [...room.players.values()];
+  if (all.every((p) => p.qualiDone)) {
+    endQualifying(room);
+    return;
+  }
+  if (!room.quali.firstDone && all.some((p) => p.qualiSec)) {
+    room.quali.firstDone = true;
+    clearTimeout(room.qualiTimer);
+    room.qualiTimer = setTimeout(() => endQualifying(room), QUALI_AFTER_FIRST_MS);
+  }
+  broadcastRoomJson(room, { type: 'quali_update', room: serializeRoomDetail(room) });
+}
+
+/** Lights out comes 15 s after the last lap, start lights included, so the cars go to the grid about half way there. */
+function endQualifying(room) {
+  if (!rooms.has(room.id) || room.status !== 'quali') return;
+  clearRoomTimers(room);
+  room.status = 'grid';
+  for (const p of room.players.values()) p.qualiDone = true;
+  const lightsOutEpochMs = Date.now() + QUALI_TO_LIGHTS_OUT_MS;
+  const holdDurationSec = lightsHoldSec();
+  room.quali.lightsOutEpochMs = lightsOutEpochMs;
+  const toGridMs = QUALI_TO_LIGHTS_OUT_MS - 1300 - 5000 - Math.round(holdDurationSec * 1000);
+  room.qualiTimer = setTimeout(() => {
+    if (rooms.has(room.id) && room.status === 'grid') startRoomRace(room, { lightsOutEpochMs, holdDurationSec });
+  }, toGridMs);
+  broadcastRoomJson(room, { type: 'quali_end', room: serializeRoomDetail(room) });
+}
+
+/** `planned`: the start that follows qualifying, whose time was already announced. */
+function startRoomRace(room, planned = null) {
+  if (room.status !== (planned ? 'grid' : 'lobby')) return;
+  clearRoomTimers(room);
+  const now = Date.now();
+  const holdDurationSec = planned?.holdDurationSec ?? lightsHoldSec();
+  const lightsOutEpochMs = planned?.lightsOutEpochMs ?? now + 1300 + 5000 + Math.round(holdDurationSec * 1000);
+  const lightsStartEpochMs = lightsOutEpochMs - 5000 - Math.round(holdDurationSec * 1000);
+  const order = planned ? qualifyingOrder(room) : null;
 
   room.status = 'lights';
   room.carStates.clear();
@@ -531,7 +621,7 @@ function startRoomRace(room) {
   // Re-pack slotIds cleanly 0..humanCount-1 so grid boxes are neat from P1 down!
   const list = Array.from(room.players.values()).sort((a, b) => a.slotId - b.slotId);
   list.forEach((p, idx) => {
-    p.slotId = idx;
+    p.slotId = order ? order.findIndex((r) => r.id === p.id) : idx; // after qualifying, people and AI cars are mixed
     p.finished = false;
     p.finishTimeSec = null;
     p.bestLapSec = null;
@@ -549,7 +639,9 @@ function startRoomRace(room) {
     holdDurationSec,
     mandatoryPit: room.config.laps >= 18,
     gridCount: room.config.aiFill ? MAX_GRID_SIZE : room.players.size,
+    aiGrid: order ? order.map((r) => r.ai ?? null) : null, // which AI car stands on each grid box
   };
+  room.quali = null;
 
   broadcastRoomJson(room, {
     type: 'race_start',
@@ -566,6 +658,7 @@ function returnRoomToLobby(room) {
   room.hitCooldowns.clear();
   room.raceMeta = null;
   room.results = null;
+  room.quali = null;
   for (const p of room.players.values()) {
     p.ready = false;
     p.finished = false;
@@ -752,6 +845,7 @@ wss.on('connection', (ws, req) => {
       const now = Date.now();
       const isHost = room.hostId === client.id;
       const relayCars = [];
+      const humanSlots = new Set([...room.players.values()].map((p) => p.slotId));
       for (const rec of decoded.cars) {
         // Anti-cheat sanity clamp on speed & world velocity
         if (!Number.isFinite(rec.speed) || rec.speed > MAX_LEGAL_SPEED_MPS) {
@@ -766,7 +860,7 @@ wss.on('connection', (ws, req) => {
         if (rec.isAI) {
           // Only current authoritative Room Host may publish AI-fill bot states!
           if (!isHost || !room.config.aiFill) continue;
-          if (rec.slotId < room.players.size || rec.slotId >= MAX_GRID_SIZE) continue;
+          if (humanSlots.has(rec.slotId) || rec.slotId >= MAX_GRID_SIZE) continue;
           const prev = room.carStates.get(rec.slotId);
           if (prev) {
             const dMs = (rec.simTimeMs - prev.simTimeMs) | 0;
@@ -980,7 +1074,29 @@ wss.on('connection', (ws, req) => {
       case 'start_race': {
         const room = rooms.get(client.roomId);
         if (!room || room.hostId !== client.id || room.status !== 'lobby') return;
-        startRoomRace(room);
+        if (room.config.qualifying) startQualifying(room);
+        else startRoomRace(room);
+        break;
+      }
+
+      case 'quali_ai': {
+        // The AI cars do not drive a lap: the host works out their times from their pace, once
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'quali' || room.hostId !== client.id || room.quali.aiTimes) return;
+        const times = Array.isArray(msg.times) ? msg.times.map(Number) : [];
+        if (times.length !== AI_CARS || !times.every((v) => v > 38 && v < 600)) return;
+        room.quali.aiTimes = times;
+        break;
+      }
+
+      case 'quali_lap': {
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'quali' || client.qualiDone) return;
+        const lapSec = Number(msg.lapSec);
+        const elapsedSec = (Date.now() - room.quali.goEpochMs) / 1000;
+        client.qualiSec = lapSec > 38 && lapSec < 600 && lapSec <= elapsedSec + 3 ? Number(lapSec.toFixed(3)) : null;
+        client.qualiDone = true;
+        checkQualifyingDone(room);
         break;
       }
 

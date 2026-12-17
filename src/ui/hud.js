@@ -559,7 +559,7 @@ export class TelemetryHUD {
     if (this._posFlashTimer > 0) this._posFlashTimer = Math.max(0, this._posFlashTimer - dt);
 
     if (this.elPos) {
-      setText(this.elPos, prox.active ? `P${prox.pos}` : 'TT');
+      setText(this.elPos, prox.active ? `P${prox.pos}` : this.qualifying ? 'Q' : 'TT');
     }
     if (this.elPosTotal) {
       setText(this.elPosTotal, prox.active ? `/${prox.totalCars}` : '');

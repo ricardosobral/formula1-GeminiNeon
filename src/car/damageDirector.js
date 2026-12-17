@@ -166,7 +166,8 @@ export class DamageDirector {
     if (!worst || worst.amount < 0.12) return;
     this._sayWait = 2.5;
     const state = worst.amount >= WING_GONE ? (worst.part === 'wing' || worst.part === 'rear' ? 'LOST' : 'BROKEN') : 'DAMAGED';
-    const advice = worst.amount >= 0.35 ? ' — BOX FOR REPAIRS' : '';
+    const feel = worst.amount < 0.35 ? '' : worst.part === 'wing' ? ' — NOSE RUNS WIDE' : worst.part === 'rear' ? ' — LOOSE REAR' : '';
+    const advice = worst.amount < 0.35 ? '' : feel ? `${feel}, BOX` : ' — BOX FOR REPAIRS';
     this.app.hud.showToast(`⚠ ${worst.name.toUpperCase()} ${state}${advice}`, 2.6);
     if (this.app.race?.isRace && state !== 'DAMAGED') {
       this.app.race.events.push({ lap: this.app.race.displayLap, kind: 'warn', text: `💥 ${worst.name.toUpperCase()} ${state}` });

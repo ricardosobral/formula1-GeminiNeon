@@ -1,5 +1,5 @@
 // Game-style main menu controller: circuit carousel (3 visible, rotates through all),
-// session mode cards (Just Drive / Race / Full Weekend), step-2 session setup, and the in-session pause menu.
+// session mode cards (Just Drive / Race / Full weekend), step-2 session setup, and the in-session pause menu.
 // All game state still lives in the app; this module only drives the menu views and calls existing app hooks.
 import { FastestLaps } from './fastestLaps.js';
 import { TRACK_CATALOG, loadTrackDefinition } from '../track/trackRegistry.js';
@@ -207,8 +207,8 @@ export class MainMenu {
   }
 
   openMode(mode) {
-    if (mode !== 'drive' && mode !== 'race') return;
-    const session = mode === 'race' ? 'race' : this.driveSub;
+    if (mode !== 'drive') this.app.quali.choose(mode === 'weekend');
+    const session = mode === 'drive' ? this.driveSub : 'race';
     this.app._setSessionUI?.(session);
     this.setView('setup');
     this._refreshTexts();
@@ -216,7 +216,7 @@ export class MainMenu {
 
   /** Keep mode cards / setup panel in sync with the app session (also fired by cloud-synced settings). */
   onSessionChanged(session) {
-    this.mode = session === 'race' ? 'race' : 'drive';
+    this.mode = session !== 'race' ? 'drive' : this.app.quali.chosen ? 'weekend' : 'race';
     if (session === 'trackday' || session === 'timetrial') {
       this.driveSub = session;
       try {
@@ -229,11 +229,13 @@ export class MainMenu {
     this.root.dataset.mode = this.mode;
     document.getElementById('mode-drive')?.classList.toggle('active', this.mode === 'drive');
     document.getElementById('mode-race')?.classList.toggle('active', this.mode === 'race');
+    document.getElementById('mode-weekend')?.classList.toggle('active', this.mode === 'weekend');
     this._refreshTexts();
   }
 
   _modeLabel() {
     const s = this.app.sessionMode;
+    if (this.app.quali.active) return 'QUALIFYING';
     return s === 'race' ? 'GRAND PRIX' : s === 'timetrial' ? 'TIME TRIAL' : 'TRACK DAY';
   }
 
@@ -241,7 +243,7 @@ export class MainMenu {
     if (!this.root) return;
     const shown = this.tracks[this.index] || this.tracks[0];
     const title = document.getElementById('gm-setup-title');
-    if (title) title.textContent = this.mode === 'race' ? 'Race setup' : 'Just drive around';
+    if (title) title.textContent = { race: 'Race setup', weekend: 'Full weekend', drive: 'Just drive around' }[this.mode];
     const pTrack = document.getElementById('gm-pause-track');
     if (pTrack) pTrack.textContent = this.app.track?.shortName || shown.shortName;
     const pMode = document.getElementById('gm-pause-mode');
@@ -260,7 +262,7 @@ export class MainMenu {
       return;
     }
     btn.disabled = false;
-    btn.textContent = this.mode === 'race' ? 'START RACE' : 'DRIVE';
+    btn.textContent = { race: 'START RACE', weekend: 'START QUALIFYING', drive: 'DRIVE' }[this.mode];
   }
 
   setControlsOpen(open) {
@@ -315,9 +317,7 @@ export class MainMenu {
 
     document.getElementById('mode-drive')?.addEventListener('click', () => this.openMode('drive'));
     document.getElementById('mode-race')?.addEventListener('click', () => this.openMode('race'));
-    document.getElementById('mode-weekend')?.addEventListener('click', () => {
-      this.app.hud?.showToast('FULL WEEKEND — PRACTICE, QUALIFYING & RACE — COMING SOON', 2.2);
-    });
+    document.getElementById('mode-weekend')?.addEventListener('click', () => this.openMode('weekend'));
     document.getElementById('btn-setup-back')?.addEventListener('click', () => this.setView('home'));
 
     document.getElementById('btn-open-controls')?.addEventListener('click', () => this.setControlsOpen(!this._controlsOpen()));

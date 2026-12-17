@@ -293,6 +293,12 @@ export class MultiplayerClient {
           }
           this._emit(msg);
           break;
+        case 'quali_start':
+        case 'quali_update':
+        case 'quali_end':
+          this.room = msg.room;
+          this._emit(msg);
+          break;
         case 'race_start':
           this.room = msg.room;
           this.buffers.clear();
@@ -407,6 +413,16 @@ export class MultiplayerClient {
 
   startRace() {
     this._sendJson({ type: 'start_race' });
+  }
+
+  /** Our flying lap in seconds, or null without a valid time. */
+  sendQualiLap(lapSec) {
+    this._sendJson({ type: 'quali_lap', lapSec });
+  }
+
+  /** Host only: the lap times of the nine AI cars. */
+  sendQualiAiTimes(times) {
+    this._sendJson({ type: 'quali_ai', times });
   }
 
   returnToLobby() {

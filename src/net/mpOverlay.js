@@ -57,6 +57,7 @@ export class MultiplayerOverlay {
       aiDifficulty: 'club',
       collisions: 'soft',
       damage: 'off',
+      qualifying: false,
       handlingParity: 'open',
     };
     this.pendingInviteCode = null;
@@ -141,6 +142,7 @@ export class MultiplayerOverlay {
           this._showBanner(evt.message || 'Multiplayer request failed.', 'warn');
           this.render();
           break;
+        case 'quali_start':
         case 'race_start':
           this.close();
           this.cb.onEnterRace(evt.room);
@@ -243,6 +245,7 @@ export class MultiplayerOverlay {
     bindPills('mp-aifill-pills', 'aiFill', (v) => v === 'true');
     bindPills('mp-aidiff-pills', 'aiDifficulty');
     bindPills('mp-coll-pills', 'collisions');
+    bindPills('mp-quali-pills', 'qualifying', (v) => v === 'true');
     bindPills('mp-damage-pills', 'damage');
     bindPills('mp-parity-pills', 'handlingParity');
 
@@ -337,6 +340,7 @@ export class MultiplayerOverlay {
     bindRoomSel('mp-room-aifill', 'aiFill', (v) => v === 'true');
     bindRoomSel('mp-room-aidiff', 'aiDifficulty');
     bindRoomSel('mp-room-coll', 'collisions');
+    bindRoomSel('mp-room-quali', 'qualifying', (v) => v === 'true');
     bindRoomSel('mp-room-damage', 'damage');
     bindRoomSel('mp-room-parity', 'handlingParity');
 
@@ -466,7 +470,7 @@ export class MultiplayerOverlay {
       .map((r) => {
         const isOpen = r.status === 'lobby' && r.humanCount < r.maxPlayers;
         const statusCls = r.status === 'lobby' ? 'open' : 'racing';
-        const statusLbl = r.status === 'lobby' ? 'IN PADDOCK' : r.status === 'lights' ? 'LIGHTS' : 'RACING';
+        const statusLbl = r.status === 'lobby' ? 'IN PADDOCK' : r.status === 'lights' ? 'LIGHTS' : r.status === 'quali' || r.status === 'grid' ? 'QUALIFYING' : 'RACING';
         const trackLbl = TRACK_LABELS[r.trackId] || r.trackId;
         const aiLbl = r.aiFill ? `AI FILL (${String(r.aiDifficulty || 'club').toUpperCase()})` : 'HUMANS ONLY';
         const dmgLbl = r.damage === 'high' ? ' • HIGH DAMAGE' : r.damage === 'low' ? ' • LOW DAMAGE' : '';
@@ -483,7 +487,7 @@ export class MultiplayerOverlay {
               `</div>` +
               `<div class="mp-lc-tags mono">` +
                 `<span>${trackLbl}</span>` +
-                `<span>${r.laps}L${pitTag}</span>` +
+                `<span>${r.qualifying ? 'QUALIFYING + ' : ''}${r.laps}L${pitTag}</span>` +
                 `<span>${aiLbl}</span>` +
                 `<span>${collLbl}</span>` +
                 `<span>${parLbl}</span>` +
@@ -535,6 +539,7 @@ export class MultiplayerOverlay {
     setSel('mp-room-aifill', cfg.aiFill);
     setSel('mp-room-aidiff', cfg.aiDifficulty);
     setSel('mp-room-coll', cfg.collisions);
+    setSel('mp-room-quali', Boolean(cfg.qualifying));
     setSel('mp-room-damage', cfg.damage || 'off');
     setSel('mp-room-parity', cfg.handlingParity);
 

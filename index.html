@@ -89,10 +89,9 @@
               <span class="gm-mode-name">Race</span>
               <span class="gm-mode-desc">Standing start against nine AI cars.</span>
             </button>
-            <button id="mode-weekend" class="gm-mode gm-mode-soon" data-mode="weekend" aria-disabled="true">
+            <button id="mode-weekend" class="gm-mode" data-mode="weekend">
               <span class="gm-mode-name">Full weekend</span>
-              <span class="gm-mode-desc">Practice, qualifying and race.</span>
-              <span class="gm-mode-note">Coming soon</span>
+              <span class="gm-mode-desc">One qualifying lap sets the grid, then you race.</span>
             </button>
           </div>
         </section>
@@ -1263,6 +1262,39 @@
       </div>
     </div>
 
+    <!-- Race weekend: the countdown before the flying lap, and the results of qualifying -->
+    <div id="quali-countdown" class="quali-countdown hidden" aria-live="assertive">
+      <span>You take over in</span><strong class="mono">6</strong>
+    </div>
+    <div id="quali-results" class="quali-results hidden" role="dialog" aria-labelledby="quali-track">
+      <div class="ql-card">
+        <div class="ql-head">
+          <span id="quali-pos" class="ql-big mono"></span>
+          <div>
+            <h2 id="quali-track"></h2>
+            <div id="quali-lap" class="ql-lap mono"></div>
+            <p id="quali-note"></p>
+          </div>
+        </div>
+        <div class="ql-cols">
+          <section>
+            <h3>Starting grid</h3>
+            <div id="quali-grid"></div>
+          </section>
+          <section>
+            <h3>Fastest of all drivers</h3>
+            <div id="quali-world"></div>
+            <p id="quali-world-note" class="ql-note"></p>
+          </section>
+        </div>
+        <div class="ql-foot">
+          <span id="quali-clock" class="ql-clock"></span>
+          <button id="btn-quali-wait" class="pill">Wait</button>
+          <button id="btn-quali-start" class="btn-primary">START RACE</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Multiplayer-Only End-of-Race Podium Celebration (6s auto-return to Paddock Room) -->
     <div id="mp-podium-overlay" class="overlay mp-podium-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mp-pod-title">
       <div class="mp-pod-card f1-panel">
@@ -1577,6 +1609,14 @@
               </div>
 
               <div class="mp-field mp-span2">
+                <label>QUALIFYING</label>
+                <div class="pill-row" id="mp-quali-pills">
+                  <button class="pill active" data-val="false">No qualifying</button>
+                  <button class="pill" data-val="true">One lap each, then the race</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
                 <label>CAR DAMAGE</label>
                 <div class="pill-row" id="mp-damage-pills">
                   <button class="pill active" data-val="off">No damage</button>
@@ -1640,6 +1680,7 @@
                   <label><span>AI Padding</span><select id="mp-room-aifill"><option value="true">Auto-Fill to 10</option><option value="false">Humans Only</option></select></label>
                   <label><span>AI Level</span><select id="mp-room-aidiff"><option value="rookie">Rookie</option><option value="club">Club</option><option value="pro">Pro</option><option value="legend">Legend</option></select></label>
                   <label><span>Collisions</span><select id="mp-room-coll"><option value="realistic">Realistic (Full Push &amp; Spin)</option><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
+                  <label><span>Qualifying</span><select id="mp-room-quali"><option value="false">No qualifying</option><option value="true">One lap each</option></select></label>
                   <label><span>Car Damage</span><select id="mp-room-damage"><option value="off">No damage</option><option value="low">Low damage</option><option value="high">High damage</option></select></label>
                   <label><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
                 </div>
