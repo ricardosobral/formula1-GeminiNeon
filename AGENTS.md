@@ -1,0 +1,175 @@
+# Project memory for AI assistants
+
+Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
+has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
+sources. Last updated **2026-12-17**, at commit `24c9411`.
+
+**Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
+other personal details in it.
+
+## Where things stand
+
+F1 GeminiNeon is a browser Formula 1 game: Three.js r172, Vite 6, plain JavaScript modules, no framework. Nearly
+everything (cars, circuits, textures, sounds) is generated in code; the one model file is the Senna helmet.
+
+- **Live game:** https://formula1-gemini-neon.vercel.app, deployed from `main`. The owner shares this link with friends.
+- **Live multiplayer server:** Google Cloud Run, running `server/` as of `24c9411`.
+- **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco.
+- **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
+
+Most recent work, newest first:
+
+1. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
+2. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+3. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+4. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+5. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+
+### Open items
+
+- **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
+  board need it. Posting a time while signed in has not been tested.
+- **Penalties have not been tried by real people online.** The limits (about 14 and 40 km/h) may need adjusting.
+  Computer-driven cars are never penalised, and there are no collision penalties outside races.
+- **Silverstone, Imola and Interlagos** have not been matched to real map data and onboard video. The owner said
+  references for them would come later.
+- **iPhone:** the game was reported unusable on one; memory was the likely cause and has been cut. There is no record of
+  a confirmed cause, and no test on a real phone by an AI.
+- Circuit switching still has hitches, mostly about 30 ms, now and then up to about 100 ms.
+- `README.md` is partly out of date: it still describes a single circuit, and not the newer features.
+
+## Rules from the owner
+
+- **A push to `main` is a public release.** Push only when the owner asks. The same goes for the multiplayer server and the
+  Firestore rules, each separately: approval for one is not approval for another, or for next time.
+- **Never use Sketchfab files, meshes or textures, or logo files.** Reference models are looked at, then rebuilt in code.
+  Lettering and emblems are drawn in code.
+- OpenStreetMap must stay credited in `CREDITS.md` and in the menu's line for Monaco and Monza.
+- Explain results in plain language, and say what was not tested.
+
+Preferences the owner has expressed:
+
+- Touching wheels is racing, not a crash. Effects must match the size of the hit; debris from small contacts stays small.
+- Subtle effects: boost and active aero are light trails, the tyre display is a slim overlay.
+- Spun cars should drive their way out, not turn round by themselves.
+- Grass and sand are slippery.
+- Steering lock at low speed in Monaco was tuned over several rounds. Do not change it casually.
+- Circuits are judged by eye against onboard video. Frame rate matters.
+- Touch controls: left thumb accelerates and brakes, right thumb steers.
+
+## Run, build, deploy
+
+```bash
+npm install
+npm run dev        # http://localhost:5173 (fixed port)
+npm run build
+```
+
+- **Game:** pushing `main` deploys it on Vercel in about 20 seconds. Check the commit's `Vercel` status, then load the page.
+- **Multiplayer locally:** `cd server && npm install && npm start` (port 8080; `PORT` changes it). On localhost the game
+  connects to it by itself; `?mp=ws://127.0.0.1:8099` picks another.
+- **Multiplayer server:** project `formula1-gemini-neon-rs`, region `europe-west1`, service `f1-gemini-neon-mp`. Always pass
+  `--project`, the machine's default may differ. `deploy-gcp.sh` failed in December 2026 on an unknown `sandboxes` field.
+  What worked: `gcloud builds submit ./server --tag <image>:<commit>`, then `gcloud run services replace` with the
+  service's current settings and the new image. Keep the instance limit at 1: rooms live in memory. First check `/health`
+  for people online, since a new version ends running races. The revision before the current one is `00005-qq4`.
+- Deploy the server before the game when the messages between them change, and let each cope with an older other side.
+
+## Where to find things
+
+| Area | Files |
+| :--- | :--- |
+| Main loop, race, pits, contacts, results, replay, cameras | `src/main.js` (very large; search rather than read) |
+| Car physics, 240 steps a second | `src/physics/f1Physics.js` |
+| Rivals and ghost car | `src/car/aiAndGhost.js` |
+| Car model and liveries | `src/car/carModel.js`, `fia2026BodyV2.js` (body sections), `refShapeParts.js` (wings, fin), `teamDecals.js` |
+| Damage | `src/car/damage.js` (rules), `damageDirector.js` (game side), `src/scene/crashDebris.js` (strength of a hit, debris) |
+| Penalties | `src/race/stewards.js`, `_givePenalty` and `_judgeContact` in `src/main.js` |
+| Qualifying | `src/race/qualifying.js` |
+| Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js` |
+| Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js`, `monacoCity.js` |
+| Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
+| Display and menu | `src/ui/hud.js`, `mainMenu.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
+| Phones | `src/phone.js`, `src/input/touchControls.js` |
+| Sign-in and saved data | `src/services/profileStore.js`, `firebase.js`, `firestore.rules` |
+
+## How the newest parts work
+
+**Switching circuit** (`selectTrack`). The road, world and scenery builders are generators: they `yield` so that the work is
+spread over frames while the old circuit stays on screen. Then textures and shaders are prepared, everything is swapped in
+one step, and a still picture of the old view fades out (`crossfade.js`). A newer choice drops an unfinished build. On
+phones the old circuit is removed first, because there is no memory for two. New building code needs `yield`s in long loops.
+
+**Weather.** Each circuit has a default in `trackRegistry.js`. A player's own choice is kept per circuit in the browser and
+deliberately not synced through the account. A room's weather applies only to that race.
+
+**Penalties.** +5 s from about 4 m/s of closing speed, or for slowing down by pushing the car ahead; +10 s from 11 m/s. A
+speed difference along the road counts against the car behind, sideways movement against whoever moved across; 65% of the
+closing must be one driver's doing. Hitting a spinning or nearly stopped car, or whatever you hit within 2.5 s of being hit
+yourself, is excused. Each player's game judges only its own driver; the server counts the seconds and tells the others.
+
+**Online in general.** Each game drives its own car. The host also drives the computer cars. A hit is sent to the owner of the
+car that was struck, which then applies it. Qualifying runs on the server's clock, and the race starts 15 s after the last lap.
+
+**Track positions.** `s` is metres along the lap. `track.sampleSmoothAtS(s)` gives the position, forward (`fx`, `fz`), right
+(`rx`, `rz`) and half width (`hw`). A car's forward direction is `(sin yaw, cos yaw)`.
+
+**Circuit options** in `TRACK_DEF`: `drive` (gears, drag, brakes, power, traction, for player and rivals), `racingLine`,
+`pavedVerge`.
+
+## Testing
+
+There is no test suite. Useful tools in `tools/ai/`:
+
+| Tool | What it does |
+| :--- | :--- |
+| `stewards-test.mjs` | Who is at fault in 14 made-up crashes |
+| `server-test.mjs` | Two simulated drivers go through a room on the local server |
+| `drive-lap.mjs <circuit> <pace>` | Drives laps on the real physics in Node. Pace 0.85 in Monaco gives about 75 to 76 s, on the road |
+| `track-fingerprint.mjs` | A checksum per circuit, to prove that a rewrite changed no road |
+| `webview-test.swift` | macOS only: runs the game in Safari's engine, runs JavaScript at given seconds, saves pictures |
+
+```bash
+swiftc tools/ai/webview-test.swift -o /tmp/webview-test
+/tmp/webview-test "http://localhost:5173/?phone=0" 1280 720 /tmp/shot "9:return document.title" "12:return 1"
+```
+
+- It calls itself an iPhone, so without `?phone=0` you see phone quality. Add a spare last step: it can quit before the
+  final one, and its pictures lag about one step behind.
+- To reach the game object from a test, add `window.__G = this; // TEMPDEBUG` in the constructor in `src/main.js`, and
+  **remove it before committing**. `window.__INTERLAGOS__` is always there (cameras, weather, pause, start-up times).
+- Address options: `?track=monaco`, `?phone=0` or `1`, `?touch=1`, `?profile=1` (frame times), `?mp=ws://…`, `?join=CODE`,
+  `?shot=…` for still scenes such as `grid_start`, `cockpit`, `pit_box_service`, `crash_debris`, `body_rest`, `race_finish`
+  (search `shot ===` in `src/main.js`).
+- `car-studio.html` shows a car on its own.
+- For online work, run two windows against a local server.
+
+## Traps already met
+
+**Frame rate**
+- Draw calls cost time; triangles hardly do (measured on an M5 MacBook, weaker machines were not measured).
+- The frame drops the owner saw came from the on-screen display, not the 3D picture. Use `setText` and `setClass` in `hud.js`,
+  which write only changes, and no blurs or filter shadows on moving parts.
+- Measure the live loop with `requestAnimationFrame` intervals. `gl.finish()` does not wait in Chrome, reading a pixel every
+  frame distorts the result, and GPU timer queries are unusable on Apple chips.
+- Load on the machine makes timings swing two to three times. Alternate old and new rather than measuring them minutes
+  apart, and close other copies of the game.
+
+**Cars**
+- Wheels are skinned to bones. Hide one with `carModel.setWheelVisible(i, on)`, not `spinPivot.visible`.
+- Compile shaders with the composer's `renderTarget1` bound, or they are compiled again on the first frame.
+
+**Circuits**
+- `track.sampleTerrainElevation` walks the whole lap on every call. Never call it thousands of times; use a grid.
+- Moving a road means remapping every `s` value: kerbs, stands, boards, cameras, pits, shots.
+- After adding scenery, check that nothing blocks the road, or the view from `track.tvCameras`. Use a building's real foot
+  for clearance: in Monaco, towers on a lower street can reach through an upper one.
+- A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
+- To match another circuit to reality, follow Monaco and Monza: road line from OpenStreetMap, speeds and gears from an
+  onboard video, then kerbs, walls and scenery. Check that a video really shows the circuit it is said to.
+
+**Phones**
+- Keep memory low: about 300 MB, down from 800. New large canvas textures must go through `slimTextures`.
+
+**Server**
+- It must accept messages from older games, and it checks and limits every value a game sends.

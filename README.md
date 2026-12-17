@@ -2,6 +2,8 @@
 
 A 3D Formula 1 driving simulator set at **Autódromo José Carlos Pace (Interlagos)** in São Paulo, Brazil (`4.309 km`, 15 turns, counter-clockwise, ~43 m elevation drop), built with **Three.js**, **Vite**, a **240 Hz 4-wheel combined-slip Pacejka physics engine**, custom **WebAudio V6 Turbo / Classic V10 engine synth**, and an **F1 2026 broadcast HUD**.
 
+> **Working on this project, as a person or an AI?** Start with [AGENTS.md](AGENTS.md): current state, decisions, testing and known traps.
+
 ## Highlights
 - **Interlagos Circuit (`4.309 km`):** Smooth Catmull-Rom spline with elevation profile, kerbs, runoff/gravel traps, two-sided solid pit-lane wall, illuminated pit complex & `BOX #12` stall, grandstands, overhead sponsor bridges, Guarapiranga lakes, São Paulo skyline, dynamic racing line (`Off / Corners / Full`), and baked `2048×1024` HalfFloat HDR sky (`Sun / Golden / Overcast`).
 - **240 Hz Physics & 2026 FIA Regulations:**
