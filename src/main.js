@@ -136,7 +136,7 @@ import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu, circuitLine } from './ui/mainMenu.js';
 import { isInMonzaOpenChicane } from './track/monzaChicane.js';
 import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
-import { PitCrewRig } from './scene/pitCrewRig.js';
+import { PitCrewRig, PIT_WHEEL_GUN_TIMES } from './scene/pitCrewRig.js';
 import {
   resolvePitConfig,
   PIT_LIMIT_MPS,
@@ -5677,7 +5677,17 @@ class InterlagosSim {
   _ensurePitCrewRig() {
     if (!this.pitCrewRig) {
       const pCfg = resolvePitConfig(this.track);
-      this.pitCrewRig = new PitCrewRig(this.scene, this.track, pCfg.playerBoxS, pCfg.workBoxOff, pCfg.side);
+      const rig = new PitCrewRig(this.scene, this.track, pCfg.playerBoxS, pCfg.workBoxOff, pCfg.side, this.carModel);
+      this.pitCrewRig = rig;
+      // Build its shaders while the car is still in the pit entry, instead of stopping the picture for them
+      if (this._shadersReady) {
+        rig.ready = false;
+        const show = () => { rig.ready = true; };
+        this.renderer.setRenderTarget(this.composer.renderTarget1);
+        this.renderer.compileAsync(rig.root, this.camera, this.scene).then(show, show);
+        this.renderer.setRenderTarget(null);
+        setTimeout(show, 2000);
+      }
     }
     return this.pitCrewRig;
   }
@@ -6023,7 +6033,7 @@ class InterlagosSim {
         pit.serviceTimer += dt;
       }
       // 4 crisp stereo-panned pneumatic F1 wheel-gun bursts timed to wheel detach & re-tighten!
-      const gunTimes = [0.22, 0.38, 1.66, 1.82];
+      const gunTimes = PIT_WHEEL_GUN_TIMES;
       const gunPans = [-0.72, 0.72, -0.72, 0.72];
       while (pit.gunsFired < 4 && pit.serviceTimer >= gunTimes[pit.gunsFired]) {
         this.audio.triggerWheelGun(gunPans[pit.gunsFired]);
@@ -6120,7 +6130,7 @@ class InterlagosSim {
 
     // Update lazy-loaded animated pit crew, jacks & wheel swap (0 draw calls once exited!)
     if (this.pitCrewRig) {
-      pit.jackLiftY = this.pitCrewRig.update(pit, this.carModel, pit.prevCompound || 'soft', pit.nextCompound || 'hard');
+      pit.jackLiftY = this.pitCrewRig.update(pit, this.carModel, pit.prevCompound || 'soft', pit.nextCompound || 'hard', dt);
     } else {
       pit.jackLiftY = 0;
     }
@@ -6896,6 +6906,7 @@ class InterlagosSim {
     rp.accum = 0;
     rp.recClock = 0;
     rp.cursorSec = 0;
+    rp.pitLog = [];
     this.damage?.clearLog();
     // Shrink back to 1 initial 60s chunk on new race so memory stays lean
     if (rp.chunks.length > 1) rp.chunks.length = 1;
@@ -6921,6 +6932,59 @@ class InterlagosSim {
     return `${mins}:${rem.toFixed(1).padStart(4, '0')}`;
   }
 
+  /** Keeps what the replay needs to show our pit stops: the crew is drawn from these few values. */
+  _recordPitStop(at) {
+    const { pit, replay: rp } = this;
+    const log = rp.pitLog || (rp.pitLog = []);
+    const last = log[log.length - 1];
+    if (pit.phase === 'none') {
+      if (last && last.phase !== 'none') log.push({ at, phase: 'none', next: last.next });
+      return;
+    }
+    const now = this.physics.setup.compound || 'soft';
+    log.push({
+      at, phase: pit.phase, s: pit.s, serviceTimer: pit.serviceTimer, serviceDuration: pit.serviceDuration,
+      repairLeft: pit.phase === 'service' ? pit.repairLeft || 0 : 0,
+      prev: pit.phase === 'entry' ? now : pit.prevCompound || now,
+      next: pit.nextCompound || 'hard',
+    });
+  }
+
+  /** Our tyres and, during a pit stop, the crew as they were at `at`. */
+  _replayPitStop(at, dt) {
+    const log = this.replay.pitLog;
+    const cm = this.carModel;
+    if (!log || !log.length) return;
+    let lo = -1;
+    let hi = log.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (log[mid].at <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    const a = log[lo];
+    const b = log[lo + 1];
+    const wear = (compound) => {
+      if (cm._pitSwappedCompound === compound) return;
+      cm.setCompound(compound);
+      cm._pitSwappedCompound = compound;
+    };
+    if (!a || a.phase === 'none') {
+      this.pitCrewRig?.hide(cm);
+      wear(a ? a.next : log[0].prev);
+      return;
+    }
+    const pit = { ...a };
+    if (b && b.phase === a.phase) {
+      const u = Math.max(0, Math.min(1, (at - a.at) / Math.max(1e-3, b.at - a.at)));
+      pit.serviceTimer += (b.serviceTimer - a.serviceTimer) * u;
+      pit.s += signedTrackDelta(a.s, b.s, this.track.totalLength) * u;
+    }
+    if (pit.phase === 'entry' || (pit.phase === 'service' && pit.serviceTimer < 1)) wear(pit.prev);
+    if (pit.phase === 'exit') wear(pit.next);
+    cm.root.position.y += this._ensurePitCrewRig().update(pit, cm, pit.prev, pit.next, dt);
+  }
+
   _recordReplayFrame(dt) {
     const rp = this.replay;
     if (!rp || rp.active || rp.count >= REPLAY_MAX_FRAMES) return;
@@ -6931,6 +6995,7 @@ class InterlagosSim {
     rp.accum = rp.accum >= step ? Math.min(step * 0.5, rp.accum - step) : 0;
 
     this.damage.record(rp.recClock);
+    this._recordPitStop(rp.recClock);
     const idx = rp.count;
     const ci = Math.floor(idx / REPLAY_CHUNK_FRAMES);
     if (ci >= rp.chunks.length) {
@@ -7303,6 +7368,12 @@ class InterlagosSim {
       });
       rp.savedLive = null;
     }
+    if (rp.pitLog?.length) {
+      this.carModel.setCompound(this.physics.setup.compound || 'soft');
+      this.carModel._pitSwappedCompound = null;
+      if (this.pit.phase === 'none') this.pitCrewRig?.hide(this.carModel);
+      else this.pitCrewRig?.update(this.pit, this.carModel, this.pit.prevCompound, this.pit.nextCompound, 0);
+    }
     this.damage.syncModels();
     this.carModel.syncFromPhysics(this.physics, this.simTime);
     if (this.pit && this.pit.jackLiftY) {
@@ -7573,6 +7644,7 @@ class InterlagosSim {
       cm.placeWheels(pp.roadWarp);
       cm.updateSuspensionLinks(rVisY, rRotX, rRotZ);
     }
+    this._replayPitStop(targetT, rp.playing ? dt * rp.speed : 0);
 
     // Sync all 9 rivals (remote humans & AI) cleanly to the exact interpolated replay frame!
     const cars = this.ai.cars;

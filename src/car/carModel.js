@@ -4710,6 +4710,68 @@ export class F1CarModel {
     if (this._wheelSkins) spin.scale.setScalar(visible ? 1 : 0);
   }
 
+  /**
+   * A copy of wheel `i` that can be carried about: the same shape and materials as the one on the car, with the
+   * markings of `compound`, and its centre at the origin. `shapes` lets a second copy share the first one's geometry.
+   */
+  takeWheel(i, compound, shapes = []) {
+    const hex = COMPOUND_HEX[compound] || COMPOUND_HEX.soft;
+    const wheel = new THREE.Group();
+    if (!shapes.length) {
+      const bone = this.wheelNodes[i].spinPivot;
+      for (const skin of this._wheelSkins || []) {
+        if (skin.material === this.sidewallBlurMat) continue;
+        const b = skin.skeleton.bones.indexOf(bone);
+        const src = skin.geometry;
+        const which = src.attributes.skinIndex;
+        const idx = src.index;
+        const from = new Map();
+        const index = [];
+        for (let k = 0; k < idx.count; k++) {
+          const v = idx.getX(k);
+          if (which.getX(v) !== b) continue;
+          if (!from.has(v)) from.set(v, from.size);
+          index.push(from.get(v));
+        }
+        if (!index.length) continue;
+        const geo = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(src.attributes)) {
+          if (name === 'skinIndex' || name === 'skinWeight') continue;
+          const n = attr.itemSize;
+          const out = new attr.array.constructor(from.size * n);
+          for (const [v, w] of from) for (let q = 0; q < n; q++) out[w * n + q] = attr.array[v * n + q];
+          geo.setAttribute(name, new THREE.BufferAttribute(out, n, attr.normalized));
+        }
+        geo.setIndex(index);
+        geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(skin.skeleton.boneInverses[b], skin.bindMatrix));
+        shapes.push({ geo, mat: skin.material, cast: skin.castShadow, order: skin.renderOrder });
+      }
+    }
+    const own = [];
+    for (const s of shapes) {
+      let mat = s.mat;
+      if (mat === this.sidewallMat || mat === this.wheelRingMat) {
+        mat = mat.clone();
+        if (s.mat === this.sidewallMat) mat.opacity = 1;
+        own.push({ mat, ring: s.mat === this.wheelRingMat });
+      }
+      const mesh = new THREE.Mesh(s.geo, mat);
+      mesh.castShadow = s.cast;
+      mesh.receiveShadow = true;
+      mesh.renderOrder = s.order;
+      wheel.add(mesh);
+    }
+    const setCompound = (key) => {
+      const h = COMPOUND_HEX[key] || hex;
+      for (const o of own) {
+        if (o.ring) o.mat.color.set(h);
+        else o.mat.map = getTireSidewallTexture(h);
+      }
+    };
+    setCompound(compound);
+    return { wheel, shapes, setCompound, dispose: () => { for (const o of own) o.mat.dispose(); } };
+  }
+
   /** Lacquer strength of every painted part: a livery may tone it down (liv.clearcoat), otherwise each keeps its own. */
   _applyPaintCoat(liv) {
     for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {

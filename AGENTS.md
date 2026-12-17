@@ -19,11 +19,12 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
-2. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
-3. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
-4. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
-5. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+1. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay.
+2. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
+3. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+4. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+5. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+6. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
 
 ### Open items
 
@@ -85,6 +86,7 @@ npm run build
 | Car model and liveries | `src/car/carModel.js`, `fia2026BodyV2.js` (body sections), `refShapeParts.js` (wings, fin), `teamDecals.js` |
 | Damage | `src/car/damage.js` (rules), `damageDirector.js` (game side), `src/scene/crashDebris.js` (strength of a hit, debris) |
 | Penalties | `src/race/stewards.js`, `_givePenalty` and `_judgeContact` in `src/main.js` |
+| Pit stop | `src/scene/pitCrewRig.js` (crew, wheels, jacks), `_stepPitSequence` in `src/main.js`, `src/track/pitLanePath.js` (way in and out) |
 | Qualifying | `src/race/qualifying.js` |
 | Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js` |
 | Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js`, `monacoCity.js` |
@@ -109,6 +111,11 @@ By closing speed: +10 s from 15 m/s; +5 s from 9 m/s; from 5 m/s +5 s only if th
 car behind, sideways movement against whoever moved across; 75% of the closing must be one driver's doing. Hitting a spinning
 or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Each player's game judges only its
 own driver; the server counts the seconds and tells the others.
+
+**Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
+The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
+with the car's wheels exactly at the hub. Repairs stop the clock at 1.0 s, so keep that a moment when everyone stands still.
+The whole crew is one skinned mesh. Only the player's own stop is animated; the replay redraws it from `replay.pitLog`.
 
 **Reset settings** (Garage, bottom bar; `_resetAllSettings`). Puts everything back to `DEFAULT_SETTINGS` in `src/main.js`, here and
 in the account. Add new settings there. Lap times, history, driver and the car's look stay; not available in an online race.
