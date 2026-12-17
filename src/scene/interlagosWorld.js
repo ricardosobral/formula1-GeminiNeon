@@ -293,9 +293,18 @@ export function disposeWorld(scene, world, sharedTex = null) {
   });
 }
 
+/** Builds the circuit in one go and puts it in the scene. */
 export function buildInterlagosWorld(scene, track, tex) {
+  const steps = worldSteps(track, tex);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  scene.add(r.value.world);
+  return r.value;
+}
+
+/** Builds the circuit a piece at a time, pausing at every `yield`, so that a live picture can go on in between. */
+export function* worldSteps(track, tex) {
   const world = new THREE.Group();
-  scene.add(world);
   const rng = mulberry32(
     track.id === 'monaco' ? 1929
       : track.id === 'monza' ? 1922
@@ -343,6 +352,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   if (kerbTex && kerbTex.isTexture) kerbTex._isSharedCircuitTex = true;
 
   const isMonacoScene = (track.theme?.scenery || '') === 'monaco';
+  yield;
   // 1. Main Banked Asphalt Ribbon (2150 C1 Catmull-Rom segments = ~2.0m arcs -> silky-smooth white lines at every hairpin!)
   const asphaltGeo = buildTrackRibbon(
     track, 0, track.totalLength, 2150,
@@ -435,6 +445,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     }
   }
 
+  yield;
   // 2. Smooth Feathered Rubbered-In Ideal Racing Line Overlay (ZERO sharp longitudinal seam!)
   const rubberGeo = buildTrackRibbon(
     track, 0, track.totalLength, 1400,
@@ -473,6 +484,7 @@ export function buildInterlagosWorld(scene, track, tex) {
   rubberMesh.receiveShadow = true;
   world.add(rubberMesh);
 
+  yield;
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
   const runoffMat = streetPad
     ? new THREE.MeshStandardMaterial({
@@ -607,12 +619,13 @@ export function buildInterlagosWorld(scene, track, tex) {
   // Strip 1 (hw+4.45m -> underneath barrier wall): stays FLUSH with physics ground plane (sp.y + sp.ry * lat)
   // so cars off-track NEVER float mid-air or mismatch a steeply plunging ditch!
   // Strip 2 (behind barrier wall -> bowl terrain): drops smoothly into carved Interlagos hills strictly outside walls!
-  const buildStripMesh = (steps, samplePair) => {
+  const buildStripMesh = function* (steps, samplePair) {
     const positions = new Float32Array(steps * 2 * 3);
     const uvs = new Float32Array(steps * 2 * 2);
     const indices = [];
     const totalLen = track.totalLength;
     for (let i = 0; i < steps; i++) {
+      if (i % 60 === 59) yield;
       const frac = i / steps;
       const s = wrapS(frac * totalLen, totalLen);
       const sp = track.sampleSmoothAtS(s);
@@ -657,7 +670,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     };
 
     // Strip 1: Level drivable shoulder from runoff edge right under the concrete barrier wall
-    buildStripMesh(1080, (sp, s) => {
+    yield* buildStripMesh(1080, (sp, s) => {
       const mPt = isMonacoScene
         ? sampleMonacoWallPoint(track, s, side)
         : (isMonzaTrackEarly ? sampleMonzaWallPoint(track, s, side) : null);
@@ -690,7 +703,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     };
 
     // Strip 2: Outer embankment skirt strictly BEHIND the barrier walls sloping down into bowl terrain
-    buildStripMesh(1080, (sp, s) => {
+    yield* buildStripMesh(1080, (sp, s) => {
       const mPt = isMonacoScene
         ? sampleMonacoWallPoint(track, s, side)
         : (isMonzaTrackEarly ? sampleMonzaWallPoint(track, s, side) : null);
@@ -721,6 +734,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     });
   }
 
+  yield;
   // 4. Raised Beveled 3D Circuit Sawtooth Kerbs (dynamic per-circuit palette, shared exact height profile with physics!)
   const kerbMat = new THREE.MeshStandardMaterial({
     map: kerbTex,
@@ -762,6 +776,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     world.add(km);
   }
 
+  yield;
   // 5. Raked Quarry Gravel Trap Runoff Beds with Pebble NormalMap
   const gravelMat = new THREE.MeshStandardMaterial({
     map: tex.gravelMap,
@@ -789,6 +804,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     world.add(gm);
   }
 
+  yield;
   // 6. Start/Finish Checkered Strip, Staggered Grid Boxes & DRS Activation Stripes
   const sfGeo = buildTrackRibbon(track, 0, 3.8, 2, (sp) => [-sp.hw + 0.3, sp.hw - 0.3], () => [0.02, 0.02], 0.26, false);
   const sfMesh = new THREE.Mesh(
@@ -980,6 +996,7 @@ export function buildInterlagosWorld(scene, track, tex) {
     world.add(sMesh);
   }
 
+  yield;
   // 7. True Matte Weathered Concrete Safety Barriers (or custom F1 2026 flush Armco/sponsor atlases for Monaco, Monza & Interlagos!)
   const hasFlushBarrierAtlas = isMonacoScene || isMonzaScene || isInterlagos;
   const wallMat = isMonacoScene
@@ -1130,9 +1147,11 @@ export function buildInterlagosWorld(scene, track, tex) {
     }
   }
 
+  yield;
   // 8. Authentic Pit Lane (left or right side!), Illuminated Recessed Garages & Race Control Tower
   _buildPitComplex(world, track, tex, circuitBoards);
 
+  yield;
   // 9. Start/Finish Steel Box-Truss FIA Gantry + Circuit Overhead Sponsor Bridges!
   const startLightMats = _buildStartGantry(world, track, tex, circuitBoards);
   for (const br of track.bridges || []) {
@@ -1150,27 +1169,35 @@ export function buildInterlagosWorld(scene, track, tex) {
     }
   }
 
+  yield;
   // 10. Structural Grandstands with Truss Roofs, Floodlights & Matte Crowds
   _buildGrandstands(world, track, tex);
 
+  yield;
   // 11. Prominent 150 / 100 / 50 Braking Distance Boards + DRS & Sponsor Boards
   _buildTracksideSignage(world, track, tex, circuitBoards);
 
+  yield;
   // 12. Extended 6000m Organic Bowl Terrain + Circuit Scenery (Interlagos Lakes/Skyline vs Imola Santerno/Villas!)
-  _buildTerrainLakesAndSkyline(world, track, tex);
+  yield* _buildTerrainLakesAndSkyline(world, track, tex);
 
+  yield;
   // 13. Botanical Layered-Foliage Trees (Atlantic Forest / Ipê on Interlagos vs Cypress + Emilia Woodland on Imola!)
   _buildTrees(world, track, rng, tex);
 
+  yield;
   // 13b. Spatially-chunked lossless static geometry batching (collapses ~1,288 static world meshes -> ~100-140 draw calls!)
   _sharePlainMaterials(world, startLightMats);
+  yield;
   _batchStaticWorldMeshes(world, startLightMats);
+  yield;
   // Nothing in the scenery moves: skip working out every object's position again on every frame
   world.traverse((o) => {
     o.updateMatrix();
     o.matrixAutoUpdate = false;
   });
 
+  yield;
   // 14. Optional Dynamic Speed-Reactive F1 Racing Line Overlay (OFF | CORNERS | FULL)
   const { setRacingLineMode, updateRacingLine } = _buildDynamicRacingLine(world, track);
 
@@ -2822,7 +2849,7 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
   }
 }
 
-function _buildTerrainLakesAndSkyline(world, track, tex) {
+function* _buildTerrainLakesAndSkyline(world, track, tex) {
   // 1. Extended 6000m x 6000m Non-Repeating Organic Bowl Terrain (ZERO horizon void cutoff!)
   const size = 6000;
   const segs = 180;
@@ -2830,6 +2857,7 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
   geo.rotateX(-Math.PI * 0.5);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
+    if (i % 800 === 799) yield;
     const x = pos.getX(i);
     const z = pos.getZ(i);
     pos.setY(i, track.sampleTerrainElevation(x, z));
@@ -2868,15 +2896,19 @@ function _buildTerrainLakesAndSkyline(world, track, tex) {
     return;
   }
   if (scenery === 'monza') {
-    buildMonzaScenery(world, track, { buildTrackRibbon, tex });
+    yield;
+    yield* buildMonzaScenery(world, track, { buildTrackRibbon, tex });
     return;
   }
   if (scenery === 'monaco') {
-    buildMonacoScenery(world, track, { buildTrackRibbon, buildBarrierWall, tex });
+    yield;
+    yield* buildMonacoScenery(world, track, { buildTrackRibbon, buildBarrierWall, tex });
     return;
   }
 
-  buildInterlagosScenery(world, track, { buildTrackRibbon, tex });
+  yield;
+
+  yield* buildInterlagosScenery(world, track, { buildTrackRibbon, tex });
 }
 
 /** Authentic Northamptonshire airfield scenery for Silverstone: RAF heritage aprons, Tech Park hangars & hospitality pavilions! */

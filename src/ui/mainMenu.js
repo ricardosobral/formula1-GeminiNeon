@@ -5,13 +5,21 @@ import { FastestLaps } from './fastestLaps.js';
 import { TRACK_CATALOG, loadTrackDefinition } from '../track/trackRegistry.js';
 
 const MENU_PREF_KEY = 'f1_gn_menu_v1';
-const COMMIT_DELAY_MS = 320; // rotate freely, only rebuild the 3D world once the carousel settles
+const COMMIT_DELAY_MS = 220; // rotate freely, only rebuild the 3D world once the carousel settles
 
 function fmtLap(sec) {
   if (!Number.isFinite(sec) || sec <= 0) return null;
   const m = Math.floor(sec / 60);
   const s = sec - m * 60;
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
+}
+
+/** Length, turns, direction and height difference of a circuit, for under its name. */
+export function circuitLine(t) {
+  const dir = t.direction === 'CW' ? 'Clockwise' : 'Anticlockwise';
+  // These two roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
+  const credit = t.id === 'monaco' || t.id === 'monza' ? ' • Road © OpenStreetMap contributors' : '';
+  return `${t.lengthKm} • ${t.turns} turns • ${dir} • ${t.elevationDeltaM} m elevation${credit}`;
 }
 
 export class MainMenu {
@@ -104,22 +112,38 @@ export class MainMenu {
     this._layoutCarousel();
     this._refreshTexts();
     this._setLoading(this.tracks[i].id !== this.app.trackId);
+    this._showTitle(this.tracks[i]);
     clearTimeout(this._commitTimer);
     this._commitTimer = setTimeout(() => this._commitTrack(), COMMIT_DELAY_MS);
   }
 
+  /** The big title follows the carousel at once; the circuit itself takes a moment longer. */
+  async _showTitle(t) {
+    const set = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    const hero = document.getElementById('title-main')?.parentElement;
+    set('title-main', t.shortName);
+    set('title-sub', circuitLine(t));
+    hero?.getAnimations().forEach((a) => a.cancel());
+    hero?.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    const def = await loadTrackDefinition(t.id).catch(() => null);
+    if (def && this.tracks[this.index] === t) set('title-eyebrow', `${def.name.toUpperCase()} • ${def.location}`);
+  }
+
   _commitTrack() {
     const want = this.tracks[this.index]?.id;
-    if (!want || want === this.app.trackId) {
+    if (!want || (want === this.app.trackId && !this.app._switchingTrack)) {
       this._setLoading(false);
       return;
     }
-    if (this.app._switchingTrack) return; // retried from onTrackChanged when the current load lands
     this.app.selectTrack(want, { silent: true });
   }
 
   _setLoading(on) {
     this.root.classList.toggle('gm-loading', Boolean(on));
+    this.refreshDriveLabel();
   }
 
   /** Called by the app whenever the active circuit (and its chrome) changed. */

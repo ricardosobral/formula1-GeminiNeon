@@ -115,7 +115,7 @@ import { TrackSpline } from './track/trackSpline.js';
 import { F1Physics, COMPOUNDS, bodyPitchForAccel, bodyRollForAccel } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
-import { buildInterlagosWorld, disposeWorld } from './scene/interlagosWorld.js';
+import { buildInterlagosWorld, disposeWorld, worldSteps } from './scene/interlagosWorld.js';
 import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS } from './car/carModel.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
@@ -125,12 +125,15 @@ import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.
 import { VFXSystem } from './scene/vfx.js';
 import { crashSeverity, isWheelRub } from './scene/crashDebris.js';
 import { Qualifying } from './race/qualifying.js';
+import { Stewards } from './race/stewards.js';
+import { Crossfade } from './ui/crossfade.js';
+import { circuitWeather, rememberWeather } from './track/circuitWeather.js';
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
 import { F1Audio, ENGINE_SOUNDS } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
-import { MainMenu } from './ui/mainMenu.js';
+import { MainMenu, circuitLine } from './ui/mainMenu.js';
 import { isInMonzaOpenChicane } from './track/monzaChicane.js';
 import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
 import { PitCrewRig } from './scene/pitCrewRig.js';
@@ -262,7 +265,10 @@ class InterlagosSim {
     bootMark('track');
     this.textures = createTrackTextures(maxAniso);
     bootMark('textures');
-    this.sky = new SkyAndLighting(this.scene, this.renderer);
+    this.stewards = new Stewards((sec, car) => this._givePenalty(sec, 'collision', car));
+    this.crossfade = new Crossfade(this.canvas);
+    this._currentWeather = circuitWeather(this.trackId);
+    this.sky = new SkyAndLighting(this.scene, this.renderer, this._currentWeather);
     bootMark('sky');
     const built = buildInterlagosWorld(this.scene, this.track, this.textures);
     slimTextures(this.scene);
@@ -582,100 +588,177 @@ class InterlagosSim {
     this._loop(performance.now());
   }
 
-  /** Dynamically lazy-load another circuit chunk, dispose old 3D world GPU buffers & rebuild cleanly! */
-  async selectTrack(trackId, opts = {}) {
-    const entry = getTrackCatalogEntry(trackId);
-    if (this._switchingTrack) return;
-    if (entry.id === this.trackId && !opts.force) {
+  /**
+   * Go to another circuit. Asking for a different one while the first is still being built drops that work and turns to
+   * the new wish; the promise settles once the last one asked for is there.
+   */
+  selectTrack(trackId, opts = {}) {
+    const id = getTrackCatalogEntry(trackId).id;
+    this._trackWish = { id, opts };
+    if (!this._switchingTrack && id === this.trackId && !opts.force) {
       this._applyTrackChrome();
-      return;
+      return Promise.resolve();
     }
-    this._switchingTrack = true;
-    const driveBtn = document.getElementById('btn-drive');
-    const metaEl = document.getElementById('start-track-meta');
-    if (metaEl) metaEl.textContent = `LOADING ${entry.shortName} CHUNK…`;
-    if (driveBtn && !this.started) {
-      driveBtn.disabled = true;
-      driveBtn.textContent = 'LOADING CIRCUIT';
+    if (!this._switchingTrack) {
+      this._switchingTrack = true;
+      this._switchJob = this._switchTracks();
     }
+    return this._switchJob;
+  }
+
+  async _switchTracks() {
+    this.mainMenu?.refreshDriveLabel();
     try {
-      const def = await loadTrackDefinition(entry.id);
-      try { localStorage.setItem('f1_gn_active_track_v1', def.id); } catch {}
-
-      this._resetPitState();
-      if (this.pitCrewRig) {
-        this.pitCrewRig.dispose();
-        this.pitCrewRig = null;
-      }
-      if (this.world) {
-        disposeWorld(this.scene, this.world, this.textures);
-        this.world = null;
-      }
-
-      this.track = new TrackSpline(def);
-      this.trackId = this.track.id;
-      this.tvCameras = this.track.tvCameras || [];
-
-      const built = buildInterlagosWorld(this.scene, this.track, this.textures);
-      slimTextures(this.scene);
-      this.world = built.world;
-      this.startLightMats = built.startLightMats;
-      this.setRacingLineWorldMode = built.setRacingLineMode;
-    this.updateRacingLineWorld = built.updateRacingLine;
-      if (this.setRacingLineWorldMode) this.setRacingLineWorldMode(this.racingLineMode);
-
-      this.physics.setTrack(this.track);
-      this.ai.setTrack(this.track);
-      this.hud.setTrack(this.track);
-      this.vfx.resetMarks();
-      this.vfx.clearDebris();
-      this.ghost.resetSession();
-      this._clearReplayBuffer();
-
-      const splitBins = Math.max(44, Math.ceil(this.track.totalLength / 100));
-      this.timing.curSplitsByS = new Float32Array(splitBins);
-      this.timing.recentLaps = [];
-      this.timing.sessionLapsCompleted = 0;
-      this.timing.sessionBestLap = Infinity;
-      this._loadPersonalBest(this.physics.setup.handling);
-      this._syncTimingAfterJump(this.physics.trackS);
-
-      if (this.started) {
-        if ((this.quali.active || this.quali.grid) && !this.mp?.room) {
-          this.quali.startAlone(); // a new circuit needs a new grid
-        } else if (this.sessionMode === 'race') {
-          this.startStandingRace(this.race.totalLaps);
-        } else {
-          this.race.isRace = false;
-          this.race.phase = 'free';
-          this.ai.setVisible(this.sessionMode !== 'timetrial');
-        }
-      }
-
-      this.camSmoothYaw = this.physics.yaw;
-      this.camSmoothPitch = this.physics.roadPitch || 0;
-      this.carModel.syncFromPhysics(this.physics, this.simTime);
-      this.sky.update(
-        { x: this.physics.x, y: this.physics.y, z: this.physics.z },
-        this.simTime,
-        { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
-      );
-      this._updateCamera(0.016);
-      this.renderer.shadowMap.needsUpdate = true;
-
-      this._applyTrackChrome();
-      this._renderAccountUI(profileStore.getSnapshot());
-      if (!opts.silent) {
-        this.hud.showToast(`🏁 LOADED ${this.track.shortName} • ${this.track.gpName}`, 2.1);
+      for (let wish = this._trackWish; wish.id !== this.trackId || wish.opts.force; wish = this._trackWish) {
+        wish.opts.force = false;
+        await this._switchTrack(wish);
       }
     } catch (err) {
       console.error('[TrackSwitch] failed to load circuit:', err);
       this.hud?.showToast('FAILED TO LOAD CIRCUIT MODULE', 2.4);
     } finally {
+      this.crossfade.release();
       this._switchingTrack = false;
-      if (driveBtn) driveBtn.disabled = false;
-      this._setMenuPausedChrome(Boolean(this.started && this.menuOpen));
+      this._applyTrackChrome();
     }
+  }
+
+  /** The next frame, or a moment later when the page is hidden and draws none. */
+  _nextFrame() {
+    return new Promise((done) => {
+      const t = setTimeout(done, 60);
+      requestAnimationFrame(() => {
+        clearTimeout(t);
+        done();
+      });
+    });
+  }
+
+  /** Runs a generator to its end a few milliseconds per frame, so the menu stays alive. Null: `wanted` said stop. */
+  async _inSlices(steps, wanted) {
+    let t0 = performance.now();
+    for (let r = steps.next(); ; r = steps.next()) {
+      if (r.done) return r.value ?? true;
+      if (performance.now() - t0 > (this.started ? 40 : 6)) {
+        await this._nextFrame();
+        if (!wanted()) return null;
+        t0 = performance.now();
+      }
+    }
+  }
+
+  async _switchTrack(wish) {
+    const wanted = () => this._trackWish === wish;
+    const def = await loadTrackDefinition(wish.id);
+    if (!wanted()) return;
+
+    // 1. Build the new circuit out of sight. The old one stays on the screen meanwhile, and moves.
+    const track = new TrackSpline(def, true);
+    if (!(await this._inSlices(track.steps, wanted))) return;
+    const built = await this._inSlices(worldSteps(track, this.textures), wanted);
+    if (!built) return; // (nothing of it has reached the graphics card yet)
+    slimTextures(built.world);
+
+    // A phone has no room for two circuits on its graphics chip: there the old one goes first, behind a still picture
+    const dropOld = () => {
+      if (this.world) disposeWorld(this.scene, this.world, this.textures);
+      this.world = null;
+    };
+    const still = !document.hidden && this._drewFirstFrame;
+    if (IS_PHONE) {
+      if (still) this.crossfade.hold(() => this._drawPicture());
+      dropOld();
+    }
+
+    // 2. Hand its textures and shaders to the graphics card before it is needed on the screen
+    const textures = new Set();
+    built.world.traverse((o) => {
+      for (const m of [].concat(o.material || [])) for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+    });
+    let t0 = performance.now();
+    for (const tex of textures) {
+      this.renderer.initTexture(tex);
+      if (performance.now() - t0 > 6) {
+        await this._nextFrame();
+        t0 = performance.now();
+      }
+    }
+    this.renderer.setRenderTarget(this.composer.renderTarget1);
+    const shaders = this.renderer.compileAsync(built.world, this.camera, this.scene);
+    this.renderer.setRenderTarget(null);
+    await Promise.race([shaders.catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+
+    // 3. Change over in one go, behind a still picture that then fades
+    if (still && !IS_PHONE) this.crossfade.hold(() => this._drawPicture());
+    dropOld();
+    this._installTrack(track, built);
+    if (!wish.opts.silent) this.hud.showToast(`🏁 LOADED ${track.shortName} • ${track.gpName}`, 2.1);
+    for (let i = 0; i < 3; i++) await this._nextFrame(); // the first frames are the heavy ones
+    this.crossfade.release();
+  }
+
+  _drawPicture() {
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  _installTrack(track, built) {
+    try { localStorage.setItem('f1_gn_active_track_v1', track.id); } catch {}
+    this._resetPitState();
+    if (this.pitCrewRig) {
+      this.pitCrewRig.dispose();
+      this.pitCrewRig = null;
+    }
+    this.track = track;
+    this.trackId = track.id;
+    this.tvCameras = track.tvCameras || [];
+    this.scene.add(built.world);
+    this.world = built.world;
+    this.startLightMats = built.startLightMats;
+    this.setRacingLineWorldMode = built.setRacingLineMode;
+    this.updateRacingLineWorld = built.updateRacingLine;
+    this.setRacingLineWorldMode?.(this.racingLineMode);
+    this._useWeather(circuitWeather(track.id));
+
+    this.physics.setTrack(track);
+    this.ai.setTrack(track);
+    this.hud.setTrack(track);
+    this.vfx.resetMarks();
+    this.vfx.clearDebris();
+    this.ghost.resetSession();
+    this._clearReplayBuffer();
+
+    const splitBins = Math.max(44, Math.ceil(track.totalLength / 100));
+    this.timing.curSplitsByS = new Float32Array(splitBins);
+    this.timing.recentLaps = [];
+    this.timing.sessionLapsCompleted = 0;
+    this.timing.sessionBestLap = Infinity;
+    this._loadPersonalBest(this.physics.setup.handling);
+    this._syncTimingAfterJump(this.physics.trackS);
+
+    if (this.started) {
+      if ((this.quali.active || this.quali.grid) && !this.mp?.room) {
+        this.quali.startAlone(); // a new circuit needs a new grid
+      } else if (this.sessionMode === 'race') {
+        this.startStandingRace(this.race.totalLaps);
+      } else {
+        this.race.isRace = false;
+        this.race.phase = 'free';
+        this.ai.setVisible(this.sessionMode !== 'timetrial');
+      }
+    }
+
+    this.camSmoothYaw = this.physics.yaw;
+    this.camSmoothPitch = this.physics.roadPitch || 0;
+    this.carModel.syncFromPhysics(this.physics, this.simTime);
+    this.sky.update(
+      { x: this.physics.x, y: this.physics.y, z: this.physics.z },
+      this.simTime,
+      { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
+    );
+    this._updateCamera(0.016);
+    this.renderer.shadowMap.needsUpdate = true;
+    this._renderAccountUI(profileStore.getSnapshot());
   }
 
   /** Sync Title Screen, Flag Stripe, HUD labels, Garage Hub & AI time estimates to the active circuit. */
@@ -696,11 +779,7 @@ class InterlagosSim {
     const titleMain = document.getElementById('title-main');
     if (titleMain) titleMain.textContent = tr.shortName;
     const titleSub = document.getElementById('title-sub');
-    if (titleSub) {
-      titleSub.textContent = `${getTrackCatalogEntry(tr.id).lengthKm} • ${tr.turns} turns • ${tr.direction === 'CW' ? 'Clockwise' : 'Anticlockwise'} • ${tr.elevationDeltaM} m elevation`;
-      // These two roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
-      if (tr.id === 'monaco' || tr.id === 'monza') titleSub.textContent += ' • Road © OpenStreetMap contributors';
-    }
+    if (titleSub) titleSub.textContent = circuitLine(getTrackCatalogEntry(tr.id));
     const metaEl = document.getElementById('start-track-meta');
     if (metaEl) metaEl.textContent = `${km} KM • ${tr.turns} TURNS • ${tr.direction || 'CCW'}`;
     this.mainMenu?.onTrackChanged(tr.id);
@@ -944,6 +1023,8 @@ class InterlagosSim {
         );
       } else if (evt.type === 'car_damage' && this._mpActive && this.started) {
         this.damage.receive(evt);
+      } else if (evt.type === 'penalty' && this._mpActive && this.started) {
+        this._onRivalPenalty(evt);
       } else if (evt.type === 'car_hit' && this._mpActive && this.started) {
         this._applyIncomingCarHit(evt);
       } else if (['quali_update', 'quali_end', 'room_state'].includes(evt.type) && this.quali.online && evt.room?.status !== 'lobby') {
@@ -1051,6 +1132,7 @@ class InterlagosSim {
       this._mpRaceMeta = null;
       this._mpSlotToCar.clear();
       this.ai.restoreDefaultSpecs();
+      this._useWeather(circuitWeather(this.trackId));
     }
     const paddockBtn = document.getElementById('btn-res-paddock');
     if (paddockBtn) paddockBtn.classList.add('hidden');
@@ -1288,9 +1370,7 @@ class InterlagosSim {
 
     // Apply room weather, AI difficulty & handling parity enforcement!
     if (cfg.weather) {
-      this._currentWeather = cfg.weather;
-      this.sky.setPreset?.(cfg.weather);
-      this._syncPillGroup?.('start-weather', cfg.weather);
+      this._useWeather(cfg.weather); // the room's choice, for this race only
     }
     if (cfg.aiDifficulty) {
       this.ai.setDifficulty?.(cfg.aiDifficulty);
@@ -1594,6 +1674,18 @@ class InterlagosSim {
     const dYaw = (evt.dYawRate || 0) * scale;
     const sepX = (evt.sepX || 0) * scale;
     const sepZ = (evt.sepZ || 0) * scale;
+
+    // The other driver's game felt this contact; ours may have missed it, so it is judged here as well
+    const from = this._mpSlotToCar.get(evt.fromSlotId);
+    const push = Math.hypot(evt.dvx || 0, evt.dvz || 0);
+    if (from && push > 0.3) {
+      const yaw = from.yaw ?? 0;
+      const vel = {
+        vx: Number.isFinite(from.netVx) ? from.netVx : Math.sin(yaw) * (from.speed || 0),
+        vz: Number.isFinite(from.netVz) ? from.netVz : Math.cos(yaw) * (from.speed || 0),
+      };
+      this._judgeContact(from, vel, { x: evt.dvx / push, z: evt.dvz / push }, evt.closing || 0, 0, evt.kind, evt.against);
+    }
 
     p.x += sepX;
     p.z += sepZ;
@@ -2715,7 +2807,6 @@ class InterlagosSim {
   }
 
   _bindUI() {
-    this._currentWeather = 'golden';
     this._currentLivery = 'silver';
     this._applyingCloudSettings = false;
     this._isShotPreview = false;
@@ -2738,14 +2829,15 @@ class InterlagosSim {
     };
     this._setHandlingUI = setHandling;
 
+    this._syncPillGroup('start-weather', this._currentWeather);
+    this._syncPillGroup('setup-weather', this._currentWeather);
     const setWeather = (val) => {
-      this._currentWeather = val;
-      this.sky.applyWeather(val);
-      this._syncPillGroup('start-weather', val);
-      this._syncPillGroup('setup-weather', val);
-      this._scheduleCloudSettings();
+      rememberWeather(this.trackId, val);
+      const soft = !this.started && !this._switchingTrack && this._drewFirstFrame && val !== this._currentWeather;
+      if (soft) this.crossfade.hold(() => this._drawPicture());
+      this._useWeather(val);
+      if (soft) this._nextFrame().then(() => this._nextFrame()).then(() => this.crossfade.release());
     };
-    this._setWeatherUI = setWeather;
 
     const setLivery = (val) => {
       this._currentLivery = val;
@@ -3317,16 +3409,48 @@ class InterlagosSim {
         r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
         this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)`, 2.8);
       } else {
-        r.penaltySec = (r.penaltySec || 0) + 5;
-        r.curLapPenalty = (r.curLapPenalty || 0) + 5;
-        r.events.push({ lap: r.displayLap, kind: 'penalty', text: `🟥 +5.0s ${what}${cTag}` });
-        this.hud.showToast(`🟥 +5.0s TIME PENALTY — ${what} (TOTAL +${r.penaltySec}s)`, 3.0);
+        this._givePenalty(5, 'limits', null, `${what}${cTag}`);
       }
     } else if (!r.isRace && this.timing.lapValid) {
       // Track Day and Time Trial: the lap no longer counts as a personal best
       this.timing.lapValid = false;
       this.hud.showToast(`⚠ ${what}${cTag} — LAP TIME DELETED`, 2.4);
     }
+  }
+
+  /** Seconds added to our race time. Online, everybody is told. `car`: the one we hit, for a collision. */
+  _givePenalty(sec, reason, car = null, what = `COLLISION WITH ${car?.code || 'ANOTHER CAR'}`) {
+    const r = this.race;
+    r.penaltySec = (r.penaltySec || 0) + sec;
+    r.curLapPenalty = (r.curLapPenalty || 0) + sec;
+    r.events.push({ lap: r.displayLap, kind: 'penalty', text: `🟥 +${sec}.0s ${what}` });
+    this.hud.showToast(`🟥 +${sec}s PENALTY — ${what} (TOTAL +${r.penaltySec}s)`, 3.4);
+    if (reason === 'collision') { // going wide after it was not somebody else's doing
+      r.recentContactGrace = 0;
+      if (r.excursion) r.excursion.contact = false;
+    }
+    if (this._mpActive && this.mp?.status === 'connected') this.mp.sendPenalty(sec, reason, car?.gridSlot);
+  }
+
+  /** Another driver online got a penalty. */
+  _onRivalPenalty(evt) {
+    const car = this._mpSlotToCar.get(evt.slotId);
+    if (car) car.penaltySec = evt.totalSec;
+    const hitMe = evt.withSlotId != null && evt.withSlotId === this.mp.myPlayer?.slotId;
+    const hit = hitMe ? 'YOU' : this._mpSlotToCar.get(evt.withSlotId)?.code || 'ANOTHER CAR';
+    const why = evt.reason === 'collision' ? `COLLISION WITH ${hit}` : 'TRACK LIMITS';
+    this.race.events.push({ lap: this.race.displayLap, kind: 'warn', text: `${evt.code} +${evt.sec}s ${why}` });
+    this.hud.showToast(`🟥 ${evt.code} +${evt.sec}s PENALTY — ${why}`, 3);
+  }
+
+  /** A contact between our car and `car`, for the stewards. `n` points from that car to ours. */
+  _judgeContact(car, vel, n, closing, lost, kindA, kindB, mine = this.physics) {
+    const r = this.race;
+    if (!r?.isRace || r.phase !== 'racing' || !car) return;
+    this.stewards.contact(
+      r.raceClock, car, { vx: mine.vx, vz: mine.vz, yaw: this.physics.yaw }, { ...vel, yaw: car.yaw ?? this.physics.yaw },
+      n, this.track.sampleSmoothAtS(this.physics.trackS), closing, lost, kindA, kindB
+    );
   }
 
   /** Leave the current session from the pause menu and return to the main menu (circuit carousel + session cards). */
@@ -3368,6 +3492,15 @@ class InterlagosSim {
     this._setMenuPausedChrome(false);
     this.audio.setPaused(false);
     this.hud.showToast('RESUMED', 1.1);
+  }
+
+  /** Every circuit has its own weather, which the player can change (see circuitWeather.js). */
+  _useWeather(val) {
+    if (val === this.sky.currentPreset) return;
+    this._currentWeather = val;
+    this.sky.applyWeather(val);
+    this._syncPillGroup('start-weather', val);
+    this._syncPillGroup('setup-weather', val);
   }
 
   startDrive(opts = {}) {
@@ -3500,6 +3633,8 @@ class InterlagosSim {
     this.race.finishPos = slot + 1;
     this.race.trackLimitWarnings = 0;
     this.race.penaltySec = 0;
+    this.stewards.reset();
+    for (const c of this.ai.cars) c.penaltySec = 0;
     this.race.offTrackCooldown = 0;
     this.race.offTrackTime = 0;
     this.race.excursion = null;
@@ -4008,6 +4143,7 @@ class InterlagosSim {
         }
         p.vx += dvx;
         p.vz += dvz;
+        this._judgeContact(c, cVel, { x: contact.nx, z: contact.nz }, imp.impactSpeed, Math.hypot(dvx, dvz), contact.kindA, contact.kindB, velBefore);
         const netYawMult = c.netControlled ? (mpRealisticRoom ? 1.05 * realYawBoost : 0.55) : realYawBoost;
         // A rubbed wheel upsets the car by how much weight is on it, and holds the road less well for a moment
         const rub = isWheelRub(contact.kindA, contact.kindB);
@@ -4301,6 +4437,7 @@ class InterlagosSim {
       r.offTrackEntrySpeed = 0;
     }
 
+    if (r.isRace && r.phase === 'racing') this.stewards.tick(r.raceClock);
     if (r.contactDebouncer > 0) r.contactDebouncer = Math.max(0, r.contactDebouncer - dt);
     if (!r.isRace || r.phase !== 'racing') return;
     if (p.speedKmh > (r.maxSpeedKmh || 0)) r.maxSpeedKmh = p.speedKmh;
@@ -4365,6 +4502,7 @@ class InterlagosSim {
         }
       }
     }
+    this.stewards.tick(r.raceClock, true);
     const penSec = r.penaltySec || 0;
     const playerTotalTime = r.finishTime + penSec;
 
@@ -4437,7 +4575,8 @@ class InterlagosSim {
         .filter((c) => !c.hidden)
         .map((c) => {
           const rem = Math.max(0, targetDist - c.raceDist);
-          const estT = c.finished ? c.finishTime : r.finishTime + rem / (avgEstSpeed * (c.relPace || 1));
+          const pen = c.penaltySec || 0;
+          const estT = pen + (c.finished ? c.finishTime : r.finishTime + rem / (avgEstSpeed * (c.relPace || 1)));
           const roomP = this._mpActive && c.isRemote
             ? this.mp?.room?.players?.find((pl) => pl.slotId === c.gridSlot)
             : null;
@@ -4450,7 +4589,7 @@ class InterlagosSim {
             dotColor: c.dotColor,
             compound: c.compound || 'medium',
             stops: c.pitStops || 0,
-            penaltySec: roomP?.penaltySec || 0,
+            penaltySec: pen,
             bestLapSec: Number.isFinite(roomP?.bestLapSec) ? roomP.bestLapSec : null,
             isPlayer: false,
             isRemote: Boolean(c.isRemote),
@@ -5140,9 +5279,6 @@ class InterlagosSim {
       }
       if (d.aiLevel && AI_DIFFICULTY[d.aiLevel]) {
         this._setAiDifficultyUI?.(d.aiLevel, false);
-      }
-      if (d.weather && ['afternoon', 'golden', 'overcast'].includes(d.weather)) {
-        this._setWeatherUI?.(d.weather);
       }
       if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
         this._setLiveryUI?.(d.livery);

@@ -4,6 +4,7 @@
 export const TRACK_CATALOG = [
   {
     id: 'interlagos',
+    weather: 'golden',
     shortName: 'INTERLAGOS',
     name: 'Autódromo José Carlos Pace',
     gpName: 'SÃO PAULO GP',
@@ -18,6 +19,7 @@ export const TRACK_CATALOG = [
   },
   {
     id: 'imola',
+    weather: 'afternoon',
     shortName: 'IMOLA',
     name: 'Autodromo Enzo e Dino Ferrari',
     gpName: 'EMILIA-ROMAGNA GP',
@@ -32,6 +34,7 @@ export const TRACK_CATALOG = [
   },
   {
     id: 'silverstone',
+    weather: 'overcast',
     shortName: 'SILVERSTONE',
     name: 'Silverstone Circuit',
     gpName: 'BRITISH GP',
@@ -46,6 +49,7 @@ export const TRACK_CATALOG = [
   },
   {
     id: 'monza',
+    weather: 'golden',
     shortName: 'MONZA',
     name: 'Autodromo Nazionale Monza',
     gpName: 'ITALIAN GP',
@@ -60,6 +64,7 @@ export const TRACK_CATALOG = [
   },
   {
     id: 'monaco',
+    weather: 'afternoon',
     shortName: 'MONACO',
     name: 'Circuit de Monaco',
     gpName: 'MONACO GP',

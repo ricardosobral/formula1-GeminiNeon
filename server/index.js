@@ -1223,6 +1223,26 @@ wss.on('connection', (ws, req) => {
         break;
       }
 
+      case 'penalty': {
+        // Each player's game judges its own driver; here it is counted, and everybody else is told
+        const room = rooms.get(client.roomId);
+        if (!room || room.status !== 'racing' || client.finished) return;
+        const sec = Number(msg.sec);
+        if (sec !== 5 && sec !== 10) return;
+        client.penaltySec = Math.min(300, (client.penaltySec || 0) + sec);
+        const withSlotId = Number.isInteger(msg.withSlotId) && msg.withSlotId >= 0 && msg.withSlotId < MAX_GRID_SIZE ? msg.withSlotId : null;
+        broadcastRoomJson(room, {
+          type: 'penalty',
+          slotId: client.slotId,
+          code: client.driver.code,
+          sec,
+          totalSec: client.penaltySec,
+          reason: msg.reason === 'collision' ? 'collision' : 'limits',
+          withSlotId,
+        }, client.id);
+        break;
+      }
+
       case 'race_finish': {
         const room = rooms.get(client.roomId);
         if (!room || (room.status !== 'racing' && room.status !== 'finished')) return;
@@ -1237,7 +1257,7 @@ wss.on('connection', (ws, req) => {
             : serverElapsedSec;
         const bestLap = Number(msg.bestLapSec);
         client.bestLapSec = Number.isFinite(bestLap) && bestLap >= 25 && bestLap < 600 ? bestLap : null;
-        let pen = Math.max(0, Math.min(300, Math.round(Number(msg.penaltySec) || 0)));
+        let pen = Math.max(0, Math.min(300, Math.round(Number(msg.penaltySec) || 0)), client.penaltySec || 0);
         if (room.config.laps >= 18) {
           const uniq = new Set(client.stints).size;
           if ((client.pitStops || 0) < 1 || uniq < 2) {

@@ -46,7 +46,7 @@ function inRangePeriodic(s, start, end, total) {
 }
 
 /** Minimise the sum of curvature squared times length along the line, sliding each sample across the road. */
-function refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, passes) {
+function* refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, passes) {
   const n = lat.length;
   const x = new Float64Array(n), z = new Float64Array(n);
   const nx = new Float64Array(n), nz = new Float64Array(n), w = new Float64Array(n);
@@ -68,7 +68,10 @@ function refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, passes) {
   };
   for (const stride of [4, 2, 1]) {
     for (let it = 0; it < passes; it++) {
-      if (it % 10 === 0) refresh();
+      if (it % 10 === 0) {
+        refresh();
+        yield;
+      }
       for (let i0 = 0; i0 < n; i0 += stride) {
         const i = (i0 + (it % stride)) % n;
         // Move a smooth bump `stride` samples wide, so long gentle changes settle quickly too
@@ -112,7 +115,8 @@ export function seatOnWheels(fl, fr, rl, rr, out = {}) {
 }
 
 export class TrackSpline {
-  constructor(trackDef) {
+  /** `slowly`: leaves the long calculation to whoever runs `this.steps` to the end, a little at a time. */
+  constructor(trackDef, slowly = false) {
     if (!trackDef || !Array.isArray(trackDef.samples) || trackDef.samples.length < 16) {
       throw new Error('TrackSpline requires a loaded trackDef with samples[]');
     }
@@ -152,10 +156,11 @@ export class TrackSpline {
     this.pitchRates = []; // d(dy/ds)/ds for crest/dip vertical g-force
     this.racingLineOffset = []; // meters from center (- left, + right)
 
-    this._build();
+    this.steps = this._build();
+    if (!slowly) for (const _ of this.steps);
   }
 
-  _build() {
+  *_build() {
     const n = this.count;
     let accum = 0;
     for (let i = 0; i < n; i++) {
@@ -254,6 +259,7 @@ export class TrackSpline {
       [1, 750, 0.42],
     ]) {
       for (let it = 0; it < iters; it++) {
+        if (it % 40 === 0) yield;
         for (let i = 0; i < n; i++) {
           const im2 = (i - 2 * stride + 4 * n) % n;
           const im1 = (i - stride + 4 * n) % n;
@@ -285,7 +291,7 @@ export class TrackSpline {
 
     // The passes above bend-smooth per sample, not per metre. Round a hairpin the samples bunch up on the inside, so
     // that makes hugging the apex look free and the line ends up far too tight. This refines it in real metres.
-    if (lineCfg?.perMetre) refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, lineCfg.passes ?? 900);
+    if (lineCfg?.perMetre) yield* refineLinePerMetre(lat, px, pz, rx, rz, limL, limR, lineCfg.passes ?? 900);
 
     // Gentle 2-pass polish filter for C2-continuous steering transitions
     let cur = Array.from(lat);

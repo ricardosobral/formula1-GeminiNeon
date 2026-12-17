@@ -68,6 +68,18 @@ body {
   height: 100%;
 }
 
+/* The last picture, in front of the game while it changes over to another circuit (crossfade.js) */
+.still-picture {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  transition: opacity 650ms ease-in-out;
+  pointer-events: none;
+}
+.still-picture.is-leaving { opacity: 0; }
+
 /* Every part of the display that changes while driving gets its own layer, so a ticking number repaints only its own
    small panel and the full-screen glows are drawn once and merely faded */
 #speed-rush,
@@ -5170,7 +5182,9 @@ kbd {
   color: #e2e8f0;
   opacity: 1 !important;
 }
-.gm.gm-loading .gm-card[data-pos="center"] .gm-card-loading { display: flex; }
+/* only when it takes longer than usual */
+.gm.gm-loading .gm-card[data-pos="center"] .gm-card-loading { display: flex; animation: gm-late 0.3s 2.4s backwards; }
+@keyframes gm-late { from { opacity: 0; } }
 .gm-car-dots {
   display: flex;
   justify-content: center;

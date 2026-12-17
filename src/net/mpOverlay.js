@@ -10,6 +10,7 @@
  * - 10-slot live F1 starting grid preview, ready-up state, host config updates & sanitized paddock chat
  */
 
+import { circuitWeather } from '../track/circuitWeather.js';
 import { LIVERIES } from '../car/carModel.js';
 import { saveCustomMpServerUrl } from './mpClient.js';
 
@@ -215,6 +216,10 @@ export class MultiplayerOverlay {
         const val = transform(btn.dataset.val);
         this.createDraft[key] = val;
         if (key === 'trackId') {
+          this.createDraft.weather = circuitWeather(val);
+          for (const b of this._q('mp-weather-pills')?.querySelectorAll('button[data-val]') || []) {
+            b.classList.toggle('active', b.dataset.val === this.createDraft.weather);
+          }
           const nm = this._q('mp-room-name');
           if (nm && (!nm.dataset.edited || nm.dataset.edited === '0')) {
             const def =

@@ -686,7 +686,7 @@ function createSuperyachtMesh(mats) {
  * - La Rascasse corner café & rocky cypress-draped Le Rocher / Prince's Palace cliff massif
  * - Painted Monte-Carlo city street pedestrian zebra crossings, red/yellow apex bollards & curved feathered Date Palms
  */
-export function buildMonacoScenery(world, track, helpers) {
+export function* buildMonacoScenery(world, track, helpers) {
   const { buildTrackRibbon, buildBarrierWall, tex } = helpers;
   const pitCfg = resolvePitConfig(track);
   const streetPad = track.theme?.streetBarrierPad || 2.15;
@@ -732,6 +732,7 @@ export function buildMonacoScenery(world, track, helpers) {
   hedgeTex.anisotropy = 4;
   const hedgeMat = new THREE.MeshStandardMaterial({ map: hedgeTex, roughness: 0.95 });
 
+  yield;
   // =========================================================================
   // 1. RICH AZURE-TURQUOISE MEDITERRANEAN SEA & PORT HERCULE WATER (y = 3.05 m)
   // =========================================================================
@@ -751,6 +752,7 @@ export function buildMonacoScenery(world, track, helpers) {
   seaMesh.position.set(920, 3.05, 620);
   world.add(seaMesh);
 
+  yield;
   // =========================================================================
   // 2. MONTE-CARLO CITY STREET DETAILS: PEDESTRIAN ZEBRA CROSSINGS & APEX BOLLARDS
   // =========================================================================
@@ -922,6 +924,7 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
+  yield;
   // =========================================================================
   // 3. MOLDED INTERLOCKING RED/WHITE & COBALT TECPRO SAFETY BARRIERS!
   //    Flush against the outer Armco face (inner face >= hw + 1.87m -> strictly outside hw + 1.82m corridor!)
@@ -994,6 +997,7 @@ export function buildMonacoScenery(world, track, helpers) {
     pushInst(strapGeo, strapMat, strapM);
   }
 
+  yield;
   // =========================================================================
   // 4. CONTINUOUS PORT HERCULE STONE HARBOR PROMENADE, RAILINGS, FLAGS & MARQUEES
   //    Tightened quay width (9.2m outside Piscine) so turquoise water & yachts sit RIGHT beside the track!
@@ -1123,6 +1127,7 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(fp, fr, fw);
   }
 
+  yield;
   // =========================================================================
   // 5. CONTINUOUS URBAN MONTE-CARLO STONE RETAINING WALLS, BALUSTRADES & HEDGES!
   //    Eliminates ALL empty void / "missing sidewall" gaps on tight switchbacks & cliffs!
@@ -1207,6 +1212,7 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(tw, tc, th);
   }
 
+  yield;
   // =========================================================================
   // 6. STADE NAUTIQUE RAINIER III — OLYMPIC SWIMMING POOL (s = 2654, left quay)
   // =========================================================================
@@ -1266,6 +1272,7 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(poolGrp);
   }
 
+  yield;
   // =========================================================================
   // 7. 38 CLOSE-UP MOORED PORT HERCULE SUPERYACHTS (tucked right up to the tightened 9.2m quay!)
   // =========================================================================
@@ -1312,6 +1319,7 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(yg);
   }
 
+  yield;
   // =========================================================================
   // 8. F1 2026-GRADE TUNNEL LOUIS II (s = 1575..1957 m, ZERO catchfence inside!)
   // =========================================================================
@@ -1490,6 +1498,7 @@ export function buildMonacoScenery(world, track, helpers) {
     });
   }
 
+  yield;
   // =========================================================================
   // 9. SIGNATURE MONACO LANDMARKS (properly oriented to face oncoming drivers!)
   // =========================================================================
@@ -1713,6 +1722,7 @@ export function buildMonacoScenery(world, track, helpers) {
     world.add(rock);
   }
 
+  yield;
   // =========================================================================
   // 10. THE TOWN
   //     First the streets, stretch by stretch as seen from the cockpit, then the city climbing the hill behind.
@@ -1786,6 +1796,7 @@ export function buildMonacoScenery(world, track, helpers) {
     [1, 2910, 3080, 3.4, [3, 4], [B, M], [12, 16], 9],
   ];
   for (const [side, from, to, gap, storeys, styles, widths, depth, shore] of streets) {
+    yield;
     for (let s = from; s < to;) {
       const w = widths[0] + rng() * (widths[1] - widths[0]);
       const style = pick(styles);
@@ -1827,6 +1838,7 @@ export function buildMonacoScenery(world, track, helpers) {
   };
   const hillCount = IS_PHONE ? 460 : 1150;
   for (let i = 0, n = 0; i < 12000 && n < hillCount; i++) {
+    if (i % 60 === 59) yield;
     const near = i % 3 !== 0;
     const west = i % 4 === 1; // the slope straight behind the start, in view for a third of the lap
     const x = west ? -800 + rng() * 420 : near ? -760 + rng() * 1130 : -1380 + rng() * 1800;
@@ -1863,6 +1875,7 @@ export function buildMonacoScenery(world, track, helpers) {
     n++;
   }
 
+  yield;
   // Trees where the onboard shows them
   const plant = (kind, s, side, off, size = 1) => {
     const sm = wrapS(s, totalLen);
@@ -1885,6 +1898,7 @@ export function buildMonacoScenery(world, track, helpers) {
   avenue('pine', 1, 882, 972, 11, 8, 1.15);
   avenue('round', 1, 882, 972, 9, 24, 1.2);
   avenue('round', 1, 980, 1104, 9, 4.2, 1.1);
+  yield;
   avenue('cypress', 1, 1112, 1255, 7, 4.6, 1.1);
   avenue('round', 1, 1118, 1250, 10, 9, 1.2);
   avenue('pine', -1, 1126, 1262, 18, 3.2, 0.9);
@@ -1906,6 +1920,7 @@ export function buildMonacoScenery(world, track, helpers) {
     }
   }
 
+  yield;
   // =========================================================================
   // 11. SCULPTED ARCHED FEATHERED DATE PALMS (10 curved pinnate fronds/crown!) & GLOBE LAMPS
   // =========================================================================

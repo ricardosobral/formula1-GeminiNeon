@@ -709,7 +709,7 @@ export function buildMonzaOverheadBridge(world, track, s, style = 'tricolore') {
 /**
  * Full F1 2026-grade Autodromo Nazionale Monza scenery builder!
  */
-export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) {
+export function* buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) {
   const totalLen = track.totalLength;
   const rng = mulberry32(192226);
 
@@ -736,6 +736,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     opacity: 0.82,
   });
 
+  yield;
   // =========================================================================
   // 1. ICONIC SUSPENDED MONZA PODIUM CANTILEVER (s = 5762, right side +1!)
   // =========================================================================
@@ -819,6 +820,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     world.add(pod);
   }
 
+  yield;
   // =========================================================================
   // 2. TALL VERTICAL F1 LED POSITION TIMING TOWER (s = 22, right side +1!)
   // =========================================================================
@@ -858,6 +860,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     world.add(tower);
   }
 
+  yield;
   // =========================================================================
   // 3. HERO 1955 SOPRAELEVATA HISTORIC BANKING OVERPASS (s = 3290 Serraglio!)
   //    Weathered curved banked concrete deck + flared viaduct trestle piers
@@ -958,6 +961,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     world.add(overpass);
   }
 
+  yield;
   // =========================================================================
   // 4. TWO MASSIVE 1955 SOPRAELEVATA BANKED OVAL ARC MONUMENTS (South & North)
   // =========================================================================
@@ -1010,9 +1014,11 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
   buildBankedOvalMonument(-95, 565, 108, -0.45, 2.05, 32);  // South Sopraelevata (246m from track!)
   buildBankedOvalMonument(-210, -560, 102, 2.45, 4.95, 32); // North Sopraelevata (301m from track!)
 
+  yield;
   // =========================================================================
   // 5. CHICANE ESCAPE ROADS, GREEN/WHITE CHEVRON RUNOFFS & ORANGE SLALOM BLOCKS
   // =========================================================================
+  yield;
   // =========================================================================
   // 5B. OPEN VARIANTE DEL RETTIFILO (TURN 1–2) STRAIGHT-ON ESCAPE ROAD,
   //     EMERALD-GREEN APRONS, STAGGERED CHEVRON FOAM BOARDS & CURVED ORANGE CRESCENTS!
@@ -1382,6 +1388,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     world.add(cMesh);
   }
 
+  yield;
   // =========================================================================
   // 6. INTERLOCKING TRICOLORE / RED-WHITE TECPRO BARRIERS & FIA LED LIGHT PANELS
   // =========================================================================
@@ -1463,6 +1470,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     }
   }
 
+  yield;
   // =========================================================================
   // 7. 6 GIANT BROADCAST LED JUMBOTRON VIDEO SCREENS (Facing Key Grandstands!)
   // =========================================================================
@@ -1507,6 +1515,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     }
   }
 
+  yield;
   // =========================================================================
   // 8. TIFOSI FLAG AVENUES & FERRARI / TRICOLORE BANNERS
   // =========================================================================
@@ -1562,6 +1571,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     });
   }
 
+  yield;
   // =========================================================================
   // 9. DENSE CLOSE-UP PARCO DI MONZA ROYAL OAK & POPLAR WOODLAND CORRIDOR!
   //    Frames Curva Grande, Biassono, Lesmo 1 & 2, Serraglio & Back Straight
@@ -1648,6 +1658,7 @@ export function buildMonzaScenery(world, track, { buildTrackRibbon, tex } = {}) 
     }
   }
 
+  yield;
   // =========================================================================
   // 10. VILLA REALE PAVILION, PADDOCK CLUB PLAZA & LOMBARDY VILLAS
   // =========================================================================

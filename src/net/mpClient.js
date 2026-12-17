@@ -441,6 +441,11 @@ export class MultiplayerClient {
     this._sendJson(payload);
   }
 
+  /** We got `sec` seconds added: 'collision' (with the car in `withSlotId`) or 'limits'. */
+  sendPenalty(sec, reason, withSlotId = null) {
+    this._sendJson({ type: 'penalty', sec, reason, withSlotId });
+  }
+
   sendCarHit(hit) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !hit) return;
     this._sendJson({ type: 'car_hit', ...hit });

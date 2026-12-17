@@ -567,7 +567,7 @@ export function buildInterlagosOverheadBridge(world, track, s, style = 'heineken
 /**
  * Full F1 2026-grade Autódromo José Carlos Pace (Interlagos, São Paulo) scenery builder!
  */
-export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } = {}) {
+export function* buildInterlagosScenery(world, track, { buildTrackRibbon, tex } = {}) {
   const totalLen = track.totalLength;
   const rng = mulberry32(194026);
 
@@ -594,6 +594,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     opacity: 0.52,
   });
 
+  yield;
   // =========================================================================
   // 1. BILLINGS & GUARAPIRANGA RESERVOIRS ("Interlagos" = Between the Lakes!)
   // =========================================================================
@@ -633,6 +634,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     world.add(lakeSouth);
   }
 
+  yield;
   // =========================================================================
   // 2. ICONIC INTERLAGOS SUSPENDED PODIUM CANTILEVER (s = 4292, left side -1!)
   // =========================================================================
@@ -725,6 +727,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     world.add(pod);
   }
 
+  yield;
   // =========================================================================
   // 3. TALL VERTICAL F1 LED POSITION TIMING TOWER (s = 26, left side -1!)
   // =========================================================================
@@ -764,6 +767,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     world.add(tower);
   }
 
+  yield;
   // =========================================================================
   // 4. SIGNATURE PAINTED BRAZILIAN GREEN/YELLOW ASPHALT RUNOFF APRONS
   // =========================================================================
@@ -800,6 +804,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 5. GIANT ILLUMINATED INTERLAGOS OBSERVATION FERRIS WHEEL (165, 240)
   //    Verified 139.6 m clear from every track sample — visible across the bowl!
@@ -904,6 +909,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     world.add(wheel);
   }
 
+  yield;
   // =========================================================================
   // 6. TWO HEINEKEN VILLAGE INFIELD FAN-ZONE & AMPHITHEATRE COMPLEXES
   //    - Infield Bowl C (220, 60): 130.4 m clear
@@ -994,6 +1000,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
   buildHeinekenVillage(220, 60, -0.62, 'HEINEKEN VILLAGE');
   buildHeinekenVillage(-10, -310, 0.34, 'HEINEKEN VILLAGE • NORTH');
 
+  yield;
   // =========================================================================
   // 7. UPGRADED KARTÓDROMO AYRTON SENNA COMPLEX (85, 310 — 192.8 m clear!)
   // =========================================================================
@@ -1075,6 +1082,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 8. INTERLOCKING TECPRO SAFETY BARRIERS + DIGITAL FIA LED FLAG PANELS
   // =========================================================================
@@ -1149,6 +1157,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 9. SIX GIANT BROADCAST LED JUMBOTRON SCREENS (verified clear of track!)
   // =========================================================================
@@ -1202,6 +1211,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 10. BRAZILIAN HERITAGE FLAG AVENUES (Green / Yellow / Blue / White!)
   // =========================================================================
@@ -1258,6 +1268,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 11. SCULPTED ICONIC PINHEIRO-DO-PARANÁ (ARAUCARIA) AT TURN 9 PINHEIRINHO
   //     + CLOSE-UP ATLANTIC FOREST & GOLDEN IPÊ-AMARELO HILLSIDE GROVES
@@ -1391,6 +1402,7 @@ export function buildInterlagosScenery(world, track, { buildTrackRibbon, tex } =
     }
   }
 
+  yield;
   // =========================================================================
   // 12. MID-GROUND CIDADE DUTRA / INTERLAGOS TERRACED URBAN NEIGHBORHOOD
   //     + DENSE TIERED SÃO PAULO HIGH-RISE SKYLINE (strict lake exclusions!)

@@ -188,7 +188,7 @@ export const WEATHER_PRESETS = {
 };
 
 export class SkyAndLighting {
-  constructor(scene, renderer) {
+  constructor(scene, renderer, weather = 'golden') {
     this.scene = scene;
     this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -279,8 +279,7 @@ export class SkyAndLighting {
     this.hemiLight = new THREE.HemisphereLight(0x7ab4f0, 0x263122, 0.36);
     scene.add(this.hemiLight);
 
-    this.currentPreset = 'golden';
-    this.applyWeather('golden');
+    this.applyWeather(weather);
   }
 
   applyWeather(presetKey) {
@@ -322,33 +321,26 @@ export class SkyAndLighting {
     }
 
     // Bake balanced HDR PMREM environment reflections (uHdrBoost = 1.30) for crisp clearcoat ribbons without washing out metallic paint!
-    const envScene = new THREE.Scene();
-    const envDome = new THREE.Mesh(
-      new THREE.SphereGeometry(50, 40, 24),
-      new THREE.ShaderMaterial({
-        vertexShader: SKY_VERT,
-        fragmentShader: SKY_FRAG,
-        uniforms: {
-          uSunDir: { value: p.sunDir.clone() },
-          uZenith: { value: p.zenith.clone() },
-          uHorizon: { value: p.horizon.clone() },
-          uHorizonWarm: { value: p.horizonWarm.clone() },
-          uGround: { value: p.ground.clone() },
-          uSunColor: { value: p.sunColor.clone() },
-          uCloudAmount: { value: p.cloudAmount },
-          uGolden: { value: p.golden },
-          uHdrBoost: { value: 1.30 },
-          uTime: { value: 0 },
-        },
-        side: THREE.BackSide,
-      })
-    );
-    envScene.add(envDome);
-    if (this.envRT) this.envRT.dispose();
-    this.envRT = this.pmrem.fromScene(envScene, 0.015);
+    if (!this._envScene) {
+      const uniforms = THREE.UniformsUtils.clone(this.skyUniforms);
+      uniforms.uHdrBoost.value = 1.30;
+      uniforms.uTime.value = 0;
+      this._envUniforms = uniforms;
+      this._envScene = new THREE.Scene();
+      this._envScene.add(new THREE.Mesh(
+        new THREE.SphereGeometry(50, 40, 24),
+        new THREE.ShaderMaterial({ vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, uniforms, side: THREE.BackSide })
+      ));
+    }
+    for (const [name, u] of Object.entries(this.skyUniforms)) {
+      if (name === 'uHdrBoost' || name === 'uTime') continue;
+      if (u.value?.copy) this._envUniforms[name].value.copy(u.value);
+      else this._envUniforms[name].value = u.value;
+    }
+    const old = this.envRT;
+    this.envRT = this.pmrem.fromScene(this._envScene, 0.015);
     this.scene.environment = this.envRT.texture;
-    envDome.geometry.dispose();
-    envDome.material.dispose();
+    old?.dispose();
   }
 
   update(targetPos, timeSec, fwdDir = null) {
