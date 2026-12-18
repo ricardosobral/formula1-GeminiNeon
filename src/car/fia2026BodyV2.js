@@ -672,19 +672,19 @@ function computeBody() {
 export const COCKPIT_OUTLINE_HALF = [
   [0.000, COCKPIT_FRONT_Z],
   [0.085, COCKPIT_FRONT_Z - 0.002],
-  [0.140, 0.690],
-  [0.180, 0.650],
-  [0.206, 0.600],
-  [0.214, 0.545],
+  [0.146, 0.690],
+  [0.189, 0.650],
+  [0.216, 0.600],
+  [0.224, 0.545],
   // (no waist behind the hand cut-outs any more: the edge curved 3 cm inwards here, and at full lock the forearm of
   // the upper hand came up through the deck inside that curve. The owner asked for the curve to be opened.)
-  [0.216, 0.490],
-  [0.217, 0.430],
-  [0.219, 0.330],
-  [0.223, 0.200],
-  [0.226, 0.060],
-  [0.212, -0.045],
-  [0.135, -0.150],
+  [0.226, 0.490],
+  [0.227, 0.430],
+  [0.229, 0.330],
+  [0.233, 0.200],
+  [0.236, 0.060],
+  [0.221, -0.045],
+  [0.140, -0.150],
   [0.000, -0.185],
 ];
 

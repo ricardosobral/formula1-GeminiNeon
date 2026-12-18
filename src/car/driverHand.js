@@ -106,8 +106,8 @@ function handBones() {
   const thumb = [[...t0, ...t1, 0.0125, 0.0112], [...t1, ...t2, 0.0112, 0.0100], [...t2, ...t3, 0.0100, 0.0088]];
   // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
-    const a = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, 0.006);
-    return [...a, ...b, 0.0200, 0.0205];
+    const a = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0060), FOREARM, 0.006);
+    return [...a, ...b, 0.0190, 0.0180];
   });
   return { fingers, palm, thumb, cuff };
 }

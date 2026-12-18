@@ -4352,7 +4352,9 @@ export class F1CarModel {
       if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
       // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
       // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
-      if (t > 0.86) return 0.0310 - ((t - 0.86) / 0.14) * 0.0040;
+      // (It narrows to the wrist's own size. Wider, it stood open round the wrist as a bulge before the hand,
+      // plainest at full lock.)
+      if (t > 0.86) return 0.0275 - ((t - 0.86) / 0.14) * 0.0060;
       const u = (t - 0.68) / 0.32;
       return 0.036 - u * 0.017;                                    // forearm taper
     };

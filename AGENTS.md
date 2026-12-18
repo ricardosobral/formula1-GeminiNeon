@@ -29,6 +29,7 @@ Most recent work, newest first:
    Then the cockpit edge opened beside the wheel (no waist), and the wheel turns 64 degrees on screen.
    Then the hands reshaped after the owner's photo (fist, thumb over the top, straight wrist).
    Then the steering wheel moved 2 cm further forward, and the hands made smoother with a slimmer heel.
+   Then a slimmer cuff at the wrist, and the cockpit opening 1 cm wider each side.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -227,7 +228,8 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
 - The cockpit opening follows onboard pictures the owner sent (T camera: Ferrari, Red Bull, Mercedes). One outline,
   `COCKPIT_OUTLINE_HALF` in `fia2026BodyV2.js`: a narrow front wall a few centimetres ahead of the steering wheel
-  (`COCKPIT_FRONT_Z`), then a nearly straight side 21 to 22 cm from the centre back to the shoulders. It used to
+  (`COCKPIT_FRONT_Z`), then a nearly straight side 22 to 23 cm from the centre back to the shoulders (widened
+  by 1 cm a side at the owner's wish). It used to
   curve 3 cm inwards behind the hands (a waist); at full lock the upper forearm came up through the deck inside that
   curve, and the owner asked for the curve to be opened. Do not narrow it again without checking full lock.
 - The opening is CUT out of the body along that outline (`cutCockpitOpening`: panels inside go, crossing ones are
@@ -255,6 +257,7 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
   glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
   turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.
+  The cuff narrows to the wrist's own size: wider, it stood open as a bulge before the hand ("not natural").
   The wheel turns 1.12 rad on screen at full lock (`SW_SHOWN_LOCK`; the owner asked for more than 0.88 and 0.98;
   it is only what the wheel shows, not how the car steers). The upper hand and forearm then rise above the
   cockpit's edge, inside the opening. Check both locks from straight above, the T camera and outside.
