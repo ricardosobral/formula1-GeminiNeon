@@ -463,11 +463,12 @@ export function makeTopHeightSampler(geo, xMax, zMin, zMax, yMin = 0.40) {
  * The inside of the cockpit: a wall straight down from the opening's edge and a floor, one mesh (drawn unlit black).
  * It stands 4 mm inside the edge, just behind the rolled bead's inner face.
  */
-export function buildCockpitLining(bodyGeo, floorY = 0.36) {
+export function buildCockpitLining(bodyGeo, floorY = 0.30) { // (floor low enough for the driver's elbows)
   const topY = makeTopHeightSampler(bodyGeo, 0.45, -0.45, 1.0);
   const pts = cockpitOutlineCurve().getSpacedPoints(160);
   const n = pts.length - 1;
-  const ring = [];
+  const ring = [], foot = [];
+  const LINING_FLARE = 0.050;
   for (let i = 0; i < n; i++) {
     const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], q = pts[i];
     let ox = b.z - a.z, oz = -(b.x - a.x);
@@ -479,13 +480,16 @@ export function buildCockpitLining(bodyGeo, floorY = 0.36) {
     const cap = 0.63 + cockpitShoulderRise(q.x, q.z) + 0.17;
     const h = topY(q.x + ox * 0.008, q.z + oz * 0.008, cap) ?? topY(q.x + ox * 0.016, q.z + oz * 0.016, cap) ?? 0.66;
     ring.push([q.x - ox * 0.004, h - 0.004, q.z - oz * 0.004]);
+    // The wall leans outwards on its way down, so the cockpit is wider inside than its opening (as on a real car).
+    // Straight down, it stood so close to the driver's arms that they went into it and only a sliver of them showed.
+    foot.push([q.x + ox * LINING_FLARE, floorY, q.z + oz * LINING_FLARE]);
   }
   const pos = [];
   for (let i = 0; i < n; i++) {
-    const a = ring[i], b = ring[(i + 1) % n];
-    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], a[0], floorY, a[2]);
-    pos.push(b[0], b[1], b[2], b[0], floorY, b[2], a[0], floorY, a[2]);
-    pos.push(0, floorY, 0.28, a[0], floorY, a[2], b[0], floorY, b[2]);
+    const a = ring[i], b = ring[(i + 1) % n], fa = foot[i], fb = foot[(i + 1) % n];
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], fa[0], floorY, fa[2]);
+    pos.push(b[0], b[1], b[2], fb[0], floorY, fb[2], fa[0], floorY, fa[2]);
+    pos.push(0, floorY, 0.28, fa[0], floorY, fa[2], fb[0], floorY, fb[2]);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

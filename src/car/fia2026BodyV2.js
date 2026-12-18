@@ -198,7 +198,7 @@ const SECTIONS = [
     P1: [0.505, 0.646], P2: [0.595, 0.632], S: [0.665, 0.600], E: [0.700, 0.495], R: [0.695, 0.410], U1: [0.655, 0.335], U0: [0.600, 0.265],
     V: [0.560, 0.195], U2: [0.565, 0.140], F: [0.600, 0.108] },
   { z: COVER_START_Z, By: 0.055,
-    Tf: [0, 0.860], C1f: [0.075, 0.852],
+    Tf: [0, 0.832], C1f: [0.082, 0.829], // (the mouth's lower edge is nearly flat: it used to dome up 6 cm in the middle)
     T: [0, 1.080], C1: [0.104, 1.035], C2: [0.128, 0.800], D1: [0.245, 0.785], D2: [0.325, 0.770], D3: [0.376, 0.726], W: [0.420, 0.655],
     P1: [0.485, 0.636], P2: [0.575, 0.616], S: [0.645, 0.580], E: [0.682, 0.475], R: [0.678, 0.390], U1: [0.642, 0.320], U0: [0.592, 0.250],
     V: [0.555, 0.185], U2: [0.560, 0.138], F: [0.590, 0.106] },
@@ -404,7 +404,9 @@ function computeBody() {
   // Point j of a ring sits at position s round the section: j = 0 is the bottom centre, then up the left side,
   // over the top (j = N/2) and down the right side back to the bottom centre (j = N).
   // The points are not spread evenly: about half of each side's points go to the sidepod, where the shape is busiest.
-  const SHARE = { B: 0, B1: 0.03, F: 0.07, U2: 0.12, V: 0.20, U0: 0.26, U1: 0.32, R: 0.38, E: 0.44, S: 0.50, P2: 0.555, P1: 0.61, W: 0.67, D3: 0.725, D2: 0.78, D1: 0.83, C2: 0.89, C1: 0.95, T: 1 };
+  const SHARE = { B: 0, B1: 0.03, F: 0.07, U2: 0.12, V: 0.20, U0: 0.26, U1: 0.32, R: 0.38, E: 0.44, S: 0.50, P2: 0.555, P1: 0.61, W: 0.66, D3: 0.705, D2: 0.75, D1: 0.795, C2: 0.84, C1: 0.925, T: 1 };
+  // (The fin's side and top, C2 to T, have a quarter of each side's points: with a tenth, the arch of the roll-hoop
+  // intake was drawn through 13 points and showed its corners.)
   const sLeft = (f) => { // f = 0 (bottom centre) .. 1 (top centre)
     for (let i = KP.length - 1; i > 0; i--) {
       const f0 = SHARE[KP[i].name], f1 = SHARE[KP[i - 1].name];
@@ -898,12 +900,36 @@ export function buildFia2026SidepodIntakeV2(s) {
 }
 
 /**
+ * An outline drawn as smooth curves through its points (three new points between every two). The corners where the
+ * rolled lip starts and stops stay corners. For the roll-hoop mouth: its rim is a round arch, not a row of flats.
+ */
+function smoothOutline(loop, sub = 4) {
+  if (!loop) return loop;
+  const n = loop.length, out = [];
+  const corner = (i) => loop[i].podPt !== loop[(i + 1) % n].podPt && !loop[i].podPt || loop[i].podPt !== loop[(i - 1 + n) % n].podPt && !loop[i].podPt;
+  for (let i = 0; i < n; i++) {
+    const a = loop[i], b = loop[(i + 1) % n];
+    const p0 = corner(i) ? a : loop[(i - 1 + n) % n], p3 = corner((i + 1) % n) ? b : loop[(i + 2) % n];
+    for (let k = 0; k < sub; k++) {
+      const u = k / sub, u2 = u * u, u3 = u2 * u;
+      const mix = (f) => 0.5 * (2 * f(a) + (f(b) - f(p0)) * u + (2 * f(p0) - 5 * f(a) + 4 * f(b) - f(p3)) * u2 + (3 * f(a) - f(p0) - 3 * f(b) + f(p3)) * u3);
+      out.push({
+        p: [0, 1, 2].map((c) => mix((q) => q.p[c])),
+        uv: [a.uv[0] + (b.uv[0] - a.uv[0]) * u, a.uv[1] + (b.uv[1] - a.uv[1]) * u],
+        podPt: k === 0 ? a.podPt : a.podPt || b.podPt,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Roll-hoop air intake: the opening in the front face of the engine cover, above and behind the driver's head.
  * The cover and the intake are one shape (see COVER_START_Z); this only adds the rolled lip and the dark duct.
  * Returns the keys the car model expects: airboxOuter (nothing: the body is the shell), airboxLip, airboxDuct.
  */
 export function buildFia2026AirboxIntakeV2() {
-  const { lip, throat, mouthFace } = intakeFromOutline(computeBody().outlineCover, { throatDepth: 0.24, lipSize: 0.5, sill: true });
+  const { lip, throat, mouthFace } = intakeFromOutline(smoothOutline(computeBody().outlineCover), { throatDepth: 0.24, lipSize: 0.5, sill: true });
   // one dark part: throat walls + end face
   const pos = [], idx = [];
   let base = 0;

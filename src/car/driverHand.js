@@ -28,7 +28,9 @@ const PLATE_Z = 0.0145;
 
 const FINGER_Y = [0.0275, 0.0090, -0.0095, -0.0270];    // index, middle, ring, little finger
 const FINGER_R = [0.0088, 0.0092, 0.0087, 0.0078];
-const FINGER_END = [292, 296, 292, 284];
+// (The fingertips rest on the FAR side of the grip, as on pictures of real drivers taken from in front of the wheel.
+// They used to go on round to 290 degrees, through the wheel and back towards the driver: no finger is that long.)
+const FINGER_END = [206, 211, 206, 198];
 const KNUCKLE = 72;                                     // where the knuckles stand: at the grip's outer side                // how far round the grip each fingertip reaches, degrees
 
 /** The opening in the wheel between the grip and the middle of the wheel, right-hand side: the fingers pass through it. */
@@ -37,7 +39,7 @@ export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 
 // The wrist, and the way the forearm leaves it (it comes up from below and behind: the wheel is close to the driver)
 const WRIST = [0.1720, GRIP_Y - 0.034, -0.0800];
 // (measured from the arm with the wheel straight: if the cuff points another way, the sleeve comes out through its side)
-const FOREARM = [0.320, -0.810, -0.492];
+const FOREARM = [0.160, -0.880, -0.440]; // (measured with the elbow low in the tub; measure again if the arm changes)
 const BACK = [0.90, 0.0, -0.40];     // out of the back of the hand, roughly
 const WIDE = (() => {                // across the wrist, towards the thumb's side
   const w = [BACK[1] * FOREARM[2] - BACK[2] * FOREARM[1], BACK[2] * FOREARM[0] - BACK[0] * FOREARM[2], BACK[0] * FOREARM[1] - BACK[1] * FOREARM[0]];
@@ -48,10 +50,18 @@ const WIDE = (() => {                // across the wrist, towards the thumb's si
 export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.004, WRIST[1] + FOREARM[1] * 0.004, WRIST[2] + FOREARM[2] * 0.004];
 
 
-const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+/**
+ * The boost button on the wheel's face, above the opening beside the grip (given for the +x hand; mirror x for the
+ * other). The geometry carries one morph target, "thumb on the boost button": the thumb leaves its rest on the grip and
+ * its tip goes to this button. carModel.js adds the button and drives the morph on the driver's right hand.
+ */
+export const BOOST_BUTTON = [0.121, 0.053];
+const THUMB_ON_BUTTON = [BOOST_BUTTON[0] + 0.001, BOOST_BUTTON[1] - 0.003, -0.0295]; // where the thumb's last bone ends then
+
+export const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
 /** A bone: distance from (x, y, z) to a rounded stick from a (radius ra) to b (radius rb). c = [ax,ay,az,bx,by,bz,ra,rb]. */
-function bone(c, x, y, z) {
+export function bone(c, x, y, z) {
   const ex = c[3] - c[0], ey = c[4] - c[1], ez = c[5] - c[2];
   const px = x - c[0], py = y - c[1], pz = z - c[2];
   let t = (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1e-9);
@@ -92,7 +102,7 @@ function handBones() {
     fingers.push(list);
     // the bone in the hand behind each finger, from the knuckle to the wrist
     const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
-    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0026, 0.0125]);
+    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0026, 0.0104]);
     // the knuckle shows only as a soft rise in the back of the hand (stronger, the hand looked muscly)
     const k = round(KNUCKLE - 4, y, r + 0.0020);
     palm.push([...k, ...k, r + 0.0012, r + 0.0012]);
@@ -107,9 +117,9 @@ function handBones() {
   // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
     const a = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0060), FOREARM, 0.006);
-    return [...a, ...b, 0.0190, 0.0180];
+    return [...a, ...b, 0.0156, 0.0146]; // (a fifth slimmer than before: the top of the wrist stood out)
   });
-  return { fingers, palm, thumb, cuff };
+  return { fingers, palm, thumb, cuff, thumbTip: t3, thumbJoint: t1 };
 }
 
 /** The solid: negative inside the glove. */
@@ -137,7 +147,7 @@ function makeHandDistance() {
 }
 
 /** Draws a skin over the solid ("surface nets": one point in every little cube the surface passes through). */
-function skinOf(dist, lo, hi, cell) {
+export function skinOf(dist, lo, hi, cell) {
   const nx = Math.ceil((hi[0] - lo[0]) / cell) + 1, ny = Math.ceil((hi[1] - lo[1]) / cell) + 1, nz = Math.ceil((hi[2] - lo[2]) / cell) + 1;
   const F = new Float32Array(nx * ny * nz);
   const at = (i, j, k) => i + nx * (j + ny * k);
@@ -199,7 +209,29 @@ export function buildDriverHandGeometry(side = 1) {
   for (let t = 0; t < index.length; t += 3) {
     if (side < 0) cloth.push(index[t], index[t + 2], index[t + 1]); else cloth.push(index[t], index[t + 1], index[t + 2]);
   }
+  // Morph target: how far each point moves when the thumb goes to the boost button. Only the thumb's own skin moves,
+  // more the nearer it is to the tip; where the thumb grows out of the hand it stays put.
+  const B = handBones(), press = new Float32Array(n * 3);
+  const move = [THUMB_ON_BUTTON[0] - B.thumbTip[0], THUMB_ON_BUTTON[1] - B.thumbTip[1], THUMB_ON_BUTTON[2] - B.thumbTip[2]];
+  const ax = [B.thumbTip[0] - B.thumbJoint[0], B.thumbTip[1] - B.thumbJoint[1], B.thumbTip[2] - B.thumbJoint[2]];
+  const axLen2 = ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2];
+  const step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < n; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const dThumb = Math.min(bone(B.thumb[1], x, y, z), bone(B.thumb[2], x, y, z));
+    if (dThumb > 0.006) continue;
+    let dOther = 1;
+    for (const list of B.fingers) for (const c of list) dOther = Math.min(dOther, bone(c, x, y, z));
+    for (const c of B.palm) dOther = Math.min(dOther, bone(c, x, y, z));
+    const along = ((x - B.thumbJoint[0]) * ax[0] + (y - B.thumbJoint[1]) * ax[1] + (z - B.thumbJoint[2]) * ax[2]) / axLen2;
+    const w = (1 - step(0.002, 0.006, dThumb)) * step(0, 0.004, dOther - dThumb) * step(0.0, 0.85, along);
+    press[i * 3] = move[0] * w * side;
+    press[i * 3 + 1] = move[1] * w;
+    press[i * 3 + 2] = move[2] * w;
+  }
   const geo = new THREE.BufferGeometry();
+  geo.morphAttributes.position = [new THREE.BufferAttribute(press, 3)];
+  geo.morphTargetsRelative = true;
   geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(cloth);

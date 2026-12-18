@@ -611,6 +611,7 @@ export class F1Physics {
     this.drsActive = this.drsRequested && this.drsAvailable;
 
     // 2026 Power Unit: Boost Mode (W anywhere) + Overtake Mode (W when <1.0s ahead -> extra +0.5 MJ energy & full 350 kW override!)
+    this.ersHeld = Boolean(controls.ers); // the boost key itself, whether or not it deploys (the driver's thumb shows it)
     const wantErs = Boolean(controls.ers) && this.throttle > 0.25 && this.ersEnergy > 0.015;
     this.ersActive = wantErs;
     this.overtakeActive = wantErs && this.overtakeAvailable;

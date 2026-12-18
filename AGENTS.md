@@ -30,6 +30,10 @@ Most recent work, newest first:
    Then the hands reshaped after the owner's photo (fist, thumb over the top, straight wrist).
    Then the steering wheel moved 2 cm further forward, and the hands made smoother with a slimmer heel.
    Then a slimmer cuff at the wrist, and the cockpit opening 1 cm wider each side.
+   Then (all published together): the right thumb presses a boost button while boost is held; arms with a real
+   elbow, 25% thicker, on wide shoulders; seating after cutaway pictures; smooth suit; fingers stop on the front of
+   the grip; the driver's body rebuilt as one skin with new belts; roll-hoop intake with a flat lower edge, a
+   smooth rim and dark full-height bars.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -109,6 +113,7 @@ npm run build
 | Main loop, race, pits, contacts, results, replay, cameras | `src/main.js` (very large; search rather than read) |
 | Car physics, 240 steps a second | `src/physics/f1Physics.js` |
 | Rivals and ghost car | `src/car/aiAndGhost.js` |
+| Driver | `src/car/driverBody.js` (body, belts), `driverHand.js` (hands), `_updateDriverArms` in `carModel.js` (arms) |
 | Car model and liveries | `src/car/carModel.js`, `fia2026BodyV2.js` (body sections), `refShapeParts.js` (wings, fin), `teamDecals.js` |
 | Damage | `src/car/damage.js` (rules), `damageDirector.js` (game side), `src/scene/crashDebris.js` (strength of a hit, debris) |
 | Penalties | `src/race/stewards.js`, `_givePenalty` and `_judgeContact` in `src/main.js` |
@@ -251,9 +256,36 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - The hand's pose follows a photo the owner sent of a driver's hands on a wheel: a compact fist round the grip
   (knuckles at the grip's outer side, `KNUCKLE`), the thumb hooked over the top with its tip on the wheel's face, a
   thick wrist close behind the fist with a band round it, and the forearm nearly in line. For that the arm's two
-  bones are shorter than real ones (0.225 m each), so the elbow hangs less far below the wheel. A long flat hand
+  bones are given in the seating note below. A long flat hand
   with the wrist far below it was "far from great". Keep the surface soft: strong knuckles and a full heel of the
   hand were "very muscly" and "sticking out too much" underneath.
+- The driver's BODY (`src/car/driverBody.js`) is one smooth skin made like the hands: neck, shoulders, chest, hips
+  and thighs as rounded bones that melt together, skinned once and shared by every car. Its normals come from the
+  solid's slope (from the triangles they showed contour rings). It replaced a lofted slab with two balls for
+  shoulders, which the owner found "really bad" and asked to be started from scratch. Belts and the carbon yoke are
+  ribbons laid on the body's own surface (`buildStrapsGeometry`, positions as [along the spine 0..1, sideways]).
+- The roll-hoop air intake: its lower edge is nearly flat (`Tf`, `C1f` in `SECTIONS`; it used to dome up 6 cm),
+  its rim is drawn as a smooth curve (`smoothOutline`), the fin gets a quarter of each section's points (`SHARE`),
+  and the two bars inside are near-black and run from floor to roof. The owner asked for all four.
+- The driver sits as in cutaway pictures of real cars the owner sent: shoulders under the chin
+  (x 0.204, y 0.505, z 0.172), upper arm (0.235 m) down and forward to an elbow LOW in the tub, forearm (0.275 m)
+  rising to the wheel, thighs rising from the hips towards the knees under the wheel. The arm is a straight upper
+  arm, a short rounded bend and a straight forearm (`_updateDriverArms`); it used to be one curve with no elbow
+  ("it's like the driver has no elbows"). The lining's floor is at y 0.30 and the elbows are held above 0.355.
+  If the arm's lengths, the shoulder or the wheel move, measure the forearm's direction at the wrist again and put
+  it in `FOREARM` in `driverHand.js`, or the wrist kinks.
+- The suit is SMOOTH: plain weave only. Crease bands, quilt seams, a green panel, pleats at the elbow and broad
+  folds in the bump map made rings round the arms and chest like a corrugated hose ("far from ideal").
+- The driver's build was set by the owner: arms 25% thicker than first drawn (`evalRadius`; the wrist end kept its
+  size) and wide shoulders (at x 0.204, `SHOULDER` in `driverBody.js`). They reach just under the opening's edge;
+  wider still and they go into the lining's wall.
+- The fingers stop on the FAR side of the grip (`FINGER_END`, about 205 degrees), as on pictures the owner sent
+  taken from in front of the wheel. They used to go on to 290 degrees, through the wheel's opening and back
+  towards the driver, and the fingertips showed beside the buttons ("the fingers don't go all around the wheel").
+- Boost and the right thumb: while the boost key is held (`physics.ersHeld`, set even when no energy is left), the
+  driver's right thumb moves onto a purple boost button on the wheel's face and the button goes in and lights up.
+  The movement is a morph target on the hand's mesh (`BOOST_BUTTON` and the end of `buildDriverHandGeometry`): only
+  the thumb's skin moves. In the car's frame +x is the driver's LEFT, so the right hand is side -1.
 - The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
   glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
   turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.
@@ -262,6 +294,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   it is only what the wheel shows, not how the car steers). The upper hand and forearm then rise above the
   cockpit's edge, inside the opening. Check both locks from straight above, the T camera and outside.
   To judge the hand's shape, hide the body and paint the glove pale for a moment: black on black shows nothing.
+- The cockpit lining's wall leans 5 cm outwards on its way down (`LINING_FLARE`), and the elbows are held within
+  0.205 m of the centre, so the whole sleeve is inside the lining. With a wall straight down from the edge the
+  arms went into it and the black hid most of them ("the black area overshadows it").
 - The cockpit lining's wall must reach the bead all the way round. Behind the driver's head the body rises towards
   the air intake; with a lower height limit than the bead's, the wall stopped 10 cm short there and one could see
   out through the back of the car (the body has no inside faces). Look into the opening from the front and above.

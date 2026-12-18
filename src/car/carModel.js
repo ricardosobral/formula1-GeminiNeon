@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST } from './driverHand.js';
+import { buildDriverBodyGeometry, buildStrapsGeometry, bodySurfacePoint, CHEST_OUT } from './driverBody.js';
+import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST, BOOST_BUTTON } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
@@ -930,13 +931,15 @@ function getRaceSuitSleeveTexture() {
       const diagCrease = Math.sin((x * 0.04 + y * 0.085)) * 3.8;
       const twill = ((x + y) & 4) ? 2.4 : -1.9;
       const grain = (((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) + 1) % 1;
-      const v = Math.max(22, Math.min(62, Math.round(38 + foldWave + diagCrease + twill + grain * 5)));
+      // (Smooth cloth: only the weave. Crease bands and quilt seams across it read as ribs round the arms and
+      // chest, like a corrugated hose; the owner asked for a smooth suit, as on a real driver.)
+      const v = Math.max(22, Math.min(62, Math.round(38 + twill * 0.5 + grain * 3)));
       ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
       ctx.fillRect(x, y, 2, 2);
     }
   }
   // Subtle quilted fireproof FIA horizontal baffle seams
-  for (let y = 32; y < 512; y += 44) {
+  for (let y = 32; y < 0; y += 44) {
     const grad = ctx.createLinearGradient(0, y - 6, 0, y + 8);
     grad.addColorStop(0, 'rgba(0,0,0,0)');
     grad.addColorStop(0.45, 'rgba(0,0,0,0.34)');
@@ -946,12 +949,11 @@ function getRaceSuitSleeveTexture() {
     ctx.fillRect(0, y - 6, 512, 14);
   }
   // Subtle muted dark-emerald under-arm panel + delicate twin grey stitch threads (NOT bright neon hose stripe!)
-  ctx.fillStyle = 'rgba(11, 68, 40, 0.36)';
-  ctx.fillRect(216, 0, 80, 512);
+  // (the green panel and stitch lines are gone too: on the chest and legs they were stripes from nowhere)
   ctx.strokeStyle = 'rgba(195, 205, 218, 0.22)';
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 4]);
-  for (const sx of [216, 296]) {
+  for (const sx of []) {
     ctx.beginPath();
     ctx.moveTo(sx, 0);
     ctx.lineTo(sx, 512);
@@ -977,9 +979,8 @@ function getFabricNormalMap() {
     for (let x = 0; x < sz; x++) {
       const u = (x / sz) * Math.PI * 2;
       const v = (y / sz) * Math.PI * 2;
-      const fold = Math.sin(v * 6.0 + Math.sin(u * 2.0) * 0.7) * 0.42
-        + Math.sin(v * 11.0 - u * 1.0) * 0.22
-        + Math.sin(u * 48.0) * Math.cos(v * 48.0) * 0.14;
+      // (only the fine weave: the broad folds that used to be here drew rings round every sleeve)
+      const fold = Math.sin(u * 48.0) * Math.cos(v * 48.0) * 0.14;
       h[y * sz + x] = fold;
     }
   }
@@ -2686,9 +2687,9 @@ export class F1CarModel {
       this.sleeveMat = new THREE.MeshStandardMaterial({
         map: getRaceSuitSleeveTexture(),
         normalMap: fabricNorm,
-        normalScale: new THREE.Vector2(0.75, 0.75),
+        normalScale: new THREE.Vector2(0.18, 0.18), // (stronger, the weave shimmered in rings on the round body)
         color: 0xffffff,
-        roughness: 0.96,
+        roughness: 0.90,
         metalness: 0.0,
         envMapIntensity: 0.24,
       });
@@ -3461,8 +3462,9 @@ export class F1CarModel {
 
     // Delicate slim inverted-V internal carbon roll-hoop divider vanes tucked strictly INSIDE the pitch-black airbox mouth!
     for (const s of [-1, 1]) {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.150, 0.036), this.carbonMat);
-      divider.position.set(s * 0.034, 0.892, -0.330); // fully inside the airbox mouth (they used to stick out below it)
+      // (dark, and from the mouth's floor up into its roof: as short grey slats they hung in the middle of the opening)
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.290, 0.036), this.intakeBarMat || (this.intakeBarMat = new THREE.MeshStandardMaterial({ color: 0x040506, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.15 })));
+      divider.position.set(s * 0.034, 0.925, -0.330);
       divider.rotation.z = s * -0.14;
       this.chassis.add(divider);
     }
@@ -3715,105 +3717,26 @@ export class F1CarModel {
     this.driverVisGroup = driverVisGroup;
 
     if (!this.isGhost) {
-      // Lean, reclined racing-driver torso: narrow at the neck, broad flat shoulders, V-taper down to the waist.
-      // Built as a loft along the spine from the base of the neck (under the helmet) forward and down into the tub.
-      const T_NECK = [0, 0.567, 0.150], T_WAIST = [0, 0.300, 0.500]; // back leans ~35 degrees from horizontal (was a near-flat 18)
-      const tDy = T_WAIST[1] - T_NECK[1], tDz = T_WAIST[2] - T_NECK[2];
-      const tLen = Math.hypot(tDy, tDz);
-      const tUpY = tDz / tLen, tUpZ = -tDy / tLen; // unit vector pointing out of the chest
-      // [position along spine 0..1, half width, half depth of the chest side]
-      const T_RINGS = [
-        [0.00, 0.060, 0.048],
-        [0.06, 0.120, 0.056],
-        [0.12, 0.168, 0.062],
-        [0.30, 0.160, 0.076],
-        [0.55, 0.138, 0.080],
-        [0.80, 0.125, 0.076],
-        [1.00, 0.118, 0.072],
-      ];
-      const torsoShape = (t) => {
-        let i = 0;
-        while (i < T_RINGS.length - 2 && t > T_RINGS[i + 1][0]) i++;
-        const a = T_RINGS[i], b = T_RINGS[i + 1];
-        let f = Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0])));
-        f = f * f * (3 - 2 * f);
-        return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-      };
-      const torsoPoint = (t, x, lift) => {
-        // point on the chest surface at spine position t and sideways offset x (plus a small lift above the cloth)
-        const [w, d] = torsoShape(t);
-        const dep = d * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) / w), 2.6)), 1 / 2.6) + lift;
-        return new THREE.Vector3(x, T_NECK[1] + tDy * t + tUpY * dep, T_NECK[2] + tDz * t + tUpZ * dep);
-      };
-      {
-        const TR = 26, TS = 28;
-        const tp = [], tuv = [], ti = [];
-        for (let r = 0; r <= TR; r++) {
-          const t = r / TR;
-          const [w, d] = torsoShape(t);
-          const cy = T_NECK[1] + tDy * t, cz = T_NECK[2] + tDz * t;
-          for (let k = 0; k <= TS; k++) {
-            const ang = (k / TS) * Math.PI * 2;
-            const ca = Math.cos(ang), sa = Math.sin(ang);
-            const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 2 / 2.6) * w;
-            const ed = Math.sign(sa) * Math.pow(Math.abs(sa), 2 / 2.6) * d * (sa < 0 ? 0.6 : 1); // flatter back
-            tp.push(ex, cy + tUpY * ed, cz + tUpZ * ed);
-            tuv.push(k / TS, t);
-          }
-        }
-        const st = TS + 1;
-        for (let r = 0; r < TR; r++) {
-          for (let k = 0; k < TS; k++) {
-            const a = r * st + k, b = a + 1, c = a + st, d2 = c + 1;
-            ti.push(a, b, c, b, d2, c);
-          }
-        }
-        for (const end of [0, 1]) {
-          const ci = tp.length / 3;
-          tp.push(0, T_NECK[1] + tDy * end, T_NECK[2] + tDz * end);
-          tuv.push(0.5, end);
-          for (let k = 0; k < TS; k++) {
-            const a = end * TR * st + k;
-            if (end) ti.push(ci, a + 1, a);
-            else ti.push(ci, a, a + 1);
-          }
-        }
-        const torsoGeo = new THREE.BufferGeometry();
-        torsoGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
-        torsoGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tuv, 2));
-        torsoGeo.setIndex(ti);
-        torsoGeo.computeVertexNormals();
-        driverVisGroup.add(new THREE.Mesh(torsoGeo, this.sleeveMat));
-      }
-      const tRecline = Math.atan2(-tDy, tDz); // how far the chest leans back from horizontal
+      // The driver's body is one smooth skin (driverBody.js): neck, shoulders, chest, hips and thighs.
+      driverVisGroup.add(new THREE.Mesh(buildDriverBodyGeometry(), this.sleeveMat));
 
       if (!this.isAI) {
-        // HANS legs (carbon) lying on the upper chest under the red shoulder belts, which follow the reclined chest
-        const strapMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85, metalness: 0.04 });
+        // Head-and-neck support (carbon) over the shoulders, the shoulder belts over it running down to the buckle
+        // on the belly, and the lap belts out to the hips. All of them lie on the body's own surface.
+        const strapMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85, metalness: 0.04, side: THREE.DoubleSide });
         const buckleMat = new THREE.MeshStandardMaterial({ color: 0xb0bac8, roughness: 0.28, metalness: 0.85 });
-        for (const s of [-1, 1]) {
-          // Slim shoulder cap joining the chest to the arm
-          const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.047, 16, 12), this.sleeveMat);
-          shCap.scale.set(1.0, 0.86, 1.08);
-          shCap.position.set(s * 0.172, 0.530, 0.212);
-          driverVisGroup.add(shCap);
-
-          // A flat band laid on the chest between two spine positions (so it can never float or dig in)
-          const layBand = (t0, x0, t1, x1, width, thick, lift, mat) => {
-            const p0 = torsoPoint(t0, x0, lift), p1 = torsoPoint(t1, x1, lift);
-            const band = new THREE.Mesh(new THREE.BoxGeometry(width, thick, p0.distanceTo(p1)), mat);
-            band.position.copy(p0).add(p1).multiplyScalar(0.5);
-            band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), p1.clone().sub(p0).normalize());
-            driverVisGroup.add(band);
-          };
-          layBand(0.10, s * 0.082, 0.27, s * 0.076, 0.050, 0.008, 0.002, this.carbonMat); // HANS leg
-          layBand(0.12, s * 0.084, 0.47, s * 0.060, 0.040, 0.006, 0.008, strapMat);       // shoulder belt
-
-          const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.011, 0.022), buckleMat);
-          buckle.position.copy(torsoPoint(0.47, s * 0.060, 0.010));
-          buckle.rotation.x = tRecline;
-          driverVisGroup.add(buckle);
-        }
+        const yokeMat = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.42, metalness: 0.25, side: THREE.DoubleSide });
+        const both = (path) => [path, path.map(([t, x]) => [t, -x])];
+        driverVisGroup.add(new THREE.Mesh(buildStrapsGeometry(both([[-0.09, 0.092], [0.08, 0.090], [0.25, 0.084]]), 0.062, 0.004, 14), yokeMat));
+        driverVisGroup.add(new THREE.Mesh(buildStrapsGeometry([
+          ...both([[-0.09, 0.090], [0.10, 0.088], [0.45, 0.064], [0.79, 0.026]]),
+        ], 0.046, 0.009), strapMat));
+        // lap belts (slimmer, and no further out than this: there the hip falls away)
+        driverVisGroup.add(new THREE.Mesh(buildStrapsGeometry(both([[0.838, 0.030], [0.848, 0.075], [0.858, 0.112]]), 0.034, 0.008, 10), strapMat));
+        const buckle = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.032, 0.014, 20), buckleMat);
+        buckle.position.copy(bodySurfacePoint(0.83, 0, 0.012));
+        buckle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...CHEST_OUT));
+        driverVisGroup.add(buckle);
       }
 
       const helmetGrp = new THREE.Group();
@@ -4237,6 +4160,7 @@ export class F1CarModel {
 
           // The whole gloved hand is one mesh (src/car/driverHand.js): cloth, dark grip palm, team panel
           const hand = new THREE.Mesh(buildDriverHandGeometry(s), this.gloveMat);
+          if (s < 0) this.boostThumbHand = hand; // the driver's right hand (+x is the driver's left): its thumb presses boost
           handGrp.add(hand);
 
           // Wrist IK target tucked smoothly inside the rear of the gauntlet!
@@ -4254,12 +4178,15 @@ export class F1CarModel {
             side: s,
             rings: RINGS,
             segs: SEGS,
-            shoulder: new THREE.Vector3(s * 0.172, 0.530, 0.212),
-            pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
-            // (shorter than a real arm: the elbow then hangs less far below the wheel, so the forearm comes in
-            // flatter and the wrist is nearly straight, as on onboard pictures)
-            upperLen: 0.225,
-            foreLen: 0.225,
+            shoulder: new THREE.Vector3(s * 0.204, 0.505, 0.172),
+            // (the elbow hangs DOWN into the tub, a little outwards, as in cutaway pictures of real cars)
+            pole: new THREE.Vector3(s * 0.30, -0.94, 0.10).normalize(),
+            // A short upper arm and a long forearm. The shoulder is only 32 cm from the wheel (the driver lies far
+            // forward under it), so an arm of real proportions has its elbow 20 cm below the wheel and the forearm
+            // climbs to the wrist at 60 degrees. With these lengths the elbow sits high and back, beside the chest
+            // (where the bodywork hides the upper arm anyway), and the forearm rises at about 35 degrees.
+            upperLen: 0.235,
+            foreLen: 0.275,
             wristAnchor,
             armMesh,
             armGeo,
@@ -4283,6 +4210,21 @@ export class F1CarModel {
         addWheelBtn(s * 0.098, 0.026, s > 0 ? 0xb8222a : 0x168a44);
         addWheelBtn(s * 0.098, 0.004, s > 0 ? 0xc29a18 : 0x1d7ea8);
         addWheelBtn(s * 0.092, -0.018, s > 0 ? 0x3b4454 : 0x7c3aed);
+        if (s < 0) {
+          // The boost button, under the driver's right thumb: it goes in and lights up while boost is held
+          const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.0074, 0.0080, 0.007, 14), bezelDarkMat);
+          shroud.rotation.x = Math.PI * 0.5;
+          shroud.position.set(s * BOOST_BUTTON[0], BOOST_BUTTON[1], -0.0155);
+          swSpin.add(shroud);
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.0052, 0.0052, 0.0085, 12),
+            new THREE.MeshStandardMaterial({ color: 0x6d28d9, emissive: 0xa855f7, emissiveIntensity: 0, roughness: 0.4, metalness: 0.1 })
+          );
+          cap.rotation.x = Math.PI * 0.5;
+          cap.position.set(s * BOOST_BUTTON[0], BOOST_BUTTON[1], -0.0165);
+          swSpin.add(cap);
+          this.boostBtnCap = cap;
+        }
       }
 
       // Three realistic knurled dark anodized rotary encoders with subtle colored indicator caps
@@ -4347,16 +4289,17 @@ export class F1CarModel {
 
     // Lean athletic arm in a race suit (radius: shoulder 47 mm -> bicep 42 -> elbow 37 -> forearm 36 -> wrist 29)
     const evalRadius = (t) => {
-      if (t < 0.25) return 0.047 - (t / 0.25) * 0.005;             // shoulder -> bicep
-      if (t < 0.50) return 0.042 - ((t - 0.25) / 0.25) * 0.005;    // bicep -> elbow
-      if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
+      // (The arm is 25% thicker than it first was, at the owner's wish; only the wrist end kept its size.)
+      if (t < 0.25) return 0.0588 - (t / 0.25) * 0.0063;           // shoulder -> bicep
+      if (t < 0.50) return 0.0525 - ((t - 0.25) / 0.25) * 0.0063;  // bicep -> elbow
+      if (t < 0.68) return 0.0462 - ((t - 0.50) / 0.18) * 0.0012;  // upper forearm
       // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
       // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
       // (It narrows to the wrist's own size. Wider, it stood open round the wrist as a bulge before the hand,
       // plainest at full lock.)
-      if (t > 0.86) return 0.0275 - ((t - 0.86) / 0.14) * 0.0060;
+      if (t > 0.86) return 0.0320 - ((t - 0.86) / 0.14) * 0.0135;
       const u = (t - 0.68) / 0.32;
-      return 0.036 - u * 0.017;                                    // forearm taper
+      return 0.045 - u * 0.0213;                                   // forearm taper
     };
 
     for (let i = 0; i < this.driverArms.length; i++) {
@@ -4384,9 +4327,11 @@ export class F1CarModel {
       this._tmpBend.normalize();
 
       this._tmpElbow.copy(arm.shoulder).addScaledVector(toW, a).addScaledVector(this._tmpBend, h);
-      if (Math.abs(this._tmpElbow.x) > 0.228) {
-        this._tmpElbow.x = arm.side * 0.228;
+      // (the elbow stays far enough in for the whole sleeve to be inside the cockpit's lining)
+      if (Math.abs(this._tmpElbow.x) > 0.215) {
+        this._tmpElbow.x = arm.side * 0.215;
       }
+      if (this._tmpElbow.y < 0.355) this._tmpElbow.y = 0.355; // (and above the lining's floor)
 
       const RINGS = arm.rings;
       const SEGS = arm.segs;
@@ -4398,22 +4343,40 @@ export class F1CarModel {
       const sX = arm.shoulder.x, sY = arm.shoulder.y, sZ = arm.shoulder.z;
       const eX = this._tmpElbow.x, eY = this._tmpElbow.y, eZ = this._tmpElbow.z;
       const wX = this._tmpWrist.x, wY = this._tmpWrist.y, wZ = this._tmpWrist.z;
-      // Control point pulling quadratic Bezier naturally through rounded elbow curve
-      const cX = eX * 1.45 - (sX + wX) * 0.225;
-      const cY = eY * 1.45 - (sY + wY) * 0.225;
-      const cZ = eZ * 1.45 - (sZ + wZ) * 0.225;
+      // The arm has a real ELBOW: a straight upper arm, a straight forearm, and a short rounded bend between them.
+      // (It used to be one long curve from shoulder to wrist with no elbow, like a hose: it arched up high and came
+      // down onto the wrist steeply, which bent the wrist. The owner: "it's like the driver has no elbows".)
+      const upLen = Math.hypot(eX - sX, eY - sY, eZ - sZ) || 1e-6, foLen = Math.hypot(wX - eX, wY - eY, wZ - eZ) || 1e-6;
+      const bend = Math.min(0.055, upLen * 0.45, foLen * 0.3); // how far from the elbow the bend starts, each side
+      const kA = 1 - bend / upLen, kB = bend / foLen;
+      const aX = sX + (eX - sX) * kA, aY = sY + (eY - sY) * kA, aZ = sZ + (eZ - sZ) * kA; // bend starts here
+      const bX = eX + (wX - eX) * kB, bY = eY + (wY - eY) * kB, bZ = eZ + (wZ - eZ) * kB; // and ends here
+      const len1 = upLen - bend, len2 = bend * 1.7, len3 = foLen - bend, lenAll = len1 + len2 + len3;
+      const t1 = len1 / lenAll, t2 = (len1 + len2) / lenAll;
+      const tElbow = (t1 + t2) / 2;
 
       for (let r = 0; r <= RINGS; r++) {
         const t = r / RINGS;
         const omt = 1 - t;
-        // Smooth quadratic Bezier spine point
-        const cx = omt * omt * sX + 2 * omt * t * cX + t * t * wX;
-        const cy = omt * omt * sY + 2 * omt * t * cY + t * t * wY;
-        const cz = omt * omt * sZ + 2 * omt * t * cZ + t * t * wZ;
-        // Analytical tangent along Bezier spine
-        let tx = 2 * omt * (cX - sX) + 2 * t * (wX - cX);
-        let ty = 2 * omt * (cY - sY) + 2 * t * (wY - cY);
-        let tz = 2 * omt * (cZ - sZ) + 2 * t * (wZ - cZ);
+        // Where this ring is: on the upper arm, in the bend, or on the forearm
+        let cx, cy, cz, tx, ty, tz;
+        if (t <= t1) {
+          const f = t / t1;
+          cx = sX + (aX - sX) * f; cy = sY + (aY - sY) * f; cz = sZ + (aZ - sZ) * f;
+          tx = eX - sX; ty = eY - sY; tz = eZ - sZ;
+        } else if (t < t2) {
+          const f = (t - t1) / (t2 - t1), g = 1 - f;
+          cx = g * g * aX + 2 * g * f * eX + f * f * bX;
+          cy = g * g * aY + 2 * g * f * eY + f * f * bY;
+          cz = g * g * aZ + 2 * g * f * eZ + f * f * bZ;
+          tx = 2 * g * (eX - aX) + 2 * f * (bX - eX);
+          ty = 2 * g * (eY - aY) + 2 * f * (bY - eY);
+          tz = 2 * g * (eZ - aZ) + 2 * f * (bZ - eZ);
+        } else {
+          const f = (t - t2) / (1 - t2);
+          cx = bX + (wX - bX) * f; cy = bY + (wY - bY) * f; cz = bZ + (wZ - bZ) * f;
+          tx = wX - eX; ty = wY - eY; tz = wZ - eZ;
+        }
         const tl = Math.hypot(tx, ty, tz) || 1;
         tx /= tl; ty /= tl; tz /= tl;
 
@@ -4431,14 +4394,16 @@ export class F1CarModel {
         const uz = bx * ty;
 
         // Anatomical radius + subtle organic fabric-fold pleats around elbow & cuff!
-        const elbowFold = Math.exp(-Math.pow((t - 0.48) * 6.5, 2)) * Math.sin(t * 58) * 0.0028;
-        const baseR = evalRadius(t) + elbowFold;
+        // (the sleeve's width is given along an arm whose elbow is half way: u is that measure)
+        const u = t < tElbow ? (0.5 * t) / tElbow : 0.5 + (0.5 * (t - tElbow)) / (1 - tElbow);
+        const elbowFold = 0; // (no pleats: a smooth sleeve)
+        const baseR = (t > 0.86 ? evalRadius(t) : evalRadius(Math.min(u, 0.86))) + elbowFold;
 
         for (let k = 0; k <= SEGS; k++) {
           const ang = (k / SEGS) * 6.2831853;
           const ca = Math.cos(ang);
           const sa = Math.sin(ang);
-          const clothRipple = 1.0 + Math.sin(ang * 3.0 + t * 15.0) * 0.028;
+          const clothRipple = 1.0;
           const rx = baseR * 1.07 * clothRipple * ca;
           const ry = baseR * 0.90 * clothRipple * sa;
 
@@ -4992,6 +4957,17 @@ export class F1CarModel {
         ? (kSideDiff !== 0 ? Math.sign(kSideDiff) * (0.45 + 0.55 * kSaw) : kSaw) * (phys.kerbRumbleFront || 0) * Math.min(1.4, frontKerbH / 0.056) * 0.026
         : 0;
       this.steeringWheelSpin.rotation.z = this._swVisAngle + swKerbJitter;
+      // The right thumb goes to the boost button while the boost key is held (and comes back when it is let go)
+      if (this.boostThumbHand?.morphTargetInfluences) {
+        const want = (phys.ersHeld ?? phys.ersActive) ? 1 : 0;
+        this._thumbPress = (this._thumbPress ?? 0) + (want - (this._thumbPress ?? 0)) * Math.min(1, swDt * (want ? 22 : 12));
+        this.boostThumbHand.morphTargetInfluences[0] = this._thumbPress;
+        if (this.boostBtnCap) {
+          const down = Math.max(0, (this._thumbPress - 0.7) / 0.3);
+          this.boostBtnCap.position.z = -0.0165 + 0.0016 * down;
+          this.boostBtnCap.material.emissiveIntensity = 1.6 * down;
+        }
+      }
       this._updateDriverArms();
       if (!this.isGhost && this.swLedMats.length) {
         const frac = Math.max(0, Math.min(1, (phys.rpm - 8000) / 4500));
