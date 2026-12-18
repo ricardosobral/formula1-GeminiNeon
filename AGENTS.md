@@ -25,6 +25,7 @@ Most recent work, newest first:
    Then (2026-12-18): the opening cut cleanly out of the body with a slim bead as its edge; hands redesigned again,
    black, fingers through an opening in the wheel; mirror arms rebuilt as matching curved blades rooted in the body.
    Then the glove remade as one smooth skin that lies against the wheel instead of passing into it.
+   Then thicker mirror supports, and the glove's cuff moved onto the forearm so it stays inside the cockpit.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -235,15 +236,18 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   mesh, unlit black (lit or glossy, the wall in front of the wheel mirrored the sky as a pale panel).
   Check from T-CAM and COCKPIT on a bright car (papaya or Faenza White), not a dark one.
 - The driver's hands (`src/car/driverHand.js`) are ONE continuous skin a hand, always black (the owner's choice).
-  The hand is described as a solid (rounded bones for fingers, palm, thumb and cuff that melt into one another), the
-  wheel's grip and plate are carved out of it with 1 mm to spare, and a skin is drawn over the rest (`skinOf`), once
-  a page, about 0.1 s. So it has no separate parts and cannot pass into the wheel. Keep it that way: three hands
-  assembled from separate shapes were rejected ("really bad", "awful", then "chunky", "the parts are all separate",
-  "going into the steering wheel"). If the grip, the plate or the opening beside the grip (`WHEEL_FINGER_HOLE`)
-  change in `carModel.js`, change `wheelDistance` to match. The fingers go round the grip and back through that
-  opening. The cuff points along the forearm (`FOREARM`, measured) and the sleeve's end is slim enough to go inside
-  it; `HAND_WRIST` is where the sleeve ends. To judge the shape, hide the body and paint the glove pale for a
-  moment: black on black shows nothing.
+  The hand is described as a solid (rounded bones for fingers, knuckles, palm and thumb that melt into one another),
+  the wheel's grip and plate are carved out of it with 1 mm to spare, and a skin is drawn over the rest (`skinOf`),
+  once a page, about 0.1 s. So it has no separate parts and cannot pass into the wheel. Keep it that way: hands
+  assembled from separate shapes were rejected three times ("really bad", "awful", then "chunky", "the parts are all
+  separate", "going into the steering wheel"), and the first smooth one was still "far from great". If the grip, the
+  plate or the opening beside the grip (`WHEEL_FINGER_HOLE`) change in `carModel.js`, change `wheelDistance` to match.
+- The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
+  glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
+  turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.
+  The wheel turns 0.88 rad on screen at full lock; the upper hand then stands about 2 cm above the cockpit's edge,
+  inside the opening. Check both locks from the T camera and from outside.
+  To judge the hand's shape, hide the body and paint the glove pale for a moment: black on black shows nothing.
 - The cockpit lining's wall must reach the bead all the way round. Behind the driver's head the body rises towards
   the air intake; with a lower height limit than the bead's, the wall stopped 10 cm short there and one could see
   out through the back of the car (the body has no inside faces). Look into the opening from the front and above.
@@ -251,7 +255,8 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   their feet measured from the body mesh and sunk into it. They used to be boxes turned towards their far end: the
   turn differed left and right, and one started 5 cm above the body ("goes nowhere", "not the same on each side").
   Check from straight ahead, where both sides show at once.
-- At full steering lock (0.98 rad) the upper hand's cuff reaches over the edge of the opening. Not fixed.
+  They are sturdy blades, 4 to 6 cm deep and 1.3 to 1.6 cm thick: at 7 mm the owner found them "super thin, not
+  realistic". The outer one's foot stops inside the sidepod's rolled edge; deeper, it shows inside the air intake.
 - Mirrors: the glass and its bezel must stand behind the housing's rear face (they once sat inside it, so the side
   the driver sees was plain paint), and both stays are slim: a deep blade read as a plate from the T camera.
 

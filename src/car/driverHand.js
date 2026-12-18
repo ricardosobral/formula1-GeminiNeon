@@ -15,7 +15,10 @@ import * as THREE from 'three';
  * The hand holds the grip as a hand holds an upright bar: knuckles at its outer side, the four fingers round its far
  * side and back through the opening in the wheel (WHEEL_FINGER_HOLE), the thumb up its driver's side.
  *
- * The mesh takes three materials: 0 the glove's cloth, 1 unused, 2 the narrow grey band round the cuff.
+ * The glove's CUFF is not part of this mesh. It is the last 8 cm of the arm's sleeve (carModel.js, _updateDriverArms),
+ * so it always lies along the forearm; the hand ends in a rounded wrist that turns inside it, like a ball joint.
+ * (The cuff used to be fixed to the hand. The hand turns with the wheel, the forearm does not: on a tight turn the
+ * cuff swung out sideways through the bodywork.)
  */
 
 // The wheel's hand grip (a capsule, leaning 0.08 rad outwards at the top; see carModel.js) and its plate
@@ -40,11 +43,9 @@ const WIDE = (() => {                // across the wrist, towards the thumb's si
   const l = Math.hypot(w[0], w[1], w[2]);
   return w.map((v) => v / l);
 })();
-/** Where the forearm's sleeve ends, just inside the glove's cuff (the arm is steered to this point). */
-export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.016, WRIST[1] + FOREARM[1] * 0.016, WRIST[2] + FOREARM[2] * 0.016];
+/** The middle of the wrist: the arm, whose end is the glove's cuff, is steered to this point. */
+export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.004, WRIST[1] + FOREARM[1] * 0.004, WRIST[2] + FOREARM[2] * 0.004];
 
-const CUFF_END = 0.046;              // the cuff's length down the forearm from the wrist
-const BAND = [0.026, 0.034];         // the grey band's place along it
 
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
@@ -90,16 +91,19 @@ function handBones() {
     fingers.push(list);
     // the bone in the hand behind each finger, from the knuckle to the wrist
     const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
-    palm.push([...round(50, y, r + 0.0012), ...carpal, r + 0.0022, 0.0125]);
+    palm.push([...round(50, y, r + 0.0012), ...carpal, r + 0.0016, 0.0115]);
+    // the knuckle stands a little proud of the back of the hand
+    const k = round(47, y, r + 0.0040);
+    palm.push([...k, ...k, r + 0.0018, r + 0.0018]);
   });
   // The ball of the thumb and the thumb, up the driver's side of the grip, its tip turned in over the wheel
   const t0 = add(add(add(WRIST, WIDE, 0.020), BACK, -0.008), FOREARM, -0.012);
   const t1 = [0.1500, GRIP_Y + 0.004, -0.0400], t2 = [0.1400, GRIP_Y + 0.026, -0.0365], t3 = [0.1300, GRIP_Y + 0.044, -0.0320];
-  const thumb = [[...t0, ...t1, 0.0145, 0.0122], [...t1, ...t2, 0.0122, 0.0108], [...t2, ...t3, 0.0108, 0.0094]];
-  // Wrist and cuff: two bones side by side make its oval section; it widens a little down the forearm
+  const thumb = [[...t0, ...t1, 0.0132, 0.0108], [...t1, ...t2, 0.0108, 0.0096], [...t2, ...t3, 0.0096, 0.0084]];
+  // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
-    const a = add(add(WRIST, WIDE, sd * 0.0100), FOREARM, -0.006), b = add(add(WRIST, WIDE, sd * 0.0115), FOREARM, 0.060);
-    return [...a, ...b, 0.0205, 0.0285];
+    const a = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, -0.008), b = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, 0.006);
+    return [...a, ...b, 0.0185, 0.0190];
   });
   return { fingers, palm, thumb, cuff };
 }
@@ -109,12 +113,10 @@ function makeHandDistance() {
   const B = handBones();
   return (x, y, z) => {
     let palm = 1;
-    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.009);
+    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.0065);
     for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.007);
     let cuff = 1;
     for (const c of B.cuff) cuff = smin(cuff, bone(c, x, y, z), 0.008);
-    const along = (x - WRIST[0]) * FOREARM[0] + (y - WRIST[1]) * FOREARM[1] + (z - WRIST[2]) * FOREARM[2];
-    cuff = Math.max(cuff, along - CUFF_END); // the cuff ends in a clean edge; the sleeve goes into it
     let d = smin(palm, cuff, 0.007);
     // the fingers stay four fingers: each melts into the hand, but hardly into its neighbour
     let fingers = 1;
@@ -189,23 +191,14 @@ export function buildDriverHandGeometry(side = 1) {
     uv[i * 2] = (pos[i * 3] * 0.7 + pos[i * 3 + 2] * 0.7) * 40;
     uv[i * 2 + 1] = pos[i * 3 + 1] * 40;
   }
-  // the cuff's band is the same skin, in the trim colour
-  const cloth = [], band = [];
+  const cloth = [];
   for (let t = 0; t < index.length; t += 3) {
-    let along = 0;
-    for (let k = 0; k < 3; k++) {
-      const i = index[t + k] * 3;
-      along += ((pos[i] - WRIST[0]) * FOREARM[0] + (pos[i + 1] - WRIST[1]) * FOREARM[1] + (pos[i + 2] - WRIST[2]) * FOREARM[2]) / 3;
-    }
-    const to = along > BAND[0] && along < BAND[1] ? band : cloth;
-    if (side < 0) to.push(index[t], index[t + 2], index[t + 1]); else to.push(index[t], index[t + 1], index[t + 2]);
+    if (side < 0) cloth.push(index[t], index[t + 2], index[t + 1]); else cloth.push(index[t], index[t + 1], index[t + 2]);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex([...cloth, ...band]);
-  geo.addGroup(0, cloth.length, 0);
-  geo.addGroup(cloth.length, band.length, 2);
+  geo.setIndex(cloth);
   geo.computeVertexNormals();
   _hands.set(side, geo);
   return geo;

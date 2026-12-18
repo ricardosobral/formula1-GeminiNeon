@@ -2666,9 +2666,9 @@ export class F1CarModel {
       });
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
-        map: getGloveClothTexture(),
+        // (plain: a striped cloth picture showed on the hand as ridges)
         normalMap: fabricNorm,
-        normalScale: new THREE.Vector2(0.55, 0.55),
+        normalScale: new THREE.Vector2(0.3, 0.3),
         color: 0x23262c, // gloves are always black
         roughness: 0.95,
         metalness: 0.0,
@@ -4029,6 +4029,10 @@ export class F1CarModel {
           const a = r * S + k, b = r * S + (k + 1) % S, d = a + S, e = b + S;
           idx.push(a, d, b, b, d, e);
         }
+        // both ends closed (the foot is inside the body, but a thick blade's open end could be looked into)
+        for (const [first, flip] of [[0, false], [R * S, true]]) {
+          for (let k = 1; k + 1 < S; k++) idx.push(first, first + (flip ? k : k + 1), first + (flip ? k + 1 : k));
+        }
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
@@ -4036,12 +4040,15 @@ export class F1CarModel {
         g.computeVertexNormals();
         this.chassis.add(this._shadow(new THREE.Mesh(g, this.solidPaintMat)));
       };
+      // (Sturdy aerofoil blades, 4 to 6 cm deep and 1.3 to 1.6 cm thick. At 7 mm thick the owner found them "super
+      // thin, not realistic at all".)
       // Inner arm: out of the cockpit's shoulder, up in a curve and level into the inner end of the housing
       const rootY = (mirrorDeckY(0.325, 0.632) ?? 0.664) - 0.012;
-      addArm([[0.325, rootY, 0.634], [0.372, rootY + 0.034, 0.630], [0.430, 0.737, 0.625], [0.492, 0.749, 0.621]], 0.036, 0.026);
+      addArm([[0.300, rootY - 0.022, 0.635], [0.325, rootY, 0.634], [0.372, rootY + 0.034, 0.630], [0.430, 0.737, 0.625], [0.492, 0.749, 0.621]], 0.058, 0.044, 0.016);
       // Outer support: a short strut from the top of the sidepod up to the underside of the housing
       const footY = (mirrorDeckY(0.545, 0.555) ?? 0.661) - 0.012;
-      addArm([[0.545, footY, 0.556], [0.547, (footY + 0.734) / 2, 0.590], [0.548, 0.734, 0.612]], 0.026, 0.022, 0.006);
+      // (its foot stops inside the pod's rolled edge: any deeper and it shows again inside the air intake below)
+      addArm([[0.545, footY + 0.004, 0.556], [0.547, (footY + 0.734) / 2, 0.590], [0.548, 0.734, 0.612]], 0.042, 0.036, 0.013);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
@@ -4161,6 +4168,7 @@ export class F1CarModel {
 
       // Build ONE continuous 20-ring x 16-radial organic deforming cloth sleeve mesh per arm (ZERO segmented robot sticks!)
       const RINGS = 20;
+      const CUFF_RINGS = 3; // the last rings of the arm are the glove's cuff
       const SEGS = 16;
       const createOrganicArmGeo = () => {
         const vertCount = (RINGS + 1) * (SEGS + 1);
@@ -4191,6 +4199,10 @@ export class F1CarModel {
         geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
         geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
         geo.setIndex(indices);
+        // sleeve, then the glove's cuff: the last CUFF_RINGS rings
+        const cut = (RINGS - CUFF_RINGS) * SEGS * 6;
+        geo.addGroup(0, cut, 0);
+        geo.addGroup(cut, indices.length - cut, 1);
         return geo;
       };
 
@@ -4219,7 +4231,7 @@ export class F1CarModel {
           this.driverGloves.push(handGrp);
 
           // The whole gloved hand is one mesh (src/car/driverHand.js): cloth, dark grip palm, team panel
-          const hand = new THREE.Mesh(buildDriverHandGeometry(s), [this.gloveMat, gloveDarkMat, this.gloveAccentMat]);
+          const hand = new THREE.Mesh(buildDriverHandGeometry(s), this.gloveMat);
           handGrp.add(hand);
 
           // Wrist IK target tucked smoothly inside the rear of the gauntlet!
@@ -4229,7 +4241,7 @@ export class F1CarModel {
 
           // 5. Continuous single-mesh 20-ring x 16-seg organic deforming Nomex racing-suit arm!
           const armGeo = createOrganicArmGeo();
-          const armMesh = this._shadow(new THREE.Mesh(armGeo, this.sleeveMat));
+          const armMesh = this._shadow(new THREE.Mesh(armGeo, [this.sleeveMat, this.gloveMat]));
           armMesh.frustumCulled = false;
           this.chassis.add(armMesh);
 
@@ -4331,8 +4343,11 @@ export class F1CarModel {
       if (t < 0.25) return 0.047 - (t / 0.25) * 0.005;             // shoulder -> bicep
       if (t < 0.50) return 0.042 - ((t - 0.25) / 0.25) * 0.005;    // bicep -> elbow
       if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
+      // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
+      // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
+      if (t > 0.86) return 0.0295 - ((t - 0.86) / 0.14) * 0.0045;
       const u = (t - 0.68) / 0.32;
-      return 0.036 - u * 0.015;                                    // forearm taper into the glove cuff (slim enough to go inside it)
+      return 0.036 - u * 0.017;                                    // forearm taper
     };
 
     for (let i = 0; i < this.driverArms.length; i++) {
@@ -4947,12 +4962,13 @@ export class F1CarModel {
     this.rainLightMat.emissiveIntensity = flash;
 
     if (this.steeringWheelSpin) {
-      // Critically-damped 2nd-order visual steering spring (±56° travel): glides like an analog wheel on keyboard taps!
+      // Critically-damped 2nd-order visual steering spring (±50° travel): glides like an analog wheel on keyboard taps!
       const swDt = this._lastSwVisTime == null
         ? 1 / 60
         : Math.max(0.001, Math.min(0.04, Math.abs(timeSec - this._lastSwVisTime) || 1 / 60));
       this._lastSwVisTime = timeSec;
-      const targetSw = phys.steerInput * 0.98;
+      // (0.88 rad, 50 degrees, at full lock: at 0.98 the upper hand stood 4 cm above the cockpit's edge)
+      const targetSw = phys.steerInput * 0.88;
       const omegaSw = 21.0;
       const zetaSw = 0.95;
       const swCur = this._swVisAngle ?? targetSw;
