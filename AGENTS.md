@@ -28,6 +28,7 @@ Most recent work, newest first:
    Then thicker mirror supports, and the glove's cuff moved onto the forearm so it stays inside the cockpit.
    Then the cockpit edge opened beside the wheel (no waist), and the wheel turns 64 degrees on screen.
    Then the hands reshaped after the owner's photo (fist, thumb over the top, straight wrist).
+   Then the steering wheel moved 2 cm further forward, and the hands made smoother with a slimmer heel.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -249,7 +250,8 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   (knuckles at the grip's outer side, `KNUCKLE`), the thumb hooked over the top with its tip on the wheel's face, a
   thick wrist close behind the fist with a band round it, and the forearm nearly in line. For that the arm's two
   bones are shorter than real ones (0.225 m each), so the elbow hangs less far below the wheel. A long flat hand
-  with the wrist far below it was "far from great".
+  with the wrist far below it was "far from great". Keep the surface soft: strong knuckles and a full heel of the
+  hand were "very muscly" and "sticking out too much" underneath.
 - The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
   glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
   turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.

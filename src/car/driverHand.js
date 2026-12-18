@@ -92,17 +92,18 @@ function handBones() {
     fingers.push(list);
     // the bone in the hand behind each finger, from the knuckle to the wrist
     const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
-    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0030, 0.0135]);
-    // the knuckle stands a little proud of the back of the hand
-    const k = round(KNUCKLE - 4, y, r + 0.0045);
-    palm.push([...k, ...k, r + 0.0022, r + 0.0022]);
+    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0026, 0.0125]);
+    // the knuckle shows only as a soft rise in the back of the hand (stronger, the hand looked muscly)
+    const k = round(KNUCKLE - 4, y, r + 0.0020);
+    palm.push([...k, ...k, r + 0.0012, r + 0.0012]);
   });
   // The flesh of the palm between the grip and the back of the hand: it makes the hand a fist, not a paddle
-  palm.push([0.1600, GRIP_Y + 0.016, -0.0400, 0.1630, GRIP_Y - 0.026, -0.0500, 0.0150, 0.0165]);
+  // (kept slim towards the wrist: fuller, the heel of the hand stuck out underneath)
+  palm.push([0.1600, GRIP_Y + 0.016, -0.0390, 0.1640, GRIP_Y - 0.016, -0.0470, 0.0140, 0.0125]);
   // The ball of the thumb, and the thumb hooked over the driver's side of the grip, its tip on the wheel's face
-  const t0 = add(add(add(WRIST, WIDE, 0.016), BACK, -0.010), FOREARM, -0.016);
+  const t0 = add(add(add(WRIST, WIDE, 0.015), BACK, -0.006), FOREARM, -0.020);
   const t1 = [0.1530, GRIP_Y + 0.020, -0.0400], t2 = [0.1400, GRIP_Y + 0.034, -0.0350], t3 = [0.1250, GRIP_Y + 0.039, -0.0290];
-  const thumb = [[...t0, ...t1, 0.0150, 0.0118], [...t1, ...t2, 0.0118, 0.0102], [...t2, ...t3, 0.0102, 0.0088]];
+  const thumb = [[...t0, ...t1, 0.0125, 0.0112], [...t1, ...t2, 0.0112, 0.0100], [...t2, ...t3, 0.0100, 0.0088]];
   // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
     const a = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, 0.006);
@@ -116,8 +117,8 @@ function makeHandDistance() {
   const B = handBones();
   return (x, y, z) => {
     let palm = 1;
-    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.0065);
-    for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.007);
+    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.011);
+    for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.009);
     let cuff = 1;
     for (const c of B.cuff) cuff = smin(cuff, bone(c, x, y, z), 0.008);
     let d = smin(palm, cuff, 0.007);
@@ -128,7 +129,7 @@ function makeHandDistance() {
       if (Math.abs(y - list[0][1]) < 0.03) for (const c of list) f = Math.min(f, bone(c, x, y, z));
       fingers = smin(fingers, f, 0.0016);
     }
-    d = smin(d, fingers, 0.005);
+    d = smin(d, fingers, 0.007);
     // carve the wheel out, with 1 mm to spare
     const w = 0.0010 - wheelDistance(x, y, z);
     return -smin(-d, -w, 0.0015);

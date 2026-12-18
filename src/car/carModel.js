@@ -4078,7 +4078,7 @@ export class F1CarModel {
 
     // Recessed Fine-Weave Carbon F1 Steering Wheel tucked cleanly INSIDE cockpit survival cell + downward-sloped steering column!
     const swTiltPivot = new THREE.Group();
-    swTiltPivot.position.set(0, 0.578, 0.595);
+    swTiltPivot.position.set(0, 0.578, 0.615); // (2 cm further forward than before: the owner's wish)
     // +X rotation tilts +Z forward column DOWNWARD into the footwell bulkhead & faces LCD upward toward driver eyes!
     swTiltPivot.rotation.x = 0.25;
 
