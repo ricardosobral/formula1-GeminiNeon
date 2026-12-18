@@ -21,7 +21,7 @@ class Pieces {
 
   /** Adds a geometry, turned by (rx, ry, rz) and moved to `pos`, in one colour. */
   add(geo, pos, colour, ry = 0, rx = 0, rz = 0, scale = null) {
-    const g = geo.index ? geo.clone() : geo.clone();
+    const g = geo.clone();
     this.q.setFromEuler(this.e.set(rx, ry, rz, 'YXZ'));
     this.m.compose(pos, this.q, scale || new THREE.Vector3(1, 1, 1));
     g.applyMatrix4(this.m);
@@ -39,8 +39,11 @@ class Pieces {
   }
 
   mesh() {
-    const geo = mergeGeometries(this.list, false);
-    for (const g of this.list) g.dispose();
+    const uniform = this.list.every((g) => g.index) || this.list.every((g) => !g.index);
+    const parts = uniform ? this.list : this.list.map((g) => (g.index ? g.toNonIndexed() : g));
+    const geo = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (parts !== this.list) for (const g of this.list) g.dispose();
     const mesh = new THREE.Mesh(
       geo,
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.12, side: THREE.DoubleSide })

@@ -1139,6 +1139,7 @@ class InterlagosSim {
       this._mpSlotToCar.clear();
       this.ai.restoreDefaultSpecs();
       this._useWeather(circuitWeather(this.trackId));
+      this.stewards.setLevel(this._penaltyLevel());
     }
     const paddockBtn = document.getElementById('btn-res-paddock');
     if (paddockBtn) paddockBtn.classList.add('hidden');
@@ -3074,12 +3075,19 @@ class InterlagosSim {
     for (const id of DAMAGE_ROWS) this._bindPillGroup(id, (val) => setDamageLevel(val));
     setDamageLevel(this.damage.choice, false);
     const setPenalties = (val, announce = true) => {
-      this.penaltyChoice = val in PENALTY_LEVELS ? val : DEFAULT_PENALTIES;
+      this.penaltyChoice = Object.hasOwn(PENALTY_LEVELS, val) ? val : DEFAULT_PENALTIES;
       try { localStorage.setItem('f1_penalties_v1', this.penaltyChoice); } catch { /* storage unavailable */ }
       this._syncPillGroup('setup-penalties', this.penaltyChoice);
-      this.stewards.setLevel(this._penaltyLevel());
+      if (!this._mpActive) this.stewards.setLevel(this._penaltyLevel());
       this._scheduleCloudSettings();
-      if (announce && this.started) this.hud.showToast(`PENALTIES: ${this.penaltyChoice.toUpperCase()}`, 1.5);
+      if (announce && this.started) {
+        this.hud.showToast(
+          this._mpActive
+            ? `SOLO PENALTIES: ${this.penaltyChoice.toUpperCase()} (ONLINE USES ROOM)`
+            : `PENALTIES: ${this.penaltyChoice.toUpperCase()}`,
+          1.8
+        );
+      }
     };
     this._setPenaltiesUI = setPenalties;
     this._bindPillGroup('setup-penalties', (val) => setPenalties(val));
@@ -3468,18 +3476,19 @@ class InterlagosSim {
   _penaltyLevel() {
     const room = this._mpActive ? this.mp?.room : null;
     if (!room) return this.penaltyChoice || DEFAULT_PENALTIES;
-    return room.config?.penalties in PENALTY_LEVELS ? room.config.penalties : DEFAULT_PENALTIES;
+    return Object.hasOwn(PENALTY_LEVELS, room.config?.penalties) ? room.config.penalties : DEFAULT_PENALTIES;
   }
 
   /** A finished sector (0 or 1; the third is shown with the lap), against our best time for it so far. */
   _showSectorTime(i, sec) {
+    const valid = this.timing.lapValid;
     const best = this.timing.bestSectors[i];
-    const isBest = sec < best;
+    const isBest = valid && sec < best;
     this.hud.showSplit({
-      label: `SECTOR ${i + 1}`,
+      label: `SECTOR ${i + 1}${!valid ? ' · INVALID' : ''}`,
       time: sec.toFixed(3),
-      delta: !Number.isFinite(best) ? '' : `${isBest ? '−' : '+'}${Math.abs(sec - best).toFixed(3)}`,
-      tone: !Number.isFinite(best) ? '' : isBest ? 'best' : 'slower',
+      delta: !Number.isFinite(best) ? '' : `${sec < best ? '−' : '+'}${Math.abs(sec - best).toFixed(3)}`,
+      tone: !valid ? 'invalid' : !Number.isFinite(best) ? '' : isBest ? 'best' : 'slower',
     }, 4);
   }
 
@@ -3653,6 +3662,7 @@ class InterlagosSim {
     document.getElementById('title-overlay')?.classList.add('hidden');
     document.getElementById('race-results')?.classList.add('hidden');
     this.hud.setVisible(true);
+    this.hud.hideSplit();
 
     const total = this.track.totalLength;
     const slot = plan ? plan.slot : Math.max(0, Math.min(9, Math.round(this.race.gridSlot)));
@@ -3707,6 +3717,7 @@ class InterlagosSim {
     this.race.trackLimitWarnings = 0;
     this.race.penaltySec = 0;
     this.stewards.setLevel(this._penaltyLevel());
+    this.stewards.reset();
     for (const c of this.ai.cars) c.penaltySec = 0;
     this.race.offTrackCooldown = 0;
     this.race.offTrackTime = 0;
@@ -4929,12 +4940,14 @@ class InterlagosSim {
     this.vfx.resetMarks();
     this.camSmoothYaw = this.physics.yaw;
     this.timing.lastTrackS = this.physics.trackS;
+    this.hud.hideSplit();
     this.hud.showToast('CAR RESET ON TRACK', 1.2);
   }
 
   _syncTimingAfterJump(newS) {
     const t = this.timing;
     if (this.race) this.race.excursion = null;
+    this.hud.hideSplit();
     t.lastTrackS = newS;
     t.lapTime = 0;
     t.sectorStartTime = 0;
@@ -5387,7 +5400,7 @@ class InterlagosSim {
         this._setTireWearUI?.(Number(d.tireWearRate), false);
       }
       if (DAMAGE_LEVELS[d.damage]) this._setDamageUI?.(d.damage, false);
-      if (d.penalties in PENALTY_LEVELS) this._setPenaltiesUI?.(d.penalties, false);
+      if (Object.hasOwn(PENALTY_LEVELS, d.penalties)) this._setPenaltiesUI?.(d.penalties, false);
       if (typeof d.ghostEnabled === 'boolean') {
         this._setGhostEnabled(d.ghostEnabled, false);
       }
@@ -6504,7 +6517,7 @@ class InterlagosSim {
         const st = crossT - t.sectorStartTime;
         t.lastSectors[0] = st;
         this._showSectorTime(0, st);
-        if (st < t.bestSectors[0]) t.bestSectors[0] = st;
+        if (t.lapValid && st < t.bestSectors[0]) t.bestSectors[0] = st;
         t.sectorStartTime = crossT;
         t.currentSector = 1;
         t.sectorsHit++;
@@ -6514,7 +6527,7 @@ class InterlagosSim {
         const st = crossT - t.sectorStartTime;
         t.lastSectors[1] = st;
         this._showSectorTime(1, st);
-        if (st < t.bestSectors[1]) t.bestSectors[1] = st;
+        if (t.lapValid && st < t.bestSectors[1]) t.bestSectors[1] = st;
         t.sectorStartTime = crossT;
         t.currentSector = 2;
         t.sectorsHit++;
@@ -6533,11 +6546,13 @@ class InterlagosSim {
       if (isCompleteLap) {
         const s3 = crossLapTime - t.sectorStartTime;
         t.lastSectors[2] = s3;
-        const s3Best = s3 < t.bestSectors[2];
+        const s3Best = t.lapValid && s3 < t.bestSectors[2];
 
         const isNewBest = t.lapValid && crossLapTime < t.bestLap;
         // The lap time at the top, with its three sectors (the best ones marked) and, in a race, the gaps
-        const sectorBest = [t.lastSectors[0] > 0 && t.lastSectors[0] <= t.bestSectors[0], t.lastSectors[1] > 0 && t.lastSectors[1] <= t.bestSectors[1], s3Best];
+        const sectorBest = t.lapValid
+          ? [t.lastSectors[0] > 0 && t.lastSectors[0] <= t.bestSectors[0], t.lastSectors[1] > 0 && t.lastSectors[1] <= t.bestSectors[1], s3Best]
+          : [false, false, false];
         this.hud.showSplit({
           label: `LAP ${t.lap}${!t.lapValid ? ' · INVALID' : isNewBest ? ' · BEST LAP' : ''}`,
           time: this._formatLap(crossLapTime),

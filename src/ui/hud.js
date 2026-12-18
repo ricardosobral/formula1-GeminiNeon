@@ -122,6 +122,7 @@ export class TelemetryHUD {
     this.elSplitSectors = document.getElementById('hs-sectors');
     this.elSplitAhead = document.getElementById('hs-ahead');
     this.elSplitBehind = document.getElementById('hs-behind');
+    this.elSplitGaps = this.elSplitAhead?.parentElement || null;
     this.splitTimer = 0;
     this._gaps = null;
     this.elElev = document.getElementById('hud-elev');
@@ -409,15 +410,23 @@ export class TelemetryHUD {
       return el;
     }));
     const g = this._gaps;
-    setText(this.elSplitAhead, g?.ahead ? `▲ ${g.ahead.code} ${g.ahead.gap.toFixed(2)}s` : g?.leading ? '▲ LEADING' : '');
-    setText(this.elSplitBehind, g?.behind ? `▼ ${g.behind.code} ${g.behind.gap.toFixed(2)}s` : '');
+    const aheadTxt = g?.ahead ? `▲ ${g.ahead.code} ${g.ahead.gap.toFixed(2)}s` : g?.leading ? '▲ LEADING' : '';
+    const behindTxt = g?.behind ? `▼ ${g.behind.code} ${g.behind.gap.toFixed(2)}s` : '';
+    setText(this.elSplitAhead, aheadTxt);
+    setText(this.elSplitBehind, behindTxt);
+    if (this.elSplitGaps) this.elSplitGaps.hidden = !aheadTxt && !behindTxt;
     setClass(this.elSplit, `hud-split show${isLap ? ' is-lap' : ''}`);
     this.splitTimer = duration;
   }
 
+  hideSplit() {
+    this.splitTimer = 0;
+    this.elSplit?.classList.remove('show');
+  }
+
   setVisible(v) {
     this.root.classList.toggle('hidden', !v);
-    if (!v) { this.splitTimer = 0; this.elSplit?.classList.remove('show'); }
+    if (!v) this.hideSplit();
     if (!v) {
       if (this.elAeroGlow) this.elAeroGlow.style.opacity = '0';
       if (this.elBoostGlow) this.elBoostGlow.style.opacity = '0';
@@ -499,8 +508,11 @@ export class TelemetryHUD {
     let aheadSpd = 55;
     let behindSpd = 55;
 
+    let activeRivals = 0;
     for (let i = 0; i < aiCars.cars.length; i++) {
       const c = aiCars.cars[i];
+      if (c.hidden) continue;
+      activeRivals++;
       if (isRace) {
         const diff = c.raceDist - pDist;
         if (diff > 0.05) {
@@ -557,7 +569,7 @@ export class TelemetryHUD {
       active: true,
       isRace,
       pos: aheadCount + 1,
-      totalCars: aiCars.cars.length + 1,
+      totalCars: activeRivals + 1,
       aheadGap,
       behindGap,
       aheadColor,

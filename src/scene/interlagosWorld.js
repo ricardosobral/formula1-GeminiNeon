@@ -2957,8 +2957,8 @@ function _buildSilverstoneScenery(world, track) {
   const apronMat = new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.94, metalness: 0.04 });
   const stripeMat = new THREE.MeshBasicMaterial({ color: 0xd8dee6 });
   const strips = [
-    { x: 95,  z: 255, len: 390, w: 30, rotY: 0.42 },
-    { x: 40,  z: 315, len: 320, w: 24, rotY: -0.96 },
+    { x: -75,  z: 350, len: 390, w: 30, rotY: 0.42 },
+    { x: -120, z: 390, len: 320, w: 24, rotY: -0.96 },
   ];
   for (const st of strips) {
     const baseY = track.sampleTerrainElevation(st.x, st.z);
@@ -3303,8 +3303,8 @@ function _buildTrees(world, track, rng, tex) {
       // Keep north paddock apron clear behind the right-side pit complex
       if (x > -240 && x < 590 && z < -360 && z > -465) continue;
     } else if (isSilverstone) {
-      // Keep WWII RAF crossed infield runway aprons & Wing paddock apron open and unobstructed
-      if (Math.hypot(x - 75, z - 285) < 230) continue;
+      // Keep WWII RAF crossed infield runway aprons open and unobstructed
+      if (Math.hypot(x + 95, z - 365) < 230) continue;
     } else if (isMonza) {
       // Keep historic 1955 Sopraelevata banking arcs, Villa Reale & Paddock Plaza clear of random trees
       if (Math.hypot(x + 95, z - 565) < 135) continue;

@@ -70,9 +70,11 @@ export class Stewards {
     this.setLevel('high');
   }
 
-  /** 'off', 'low' or 'high'. Crashes still being looked at are dropped. */
+  /** 'off', 'low' or 'high'. Changing level drops crashes still being looked at. */
   setLevel(level) {
-    this.level = level in PENALTY_LEVELS ? level : DEFAULT_PENALTIES;
+    const next = Object.hasOwn(PENALTY_LEVELS, level) ? level : DEFAULT_PENALTIES;
+    if (next === this.level && this.crashes) return;
+    this.level = next;
     this.rules = PENALTY_LEVELS[this.level];
     this.reset();
   }
