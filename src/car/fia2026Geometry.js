@@ -461,8 +461,8 @@ export function makeTopHeightSampler(geo, xMax, zMin, zMax, yMin = 0.40) {
 export function buildFia2026CockpitRim(bodyGeo = null) {
   // Smooth closed U-loop tracing exact FIA 2026 cockpit aperture edge!
   const rimCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3( 0.000, 0.646,  0.765),
-    new THREE.Vector3( 0.148, 0.644,  0.700),
+    new THREE.Vector3( 0.000, 0.646,  0.690), // (the front follows the body's opening: COCKPIT_FRONT_Z in fia2026BodyV2.js)
+    new THREE.Vector3( 0.150, 0.644,  0.655),
     new THREE.Vector3( 0.218, 0.624,  0.480),
     new THREE.Vector3( 0.236, 0.610,  0.220),
     new THREE.Vector3( 0.212, 0.614, -0.045),
@@ -472,7 +472,7 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
     new THREE.Vector3(-0.212, 0.614, -0.045),
     new THREE.Vector3(-0.236, 0.610,  0.220),
     new THREE.Vector3(-0.218, 0.624,  0.480),
-    new THREE.Vector3(-0.148, 0.644,  0.700),
+    new THREE.Vector3(-0.150, 0.644,  0.655),
   ], true);
   for (const pt of rimCurve.points) pt.y += cockpitShoulderRise(pt.x, pt.z); // rim rides on the raised cockpit sides
 

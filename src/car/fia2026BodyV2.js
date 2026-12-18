@@ -140,6 +140,7 @@ const IDX = Object.fromEntries(KP.map((k, i) => [k.name, i]));
 
 /** Where the sidepods begin: the leading edge of the pod's upper lip. */
 export const POD_START_Z = 0.56;
+export const COCKPIT_FRONT_Z = 0.715; // where the deck ends at the front of the cockpit opening
 const POD_SWEEP = 0.075; // how much further back the rounded outer front corner sits (m)
 const POD_RAKE = 0.055;  // how far the intake's lower lip reaches ahead of its upper lip (m)
 
@@ -500,11 +501,12 @@ function computeBody() {
       // over ~13 cm, so the opening has a raised collar that belongs to the body instead of a ring laid on it.
       if (py > 0.40 && py < 0.80 && z > -0.20 && z < 1.00 && Math.abs(px) < 0.36) {
         const eW = 0.205 + 0.030 * smoothstep(0.76, 0.16, z);
-        const ax = Math.abs(px) / eW, az = Math.abs(z - 0.27) / 0.52;
+        const cMid = 0.5 * (COCKPIT_FRONT_Z - 0.25), cHalf = 0.5 * (COCKPIT_FRONT_Z + 0.25); // the opening, back to front
+        const ax = Math.abs(px) / eW, az = Math.abs(z - cMid) / cHalf;
         const a3 = ax * ax * ax, z3 = az * az * az;
         const rr = Math.cbrt(a3 + z3);
         if (rr > 0.6) {
-          const dOut = Math.max(0, (rr - 1) * (eW * a3 + 0.52 * z3) / (a3 + z3)); // metres outside the edge
+          const dOut = Math.max(0, (rr - 1) * (eW * a3 + cHalf * z3) / (a3 + z3)); // metres outside the edge
           const collar = 0.008; // (the raised head surround itself is part of the section tables)
           py += collar * (1 - smoothstep(0.0, 0.08, dOut)) * (1 - smoothstep(-0.10, -0.19, z));
         }
@@ -672,7 +674,10 @@ function computeBody() {
  */
 export function cockpitWellMask(x, z) {
   if (z <= -0.18 || z >= 0.82 || Math.abs(x) >= 0.31) return 0;
-  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(0.62, 0.80, z));
+  // The front wall stands a few centimetres ahead of the steering wheel (z 0.57 to 0.62), as on the real cars: the
+  // painted top of the chassis runs right up to it. (It used to be an 18 cm slope ending at z = 0.80, which from the
+  // camera above the helmet was a wide dark gap in front of the wheel.)
+  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(COCKPIT_FRONT_Z - 0.06, COCKPIT_FRONT_Z, z));
   const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
   return zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(x)));
 }

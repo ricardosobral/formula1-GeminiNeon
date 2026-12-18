@@ -20,7 +20,7 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 Most recent work, newest first:
 
 1. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
-   the inside of the cockpit is one matt black lining and the rim is black on every car; penalties start with a warning,
+   the cockpit opening reshaped after onboard pictures (edge just ahead of the wheel, black inside); penalties start with a warning,
    and a corner cut that gains over 2 s costs 5 s at once; Silverstone's rivals made faster.
 2. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
    car setup, painted run-offs, new stands, gantries and landmarks.
@@ -207,11 +207,15 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - A car touches a barrier 240 times a second. Anything taken off its speed "per touch" must be in proportion to how hard it
   presses (`scrapeShare` in `f1Physics.js`), never a fixed share: that stopped the car dead. Leaning costs 16% of the push,
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
-- The inside of the cockpit is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): an unlit black sheet 5 mm over
-  everything the body sinks into the opening (`cockpitWellMask` in `fia2026BodyV2.js`), one mesh with the floor. Lit, the
-  slope in front of the steering wheel showed from the T camera as a pale shelf with a black block under it; as glossy
-  paint it mirrored the sky. The body's panels are up to 12 cm long there, so the sheet is sampled finely from above; the
-  steep side walls use the body's own panels. Its edge must stay under the rim: further out it climbs over the rim's front.
+- The cockpit opening follows two onboard pictures the owner sent (T camera, Ferrari and Red Bull): the painted top of
+  the chassis and the rolled rim, both in the car's colour, run right up to a dark opening whose front wall stands a
+  few centimetres ahead of the steering wheel (`COCKPIT_FRONT_Z` in `fia2026BodyV2.js`; the rim's guide curve in
+  `fia2026Geometry.js` must stay inside it). An 18 cm slope there, a black rim, or anything floating in the opening
+  were all rejected.
+- The inside is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): the body's own panels inside the opening
+  (`cockpitWellMask`), cut off cleanly where they leave it, 2 mm off the paint, unlit black, one mesh with the floor.
+  Lit, or as glossy black paint, the wall in front of the wheel mirrored the sky as a pale panel. Whole panels reach out
+  over the deck as black wedges; a sheet sampled from above leaves spikes on the steep walls.
   Check from T-CAM and COCKPIT on a bright car (papaya), not a dark one.
 
 **Circuits**
