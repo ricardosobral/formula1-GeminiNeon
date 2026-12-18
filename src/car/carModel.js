@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildDriverHandGeometry, getGloveClothTexture } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
@@ -2271,7 +2272,7 @@ function buildCockpitLiner(body, inWell) {
   const LIFT = 0.002;
   // Each panel is cut off where it leaves the opening (EDGE: how far sunk a point must be to count as inside), so the
   // lining ends in a clean line just under the rim. Whole panels reached out over the deck as black wedges.
-  const EDGE = 0.03; // (1 cm below the deck: the lining starts behind the rim's turned-down lip, which hangs 3 cm)
+  const EDGE = 0.004; // (as soon as the deck starts to fall: all of that is under the thin edge plate, which reaches 6 cm out)
   const corner = (i) => [P.getX(i) + Nn.getX(i) * LIFT, P.getY(i) + Nn.getY(i) * LIFT, P.getZ(i) + Nn.getZ(i) * LIFT, inWell(i)];
   for (let t = 0; t < I.length; t += 3) {
     const tri = [corner(I[t]), corner(I[t + 1]), corner(I[t + 2])];
@@ -2711,7 +2712,7 @@ export class F1CarModel {
       });
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
-        map: getNomexGloveTexture(),
+        map: getGloveClothTexture(),
         normalMap: fabricNorm,
         normalScale: new THREE.Vector2(0.55, 0.55),
         color: 0xd0d5dc,
@@ -4057,7 +4058,9 @@ export class F1CarModel {
         this.chassis.add(stay);
       };
       // Inner stay: sleek horizontal aero blade from cockpit side straight out to inner end of mirror housing (Ref 3 & 4!)
-      addStay(0.250, 0.730, 0.660, 0.480, 0.738, 0.650, 0.078);
+      // (2.6 cm deep, like the other stay. It was a blade 7.8 cm deep: from the camera above the helmet it read as a
+      // flat plate between the cockpit and the mirror.)
+      addStay(0.250, 0.730, 0.655, 0.480, 0.742, 0.640, 0.026);
       // Lower stay: from the top of the sidepod shoulder up and out to the underside of the housing. Its foot is
       // placed on the measured body surface (and sunk 12 mm into it). It used to aim at x = 0.568, z = 0.448, where
       // the sidepod is only 0.48 m wide, so it ended in mid-air beside the pod and the mirror looked like it floated.
@@ -4068,20 +4071,22 @@ export class F1CarModel {
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
       mShell.position.set(s * 0.560, 0.750, 0.620);
-      mShell.scale.set(0.72, 0.82, 0.86); // slimmer housing, closer to the reference (it read as a brick)
+      mShell.scale.set(0.72, 1.25, 0.86); // 15.5 cm wide, 4.5 cm tall: tall enough for the glass to show from the cameras
       this.chassis.add(mShell);
 
       if (!this.isGhost) {
         const mBezel = new THREE.Mesh(this.geos.mirrorGlass, mirrorBezelMat);
-        mBezel.scale.set(1.06 * 0.72, 1.12 * 0.82, 1);
+        mBezel.scale.set(1.06 * 0.72, 1.12 * 1.25, 1);
         mBezel.rotation.y = Math.PI;
-        mBezel.position.set(s * 0.560, 0.750, 0.5955);
+        // The housing's rear face is at z = 0.5925: bezel and glass stand just behind it. (They used to sit in or on that
+        // face, so the side the driver looks at was plain paint.)
+        mBezel.position.set(s * 0.560, 0.750, 0.5915);
         this.chassis.add(mBezel);
 
         const mGlass = new THREE.Mesh(this.geos.mirrorGlass, mirrorGlassMat);
         mGlass.rotation.y = Math.PI;
-        mGlass.scale.set(0.72, 0.82, 1);
-        mGlass.position.set(s * 0.560, 0.750, 0.5925);
+        mGlass.scale.set(0.72, 1.25, 1);
+        mGlass.position.set(s * 0.560, 0.750, 0.5900);
         this.chassis.add(mGlass);
       }
     }
@@ -4238,91 +4243,9 @@ export class F1CarModel {
           swSpin.add(handGrp);
           this.driverGloves.push(handGrp);
 
-          // 1. Broad, anatomical padded dorsal back-of-hand & inner palm enveloping the butterfly grip
-          const backHand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 14), this.gloveMat);
-          backHand.scale.set(0.68, 1.12, 0.92);
-          backHand.position.set(s * 0.156, -0.004, -0.012);
-          backHand.rotation.z = s * -0.10;
-          backHand.rotation.y = s * 0.18;
-          handGrp.add(backHand);
-
-          const palmCore = new THREE.Mesh(new THREE.SphereGeometry(0.031, 14, 12), gloveDarkMat);
-          palmCore.scale.set(0.64, 1.06, 0.85);
-          palmCore.position.set(s * 0.140, -0.008, -0.014);
-          palmCore.rotation.z = s * -0.08;
-          handGrp.add(palmCore);
-
-          // Subtle muted woven dorsal team panel + charcoal stitched knuckle ridge (zero glowing neon stripes!)
-          const dorsalPatch = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), this.gloveAccentMat);
-          dorsalPatch.scale.set(0.42, 0.86, 0.65);
-          dorsalPatch.position.set(s * 0.168, -0.004, -0.018);
-          dorsalPatch.rotation.z = s * -0.10;
-          handGrp.add(dorsalPatch);
-
-          // 2. Four full-sized anatomical curved fingers (index, middle, ring, pinky) wrapping naturally over the grip
-          const fingerSpecs = [
-            { y:  0.024, r: 0.0102, len: 0.026, zOff: 0.001 }, // Index
-            { y:  0.008, r: 0.0106, len: 0.028, zOff: 0.002 }, // Middle
-            { y: -0.009, r: 0.0098, len: 0.026, zOff: 0.001 }, // Ring
-            { y: -0.025, r: 0.0088, len: 0.021, zOff: -0.002 }, // Pinky
-          ];
-          for (const f of fingerSpecs) {
-            const kn = new THREE.Mesh(new THREE.SphereGeometry(f.r * 1.06, 10, 8), gloveStitchMat);
-            kn.position.set(s * 0.164, f.y, -0.006 + f.zOff);
-            handGrp.add(kn);
-
-            const prox = new THREE.Mesh(new THREE.CapsuleGeometry(f.r, f.len, 5, 10), this.gloveMat);
-            prox.rotation.x = Math.PI * 0.5;
-            prox.rotation.z = s * 0.26;
-            prox.position.set(s * 0.158, f.y, 0.008 + f.zOff);
-            handGrp.add(prox);
-
-            const dist = new THREE.Mesh(new THREE.CapsuleGeometry(f.r * 0.90, f.len * 0.86, 5, 10), gloveDarkMat);
-            dist.rotation.z = Math.PI * 0.5;
-            dist.rotation.y = s * -0.24;
-            dist.position.set(s * 0.141, f.y, 0.018 + f.zOff);
-            handGrp.add(dist);
-          }
-
-          // 3. Natural 3-part ergonomic thumb (meaty thenar palm base -> angled proximal -> curved fingertip)
-          const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), this.gloveMat);
-          thenar.scale.set(0.85, 1.05, 0.82);
-          thenar.position.set(s * 0.143, 0.008, -0.026);
-          handGrp.add(thenar);
-
-          const thumbProx = new THREE.Mesh(new THREE.CapsuleGeometry(0.0128, 0.022, 6, 10), this.gloveMat);
-          thumbProx.position.set(s * 0.136, 0.022, -0.024);
-          thumbProx.rotation.z = s * 0.56;
-          thumbProx.rotation.x = 0.28;
-          handGrp.add(thumbProx);
-
-          const thumbTip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0108, 0.020, 6, 10), gloveDarkMat);
-          thumbTip.position.set(s * 0.121, 0.032, -0.019);
-          thumbTip.rotation.z = s * 1.04;
-          thumbTip.rotation.y = s * 0.22;
-          thumbTip.rotation.x = -0.18;
-          handGrp.add(thumbTip);
-
-          // 4. Seamless broad padded FIA Nomex gauntlet wrist cuff (no glowing neon toy rings!)
-          // The cuff is an open tube and the driver looks straight into its open end: draw its inside too and close
-          // the end round the sleeve, otherwise you see straight through the wrist from the cockpit camera.
-          const gauntlet = new THREE.Mesh(gauntletGeo, gauntletMat);
-          const cuffEnd = new THREE.Mesh(cuffEndGeo, gauntletMat);
-          cuffEnd.rotation.x = Math.PI * 0.5;
-          cuffEnd.position.y = -0.46;
-          gauntlet.add(cuffEnd);
-          gauntlet.scale.set(1.06, 0.082, 0.90);
-          gauntlet.rotation.x = Math.PI * 0.44;
-          gauntlet.rotation.z = s * 0.12;
-          gauntlet.position.set(s * 0.159, -0.020, -0.052);
-          handGrp.add(gauntlet);
-
-          // Subtle matte stitched cuff seam band (muted dark slate, realistic cloth thickness)
-          const cuffSeam = new THREE.Mesh(new THREE.TorusGeometry(0.0355, 0.0022, 6, 18), gloveStitchMat);
-          cuffSeam.scale.set(1.06, 0.90, 1);
-          cuffSeam.position.set(s * 0.160, -0.022, -0.068);
-          cuffSeam.rotation.y = s * -0.12;
-          handGrp.add(cuffSeam);
+          // The whole gloved hand is one mesh (src/car/driverHand.js): cloth, dark grip palm, team panel
+          const hand = new THREE.Mesh(buildDriverHandGeometry(s), [this.gloveMat, gloveDarkMat, this.gloveAccentMat]);
+          handGrp.add(hand);
 
           // Wrist IK target tucked smoothly inside the rear of the gauntlet!
           const wristAnchor = new THREE.Object3D();
@@ -4889,8 +4812,10 @@ export class F1CarModel {
       this.finNumMat.needsUpdate = true;
     }
     this.accentMat.color.setHex(liv.accent);
-    // Keep dorsal glove panel muted matte cloth across all liveries (never bright neon!)
-    this.gloveAccentMat.color.setHex(liv.primary).lerp(new THREE.Color(0x161a22), 0.68);
+    // Gloves in the driver's own colour, a little dulled as cloth is, with a dark panel and band. (They were near black
+    // on a black wheel, so the hands could hardly be made out.)
+    this.gloveMat.color.setHex(liv.gloveHex ?? 0xd0d5dc).lerp(new THREE.Color(0x2a2e36), 0.14);
+    this.gloveAccentMat.color.setHex(0x14171d).lerp(new THREE.Color(liv.primary), 0.18);
   }
 
   setCompound(key) {

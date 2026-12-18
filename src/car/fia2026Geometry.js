@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cockpitOutlineCurve } from './fia2026BodyV2.js';
 
 /**
  * FIA 2026 Concept Car — v5 Class-A Precision Parametric Geometry Module
@@ -460,20 +461,9 @@ export function makeTopHeightSampler(geo, xMax, zMin, zMax, yMin = 0.40) {
 
 export function buildFia2026CockpitRim(bodyGeo = null) {
   // Smooth closed U-loop tracing exact FIA 2026 cockpit aperture edge!
-  const rimCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3( 0.000, 0.646,  0.690), // (the front follows the body's opening: COCKPIT_FRONT_Z in fia2026BodyV2.js)
-    new THREE.Vector3( 0.150, 0.644,  0.655),
-    new THREE.Vector3( 0.218, 0.624,  0.480),
-    new THREE.Vector3( 0.236, 0.610,  0.220),
-    new THREE.Vector3( 0.212, 0.614, -0.045),
-    new THREE.Vector3( 0.125, 0.628, -0.185),
-    new THREE.Vector3( 0.000, 0.634, -0.225),
-    new THREE.Vector3(-0.125, 0.628, -0.185),
-    new THREE.Vector3(-0.212, 0.614, -0.045),
-    new THREE.Vector3(-0.236, 0.610,  0.220),
-    new THREE.Vector3(-0.218, 0.624,  0.480),
-    new THREE.Vector3(-0.150, 0.644,  0.655),
-  ], true);
+  // The edge follows the opening's outline exactly (COCKPIT_OUTLINE_HALF in fia2026BodyV2.js)
+  const rimCurve = cockpitOutlineCurve();
+  for (const pt of rimCurve.points) pt.y = 0.63;
   for (const pt of rimCurve.points) pt.y += cockpitShoulderRise(pt.x, pt.z); // rim rides on the raised cockpit sides
 
   const loftStrip = (curve, closed, nS, profPts, taper = null) => {
@@ -571,81 +561,45 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       out.y = 0;
       out.normalize();
     };
-    // Find the real edge of the opening in the body at every station: walk outwards from the guide curve until the
-    // surface has climbed out of the cockpit well and levelled off. (The guide curve alone cuts the front corners.)
-    const edge = [];
-    for (let i = 0; i < nS; i++) {
-      frame(i);
-      let e = 0;
-      for (; e < 0.16; e += 0.004) {
-        const h = topY(p.x + out.x * e, p.z + out.z * e, p.y + 0.15);
-        const h2 = topY(p.x + out.x * (e + 0.012), p.z + out.z * (e + 0.012), p.y + 0.15);
-        if (h !== null && h > 0.50 && (h2 === null || h2 - h < 0.006)) break;
-      }
-      edge.push(e);
-    }
     const avg = (arr, i, n) => {
       let sum = 0;
       for (let k = -n; k <= n; k++) sum += arr[(i + k + nS * 2) % nS];
       return sum / (2 * n + 1);
     };
-    // Measure the body round the opening at every station first...
-    const h86 = [], h66 = [], h48 = [], h30 = [], h12 = [];
+    // Measure the deck round the opening at every station: 4.5, 6 and 8 cm outside the edge, clear of the wall that
+    // falls into the opening (the body's panels are up to 3 cm long there, so nearer the edge the deck may already dip).
+    const hOut = [], hTop = [];
     for (let i = 0; i < nS; i++) {
       frame(i);
-      const eo = avg(edge, i, 4); // edge offset averaged over neighbours so the edge runs in a smooth line
-      // Ignore anything standing well above the opening's edge (the engine cover's front face rises right behind the
-      // cockpit): the surround must lie on the deck round the opening, not climb the face of the air intake.
-      const at = (ro) => {
-        // Look only at the deck: anything more than 15 cm above the guide line (the intake's overhanging brow) is ignored.
-        return topY(p.x + out.x * (ro + eo), p.z + out.z * (ro + eo), p.y + 0.15);
-      };
-      // Where there is no deck further out (the air intake's mouth opens just behind the cockpit), carry on at the height
-      // of the last piece of deck found, so the edge stays level there instead of diving into a trough.
-      const a30 = at(0.030) ?? at(0.012) ?? p.y, a48 = at(0.048) ?? a30, a66 = at(0.066) ?? a48, a86 = at(0.086) ?? a66;
-      h86.push(a86); h66.push(a66); h48.push(a48); h30.push(a30);
-      h12.push(at(0.012) ?? a30);
+      const at = (ro) => topY(p.x + out.x * ro, p.z + out.z * ro, p.y + 0.17); // (only the deck, not the intake's brow)
+      const a45 = at(0.045), a60 = at(0.060) ?? a45 ?? p.y, a80 = at(0.080) ?? a60;
+      hTop.push(Math.max(a45 ?? a60, a60));
+      hOut.push(Math.min(a60, a80 + 0.02));
     }
-    // ...then build the surround as a swelling of the body itself rather than a ring laid on top of it: it leaves the
-    // body surface 9 cm out, rises in one soft sweep to the edge of the opening and only there rolls tightly down into
-    // the tub. It stands low at the front and clearly higher round the driver's shoulders and behind the head.
+    // The edge is a thin plate, as on the real cars: it lies flat on the deck, starts flush with it 6 cm out, and ends
+    // over the opening in a crisp edge 12 mm thick. Nothing swells or rolls. (It used to be a rolled lip 4.5 cm wide on a
+    // raised collar; the owner: "it looks awful", next to onboard pictures.)
     for (let i = 0; i <= nS; i++) {
       frame(i);
       const k = i % nS;
-      const eo = avg(edge, k, 4);
-      const b86 = avg(h86, k, 5), b66 = avg(h66, k, 5), b48 = avg(h48, k, 5), b30 = avg(h30, k, 5);
-      // Height the edge stands on: the deck a few centimetres out, but never above the deck right at the edge where that
-      // is sound (behind the head the deck climbs towards the air intake; standing the edge on the higher ground further
-      // back left it perched 2 cm up, with a trough behind it).
-      const b12 = avg(h12, k, 5);
-      const refOut = Math.max(b48, b30);
-      const ref = b12 > refOut - 0.025 ? Math.min(refOut, b12 + 0.003) : refOut;
-      // The height now comes from the body itself (its collar round the opening); this part is only the slim
-      // rolled edge that finishes it: 5 mm proud, 4.5 cm wide, turning tightly down into the tub.
-      const crown = ref + 0.005;
+      const crown = avg(hTop, k, 5) + 0.004;
+      const outer = Math.min(avg(hOut, k, 5), crown) - 0.004;
       const prof = [
-        [0.046, Math.min(b48, b66 + 0.02) - 0.006],
-        [0.030, Math.min(b30 + 0.002, crown - 0.002)],
-        [0.016, crown - 0.001],
-        [0.004, crown],
-        [-0.010, crown - 0.004],
-        [-0.022, crown - 0.014],
-        // The lip turns down only 3 cm. Below it the wall is the black lining, which starts right under the lip, so the
-        // line between paint and black runs level all the way round. (A 7.5 cm skirt let the painted wall and the lining
-        // meet wherever they happened to cross: the black edge went up and down.)
-        // (It reaches 2.6 cm in over the opening: the body's panels are coarse at the front corners and stood up to 1 cm
-        // inside a slimmer lip, as a black notch.)
-        [-0.026, crown - 0.032],
-        [0.020, crown - 0.042],
+        [0.062, outer],
+        [0.044, crown - 0.0025],
+        [0.018, crown - 0.0005],
+        [0.002, crown],
+        [0.000, crown - 0.002],
+        [0.000, crown - 0.012],
+        [0.014, crown - 0.016],
+        [0.052, Math.min(outer, crown - 0.020) - 0.004],
       ];
-      // Behind the driver's head the opening is finished by the body's own edge: the 4 cm of deck between the cockpit
-      // and the air intake is too short to carry a rolled edge as well (it showed as ridges and dimples there). So the
-      // rolled edge sinks gradually into the deck round the two rear corners and is gone across the back.
-      const sink = 0.040 * smoothstep(-0.06, -0.19, p.z);
+      // Behind the driver's head there are only a few centimetres of deck before the air intake, so the plate sinks
+      // into the deck round the two rear corners and is gone across the back.
+      const sink = 0.030 * smoothstep(-0.05, -0.16, p.z);
       for (let j = 0; j <= PROF; j++) {
         const [ro, y0] = prof[j % PROF];
-        const y = y0 - sink;
-        pos.push(p.x + out.x * (ro + eo), y, p.z + out.z * (ro + eo));
+        pos.push(p.x + out.x * ro, y0 - sink, p.z + out.z * ro);
         uvs.push(i / nS, j / PROF);
       }
     }

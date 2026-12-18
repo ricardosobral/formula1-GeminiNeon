@@ -19,20 +19,23 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. The cockpit's black edge made level, the T camera lowered and tilted down so the
+1. Cockpit edge redone as a thin plate on a tighter opening with hand cut-outs;
+   mirror glass visible, slim mirror stays; Silverstone's kerbs raised one step; the driver's hands rebuilt as one
+   glove mesh in the driver's colour.
+2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
-2. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
+3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
    the cockpit opening reshaped after onboard pictures (edge just ahead of the wheel, black inside); penalties start with a warning,
    and a corner cut that gains over 2 s costs 5 s at once; Silverstone's rivals made faster.
-3. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
+4. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
    car setup, painted run-offs, new stands, gantries and landmarks.
-4. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
+5. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
    and equipment redone after a video of a real stop.
-5. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
-6. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
-7. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
-8. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
-9. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+6. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
+7. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+8. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+9. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+10. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
 
 ### Open items
 
@@ -215,20 +218,25 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - A car touches a barrier 240 times a second. Anything taken off its speed "per touch" must be in proportion to how hard it
   presses (`scrapeShare` in `f1Physics.js`), never a fixed share: that stopped the car dead. Leaning costs 16% of the push,
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
-- The cockpit opening follows two onboard pictures the owner sent (T camera, Ferrari and Red Bull): the painted top of
-  the chassis and the rolled rim, both in the car's colour, run right up to a dark opening whose front wall stands a
-  few centimetres ahead of the steering wheel (`COCKPIT_FRONT_Z` in `fia2026BodyV2.js`; the rim's guide curve in
-  `fia2026Geometry.js` must stay inside it). An 18 cm slope there, a black rim, or anything floating in the opening
-  were all rejected.
-- The inside is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): the body's own panels inside the opening
-  (`cockpitWellMask`), cut off 1 cm below the deck (`EDGE`), 2 mm off the paint, unlit black, one mesh with the floor.
-  The line between paint and black must run level all the way round (the owner: "it goes up and down"). It does because
-  the rim's lip turns down only 3 cm and reaches 2.6 cm in over the opening (`conformingRim`), and the lining starts
-  behind it. A longer painted skirt met the lining wherever the two crossed; a slimmer lip left black notches at the
-  front corners, where the body's panels are coarse. The opening's front corners are rounded like the rim.
-  Lit, or as glossy black paint, the wall in front of the wheel mirrored the sky as a pale panel. A lining drawn through
-  the paint (polygon offset) showed through the rim; a sheet sampled from above leaves spikes on the steep walls.
-  Check from T-CAM and COCKPIT on a bright car (papaya), not a dark one.
+- The cockpit opening follows onboard pictures the owner sent (T camera: Ferrari, Red Bull, Mercedes). One outline,
+  `COCKPIT_OUTLINE_HALF` in `fia2026BodyV2.js`, drives the body's opening (`cockpitWellMask`), the edge and the lining:
+  a narrow front wall a few centimetres ahead of the steering wheel (`COCKPIT_FRONT_Z`), cut-outs beside the wheel for
+  the hands (gloves reach 20 cm from the centre, so it cannot be tighter there), a waist, wider round the shoulders.
+- The edge (`conformingRim` in `fia2026Geometry.js`) is a thin plate in the car's colour: flat on the deck from 6 cm
+  out, ending over the opening in a crisp edge 12 mm thick. The body's wall falls away underneath it, so the coarse
+  body panels there never show. Rejected by the owner: a rolled lip on a raised collar ("looks awful"), a black rim,
+  an 18 cm slope in front of the wheel, a black edge that "goes up and down", anything floating in the opening.
+- The inside is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): the body's own panels wherever the deck has
+  started to fall (`EDGE`), 2 mm off the paint, unlit black, one mesh with the floor. Lit, or as glossy black paint,
+  the wall in front of the wheel mirrored the sky as a pale panel. A lining drawn through the paint (polygon offset)
+  showed through the rim; a sheet sampled from above leaves spikes on the steep walls.
+  Check from T-CAM and COCKPIT on a bright car (papaya or Faenza White), not a dark one.
+- The driver's hands are one mesh a hand (`src/car/driverHand.js`, three materials: cloth, dark palm, team panel),
+  built in the steering wheel's frame. They were 22 spheres and capsules a hand, near black on a black wheel; the
+  owner: "really bad". Gloves take the livery's `gloveHex`. Fingers must end behind the wheel (`FINGER_END`), or the
+  fingertips come back through its face beside the buttons. The wrist anchor for the arm is separate and unchanged.
+- Mirrors: the glass and its bezel must stand behind the housing's rear face (they once sat inside it, so the side
+  the driver sees was plain paint), and both stays are slim: a deep blade read as a plate from the T camera.
 
 **Circuits**
 - Legs of bridges and gantries stand behind the barriers: take their place from `legsBehindBarriers` in
@@ -247,6 +255,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
 - Rivals corner by their own formula, which allows far more grip than the player's car has. Jagged road data used to
   hide that. On a smooth road check their lap times in a real race (`raceDist` over time) and set `drive.rivalGrip`.
+- Silverstone's kerbs were set a step lower than every other circuit's (six were flat paint 9 mm high) and the
+  owner saw them as "just road". Now 2.4 cm on exits, 4 to 6 cm at fast apexes, up to 7.6 cm in slow corners; the
+  game's test driver still laps cleanly over them. Their heights are not measured from the real circuit.
 - Silverstone's rivals (`rivalGrip` 0.67): flying laps in a race are 84 to 91 s on Legend, 90 to 97 s on Pro, 96 to 103 s on Club;
   Rookie was not measured. At 0.60 Legend only did 87.5 to 95 s and the owner was "substantially faster". Interlagos, which the
   owner finds right, has Legend at 66 to 71 s against the owner's best lap of about 70.8 s: the leaders should be a few

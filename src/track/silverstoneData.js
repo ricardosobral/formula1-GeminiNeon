@@ -44,38 +44,41 @@ export const DRS_ZONES = [
 ];
 
 // Kerbs (red-orange and white, see THEME.kerbPalette)
+// All of them stand up from the road: 2.4 cm on the exits, 4 to 6 cm at the fast apexes, 6 to 7.6 cm in the slow corners.
+// (They were set one step lower, six of them as flat paint 9 mm high; the owner: "all the kerbs seem to be just road".
+// The real circuit's kerbs are raised: reports give 50 mm for the one added at Club in 2018.)
 export const KERB_ZONES = [
-  // Abbey & Farm — flat-out high-speed sweepers (low ripple inside, flush painted exits)
-  { start: 395,  end: 475,  side:  1, width: 1.55, type: 'low',      height: 0.026 },
-  { start: 450,  end: 520,  side: -1, width: 1.50, type: 'painted',  height: 0.009 },
-  { start: 605,  end: 696,  side: -1, width: 1.50, type: 'painted',  height: 0.008 },
+  // Abbey & Farm — flat-out high-speed sweepers (ripple kerbs inside, low kerbs on the exits)
+  { start: 395,  end: 475,  side:  1, width: 1.55, type: 'standard', height: 0.040 },
+  { start: 450,  end: 520,  side: -1, width: 1.50, type: 'low',      height: 0.024 },
+  { start: 605,  end: 696,  side: -1, width: 1.50, type: 'low',      height: 0.024 },
   // Village & The Loop — slow technical complex (firmer standard FIA apexes)
-  { start: 876,  end: 951,  side:  1, width: 1.60, type: 'standard', height: 0.056 },
-  { start: 1018,  end: 1105,  side: -1, width: 1.60, type: 'standard', height: 0.058 },
+  { start: 876,  end: 951,  side:  1, width: 1.60, type: 'tall',     height: 0.070 },
+  { start: 1018,  end: 1105,  side: -1, width: 1.60, type: 'tall',     height: 0.072 },
   // Aintree exit
-  { start: 1225, end: 1298, side: -1, width: 1.55, type: 'low',      height: 0.026 },
-  { start: 1273, end: 1348, side:  1, width: 1.50, type: 'painted',  height: 0.009 },
+  { start: 1225, end: 1298, side: -1, width: 1.55, type: 'standard', height: 0.040 },
+  { start: 1273, end: 1348, side:  1, width: 1.50, type: 'low',      height: 0.024 },
   // Brooklands & Luffield
-  { start: 1933, end: 2051, side: -1, width: 1.60, type: 'standard', height: 0.050 },
-  { start: 2121, end: 2301, side:  1, width: 1.60, type: 'standard', height: 0.048 },
+  { start: 1933, end: 2051, side: -1, width: 1.60, type: 'tall',     height: 0.064 },
+  { start: 2121, end: 2301, side:  1, width: 1.60, type: 'tall',     height: 0.062 },
   // Woodcote & Copse (high-speed 290 km/h)
-  { start: 2525, end: 2638, side:  1, width: 1.55, type: 'painted',  height: 0.009 },
-  { start: 3052, end: 3171, side:  1, width: 1.65, type: 'low',      height: 0.032 },
-  { start: 3136, end: 3246, side: -1, width: 1.65, type: 'low',      height: 0.024 },
-  // Maggotts - Becketts - Chapel (5G sloped concrete ripple kerbs 28-44mm — built to be clipped flat-out!)
-  { start: 3605, end: 3680, side: -1, width: 1.60, type: 'low',      height: 0.032 },
-  { start: 3701, end: 3780, side:  1, width: 1.60, type: 'low',      height: 0.038 },
-  { start: 3856, end: 3941, side: -1, width: 1.60, type: 'low',      height: 0.042 },
-  { start: 4006, end: 4104, side:  1, width: 1.60, type: 'low',      height: 0.044 },
-  { start: 4159, end: 4245, side: -1, width: 1.60, type: 'low',      height: 0.028 },
+  { start: 2525, end: 2638, side:  1, width: 1.55, type: 'low',      height: 0.024 },
+  { start: 3052, end: 3171, side:  1, width: 1.65, type: 'standard', height: 0.046 },
+  { start: 3136, end: 3246, side: -1, width: 1.65, type: 'standard', height: 0.038 },
+  // Maggotts - Becketts - Chapel (sloped ripple kerbs, 4 to 6 cm — built to be clipped flat-out!)
+  { start: 3605, end: 3680, side: -1, width: 1.60, type: 'standard', height: 0.046 },
+  { start: 3701, end: 3780, side:  1, width: 1.60, type: 'standard', height: 0.052 },
+  { start: 3856, end: 3941, side: -1, width: 1.60, type: 'standard', height: 0.056 },
+  { start: 4006, end: 4104, side:  1, width: 1.60, type: 'standard', height: 0.058 },
+  { start: 4159, end: 4245, side: -1, width: 1.60, type: 'standard', height: 0.042 },
   // Stowe
-  { start: 4995, end: 5160, side:  1, width: 1.60, type: 'standard', height: 0.046 },
-  { start: 5116, end: 5225, side: -1, width: 1.55, type: 'low',      height: 0.026 },
+  { start: 4995, end: 5160, side:  1, width: 1.60, type: 'tall',     height: 0.060 },
+  { start: 5116, end: 5225, side: -1, width: 1.55, type: 'standard', height: 0.040 },
   // Vale & Club — slow final chicane (tallest kerbs at Silverstone)
-  { start: 5500, end: 5584, side: -1, width: 1.60, type: 'standard', height: 0.060 },
-  { start: 5584, end: 5646, side:  1, width: 1.60, type: 'standard', height: 0.062 },
-  { start: 5755, end: 5835, side:  1, width: 1.60, type: 'standard', height: 0.054 },
-  { start: 5815, end: 4, side: -1, width: 1.55, type: 'painted',  height: 0.010 },
+  { start: 5500, end: 5584, side: -1, width: 1.60, type: 'tall',     height: 0.074 },
+  { start: 5584, end: 5646, side:  1, width: 1.60, type: 'tall',     height: 0.076 },
+  { start: 5755, end: 5835, side:  1, width: 1.60, type: 'tall',     height: 0.068 },
+  { start: 5815, end: 4, side: -1, width: 1.55, type: 'low',      height: 0.024 },
 ];
 
 // Run-off as in the F1 26 lap: mostly painted asphalt (`paint`, which drives like asphalt), gravel beds where they remain
@@ -245,7 +248,7 @@ export const TRACK_DEF = {
     rivalGrip: 0.67, // rivals' cornering. At 0.60 the top level only matched the reference lap and the owner found it far too easy
     traction: 1.25,
   },
-  // Silverstone's kerbs are flat and the cars run right out over them
+  // Silverstone's kerbs are low and the cars run right out over them
   racingLine: { perMetre: true, kerbMargin: 0.25, edgeMargin: 0.95 },
   corners: CORNERS,
   sectors: SECTORS,

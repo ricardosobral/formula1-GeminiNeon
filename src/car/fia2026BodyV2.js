@@ -507,13 +507,13 @@ function computeBody() {
         const rr = Math.cbrt(a3 + z3);
         if (rr > 0.6) {
           const dOut = Math.max(0, (rr - 1) * (eW * a3 + cHalf * z3) / (a3 + z3)); // metres outside the edge
-          const collar = 0.008; // (the raised head surround itself is part of the section tables)
+          const collar = 0; // no swelling round the opening: the real decks run flat to a thin edge (it was 8 mm)
           py += collar * (1 - smoothstep(0.0, 0.08, dOut)) * (1 - smoothstep(-0.10, -0.19, z));
         }
       }
 
       // Cockpit opening: sink the deck inside the opening (the rolled lip is a separate part laid on this edge)
-      if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
+      if (py > 0.36 && z > -0.21 && z < 0.82 && Math.abs(px) < 0.31) {
         // The opening's rear wall stands right at the rolled edge (z about -0.21). It used to be a 20 cm ramp starting 6 cm
         // further forward, which left the rear of the rolled edge lying on flat deck as two creases in front of the air intake.
         const mask = cockpitWellMask(px, z);
@@ -669,20 +669,64 @@ function computeBody() {
 }
 
 /**
+ * The edge of the cockpit opening seen from above, right-hand half, front to back: [x, z] in metres. After onboard
+ * pictures of the real cars: a narrow front wall a few centimetres ahead of the steering wheel, cut-outs beside the
+ * wheel where the hands are (the wheel is 31 cm wide, the gloves reach 20 cm from the centre), a waist behind them,
+ * then wider round the shoulders. The body's opening, the thin edge laid on it and the dark lining all follow this.
+ */
+export const COCKPIT_OUTLINE_HALF = [
+  [0.000, COCKPIT_FRONT_Z],
+  [0.085, COCKPIT_FRONT_Z - 0.002],
+  [0.140, 0.690],
+  [0.180, 0.650],
+  [0.203, 0.600],
+  [0.205, 0.545],
+  [0.190, 0.490],
+  [0.183, 0.430],
+  [0.198, 0.330],
+  [0.220, 0.200],
+  [0.226, 0.060],
+  [0.212, -0.045],
+  [0.135, -0.150],
+  [0.000, -0.185],
+];
+
+/** The whole edge as a smooth closed curve (y = 0), starting at the front centre and running round the right side. */
+export function cockpitOutlineCurve() {
+  const pts = COCKPIT_OUTLINE_HALF.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  for (let k = COCKPIT_OUTLINE_HALF.length - 2; k > 0; k--) {
+    pts.push(new THREE.Vector3(-COCKPIT_OUTLINE_HALF[k][0], 0, COCKPIT_OUTLINE_HALF[k][1]));
+  }
+  return new THREE.CatmullRomCurve3(pts, true, 'centripetal');
+}
+
+let _outline = null;
+/** Metres from (x, z) to the edge of the opening: positive inside it, negative outside. */
+export function cockpitEdgeDistance(x, z) {
+  if (!_outline) _outline = cockpitOutlineCurve().getSpacedPoints(240).map((v) => [v.x, v.z]);
+  const P = _outline, n = P.length - 1;
+  let best = Infinity, inside = false;
+  for (let k = 0; k < n; k++) {
+    const ax = P[k][0], az = P[k][1], bx = P[k + 1][0], bz = P[k + 1][1];
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1e-9)));
+    const ex = x - ax - dx * t, ez = z - az - dz * t;
+    const d2 = ex * ex + ez * ez;
+    if (d2 < best) best = d2;
+    if ((az > z) !== (bz > z) && x < ax + (z - az) * dx / dz) inside = !inside;
+  }
+  return inside ? Math.sqrt(best) : -Math.sqrt(best);
+}
+
+/**
  * How far the top of the body is sunk into the cockpit opening at (x, z): 0 on the deck, 1 on the floor of the well.
  * The dark lining of the cockpit (carModel.js) is cut from the body with the same rule.
+ * The deck starts to fall 1.5 cm outside the edge and is right down 3 cm inside it: a steep wall, hidden under the thin
+ * edge laid over it (buildFia2026CockpitRim), which overhangs the opening a little.
  */
 export function cockpitWellMask(x, z) {
-  if (z <= -0.18 || z >= 0.82 || Math.abs(x) >= 0.31) return 0;
-  // The front wall stands a few centimetres ahead of the steering wheel (z 0.57 to 0.62), as on the real cars: the
-  // painted top of the chassis runs right up to it. (It used to be an 18 cm slope ending at z = 0.80, which from the
-  // camera above the helmet was a wide dark gap in front of the wheel.)
-  // The front corners are rounded (the wall stands 7 cm further back at the sides), as the rim round the opening is:
-  // square corners stuck out past it.
-  const front = COCKPIT_FRONT_Z - 0.07 * Math.pow(Math.min(1, Math.abs(x) / 0.2), 3);
-  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(front - 0.06, front, z));
-  const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
-  return zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(x)));
+  if (z <= -0.21 || z >= 0.82 || Math.abs(x) >= 0.31) return 0;
+  return smoothstep(-0.015, 0.030, cockpitEdgeDistance(x, z));
 }
 
 /** The whole painted body shell (nose, tub, sidepods, engine cover, tail). */
