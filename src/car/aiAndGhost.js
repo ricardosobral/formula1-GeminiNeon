@@ -673,7 +673,7 @@ export class AIRivalManager {
     const vTable = new Float64Array(n);
 
     // 1. Speed-dependent aero lateral grip limit (same Cl*A = 6.18 m² ground-effect curve as player!)
-    const muLat = AI_BASE_MU * cfg.muScale;
+    const muLat = AI_BASE_MU * cfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1);
 
     for (let i = 0; i < n; i++) {
       const absK = Math.max(0.00035, Math.abs(this.lineCurv[i]));
@@ -756,7 +756,9 @@ export class AIRivalManager {
     const over = Math.abs(lat) - hw;
     if (over <= (this.track.def?.pavedVerge ?? 4.2) || this.track.theme?.streetBarrierPad) return null;
     if (isInMonzaOpenChicane(this.track, s)) return null;
-    return this.track.hasGravelAt(s, lat < 0 ? -1 : 1, over) ? SOFT_GROUND.GRAVEL : SOFT_GROUND.GRASS;
+    const zone = this.track.runoffZoneAt(s, lat < 0 ? -1 : 1, over);
+    if (zone && zone.paint) return null; // painted asphalt run-off
+    return zone ? SOFT_GROUND.GRAVEL : SOFT_GROUND.GRASS;
   }
 
   /** Is anyone about to come past at speed? */
@@ -1294,7 +1296,7 @@ export class AIRivalManager {
           ? smoothstep(0.65, 1.35, launchT) * (1 - smoothstep(6.2, 7.8, launchT))
           : 0;
         const curvAbsNow = Math.abs(this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac);
-        const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale, spPre.bank);
+        const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1), spPre.bank);
         const exitThrottleRamp = 0.78 + 0.22 * longAvail;
         let driverPowerW =
           diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * exitThrottleRamp +

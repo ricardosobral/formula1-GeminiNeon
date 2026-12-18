@@ -17,8 +17,8 @@ function fmtLap(sec) {
 /** Length, turns, direction and height difference of a circuit, for under its name. */
 export function circuitLine(t) {
   const dir = t.direction === 'CW' ? 'Clockwise' : 'Anticlockwise';
-  // These two roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
-  const credit = t.id === 'monaco' || t.id === 'monza' ? ' • Road © OpenStreetMap contributors' : '';
+  // These roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
+  const credit = t.id === 'monaco' || t.id === 'monza' || t.id === 'silverstone' ? ' • Road © OpenStreetMap contributors' : '';
   return `${t.lengthKm} • ${t.turns} turns • ${dir} • ${t.elevationDeltaM} m elevation${credit}`;
 }
 

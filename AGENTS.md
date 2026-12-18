@@ -2,7 +2,7 @@
 
 Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
 has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
-sources. Last updated **2026-12-17**.
+sources. Last updated **2026-12-18**.
 
 **Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
 other personal details in it.
@@ -19,13 +19,15 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
+1. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
+   car setup, painted run-offs, new stands, gantries and landmarks. **Not published yet** unless the log shows it.
+2. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
    and equipment redone after a video of a real stop.
-2. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
-3. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
-4. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
-5. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
-6. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+3. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
+4. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+5. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+6. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+7. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
 
 ### Open items
 
@@ -33,8 +35,11 @@ Most recent work, newest first:
   board need it. Posting a time while signed in has not been tested.
 - **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
-- **Silverstone, Imola and Interlagos** have not been matched to real map data and onboard video. The owner said
-  references for them would come later.
+- **Imola and Interlagos** have not been matched to real map data and onboard video. The owner said references for
+  them would come later.
+- **Silverstone** follows a video of the F1 26 game, not a real onboard. A test lap matches its time (about 87.5 s
+  against 87.1 s), but the car is quicker than the video through Copse, Maggotts and Becketts and slower in the slow
+  corners. Not tried: online, a phone, wet weather, the replay.
 - **iPhone:** the game was reported unusable on one; memory was the likely cause and has been cut. There is no record of
   a confirmed cause, and no test on a real phone by an AI.
 - Circuit switching still has hitches, mostly about 30 ms, now and then up to about 100 ms.
@@ -46,7 +51,7 @@ Most recent work, newest first:
   Firestore rules, each separately: approval for one is not approval for another, or for next time.
 - **Never use Sketchfab files, meshes or textures, or logo files.** Reference models are looked at, then rebuilt in code.
   Lettering and emblems are drawn in code.
-- OpenStreetMap must stay credited in `CREDITS.md` and in the menu's line for Monaco and Monza.
+- OpenStreetMap must stay credited in `CREDITS.md` and in the menu's line for Monaco, Monza and Silverstone.
 - Explain results in plain language, and say what was not tested.
 
 Preferences the owner has expressed:
@@ -90,7 +95,7 @@ npm run build
 | Pit stop | `src/scene/pitCrewRig.js` (crew, wheels, jacks), `_stepPitSequence` in `src/main.js`, `src/track/pitLanePath.js` (way in and out) |
 | Qualifying | `src/race/qualifying.js` |
 | Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js` |
-| Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js`, `monacoCity.js` |
+| Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js` (`silverstoneScenery.js`: landmarks in one mesh), `monacoCity.js` |
 | Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
 | Display and menu | `src/ui/hud.js`, `mainMenu.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
 | Phones | `src/phone.js`, `src/input/touchControls.js` |
@@ -128,8 +133,10 @@ car that was struck, which then applies it. Qualifying runs on the server's cloc
 **Track positions.** `s` is metres along the lap. `track.sampleSmoothAtS(s)` gives the position, forward (`fx`, `fz`), right
 (`rx`, `rz`) and half width (`hw`). A car's forward direction is `(sin yaw, cos yaw)`.
 
-**Circuit options** in `TRACK_DEF`: `drive` (gears, drag, brakes, power, traction, for player and rivals), `racingLine`,
-`pavedVerge`.
+**Circuit options** in `TRACK_DEF`: `drive` (gears, drag, brakes, power, downforce, traction, `grip` for the tyres, for player
+and rivals; `rivalGrip` scales only the rivals' cornering), `racingLine`, `pavedVerge`. A run-off zone in `gravel` with
+`paint: '#colour'` is painted asphalt: drawn in that colour (all of them in one mesh) and driven like asphalt.
+`track.hasGravelAt` is true for both kinds (it moves the barriers back); `track.runoffZoneAt` returns the zone.
 
 ## Testing
 
@@ -179,6 +186,10 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - After adding scenery, check that nothing blocks the road, or the view from `track.tvCameras`. Use a building's real foot
   for clearance: in Monaco, towers on a lower street can reach through an upper one.
 - A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
+- Rivals corner by their own formula, which allows far more grip than the player's car has. Jagged road data used to
+  hide that. On a smooth road check their lap times in a real race (`raceDist` over time) and set `drive.rivalGrip`.
+- `drive-lap.mjs` assumes the standard car's grip. With a `drive` setup that changes grip it brakes too late or too
+  early; in Silverstone it runs wide at Club although the game's own test driver does not.
 - To match another circuit to reality, follow Monaco and Monza: road line from OpenStreetMap, speeds and gears from an
   onboard video, then kerbs, walls and scenery. Check that a video really shows the circuit it is said to.
 

@@ -117,6 +117,7 @@ export class F1Physics {
     this.brakeMul = d.brake ?? 1;
     this.powerMul = d.power ?? 1;
     this.downforceMul = d.downforce ?? 1;
+    this.gripMul = d.grip ?? 1; // how much the surface itself holds (tyres on this circuit's asphalt)
   }
 
   setTrack(newTrack) {
@@ -1059,7 +1060,7 @@ export class F1Physics {
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
       const flickMuScale = !w.isFront && this.flickSpinActive ? 0.44 : 1.0;
-      const mu = compound.peakMu * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
+      const mu = compound.peakMu * this.gripMul * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
       if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau

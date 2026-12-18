@@ -35,9 +35,9 @@ No file, mesh or texture from them is included. All lettering and emblems are dr
 Team and sponsor names and emblems are trademarks of their owners. This is an unofficial fan project, not connected
 with or endorsed by any of them.
 
-## Monaco's and Monza's roads
+## Monaco's, Monza's and Silverstone's roads
 
-The lines of the Monaco and Monza roads are based on map data from OpenStreetMap: **© OpenStreetMap contributors**, available under
+The lines of the Monaco, Monza and Silverstone roads are based on map data from OpenStreetMap: **© OpenStreetMap contributors**, available under
 the Open Database Licence (ODbL), https://www.openstreetmap.org/copyright . They were smoothed and resampled; the
-results are the `SAMPLES` tables in `src/track/monacoData.js` and `src/track/monzaData.js`. Heights, road widths, kerbs, walls and buildings are the game's own,
+results are the `SAMPLES` tables in `src/track/monacoData.js`, `src/track/monzaData.js` and `src/track/silverstoneData.js`. Heights, road widths, kerbs, walls and buildings are the game's own,
 made by eye from onboard videos.

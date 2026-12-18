@@ -17,6 +17,7 @@ import {
   createMonacoSidewalkTexture,
 } from './monacoScenery.js';
 import { buildMonacoBarriers } from './monacoCity.js';
+import { buildSilverstoneScenery } from './silverstoneScenery.js';
 import {
   createMonzaArmcoTexture,
   buildCircuitCatchFences,
@@ -787,8 +788,10 @@ export function* worldSteps(track, tex) {
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
+  const paintedGeos = [];
   for (const g of track.gravel || []) {
-    const steps = Math.max(16, Math.round((g.end - g.start) / 3.2));
+    const span = g.end >= g.start ? g.end - g.start : g.end + track.totalLength - g.start;
+    const steps = Math.max(16, Math.round(span / 3.2));
     const gGeo = buildTrackRibbon(
       track, g.start, g.end, steps,
       (sp) =>
@@ -799,9 +802,36 @@ export function* worldSteps(track, tex) {
       0.22,
       false
     );
+    if (g.paint) {
+      // Painted asphalt run-off: every such zone of the circuit goes into one mesh, coloured per corner
+      const col = new THREE.Color(g.paint);
+      const n = gGeo.attributes.position.count;
+      const cols = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) cols.set([col.r, col.g, col.b], i * 3);
+      gGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      paintedGeos.push(gGeo);
+      continue;
+    }
     const gm = new THREE.Mesh(gGeo, gravelMat);
     gm.receiveShadow = true;
     world.add(gm);
+  }
+  if (paintedGeos.length) {
+    const pm = new THREE.Mesh(
+      mergeGeometries(paintedGeos, false),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        normalMap: tex.gravelNormal,
+        normalScale: new THREE.Vector2(0.25, 0.25),
+        roughness: 0.9,
+        metalness: 0.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    pm.receiveShadow = true;
+    world.add(pm);
+    for (const g of paintedGeos) g.dispose();
   }
 
   yield;
@@ -2815,7 +2845,8 @@ function _buildTracksideSignage(world, track, tex, circuitBoards) {
         : sp.hw + (track.hasGravelAt(s, 1, 8) ? 21.3 : 13.22);
     const panel = new THREE.Mesh(spGeo, new THREE.MeshBasicMaterial({ map: sponsorTexes[k % sponsorTexes.length], side: THREE.DoubleSide }));
     panel.position.set(sp.x + sp.rx * off, sp.y + sp.ry * off + 0.62, sp.z + sp.rz * off);
-    panel.rotation.y = Math.atan2(sp.fx, sp.fz) + Math.PI * 0.5;
+    // Face the road on either side, so the lettering never reads mirrored
+    panel.rotation.y = Math.atan2(sp.fx, sp.fz) + Math.PI * (side === -1 ? 1.5 : 0.5);
     world.add(panel);
     k++;
   }
@@ -2900,6 +2931,8 @@ function* _buildTerrainLakesAndSkyline(world, track, tex) {
   }
   if (scenery === 'silverstone') {
     _buildSilverstoneScenery(world, track);
+    yield;
+    yield* buildSilverstoneScenery(world, track);
     return;
   }
   if (scenery === 'monza') {

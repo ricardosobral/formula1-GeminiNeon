@@ -549,7 +549,8 @@ export class TrackSpline {
     return null;
   }
 
-  hasGravelAt(s, side, absOverEdge) {
+  /** The wide run-off zone at this spot, if any: a gravel bed, or painted asphalt when the zone has `paint`. */
+  runoffZoneAt(s, side, absOverEdge) {
     const gravel = this.gravel;
     for (let i = 0; i < gravel.length; i++) {
       const g = gravel[i];
@@ -559,10 +560,15 @@ export class TrackSpline {
         absOverEdge >= g.offset &&
         absOverEdge <= g.offset + g.width
       ) {
-        return true;
+        return g;
       }
     }
-    return false;
+    return null;
+  }
+
+  /** True wherever a wide run-off zone lies (gravel or painted asphalt): the barriers stand further back there. */
+  hasGravelAt(s, side, absOverEdge) {
+    return this.runoffZoneAt(s, side, absOverEdge) !== null;
   }
 
   /** Resolve effective FIA kerb profile (type + optional per-zone height override in meters). */
@@ -822,7 +828,21 @@ export class TrackSpline {
       };
     }
 
-    if (this.hasGravelAt(s, side, over)) {
+    const zone = this.runoffZoneAt(s, side, over);
+    if (zone && zone.paint) {
+      // Painted asphalt run-off: it holds a car nearly as well as the road, and scrubs a little speed
+      return {
+        ...proj,
+        surface: SURFACE.RUNOFF,
+        grip: 0.86,
+        drag: 1.15,
+        bumpY: -0.01,
+        rumble: 0.10,
+        leftBarrier,
+        rightBarrier,
+      };
+    }
+    if (zone) {
       const ripple = 0.028 * Math.sin(s * 3.1 + lat * 4.7);
       return {
         ...proj,
