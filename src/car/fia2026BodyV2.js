@@ -731,7 +731,9 @@ function cutCockpitOpening(P, U, index) {
     if (d === undefined) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
       // (the top of the body only: the tub's underside lies under the same patch of ground)
-      d = y > 0.40 && z > -0.26 && z < 0.80 && Math.abs(x) < 0.31 ? cockpitEdgeDistance(x, z) : -1;
+      // (and nothing above 0.95 m: the top of the roll-hoop intake stands over the opening's rear edge, and small
+      // panels there were cut away with it, leaving a slot above the intake's rim)
+      d = y > 0.40 && y < 0.95 && z > -0.26 && z < 0.80 && Math.abs(x) < 0.31 ? cockpitEdgeDistance(x, z) : -1;
       dCache.set(i, d);
     }
     return d;

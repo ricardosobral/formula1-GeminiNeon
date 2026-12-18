@@ -34,6 +34,7 @@ Most recent work, newest first:
    elbow, 25% thicker, on wide shoulders; seating after cutaway pictures; smooth suit; fingers stop on the front of
    the grip; the driver's body rebuilt as one skin with new belts; roll-hoop intake with a flat lower edge, a
    smooth rim and dark full-height bars.
+   Then: T camera and nose cameras as small black wings; slot above the air intake closed.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -306,6 +307,15 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   Check from straight ahead, where both sides show at once.
   They are sturdy blades, 4 to 6 cm deep and 1.3 to 1.6 cm thick: at 7 mm the owner found them "super thin, not
   realistic". The outer one's foot stops inside the sidepod's rolled edge; deeper, it shows inside the air intake.
+- Cameras are always plain black (`camBlackMat`), whatever the livery, and shaped like a short piece of WING cut
+  off flat at the ends (`cameraWingGeometry`): the T camera is one across the car on a streamlined stalk, the nose
+  cameras are short full ones (15 cm deep, 6 cm thick, 9 cm out of the nose's side, a plump teardrop at the flat
+  end, after a technical drawing the owner sent) at y 0.45, 10 cm below its deck (lowered twice at the owner's wish). Both follow pictures of
+  real cars the owner sent. Rounded bars and pods were rejected ("these look like pills"), as were flat boxes.
+  Their flat ends must face outwards: wound the other way they were invisible from outside and the housings
+  looked hollow ("transparent from one side or the other"). Look at each camera from both sides of the car.
+- `cutCockpitOpening` cuts by plan position, so it must ignore everything above 0.95 m: the top of the roll-hoop
+  intake stands over the opening's rear edge, and panels there were cut away, leaving a slot above the rim.
 - Mirrors: the glass and its bezel must stand behind the housing's rear face (they once sat inside it, so the side
   the driver sees was plain paint), and both stays are slim: a deep blade read as a plate from the T camera.
 

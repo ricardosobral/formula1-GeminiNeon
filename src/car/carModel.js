@@ -2179,6 +2179,42 @@ function createPolygonRingLoft(rings, { capFront = false, capBack = false, flipN
   return geo;
 }
 
+/**
+ * A camera housing: a short piece of wing lying across the car (x), `span` long, with a round nose facing forwards
+ * (+z), a fine tail, and both ends cut off flat.
+ */
+function cameraWingGeometry(span, chord, thick) {
+  const M = 28, ring = [];
+  for (let k = 0; k < M; k++) {
+    // round the section: along the top from tail to nose, then back along the bottom
+    const a = k / M, t = a < 0.5 ? 1 - a * 2 : (a - 0.5) * 2, side = a < 0.5 ? 1 : -1;
+    const u = t * t; // more points near the nose, where it curves most
+    const half = 5 * (thick / chord) * (0.2969 * Math.sqrt(u) - 0.126 * u - 0.3516 * u * u + 0.2843 * u ** 3 - 0.1015 * u ** 4) * chord;
+    ring.push([side * Math.max(half, 0.0012), (0.42 - u) * chord]);
+  }
+  const pos = [], idx = [];
+  for (const x of [-span / 2, span / 2]) for (const [y, z] of ring) pos.push(x, y, z);
+  for (let k = 0; k < M; k++) {
+    const a = k, b = (k + 1) % M, c = M + k, d = M + ((k + 1) % M);
+    idx.push(a, b, c, b, d, c);
+  }
+  // flat ends (their own points, so that the edge stays crisp)
+  for (const [e, x] of [[0, -span / 2], [1, span / 2]]) {
+    const base = pos.length / 3;
+    for (const [y, z] of ring) pos.push(x, y, z);
+    // (each end faces OUTWARDS: the other way round they could only be seen from inside, and one looked straight
+    // into the housing from either side)
+    for (let k = 1; k + 1 < M; k++) { if (e) idx.push(base, base + k, base + k + 1); else idx.push(base, base + k + 1, base + k); }
+  }
+  // the skin's own points are doubled too, so that the sides shade smoothly and the ends flat
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((pos.length / 3) * 2).fill(0), 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /** 8-vertex chamfered hexagonal ("penthouse") F1 roll-hoop / airbox station with independent top/bottom Z rake */
 function makeAirboxHexRing({ hwTop, hwMid, hwBot, yBot, yLow, yHigh, yTop, zTop, zBot }) {
   const zAt = (y) => {
@@ -3431,15 +3467,19 @@ export class F1CarModel {
       this.chassis.add(decals);
     }
 
-    // Nose cameras: a small pod on a short blade each side of the nose, level with its deck
-    for (const s of [-1, 1]) {
-      const camBlade = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.130, 0.016, 0.110), this.carbonMat));
-      camBlade.position.set(s * 0.205, 0.548, 2.15);
-      this.chassis.add(camBlade);
+    // Cameras are always plain black, whatever the car's colour (the owner's choice).
+    const camBlackMat = this.isGhost
+      ? this.paintMat
+      : new THREE.MeshStandardMaterial({ color: 0x08090b, roughness: 0.42, metalness: 0.1, envMapIntensity: 0.5 });
 
-      const camTip = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.050, 0.032, 0.130), this.carbonMat));
-      camTip.position.set(s * 0.275, 0.556, 2.15);
-      this.chassis.add(camTip);
+    // Nose cameras, after a picture of a real car: a stubby little wing standing out of each side of the nose, cut
+    // off square at its end (no rounded tip), well below the nose's deck. (Pill shapes looked nothing like it.)
+    for (const s of [-1, 1]) {
+      // (short and full, as in a technical drawing of a real nose: it stands about 9 cm out of the nose's side, and
+      // its flat end is a plump teardrop, round at the front)
+      const camWing = this._shadow(new THREE.Mesh(cameraWingGeometry(0.170, 0.150, 0.058), camBlackMat));
+      camWing.position.set(s * 0.165, 0.450, 2.150); // (the nose is 31 cm wide here: the stub ends at 0.25)
+      this.chassis.add(camWing);
     }
 
     // 2b. FLUSH Narrow Thin-Walled Horseshoe/Inverted-U Hollow Airbox Intake (pulled cleanly onto roll hoop!)
@@ -3493,34 +3533,18 @@ export class F1CarModel {
       }
     }
 
-    // 4. Crisp Dual-Pod FIA 2026 Broadcast T-Cam Housing on Clear Airfoil Stalk (Refs 1, 2, 3, 6, 8!)
+    // 4. The T camera, after a picture of a real one: a small wing across the car, cut off square at both ends, on
+    // a streamlined stalk on top of the roll hoop. Always black. (A round bar with a ball in the middle "looked like
+    // pills"; before that it was a flat plate with two boxes.)
     const tCamGrp = new THREE.Group();
-    const tStemGeo = new THREE.CylinderGeometry(0.015, 0.022, 0.078, 12);
-    const tStem = this._shadow(new THREE.Mesh(tStemGeo, this.carbonMat));
-    tStem.scale.set(0.60, 1.0, 3.60);
-    tStem.position.set(0, 1.108, -0.325);
-    tStem.rotation.x = 0.08;
+    const tStem = this._shadow(new THREE.Mesh(cameraWingGeometry(0.080, 0.090, 0.026), camBlackMat));
+    tStem.rotation.z = Math.PI * 0.5;
+    tStem.position.set(0, 1.118, -0.330);
     tCamGrp.add(tStem);
 
-    const tBarMat = this.isGhost
-      ? this.paintMat
-      : new THREE.MeshStandardMaterial({ color: 0x2c323c, roughness: 0.40, metalness: 0.34 });
-    const tBarMain = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.250, 0.030, 0.150), tBarMat));
-    tBarMain.position.set(0, 1.155, -0.325);
-    tCamGrp.add(tBarMain);
-
-    const tPodRight = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.036, 0.176), this.carbonMat));
-    tPodRight.position.set(-0.084, 1.154, -0.325);
-    tCamGrp.add(tPodRight);
-
-    const tPodLeft = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.034, 0.170), this.carbonMat));
-    tPodLeft.position.set(0.096, 1.154, -0.325);
-    tCamGrp.add(tPodLeft);
-
-    const tFin = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.040, 0.036), tBarMat);
-    tFin.position.set(0, 1.156, -0.324);
-    tFin.rotation.x = -0.10;
-    tCamGrp.add(tFin);
+    const tBar = this._shadow(new THREE.Mesh(cameraWingGeometry(0.300, 0.115, 0.036), camBlackMat));
+    tBar.position.set(0, 1.166, -0.325);
+    tCamGrp.add(tBar);
     this.chassis.add(tCamGrp);
     this.tCamPod = tCamGrp;
 
