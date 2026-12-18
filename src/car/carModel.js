@@ -4203,9 +4203,11 @@ export class F1CarModel {
         geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
         geo.setIndex(indices);
         // sleeve, then the glove's cuff: the last CUFF_RINGS rings
-        const cut = (RINGS - CUFF_RINGS) * SEGS * 6;
+        const cut = (RINGS - CUFF_RINGS) * SEGS * 6, strip = SEGS * 6;
         geo.addGroup(0, cut, 0);
-        geo.addGroup(cut, indices.length - cut, 1);
+        geo.addGroup(cut, strip, 1);
+        geo.addGroup(cut + strip, strip, 2); // a band round the wrist
+        geo.addGroup(cut + strip * 2, indices.length - cut - strip * 2, 1);
         return geo;
       };
 
@@ -4244,7 +4246,7 @@ export class F1CarModel {
 
           // 5. Continuous single-mesh 20-ring x 16-seg organic deforming Nomex racing-suit arm!
           const armGeo = createOrganicArmGeo();
-          const armMesh = this._shadow(new THREE.Mesh(armGeo, [this.sleeveMat, this.gloveMat]));
+          const armMesh = this._shadow(new THREE.Mesh(armGeo, [this.sleeveMat, this.gloveMat, this.gloveAccentMat]));
           armMesh.frustumCulled = false;
           this.chassis.add(armMesh);
 
@@ -4254,8 +4256,10 @@ export class F1CarModel {
             segs: SEGS,
             shoulder: new THREE.Vector3(s * 0.172, 0.530, 0.212),
             pole: new THREE.Vector3(s * 0.62, -0.46, 0.08).normalize(),
-            upperLen: 0.265,
-            foreLen: 0.250,
+            // (shorter than a real arm: the elbow then hangs less far below the wheel, so the forearm comes in
+            // flatter and the wrist is nearly straight, as on onboard pictures)
+            upperLen: 0.225,
+            foreLen: 0.225,
             wristAnchor,
             armMesh,
             armGeo,
@@ -4348,7 +4352,7 @@ export class F1CarModel {
       if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
       // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
       // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
-      if (t > 0.86) return 0.0295 - ((t - 0.86) / 0.14) * 0.0045;
+      if (t > 0.86) return 0.0310 - ((t - 0.86) / 0.14) * 0.0040;
       const u = (t - 0.68) / 0.32;
       return 0.036 - u * 0.017;                                    // forearm taper
     };

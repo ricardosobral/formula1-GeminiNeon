@@ -27,6 +27,7 @@ Most recent work, newest first:
    Then the glove remade as one smooth skin that lies against the wheel instead of passing into it.
    Then thicker mirror supports, and the glove's cuff moved onto the forearm so it stays inside the cockpit.
    Then the cockpit edge opened beside the wheel (no waist), and the wheel turns 64 degrees on screen.
+   Then the hands reshaped after the owner's photo (fist, thumb over the top, straight wrist).
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -244,6 +245,11 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   assembled from separate shapes were rejected three times ("really bad", "awful", then "chunky", "the parts are all
   separate", "going into the steering wheel"), and the first smooth one was still "far from great". If the grip, the
   plate or the opening beside the grip (`WHEEL_FINGER_HOLE`) change in `carModel.js`, change `wheelDistance` to match.
+- The hand's pose follows a photo the owner sent of a driver's hands on a wheel: a compact fist round the grip
+  (knuckles at the grip's outer side, `KNUCKLE`), the thumb hooked over the top with its tip on the wheel's face, a
+  thick wrist close behind the fist with a band round it, and the forearm nearly in line. For that the arm's two
+  bones are shorter than real ones (0.225 m each), so the elbow hangs less far below the wheel. A long flat hand
+  with the wrist far below it was "far from great".
 - The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
   glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
   turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.

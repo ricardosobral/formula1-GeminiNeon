@@ -28,15 +28,16 @@ const PLATE_Z = 0.0145;
 
 const FINGER_Y = [0.0275, 0.0090, -0.0095, -0.0270];    // index, middle, ring, little finger
 const FINGER_R = [0.0088, 0.0092, 0.0087, 0.0078];
-const FINGER_END = [292, 296, 292, 284];                // how far round the grip each fingertip reaches, degrees
+const FINGER_END = [292, 296, 292, 284];
+const KNUCKLE = 72;                                     // where the knuckles stand: at the grip's outer side                // how far round the grip each fingertip reaches, degrees
 
 /** The opening in the wheel between the grip and the middle of the wheel, right-hand side: the fingers pass through it. */
 export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 };
 
 // The wrist, and the way the forearm leaves it (it comes up from below and behind: the wheel is close to the driver)
-const WRIST = [0.1790, GRIP_Y - 0.047, -0.0840];
+const WRIST = [0.1720, GRIP_Y - 0.034, -0.0800];
 // (measured from the arm with the wheel straight: if the cuff points another way, the sleeve comes out through its side)
-const FOREARM = [0.220, -0.870, -0.441];
+const FOREARM = [0.320, -0.810, -0.492];
 const BACK = [0.90, 0.0, -0.40];     // out of the back of the hand, roughly
 const WIDE = (() => {                // across the wrist, towards the thumb's side
   const w = [BACK[1] * FOREARM[2] - BACK[2] * FOREARM[1], BACK[2] * FOREARM[0] - BACK[0] * FOREARM[2], BACK[0] * FOREARM[1] - BACK[1] * FOREARM[0]];
@@ -84,26 +85,28 @@ function handBones() {
   FINGER_Y.forEach((fy, i) => {
     const y = GRIP_Y + fy, r = FINGER_R[i], end = FINGER_END[i], N = 12, list = [];
     for (let k = 0; k < N; k++) {
-      const d0 = 50 + ((end - 50) * k) / N, d1 = 50 + ((end - 50) * (k + 1)) / N;
+      const d0 = KNUCKLE + ((end - KNUCKLE) * k) / N, d1 = KNUCKLE + ((end - KNUCKLE) * (k + 1)) / N;
       const r0 = r * (1 - 0.16 * (k / N)), r1 = r * (1 - 0.16 * ((k + 1) / N));
       list.push([...round(d0, y, r), ...round(d1, y, r), r0, r1]);
     }
     fingers.push(list);
     // the bone in the hand behind each finger, from the knuckle to the wrist
     const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
-    palm.push([...round(50, y, r + 0.0012), ...carpal, r + 0.0016, 0.0115]);
+    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0030, 0.0135]);
     // the knuckle stands a little proud of the back of the hand
-    const k = round(47, y, r + 0.0040);
-    palm.push([...k, ...k, r + 0.0018, r + 0.0018]);
+    const k = round(KNUCKLE - 4, y, r + 0.0045);
+    palm.push([...k, ...k, r + 0.0022, r + 0.0022]);
   });
-  // The ball of the thumb and the thumb, up the driver's side of the grip, its tip turned in over the wheel
-  const t0 = add(add(add(WRIST, WIDE, 0.020), BACK, -0.008), FOREARM, -0.012);
-  const t1 = [0.1500, GRIP_Y + 0.004, -0.0400], t2 = [0.1400, GRIP_Y + 0.026, -0.0365], t3 = [0.1300, GRIP_Y + 0.044, -0.0320];
-  const thumb = [[...t0, ...t1, 0.0132, 0.0108], [...t1, ...t2, 0.0108, 0.0096], [...t2, ...t3, 0.0096, 0.0084]];
+  // The flesh of the palm between the grip and the back of the hand: it makes the hand a fist, not a paddle
+  palm.push([0.1600, GRIP_Y + 0.016, -0.0400, 0.1630, GRIP_Y - 0.026, -0.0500, 0.0150, 0.0165]);
+  // The ball of the thumb, and the thumb hooked over the driver's side of the grip, its tip on the wheel's face
+  const t0 = add(add(add(WRIST, WIDE, 0.016), BACK, -0.010), FOREARM, -0.016);
+  const t1 = [0.1530, GRIP_Y + 0.020, -0.0400], t2 = [0.1400, GRIP_Y + 0.034, -0.0350], t3 = [0.1250, GRIP_Y + 0.039, -0.0290];
+  const thumb = [[...t0, ...t1, 0.0150, 0.0118], [...t1, ...t2, 0.0118, 0.0102], [...t2, ...t3, 0.0102, 0.0088]];
   // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
-    const a = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, -0.008), b = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, 0.006);
-    return [...a, ...b, 0.0185, 0.0190];
+    const a = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0080), FOREARM, 0.006);
+    return [...a, ...b, 0.0200, 0.0205];
   });
   return { fingers, palm, thumb, cuff };
 }
