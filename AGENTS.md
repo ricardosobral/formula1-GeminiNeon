@@ -26,6 +26,7 @@ Most recent work, newest first:
    black, fingers through an opening in the wheel; mirror arms rebuilt as matching curved blades rooted in the body.
    Then the glove remade as one smooth skin that lies against the wheel instead of passing into it.
    Then thicker mirror supports, and the glove's cuff moved onto the forearm so it stays inside the cockpit.
+   Then the cockpit edge opened beside the wheel (no waist), and the wheel turns 64 degrees on screen.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -224,8 +225,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
 - The cockpit opening follows onboard pictures the owner sent (T camera: Ferrari, Red Bull, Mercedes). One outline,
   `COCKPIT_OUTLINE_HALF` in `fia2026BodyV2.js`: a narrow front wall a few centimetres ahead of the steering wheel
-  (`COCKPIT_FRONT_Z`), cut-outs beside the wheel for the hands (gloves reach 20 cm from the centre, so it cannot be
-  tighter there), a waist, wider round the shoulders.
+  (`COCKPIT_FRONT_Z`), then a nearly straight side 21 to 22 cm from the centre back to the shoulders. It used to
+  curve 3 cm inwards behind the hands (a waist); at full lock the upper forearm came up through the deck inside that
+  curve, and the owner asked for the curve to be opened. Do not narrow it again without checking full lock.
 - The opening is CUT out of the body along that outline (`cutCockpitOpening`: panels inside go, crossing ones are
   trimmed), so the deck keeps its own shape, paint and lettering right up to a clean edge. Do not go back to pushing
   the deck down inside the opening: the body's panels are up to 3 cm long, the edge came out ragged, and every cover
@@ -245,8 +247,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - The glove's CUFF belongs to the arm, not the hand: it is the last three rings of the sleeve mesh, drawn in the
   glove's material (`CUFF_RINGS`, `evalRadius` in `_updateDriverArms`), and the hand ends in a rounded wrist that
   turns inside it. A cuff fixed to the hand turns with the wheel and swung out through the bodywork on tight turns.
-  The wheel turns 0.88 rad on screen at full lock; the upper hand then stands about 2 cm above the cockpit's edge,
-  inside the opening. Check both locks from the T camera and from outside.
+  The wheel turns 1.12 rad on screen at full lock (`SW_SHOWN_LOCK`; the owner asked for more than 0.88 and 0.98;
+  it is only what the wheel shows, not how the car steers). The upper hand and forearm then rise above the
+  cockpit's edge, inside the opening. Check both locks from straight above, the T camera and outside.
   To judge the hand's shape, hide the body and paint the glove pale for a moment: black on black shows nothing.
 - The cockpit lining's wall must reach the bead all the way round. Behind the driver's head the body rises towards
   the air intake; with a lower height limit than the bead's, the wall stopped 10 cm short there and one could see

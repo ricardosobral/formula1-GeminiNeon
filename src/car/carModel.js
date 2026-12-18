@@ -2502,6 +2502,9 @@ function withoutBrokenParts(whole, key, toCar) {
   return shape;
 }
 
+/** How far the steering wheel turns on screen at full lock, radians. */
+export const SW_SHOWN_LOCK = 1.12;
+
 export class F1CarModel {
   constructor(carbonMap, options = {}) {
     this.isGhost = Boolean(options.ghost);
@@ -4962,13 +4965,14 @@ export class F1CarModel {
     this.rainLightMat.emissiveIntensity = flash;
 
     if (this.steeringWheelSpin) {
-      // Critically-damped 2nd-order visual steering spring (±50° travel): glides like an analog wheel on keyboard taps!
+      // Critically-damped 2nd-order visual steering spring (±64° travel): glides like an analog wheel on keyboard taps!
       const swDt = this._lastSwVisTime == null
         ? 1 / 60
         : Math.max(0.001, Math.min(0.04, Math.abs(timeSec - this._lastSwVisTime) || 1 / 60));
       this._lastSwVisTime = timeSec;
-      // (0.88 rad, 50 degrees, at full lock: at 0.98 the upper hand stood 4 cm above the cockpit's edge)
-      const targetSw = phys.steerInput * 0.88;
+      // (1.12 rad, 64 degrees, at full lock. The owner asked for more than 0.88 and 0.98: this is only what the wheel
+      // shows, not how the car steers. The cockpit's opening is wide enough beside the wheel for the wrists at this angle.)
+      const targetSw = phys.steerInput * SW_SHOWN_LOCK;
       const omegaSw = 21.0;
       const zetaSw = 0.95;
       const swCur = this._swVisAngle ?? targetSw;
