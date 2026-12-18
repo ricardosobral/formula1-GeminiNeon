@@ -677,7 +677,10 @@ export function cockpitWellMask(x, z) {
   // The front wall stands a few centimetres ahead of the steering wheel (z 0.57 to 0.62), as on the real cars: the
   // painted top of the chassis runs right up to it. (It used to be an 18 cm slope ending at z = 0.80, which from the
   // camera above the helmet was a wide dark gap in front of the wheel.)
-  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(COCKPIT_FRONT_Z - 0.06, COCKPIT_FRONT_Z, z));
+  // The front corners are rounded (the wall stands 7 cm further back at the sides), as the rim round the opening is:
+  // square corners stuck out past it.
+  const front = COCKPIT_FRONT_Z - 0.07 * Math.pow(Math.min(1, Math.abs(x) / 0.2), 3);
+  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(front - 0.06, front, z));
   const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
   return zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(x)));
 }

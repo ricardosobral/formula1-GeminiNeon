@@ -5746,3 +5746,12 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 }
 .ql-foot .btn-primary { background: var(--f1-red); color: #fff; }
 .ql-foot .btn-primary:hover { background: var(--f1-red-bright); transform: none; box-shadow: none; }
+
+/* Weather buttons: a picture of the sky above the name (src/ui/weatherArt.js) */
+.pill.wx-pill { display: flex; flex-direction: column; align-items: stretch; gap: 5px; flex: 1 1 0; min-width: 0; padding: 4px 4px 6px; text-align: center; white-space: nowrap; }
+.gm-setup .pill.wx-pill { padding: 4px 4px 6px; }
+.wx-art { display: block; width: 100%; height: 38px; border-radius: 1px 5px 1px 5px; }
+.wx-name { overflow: hidden; text-overflow: ellipsis; }
+.pill.wx-pill:not(.active) .wx-art { opacity: 0.78; }
+.pill.wx-pill:hover .wx-art { opacity: 1; }
+#mp-weather-pills .wx-art, #setup-weather .wx-art { height: 30px; }

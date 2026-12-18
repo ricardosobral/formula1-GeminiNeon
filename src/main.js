@@ -1,3 +1,4 @@
+import { decorateWeatherPills, setWeatherPillName } from './ui/weatherArt.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -815,9 +816,8 @@ class InterlagosSim {
     // Update weather afternoon label (e.g. São Paulo Sun ↔ Emilia Sun)
     const sunLbl = tr.theme?.weatherLabels?.afternoon || 'Afternoon Sun';
     const startSun = document.querySelector('#start-weather .pill[data-val="afternoon"]');
-    if (startSun) startSun.textContent = sunLbl;
-    const setupSun = document.querySelector('#setup-weather .pill[data-val="afternoon"]');
-    if (setupSun) setupSun.textContent = `☀ ${sunLbl}`;
+    setWeatherPillName(startSun, sunLbl);
+    setWeatherPillName(document.querySelector('#setup-weather .pill[data-val="afternoon"]'), sunLbl);
 
     // Update AI difficulty lap-time chip labels dynamically from real physics speed tables
     for (const key of Object.keys(AI_DIFFICULTY)) {
@@ -2863,6 +2863,7 @@ class InterlagosSim {
 
     this._bindPillGroup('start-handling', setHandling);
     this._bindPillGroup('setup-handling', setHandling);
+    decorateWeatherPills(['start-weather', 'setup-weather', 'mp-weather-pills']);
     this._bindPillGroup('start-weather', setWeather);
     this._bindPillGroup('setup-weather', setWeather);
     this._bindPillGroup('start-livery', setLivery);
@@ -6807,9 +6808,12 @@ class InterlagosSim {
       const pitBlendTarget = this.pit?.phase === 'service' ? 1 : 0;
       this._pitCamBlend = (this._pitCamBlend || 0) + (pitBlendTarget - (this._pitCamBlend || 0)) * Math.min(1, dt * 6.5);
       const pb = this._pitCamBlend;
-      const baseFwd = isHigh ? -0.34 : -0.145;
-      const baseUp = isHigh ? 1.245 : 1.155;
-      const basePitch = isHigh ? -0.158 : -0.120;
+      // T-CAM sits where the real one does (on the roll hoop, a little behind and above the helmet) and looks down 17
+      // degrees, so the crown of the helmet fills the bottom of the picture as on TV. It used to look 7 degrees down from
+      // right above the helmet, which left the helmet out of the picture altogether.
+      const baseFwd = isHigh ? -0.34 : -0.22;
+      const baseUp = isHigh ? 1.245 : 1.13;
+      const basePitch = isHigh ? -0.158 : -0.30;
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
         .addScaledVector(fwd, baseFwd - pb * 0.55)
         .addScaledVector(up, baseUp + pb * 0.36 + (p.heave * 0.42) + (this.pit?.jackLiftY || 0) * 0.85)

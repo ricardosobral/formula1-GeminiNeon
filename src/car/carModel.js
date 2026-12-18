@@ -2271,7 +2271,7 @@ function buildCockpitLiner(body, inWell) {
   const LIFT = 0.002;
   // Each panel is cut off where it leaves the opening (EDGE: how far sunk a point must be to count as inside), so the
   // lining ends in a clean line just under the rim. Whole panels reached out over the deck as black wedges.
-  const EDGE = 0.06;
+  const EDGE = 0.03; // (1 cm below the deck: the lining starts behind the rim's turned-down lip, which hangs 3 cm)
   const corner = (i) => [P.getX(i) + Nn.getX(i) * LIFT, P.getY(i) + Nn.getY(i) * LIFT, P.getZ(i) + Nn.getZ(i) * LIFT, inWell(i)];
   for (let t = 0; t < I.length; t += 3) {
     const tri = [corner(I[t]), corner(I[t + 1]), corner(I[t + 2])];
@@ -3736,7 +3736,7 @@ export class F1CarModel {
       ? this.paintMat
       // Unlit on purpose. Lit, the slope in front of the steering wheel caught the sky and stood out as a pale shelf with
       // a black block under it; the inside of a cockpit seen from the camera above the helmet is simply dark.
-      : new THREE.MeshBasicMaterial({ color: 0x07080b, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      : new THREE.MeshBasicMaterial({ color: 0x07080b });
 
     // The inside of the cockpit: one matt black lining over everything the body sinks into the opening (floor, walls and
     // the slope in front of the steering wheel). Always black, whatever the car's colour, and never shiny: as glossy

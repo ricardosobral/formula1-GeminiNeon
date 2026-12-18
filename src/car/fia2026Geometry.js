@@ -628,10 +628,15 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
         [0.030, Math.min(b30 + 0.002, crown - 0.002)],
         [0.016, crown - 0.001],
         [0.004, crown],
-        [-0.007, crown - 0.004],
-        [-0.014, crown - 0.016],
-        [-0.016, crown - 0.075],
-        [0.020, crown - 0.085],
+        [-0.010, crown - 0.004],
+        [-0.022, crown - 0.014],
+        // The lip turns down only 3 cm. Below it the wall is the black lining, which starts right under the lip, so the
+        // line between paint and black runs level all the way round. (A 7.5 cm skirt let the painted wall and the lining
+        // meet wherever they happened to cross: the black edge went up and down.)
+        // (It reaches 2.6 cm in over the opening: the body's panels are coarse at the front corners and stood up to 1 cm
+        // inside a slimmer lip, as a black notch.)
+        [-0.026, crown - 0.032],
+        [0.020, crown - 0.042],
       ];
       // Behind the driver's head the opening is finished by the body's own edge: the 4 cm of deck between the cockpit
       // and the air intake is too short to carry a rolled edge as well (it showed as ridges and dimples there). So the

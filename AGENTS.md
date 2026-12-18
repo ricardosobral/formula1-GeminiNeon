@@ -19,18 +19,20 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
+1. The cockpit's black edge made level, the T camera lowered and tilted down so the
+   helmet shows, drawn pictures on the weather buttons.
+2. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
    the cockpit opening reshaped after onboard pictures (edge just ahead of the wheel, black inside); penalties start with a warning,
    and a corner cut that gains over 2 s costs 5 s at once; Silverstone's rivals made faster.
-2. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
+3. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
    car setup, painted run-offs, new stands, gantries and landmarks.
-3. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
+4. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
    and equipment redone after a video of a real stop.
-4. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
-5. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
-6. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
-7. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
-8. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+5. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
+6. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+7. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+8. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+9. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
 
 ### Open items
 
@@ -68,6 +70,8 @@ Preferences the owner has expressed:
 - Steering lock at low speed in Monaco was tuned over several rounds. Do not change it casually.
 - Circuits are judged by eye against onboard video. Frame rate matters.
 - Touch controls: left thumb accelerates and brakes, right thumb steers.
+- The helmet is real size (27 cm wide; measured). When it looked too small from the T camera, the cause was the camera:
+  see `baseFwd`, `baseUp`, `basePitch` in `src/main.js`. Do not scale the helmet up to fix a camera view.
 
 ## Run, build, deploy
 
@@ -142,6 +146,10 @@ time against the player's best; at the line the lap time, its three sectors (bes
 lap. In a race it adds the gaps to the cars ahead and behind, taken from the same numbers as the position panel. It replaced
 the lap toasts. The first crossing after a standing start says "LAP 1 STARTED".
 
+**Weather buttons** (`src/ui/weatherArt.js`). Each has a small drawn scene above its name (SVG made in code, no
+emoji, no picture files): race setup, Garage and the online room. Change a button's name with `setWeatherPillName`,
+not `textContent`, or the picture is lost. A new weather needs a scene in `SCENES`.
+
 **Team artwork** (`SHEETS` in `src/car/teamDecals.js`). A livery with a whole sheet has lettering on every panel
 (`teamSheetOf`). A partial one, such as the papaya car (`mcl`: only the Gemini mark on the engine cover, which is silver for
 it), keeps the plain race number on the panels it does not paint.
@@ -213,9 +221,13 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   `fia2026Geometry.js` must stay inside it). An 18 cm slope there, a black rim, or anything floating in the opening
   were all rejected.
 - The inside is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): the body's own panels inside the opening
-  (`cockpitWellMask`), cut off cleanly where they leave it, 2 mm off the paint, unlit black, one mesh with the floor.
-  Lit, or as glossy black paint, the wall in front of the wheel mirrored the sky as a pale panel. Whole panels reach out
-  over the deck as black wedges; a sheet sampled from above leaves spikes on the steep walls.
+  (`cockpitWellMask`), cut off 1 cm below the deck (`EDGE`), 2 mm off the paint, unlit black, one mesh with the floor.
+  The line between paint and black must run level all the way round (the owner: "it goes up and down"). It does because
+  the rim's lip turns down only 3 cm and reaches 2.6 cm in over the opening (`conformingRim`), and the lining starts
+  behind it. A longer painted skirt met the lining wherever the two crossed; a slimmer lip left black notches at the
+  front corners, where the body's panels are coarse. The opening's front corners are rounded like the rim.
+  Lit, or as glossy black paint, the wall in front of the wheel mirrored the sky as a pale panel. A lining drawn through
+  the paint (polygon offset) showed through the rim; a sheet sampled from above leaves spikes on the steep walls.
   Check from T-CAM and COCKPIT on a bright car (papaya), not a dark one.
 
 **Circuits**
