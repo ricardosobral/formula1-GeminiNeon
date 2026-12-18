@@ -135,6 +135,9 @@ the lap toasts. The first crossing after a standing start says "LAP 1 STARTED".
 (`teamSheetOf`). A partial one, such as the papaya car (`mcl`: only the Gemini mark on the engine cover, which is silver for
 it), keeps the plain race number on the panels it does not paint.
 
+**Fastest-laps board.** Public. Each driver shows as the three-letter code plus the first word of `driverName`
+(`firstNameOf` in `src/ui/fastestLaps.js`); the owner asked for first names. Never show the rest of the name.
+
 **Reset settings** (Garage, bottom bar; `_resetAllSettings`). Puts everything back to `DEFAULT_SETTINGS` in `src/main.js`, here and
 in the account. Add new settings there. Lap times, history, driver and the car's look stay; not available in an online race.
 

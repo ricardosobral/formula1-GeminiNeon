@@ -10,9 +10,24 @@ function fmtLap(sec) {
   return `${m}:${(sec - m * 60).toFixed(3).padStart(6, '0')}`;
 }
 
-/** The board is public, so it shows a driver's short code and never the name on their Google account. */
 function codeOf(row) {
   return row.driverCode || 'DRV';
+}
+
+/**
+ * The board is public: it shows a driver's short code and first name, never the rest of the name on their account.
+ * Returns '' when there is no real first name to show.
+ */
+function firstNameOf(row) {
+  const first = String(row.driverName || '').trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, '').slice(0, 18);
+  if (first.length < 2 || /^(driver|you)$/i.test(first) || first.toUpperCase() === codeOf(row)) return '';
+  return first[0].toUpperCase() + first.slice(1);
+}
+
+/** For the name column: the code, then the first name in lighter letters. */
+function driverOf(row) {
+  const first = firstNameOf(row);
+  return first ? [el('b', 'gm-board-code', codeOf(row)), el('span', 'gm-board-first', ` ${first}`)] : codeOf(row);
 }
 
 function el(tag, cls, text) {
@@ -120,8 +135,11 @@ export class FastestLaps {
 
   _row(cls, pos, name, laps, time) {
     const r = el('div', `gm-board-row${cls}`);
-    r.title = cls.includes('is-head') ? '' : name;
-    r.append(el('span', 'gm-board-pos', pos), el('span', 'gm-board-name', name), el('span', 'gm-board-exp', laps), el('span', 'gm-board-time mono', time));
+    // `name` and `laps` are text, or a driver as made by driverOf
+    const cell = (c, v) => { const n = el('span', c); n.append(...[].concat(v)); return n; };
+    const nameEl = cell('gm-board-name', name), lapsEl = cell('gm-board-exp', laps);
+    r.title = cls.includes('is-head') ? '' : nameEl.textContent;
+    r.append(el('span', 'gm-board-pos', pos), nameEl, lapsEl, el('span', 'gm-board-time mono', time));
     return r;
   }
 
@@ -130,12 +148,12 @@ export class FastestLaps {
     const lapsOf = (r) => (r.uid === uid ? profileStore.getExperience(track.id) : r.laps) || '–';
     const out = [this._row(' is-head', '', 'Driver', 'Experience', 'Lap')];
     rows.slice(0, SHOWN).forEach((r, i) => {
-      out.push(this._row(uid && r.uid === uid ? ' is-me' : '', String(i + 1), codeOf(r), String(lapsOf(r)), fmtLap(r.bestLap)));
+      out.push(this._row(uid && r.uid === uid ? ' is-me' : '', String(i + 1), driverOf(r), String(lapsOf(r)), fmtLap(r.bestLap)));
     });
     const mine = uid ? rows.findIndex((r) => r.uid === uid) : -1;
     const own = this._ownBest(track.id, mode);
     if (mine >= SHOWN) {
-      out.push(this._row(' is-me is-apart', String(mine + 1), codeOf(rows[mine]), String(lapsOf(rows[mine])), fmtLap(rows[mine].bestLap)));
+      out.push(this._row(' is-me is-apart', String(mine + 1), driverOf(rows[mine]), String(lapsOf(rows[mine])), fmtLap(rows[mine].bestLap)));
     } else if (mine < 0 && own) {
       out.push(this._row(' is-me is-apart', '', uid ? 'You' : 'You (not posted)', String(profileStore.getExperience(track.id) || '–'), fmtLap(own)));
     }
@@ -150,7 +168,7 @@ export class FastestLaps {
     this._layout('is-all');
     this.tracks.forEach((t, i) => {
       const best = boards[i][0];
-      const r = this._row(' is-link', t.flag, t.shortName, best ? codeOf(best) : 'No time yet', best ? fmtLap(best.bestLap) : '–');
+      const r = this._row(' is-link', t.flag, t.shortName, best ? driverOf(best) : 'No time yet', best ? fmtLap(best.bestLap) : '–');
       r.setAttribute('role', 'button');
       r.addEventListener('click', () => {
         this.all = false;
@@ -171,7 +189,7 @@ export class FastestLaps {
     this.foot.replaceChildren(exp);
     if (profileStore.configured && !profileStore.user) {
       const b = el('button', 'gm-board-join', 'Sign in to post');
-      b.title = 'Sign in with Google: your 3-letter code and best laps appear on the leaderboard';
+      b.title = 'Sign in with Google: your 3-letter code, first name and best laps appear on the leaderboard';
       b.addEventListener('click', () => document.getElementById('btn-google-signin')?.click());
       this.foot.append(b);
     }

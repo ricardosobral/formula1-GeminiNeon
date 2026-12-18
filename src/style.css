@@ -5268,6 +5268,9 @@ kbd {
 .gm-board-list.no-exp .gm-board-row { grid-template-columns: 20px minmax(0, 1fr) 66px; }
 .gm-board-list.no-exp .gm-board-exp { display: none; }
 .gm-board-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 62px 66px; gap: 8px; align-items: center; height: 24px; padding: 0 6px 0 0; font-size: 12.5px; }
+.gm-board-code { font-weight: 800; }
+.gm-board-first { font-weight: 500; opacity: 0.88; }
+.gm-board-name, .gm-board-exp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gm-board-row.is-head { height: 20px; font-size: 10.5px; color: var(--gm-dim); }
 .gm-board-row.is-me { background: rgba(255, 255, 255, 0.08); }
 .gm-board-row.is-apart { margin-top: 4px; }
