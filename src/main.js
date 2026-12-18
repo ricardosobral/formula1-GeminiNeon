@@ -3454,23 +3454,37 @@ class InterlagosSim {
     if (r.isRace && r.phase === 'racing') {
       r.trackLimitWarnings = (r.trackLimitWarnings || 0) + 1;
       r.curLapWarnings = (r.curLapWarnings || 0) + 1;
+      // Whatever the call costs in the race, a lap with one is no fastest lap (also with penalties off)
+      const gone = this._deleteLapTime() ? ' · LAP TIME DELETED' : '';
       if (r.trackLimitWarnings <= 2) {
         r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what} ${r.trackLimitWarnings}/3${cTag}` });
-        this.hud.showToast(`⚠ ${what} WARNING (${r.trackLimitWarnings}/3)`, 2.2);
+        this.hud.showToast(`⚠ ${what} WARNING (${r.trackLimitWarnings}/3)${gone}`, 2.6);
       } else if (r.trackLimitWarnings === 3) {
         r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
-        this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)`, 2.8);
+        this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)${gone}`, 2.8);
       } else if (this._penaltyLevel() === 'off') {
         r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what}${cTag}` });
-        this.hud.showToast(`⚠ ${what}${cTag}`, 2.2);
+        this.hud.showToast(`⚠ ${what}${cTag}${gone}`, 2.4);
       } else {
         this._givePenalty(5, 'limits', null, `${what}${cTag}`);
       }
-    } else if (!r.isRace && this.timing.lapValid) {
+    } else if (!r.isRace && this._deleteLapTime()) {
       // Track Day and Time Trial: the lap no longer counts as a personal best
-      this.timing.lapValid = false;
       this.hud.showToast(`⚠ ${what}${cTag} — LAP TIME DELETED`, 2.4);
     }
+  }
+
+  /**
+   * This lap is no best lap any more: not a personal best, not on the fastest-laps board, no best sectors. A call in
+   * the last 250 m before the line also takes the next lap, which starts with the speed that was gained.
+   * Returns whether the lap still counted until now.
+   */
+  _deleteLapTime() {
+    const t = this.timing;
+    if (this.track.totalLength - this.physics.trackS < 250) t.nextLapInvalid = true;
+    const counted = t.lapValid;
+    t.lapValid = false;
+    return counted;
   }
 
   /** 'off', 'low' or 'high': the player's own choice, or online the room's (a server that does not know it yet: low). */
@@ -4487,6 +4501,7 @@ class InterlagosSim {
           if (fairT > 0 && gained > CUT_GAIN_LIMIT) {
             const c = this.track.getCornerAtS(ex.s0 + ds * 0.5);
             const where = c?.short || (c?.dir && c.dir !== 'S' ? c.id : '');
+            this._deleteLapTime();
             this._givePenalty(5, 'limits', null, `CORNER CUT${where ? ` ${where}` : ''}, GAINED ${gained.toFixed(1)}s`);
           }
         }
@@ -6629,7 +6644,8 @@ class InterlagosSim {
         this.ghost.commitLap(isNewBest, isNewSessionBest);
         if (isNewBest) this._savePersonalBest();
         const wasValid = t.lapValid;
-        t.lapValid = true;
+        t.lapValid = !t.nextLapInvalid;
+        t.nextLapInvalid = false;
         t.lap++;
         this.quali.onLine(crossLapTime, wasValid);
       } else {

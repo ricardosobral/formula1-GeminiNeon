@@ -375,7 +375,7 @@ export function buildFia2026UnifiedBody() {
  * Completely eliminates jagged quad-cut edges around the cockpit opening & replaces the floating black donut!
  */
 /** Returns f(x, z) = height of the top of a mesh at that point (null where there is no surface). */
-function makeTopHeightSampler(geo, xMax, zMin, zMax) {
+export function makeTopHeightSampler(geo, xMax, zMin, zMax, yMin = 0.40) {
   const pos = geo.attributes.position, idx = geo.index.array;
   const tris = [];
   for (let i = 0; i < idx.length; i += 3) {
@@ -385,7 +385,7 @@ function makeTopHeightSampler(geo, xMax, zMin, zMax) {
     const ax = pos.getX(a), bx = pos.getX(b), cx = pos.getX(c);
     if (Math.min(Math.abs(ax), Math.abs(bx), Math.abs(cx)) > xMax) continue;
     const ay = pos.getY(a), by = pos.getY(b), cy = pos.getY(c);
-    if (Math.max(ay, by, cy) < 0.40) continue;
+    if (Math.max(ay, by, cy) < yMin) continue;
     tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
   }
   // LOOK-UP GRID. The cockpit surround asks this for a height about ten thousand times, and every question used to be

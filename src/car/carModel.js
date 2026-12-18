@@ -12,6 +12,7 @@ import {
   buildFia2026WheelCover,
   buildFia2026MirrorShell,
   buildFia2026Helmet,
+  makeTopHeightSampler,
 } from './fia2026Geometry.js';
 import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2, cockpitWellMask } from './fia2026BodyV2.js';
 import { WING_END_GONE, WING_GONE } from './damage.js';
@@ -1830,8 +1831,9 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
   // Inside of the cockpit: always dark, whatever the livery paints across the top of the car
   if (_cockpitWellUV) {
     ctx.fillStyle = '#0d0f13';
-    const hw = 10, hh = Math.ceil(_cockpitWellUV.dv * 2048 * 0.62) + 1;
-    for (const [u, v] of _cockpitWellUV.pts) {
+    const hw = 10;
+    for (const [u, v, reach] of _cockpitWellUV.pts) {
+      const hh = Math.ceil(_cockpitWellUV.dv * 2048 * reach) + 1;
       const x = (((u % 1) + 1) % 1) * 1024, y = v * 2048;
       ctx.fillRect(x - hw, y - hh, hw * 2, hh * 2);
     }
@@ -2260,32 +2262,56 @@ function createThickKinkedPanelGeo(stations, flipWinding = false) {
 }
 
 /**
- * The cockpit's lining: every panel of the body that lies wholly inside the opening, lifted 4 mm off the paint, plus
- * the floor of the well. One part, so it costs no more to draw than the floor alone did.
+ * The cockpit's lining: a fine sheet laid 4 mm over everything the body sinks into the opening, plus the floor of the
+ * well. Its outline is the opening's own rule (`cockpitWellMask`), not the body's panels: those are up to 12 cm long on
+ * the slope in front of the steering wheel, and a lining cut along them left most of that slope uncovered.
+ * One part, so it costs no more to draw than the floor alone did.
  */
 function buildCockpitLiner(body, inWell) {
-  const P = body.attributes.position, Nn = body.attributes.normal, U = body.attributes.uv, I = body.index.array;
-  const pos = [], nor = [], uv = [];
-  const LIFT = 0.004;
-  for (let t = 0; t < I.length; t += 3) {
-    if (inWell(I[t]) < 0.03 || inWell(I[t + 1]) < 0.03 || inWell(I[t + 2]) < 0.03) continue;
-    for (let k = 0; k < 3; k++) {
-      const i = I[t + k];
-      pos.push(P.getX(i) + Nn.getX(i) * LIFT, P.getY(i) + Nn.getY(i) * LIFT, P.getZ(i) + Nn.getZ(i) * LIFT);
-      nor.push(Nn.getX(i), Nn.getY(i), Nn.getZ(i));
-      uv.push(U.getX(i), U.getY(i));
+  const topY = makeTopHeightSampler(body, 0.45, -0.45, 1.0, 0.2); // (0.2: the floor of the well too, not the car's underside)
+  const STEP = 0.0125, X0 = -0.275, Z0 = -0.2, NX = 44, NZ = 82, LIFT = 0.005, EDGE = 0.025;
+  const W = NX + 1;
+  const P = new Float32Array(W * (NZ + 1) * 3), inside = new Uint8Array(W * (NZ + 1));
+  for (let iz = 0; iz <= NZ; iz++) {
+    for (let ix = 0; ix <= NX; ix++) {
+      const k = iz * W + ix, x = X0 + ix * STEP, z = Z0 + iz * STEP;
+      P[k * 3] = x; P[k * 3 + 1] = topY(x, z, 0.9) ?? 0.28; P[k * 3 + 2] = z;
+      inside[k] = cockpitWellMask(x, z) >= EDGE ? 1 : 0;
     }
   }
+  const idx = [];
+  for (let iz = 0; iz < NZ; iz++) {
+    for (let ix = 0; ix < NX; ix++) {
+      const a = iz * W + ix, b = a + 1, c = a + W, d = c + 1;
+      if (inside[a] && inside[b] && inside[c] && inside[d]) idx.push(a, c, b, b, c, d);
+    }
+  }
+  const sheet = new THREE.BufferGeometry();
+  sheet.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  sheet.setIndex(idx);
+  sheet.computeVertexNormals();
+  // Lifted off the paint along the surface's own direction: straight up would leave it lying in the steep side walls
+  const N = sheet.attributes.normal.array;
+  for (let k = 0; k < P.length; k++) P[k] += N[k] * LIFT;
+  const lifted = sheet.toNonIndexed();
   const floor = new THREE.BoxGeometry(0.36, 0.04, 0.68).toNonIndexed();
   floor.translate(0, 0.345, 0.34);
-  pos.push(...floor.attributes.position.array);
-  nor.push(...floor.attributes.normal.array);
-  uv.push(...floor.attributes.uv.array);
-  floor.dispose();
+  const pos = [...lifted.attributes.position.array, ...floor.attributes.position.array];
+  // The steep side walls are a few long panels of the body, which a sheet sampled from above follows badly (it left
+  // spikes with gaps between them). There the body's own panels are used, lifted the same way.
+  const bP = body.attributes.position, bN = body.attributes.normal, bI = body.index.array;
+  for (let t = 0; t < bI.length; t += 3) {
+    if (inWell(bI[t]) < 0.03 || inWell(bI[t + 1]) < 0.03 || inWell(bI[t + 2]) < 0.03) continue;
+    for (let k = 0; k < 3; k++) {
+      const i = bI[t + k];
+      pos.push(bP.getX(i) + bN.getX(i) * 0.004, bP.getY(i) + bN.getY(i) * 0.004, bP.getZ(i) + bN.getZ(i) * 0.004);
+    }
+  }
+  sheet.dispose(); lifted.dispose(); floor.dispose();
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
   g.computeBoundingSphere();
   return g;
 }
@@ -2318,7 +2344,8 @@ function getSharedGeos() {
       // (top of the body only: |u - 0.25| small. The tub's lower flanks are also this low and narrow, but must stay painted.)
       // Everything sunk into the opening, right up to its edge under the rolled rim. (It used to stop 6 cm below the
       // edge, which left a band of car colour with a ragged lower border on the wall in front of the steering wheel.)
-      if (inWell(i) > 0.015) pts.push([buv.getX(i), buv.getY(i)]);
+      // (at the front the black reaches the next row of body points, which lies under the rim: no line of paint below it)
+      if (inWell(i) > 0.03) pts.push([buv.getX(i), buv.getY(i), z > 0.55 ? 1.05 : 0.62]);
     }
     const rows = [...vs].sort((a, b) => a - b);
     let gap = 0;
@@ -3722,7 +3749,9 @@ export class F1CarModel {
         });
     const tubDeepMat = this.isGhost
       ? this.paintMat
-      : new THREE.MeshStandardMaterial({ color: 0x090c11, roughness: 0.96, metalness: 0.04, envMapIntensity: 0.08 });
+      // Unlit on purpose. Lit, the slope in front of the steering wheel caught the sky and stood out as a pale shelf with
+      // a black block under it; the inside of a cockpit seen from the camera above the helmet is simply dark.
+      : new THREE.MeshBasicMaterial({ color: 0x07080b });
 
     // The inside of the cockpit: one matt black lining over everything the body sinks into the opening (floor, walls and
     // the slope in front of the steering wheel). Always black, whatever the car's colour, and never shiny: as glossy

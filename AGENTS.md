@@ -127,7 +127,9 @@ limits (the warnings stay). The first crash of a race that would cost 5 s is onl
 `_warnCollision`); a crash worth 10 s is punished at once. Leaving the road: three warnings, then +5 s each. Besides that, any
 cut that gained more than 2 s (`CUT_GAIN_LIMIT` in `src/main.js`) costs 5 s on the spot: the gain is the time a Pro rival needs
 for that stretch, times the player's pace (at most 1.15), less the time taken. Measured: 2.4 s straight on at Monza's first
-chicane at 220 km/h and across Monaco's harbour chicane; a slow pass through Monza's escape road gains nothing. Each player's game judges only its own driver; the server counts the seconds and tells the others.
+chicane at 220 km/h and across Monaco's harbour chicane; a slow pass through Monza's escape road gains nothing. Every off-track call,
+in any session, also deletes the lap time (`_deleteLapTime`): no personal best, no place on the board; a call in the last
+250 m takes the next lap too. Each player's game judges only its own driver; the server counts the seconds and tells the others.
 
 **Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
 The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
@@ -205,8 +207,12 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - A car touches a barrier 240 times a second. Anything taken off its speed "per touch" must be in proportion to how hard it
   presses (`scrapeShare` in `f1Physics.js`), never a fixed share: that stopped the car dead. Leaning costs 16% of the push,
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
-- The inside of the cockpit is `cockpitLiner`: the body's own sunk panels (`cockpitWellMask` in `fia2026BodyV2.js`) lifted
-  4 mm, in matt black, one mesh with the floor. Glossy black paint there mirrored the sky and looked like a grey panel.
+- The inside of the cockpit is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): an unlit black sheet 5 mm over
+  everything the body sinks into the opening (`cockpitWellMask` in `fia2026BodyV2.js`), one mesh with the floor. Lit, the
+  slope in front of the steering wheel showed from the T camera as a pale shelf with a black block under it; as glossy
+  paint it mirrored the sky. The body's panels are up to 12 cm long there, so the sheet is sampled finely from above; the
+  steep side walls use the body's own panels. Its edge must stay under the rim: further out it climbs over the rim's front.
+  Check from T-CAM and COCKPIT on a bright car (papaya), not a dark one.
 
 **Circuits**
 - Legs of bridges and gantries stand behind the barriers: take their place from `legsBehindBarriers` in
