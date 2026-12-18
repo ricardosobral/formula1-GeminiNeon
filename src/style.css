@@ -993,6 +993,48 @@ kbd {
   transform: translateX(-50%) translateY(0) scale(var(--ui-scale));
 }
 
+/* Sector and lap times as they are set: text only, under the message line. Made to be read in a glance: one large
+   time, the difference beside it in colour, everything outlined in black and on a soft dark haze (no box). */
+.hud-split {
+  position: absolute;
+  top: calc(40px * var(--ui-scale));
+  left: 50%;
+  transform: translateX(-50%) scale(var(--ui-scale));
+  transform-origin: top center;
+  padding: 16px 110px 24px;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  color: #fff;
+  background: radial-gradient(ellipse closest-side, rgba(4, 6, 10, 0.40), rgba(4, 6, 10, 0.22) 55%, rgba(4, 6, 10, 0) 100%);
+  -webkit-text-stroke: 3px rgba(4, 6, 10, 0.9);
+  paint-order: stroke fill;
+  transition: opacity 0.2s ease;
+}
+.hud-split.show { opacity: 1; }
+.hs-row { display: flex; align-items: baseline; justify-content: center; gap: 12px; }
+.hs-label { font-size: 13px; font-weight: 900; letter-spacing: 1.6px; color: #ffffff; }
+.hs-time { font-size: 34px; font-weight: 900; letter-spacing: 0.5px; line-height: 1.05; }
+.hud-split.is-lap .hs-time { font-size: 46px; }
+.hs-delta { font-size: 24px; font-weight: 900; }
+.hud-split.is-lap .hs-delta { font-size: 28px; }
+.hs-label.is-best { color: #d9a6ff; }
+.hs-label.is-invalid, .hud-split .is-invalid ~ .hs-row .hs-time { color: #ff6b61; }
+.hs-delta.is-best { color: #d9a6ff; }
+.hs-delta.is-faster { color: #4ade80; }
+.hs-delta.is-slower { color: #ffd21f; }
+.hs-delta.is-invalid { color: #ff6b61; }
+.hs-sub { margin-top: 4px; font-size: 17px; font-weight: 800; color: #ffffff; -webkit-text-stroke-width: 2.5px; }
+.hs-sub:empty { display: none; }
+.hs-sub span + span:not(:empty) { margin-left: 22px; }
+.hs-sub b { font-size: 12px; font-weight: 900; letter-spacing: 1px; margin-right: 5px; }
+.hs-sub .is-best { color: #d9a6ff; }
+.hs-sub .is-faster { color: #4ade80; }
+.hs-sub .is-slower { color: #ffd21f; }
+.hs-ahead:not(:empty), .hs-behind:not(:empty) { font-size: 17px; }
+.touch-mode .hud-split { top: 78px; }
+
 /* ==================== TOP-RIGHT: FLOATING BORDERLESS TRACK MAP ==================== */
 .hud-topright {
   position: absolute;

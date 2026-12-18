@@ -13,7 +13,7 @@ F1 GeminiNeon is a browser Formula 1 game: Three.js r172, Vite 6, plain JavaScri
 everything (cars, circuits, textures, sounds) is generated in code; the one model file is the Senna helmet.
 
 - **Live game:** https://formula1-gemini-neon.vercel.app, deployed from `main`. The owner shares this link with friends.
-- **Live multiplayer server:** Google Cloud Run, running `server/` as of `24c9411`.
+- **Live multiplayer server:** Google Cloud Run, running `server/` as of `74a8a6a`.
 - **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco.
 - **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
 
@@ -33,8 +33,6 @@ Most recent work, newest first:
 
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
-- **The multiplayer server does not know the penalties setting yet** (off, low, high; in `server/` but not deployed). Until
-  it is, every online race uses low, whatever the room says.
 - **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
 - **Imola and Interlagos** have not been matched to real map data and onboard video. The owner said references for
@@ -81,7 +79,7 @@ npm run build
   `--project`, the machine's default may differ. `deploy-gcp.sh` failed in December 2026 on an unknown `sandboxes` field.
   What worked: `gcloud builds submit ./server --tag <image>:<commit>`, then `gcloud run services replace` with the
   service's current settings and the new image. Keep the instance limit at 1: rooms live in memory. First check `/health`
-  for people online, since a new version ends running races. The revision before the current one is `00005-qq4`.
+  for people online, since a new version ends running races. The revision before the current one is `00006-bvm`.
 - Deploy the server before the game when the messages between them change, and let each cope with an older other side.
 
 ## Where to find things
@@ -127,6 +125,15 @@ The times there and the gun sounds belong together. Carried wheels are copies ma
 with the car's wheels exactly at the hub. Repairs stop the clock at 1.0 s, so keep that a moment when everyone stands still.
 The whole crew is one skeleton with two meshes (cloth, glossy) and one picture, `CrewPicture`, which is repainted in the colours
 of the car (`crewColours`). `PLACE` says which part of the picture a body part uses. The helmet's shape is `helmetPoint`. Only the player's own stop is animated; the replay redraws it from `replay.pitLog`.
+
+**Sector and lap read-out** (`hud.showSplit`, `#hud-split`). Plain text at the top, no box: after sectors 1 and 2 the sector
+time against the player's best; at the line the lap time, its three sectors (best ones purple) and the difference to the best
+lap. In a race it adds the gaps to the cars ahead and behind, taken from the same numbers as the position panel. It replaced
+the lap toasts. The first crossing after a standing start says "LAP 1 STARTED".
+
+**Team artwork** (`SHEETS` in `src/car/teamDecals.js`). A livery with a whole sheet has lettering on every panel
+(`teamSheetOf`). A partial one, such as the papaya car (`mcl`: only the Gemini mark on the engine cover, which is silver for
+it), keeps the plain race number on the panels it does not paint.
 
 **Reset settings** (Garage, bottom bar; `_resetAllSettings`). Puts everything back to `DEFAULT_SETTINGS` in `src/main.js`, here and
 in the account. Add new settings there. Lap times, history, driver and the car's look stay; not available in an online race.
@@ -192,6 +199,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - Rivals move sideways only by steering (`avoidOffset` in `aiAndGhost.js`), and the nose follows that movement. Never set
   `avoidOffset` in one step: at the start that made every car jump sideways. A slow car ahead counts as blocking only if it
   would be reached within 1.6 s, otherwise the whole grid dodges the row in front.
+  For the first 48 m a rival holds its grid lane (`inGridLane`) and points straight down the road. Its heading must not
+  come from the racing line there: that turned every nose by up to 4° at lights-out. A flick like that only shows when
+  heading and position are logged every frame.
 - A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
 - Rivals corner by their own formula, which allows far more grip than the player's car has. Jagged road data used to
   hide that. On a smooth road check their lap times in a real race (`raceDist` over time) and set `drive.rivalGrip`.

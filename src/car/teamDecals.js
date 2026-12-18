@@ -308,6 +308,36 @@ const uniCredit = (ctx, x, y, size, color) => {
   ctx.lineWidth = size * 0.12; ctx.beginPath(); ctx.moveTo(cx - size * 0.16, y + size * 0.30); ctx.lineTo(cx + size * 0.18, y - size * 0.30); ctx.stroke();
 };
 
+/**
+ * Gemini: a four-pointed star with hollow sides, in colours running round it, and the name. Our own drawing.
+ * (cx, cy) is the middle of the whole mark, `size` the height of the star.
+ */
+function gemini(ctx, cx, cy, size, ink = '#1d2026') {
+  const r = size / 2, gap = size * 0.16;
+  ctx.save();
+  ctx.font = `500 ${size * 0.98}px ${SANS}`;
+  const wordW = ctx.measureText('Gemini').width;
+  const x0 = cx - (size + gap + wordW) / 2; // left edge of the star
+  const sx = x0 + r, sy = cy;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - r);
+  for (const [ax, ay] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) ctx.quadraticCurveTo(sx, sy, sx + ax * r, sy + ay * r);
+  ctx.closePath();
+  let paint;
+  if (ctx.createConicGradient) {
+    paint = ctx.createConicGradient(-Math.PI * 0.75, sx, sy);
+    for (const [at, c] of [[0, '#3186ff'], [0.22, '#3186ff'], [0.40, '#ea4335'], [0.55, '#fbbc04'], [0.72, '#34a853'], [0.90, '#3186ff'], [1, '#3186ff']]) paint.addColorStop(at, c);
+  } else {
+    paint = ctx.createLinearGradient(sx - r, sy + r, sx + r, sy - r);
+    for (const [at, c] of [[0, '#34a853'], [0.35, '#3186ff'], [0.7, '#ea4335'], [1, '#fbbc04']]) paint.addColorStop(at, c);
+  }
+  ctx.fillStyle = paint;
+  ctx.fill();
+  ctx.fillStyle = ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('Gemini', x0 + size + gap, cy + size * 0.04);
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // What each team puts on the sheet. A slot's painter gets its width and height, drawing from its top left corner.
 // The nose painter works in an upright frame 176 wide and 1008 tall, as read from in front: its foot is the nose tip.
@@ -365,6 +395,12 @@ const SHEETS = {
     rearWing: (ctx, w, h) => { for (const s of [-1, 1]) hp(ctx, s * w * 0.40, 0, h * 0.34); word(ctx, 'Scuderia Ferrari', 0, 2, h * 0.40, { font: 'Georgia, "Times New Roman", serif', weight: 700, maxW: w * 0.58 }); },
   },
 
+  // Only the engine cover is its own; the other panels keep the plain race number (see paintDecalSheet)
+  mcl: {
+    coverL: (ctx, w, h) => gemini(ctx, w * 0.50, h * 0.50, 150),
+    coverR: (ctx, w, h) => gemini(ctx, w * 0.50, h * 0.50, 150),
+  },
+
   audi: {
     pod: (ctx, w, h) => word(ctx, 'Revolut', w * 0.50, h * 0.45, 176, { weight: 800, color: '#0c0d10', maxW: w * 0.62 }),
     coverL: (ctx, w, h) => { rings(ctx, w * 0.36, h * 0.40, 54, '#ff4a1f'); bp(ctx, w * 0.80, h * 0.62, 34, '#33b36b'); },
@@ -389,8 +425,10 @@ const SHEETS = {
   },
 };
 
-/** The team's own sheet, if its livery has one. */
-export const teamSheetOf = (design) => SHEETS[design] || null;
+/** The team's own sheet, if its livery has a whole one (lettering all over the car). */
+export const teamSheetOf = (design) => (SHEETS[design]?.frontPlate ? SHEETS[design] : null);
+/** Does the livery have any artwork of its own? Then its sheet has to be sharp. */
+export const hasArtwork = (design) => Boolean(SHEETS[design]);
 
 /**
  * Draws a car's whole sheet. `plain(ctx, w, h, paint)` draws the race number (or roundel) about the middle of a
@@ -413,9 +451,11 @@ export function paintDecalSheet(design, liv, scale, plain) {
   };
   if (team) {
     for (const name of Object.keys(DECAL_SLOTS)) if (team[name]) at(name, team[name]);
-  } else {
+  }
+  if (!team || !team.frontPlate) {
     // [panel, centre across and down, size]: the same places and sizes as before the sheet existed
     for (const [name, fx, fy, pw, ph] of [['coverL', 0.384, 0.453, 316, 179], ['coverR', 0.616, 0.453, 316, 179], ['frontPlate', 0.52, 0.235, 307, 180], ['rearPlate', 0.49, 0.5, 186, 116]]) {
+      if (team?.[name]) continue;
       at(name, (g, w, h) => { g.translate(w * fx, h * Math.max(fy, ph / 2 / h)); plain(g, pw, ph, name.startsWith('cover') ? liv.hexPrimary : liv.hexWing || liv.hexPrimary); });
     }
   }

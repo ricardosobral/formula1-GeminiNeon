@@ -18,7 +18,7 @@ import { WING_END_GONE, WING_GONE } from './damage.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
 import { IS_PHONE } from '../phone.js';
-import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf } from './teamDecals.js';
+import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf, hasArtwork } from './teamDecals.js';
 
 let _sennaHelmetPromise = null;
 /**
@@ -255,7 +255,7 @@ export const LIVERIES = {
   },
   papaya: {
     name: 'Papaya Gold',
-    design: 'mcl', // papaya with a black wedge over the engine cover and a black underbody
+    design: 'mcl', // papaya with a silver wedge over the engine cover and a black underbody
     primary: 0xff7a00,
     secondary: 0x11151d,
     accent: 0x22d3ee,
@@ -1739,13 +1739,13 @@ function getLiveryBodyTexture(liveryKey, liv) {
         }
       }
     } else if (design === 'mcl') {
-      // F: papaya, black underbody, and a black wedge that starts behind the cockpit and widens over the engine cover,
+      // F: papaya, black underbody, and a silver wedge that starts behind the cockpit and widens over the engine cover,
       // leaving a papaya band sweeping back along the sidepod to the tail.
       const INK = liv.hexSecondary;
       fill([[0.010, 300], [0.020, 560], [0.040, 800], [0.060, 900], [0.050, 960], [0.010, 990], [-0.010, 1060],
         [-0.020, 1300], [-0.028, 2048], [-0.125, 2048], [-0.125, 300]], INK);
       const wedge = [[0.232, 1290], [0.165, 1390], [0.110, 1540], [0.078, 1780], [0.066, 2048]];
-      fill([[0.262, 1250], ...wedge, [0.262, 2048]], INK);
+      fill([[0.262, 1250], ...wedge, [0.262, 2048]], '#e6e8ec'); // silver, for the Gemini mark on the engine cover
       stripe(wedge, 4, liv.hexAccent);
     } else if (design === 'audi') {
       // G: titanium silver; cut off square behind the sidepod's shoulder, then a red block under a falling line, with
@@ -1880,7 +1880,7 @@ function getDecalSheetTexture(liveryKey, liv) {
   const key = `${liveryKey}|${design}`;
   if (_decalSheetCache.has(key)) return _decalSheetCache.get(key);
   // Teams with lettering all over get a sharp sheet; the others only carry their number, which needs far less
-  const scale = (teamSheetOf(design) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
+  const scale = (hasArtwork(design) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
   const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint) => {
     if (liveryKey === 'fia2026') {
       drawGlobeRoundel(ctx, h * 0.39, '#f4f6fa');

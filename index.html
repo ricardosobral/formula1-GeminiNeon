@@ -411,6 +411,13 @@
         <span id="flag-detail">INCIDENT AHEAD</span>
       </div>
       <div id="hud-toast" class="hud-toast"></div>
+      <!-- Sector and lap times as they are set: plain text, no box -->
+      <div id="hud-split" class="hud-split" role="status">
+        <div id="hs-label" class="hs-label"></div>
+        <div class="hs-row"><span id="hs-time" class="hs-time mono"></span><span id="hs-delta" class="hs-delta mono"></span></div>
+        <div id="hs-sectors" class="hs-sub mono"></div>
+        <div class="hs-sub mono"><span id="hs-ahead" class="hs-ahead"></span><span id="hs-behind" class="hs-behind"></span></div>
+      </div>
 
       <!-- F1-style Directional Proximity Arrows orbiting the lower-center halo arc (White → Yellow → Orange → Red) -->
       <canvas id="prox-arrows-canvas" class="prox-arrows-canvas" width="1040" height="520" aria-hidden="true"></canvas>

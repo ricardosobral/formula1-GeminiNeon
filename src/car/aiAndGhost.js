@@ -258,7 +258,7 @@ export class AIRivalManager {
       }
 
       c.gridSlot = slot;
-      c.gridLat = gridLat;
+      c.gridLat = gridLat; c.latNow = gridLat;
       c.s = gs;
       c.speed = 0;
       c.gridHold = true;
@@ -1525,15 +1525,18 @@ export class AIRivalManager {
       // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap
       // (strictly 0 when stopped so cars never crab-walk, yet allows full 1st-gear lock around Turn 1 wrecks!)
       const offsetBefore = c.avoidOffset;
+      let inGridLane = false; // driving straight down its grid lane: the nose points along the road, not the racing line
       if (recoveryMovedManually) {
         // Position & lateral path already driven directly by reverse/burnout-flick physics above
         c.avoidVel = 0;
       } else if (distSinceLaunch <= avoidStart && !isDisturbed && !c.hadContactSinceLaunch && !blockedBySlowObstacle) {
         // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
         // (steered there, never jumped: a car that had started to move over comes back as fast as it could steer)
-        const toLane = c.gridLat - spNow.racingLine - c.avoidOffset;
+        const latWas = c.latNow ?? c.gridLat; // across the road, measured from its middle
+        const toLane = c.gridLat - latWas;
         const reach = Math.max(c.speed * 0.085 * dt, 1e-4);
-        c.avoidOffset += Math.max(-reach, Math.min(reach, toLane));
+        inGridLane = Math.abs(toLane) <= reach;
+        c.avoidOffset = latWas + Math.max(-reach, Math.min(reach, toLane)) - spNow.racingLine;
         c.avoidVel = 0;
       } else {
         const curLatCheck = spNow.racingLine + c.avoidOffset;
@@ -1598,8 +1601,9 @@ export class AIRivalManager {
       const [leftBoundA, rightBoundA] = this._getTrackWallBounds(spAhead, wrapS(c.s + halfSpan, total), c);
       const lat = Math.max(leftBound, Math.min(rightBound, sp.racingLine + c.avoidOffset));
       c.avoidOffset = lat - sp.racingLine;
-      const latB = Math.max(leftBoundB, Math.min(rightBoundB, spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan));
-      const latA = Math.max(leftBoundA, Math.min(rightBoundA, spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan));
+      c.latNow = lat;
+      const latB = Math.max(leftBoundB, Math.min(rightBoundB, inGridLane ? lat : spBack.racingLine + c.avoidOffset - dAvoidDs * halfSpan));
+      const latA = Math.max(leftBoundA, Math.min(rightBoundA, inGridLane ? lat : spAhead.racingLine + c.avoidOffset + dAvoidDs * halfSpan));
 
       const kerbLift = this.track.getKerbHeightAt(c.s, lat, sp.hw, 0.90);
       c.kerbLift = kerbLift;
@@ -1622,7 +1626,7 @@ export class AIRivalManager {
         c.yaw = pathYaw + (c.spinAngle || 0);
       } else {
         const dyPath = wrapPi(pathYaw - c.pathYaw);
-        const angAlpha = 1 - Math.exp(-16 * dt);
+        const angAlpha = c.speed > 0.5 ? 1 - Math.exp(-16 * dt) : 0; // a standing car cannot turn its nose
         c.pathYaw = wrapPi(c.pathYaw + dyPath * angAlpha);
         c.yaw = c.pathYaw + (c.spinAngle || 0);
       }

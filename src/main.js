@@ -3471,6 +3471,18 @@ class InterlagosSim {
     return room.config?.penalties in PENALTY_LEVELS ? room.config.penalties : DEFAULT_PENALTIES;
   }
 
+  /** A finished sector (0 or 1; the third is shown with the lap), against our best time for it so far. */
+  _showSectorTime(i, sec) {
+    const best = this.timing.bestSectors[i];
+    const isBest = sec < best;
+    this.hud.showSplit({
+      label: `SECTOR ${i + 1}`,
+      time: sec.toFixed(3),
+      delta: !Number.isFinite(best) ? '' : `${isBest ? '−' : '+'}${Math.abs(sec - best).toFixed(3)}`,
+      tone: !Number.isFinite(best) ? '' : isBest ? 'best' : 'slower',
+    }, 4);
+  }
+
   /** Seconds added to our race time. Online, everybody is told. `car`: the one we hit, for a collision. */
   _givePenalty(sec, reason, car = null, what = `COLLISION WITH ${car?.code || 'ANOTHER CAR'}`) {
     const r = this.race;
@@ -6491,6 +6503,7 @@ class InterlagosSim {
         const crossT = prevLapTime + dt * Math.max(0, Math.min(1, frac));
         const st = crossT - t.sectorStartTime;
         t.lastSectors[0] = st;
+        this._showSectorTime(0, st);
         if (st < t.bestSectors[0]) t.bestSectors[0] = st;
         t.sectorStartTime = crossT;
         t.currentSector = 1;
@@ -6500,6 +6513,7 @@ class InterlagosSim {
         const crossT = prevLapTime + dt * Math.max(0, Math.min(1, frac));
         const st = crossT - t.sectorStartTime;
         t.lastSectors[1] = st;
+        this._showSectorTime(1, st);
         if (st < t.bestSectors[1]) t.bestSectors[1] = st;
         t.sectorStartTime = crossT;
         t.currentSector = 2;
@@ -6519,18 +6533,23 @@ class InterlagosSim {
       if (isCompleteLap) {
         const s3 = crossLapTime - t.sectorStartTime;
         t.lastSectors[2] = s3;
-        if (s3 < t.bestSectors[2]) t.bestSectors[2] = s3;
+        const s3Best = s3 < t.bestSectors[2];
 
         const isNewBest = t.lapValid && crossLapTime < t.bestLap;
+        // The lap time at the top, with its three sectors (the best ones marked) and, in a race, the gaps
+        const sectorBest = [t.lastSectors[0] > 0 && t.lastSectors[0] <= t.bestSectors[0], t.lastSectors[1] > 0 && t.lastSectors[1] <= t.bestSectors[1], s3Best];
+        this.hud.showSplit({
+          label: `LAP ${t.lap}${!t.lapValid ? ' · INVALID' : isNewBest ? ' · BEST LAP' : ''}`,
+          time: this._formatLap(crossLapTime),
+          delta: !Number.isFinite(t.bestLap) ? '' : `${crossLapTime < t.bestLap ? '−' : '+'}${Math.abs(crossLapTime - t.bestLap).toFixed(3)}`,
+          tone: !t.lapValid ? 'invalid' : isNewBest ? 'best' : 'slower',
+          sectors: [0, 1, 2].map((i) => ({ name: `S${i + 1}`, text: (i === 2 ? s3 : t.lastSectors[i]) > 0 ? (i === 2 ? s3 : t.lastSectors[i]).toFixed(3) : '—', best: sectorBest[i] })),
+          isLap: true,
+        }, 6.5);
+        if (s3Best) t.bestSectors[2] = s3;
         if (isNewBest) {
           t.bestLap = crossLapTime;
           t.bestSplitsByS = new Float32Array(t.curSplitsByS);
-          this.hud.showToast(`NEW FASTEST LAP: ${this._formatLap(crossLapTime)}!`, 3.4);
-        } else if (!t.lapValid) {
-          this.hud.showToast(`LAP ${t.lap}: ${this._formatLap(crossLapTime)} (INVALID — TRACK LIMITS)`, 2.8);
-        } else {
-          const diff = crossLapTime - t.bestLap;
-          this.hud.showToast(`LAP ${t.lap}: ${this._formatLap(crossLapTime)} (+${diff.toFixed(3)})`, 2.8);
         }
 
         // Record into recent laps history (newest first, up to 5 laps) & full F1 post-race timing sheet!
@@ -6579,7 +6598,7 @@ class InterlagosSim {
         if (this.quali.active) {
           this.quali.onLine(null);
         } else if (crossLapTime > 3.5) {
-          this.hud.showToast(`LAP ${t.lap} STARTED — TIMER RESET`, 1.8);
+          this.hud.showToast(`LAP ${t.lap} STARTED`, 1.8);
         }
       }
 

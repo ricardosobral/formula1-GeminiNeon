@@ -115,6 +115,15 @@ export class TelemetryHUD {
     this.elCornerGear = document.getElementById('hud-corner-gear');
     this.elCornerNote = document.getElementById('hud-corner-note');
     this.elToast = document.getElementById('hud-toast');
+    this.elSplit = document.getElementById('hud-split');
+    this.elSplitLabel = document.getElementById('hs-label');
+    this.elSplitTime = document.getElementById('hs-time');
+    this.elSplitDelta = document.getElementById('hs-delta');
+    this.elSplitSectors = document.getElementById('hs-sectors');
+    this.elSplitAhead = document.getElementById('hs-ahead');
+    this.elSplitBehind = document.getElementById('hs-behind');
+    this.splitTimer = 0;
+    this._gaps = null;
     this.elElev = document.getElementById('hud-elev');
     this.elCamName = document.getElementById('hud-cam-name');
     this.elHudBtn = document.getElementById('btn-hud-mode');
@@ -379,8 +388,36 @@ export class TelemetryHUD {
     this.toastTimer = duration;
   }
 
+  /**
+   * A sector or lap time, shown as plain text at the top for a few seconds.
+   * `delta`: text beside the time; `tone`: 'best', 'slower' or 'invalid'; `sectors`: [{ name, text, best }] for a lap.
+   * In a race the gaps to the cars ahead and behind at that moment are added.
+   */
+  showSplit({ label, time, delta = '', tone = '', sectors = null, isLap = false }, duration = 3) {
+    if (!this.elSplit) return;
+    setText(this.elSplitLabel, label);
+    setClass(this.elSplitLabel, `hs-label${tone === 'invalid' ? ' is-invalid' : tone === 'best' ? ' is-best' : ''}`);
+    setText(this.elSplitTime, time);
+    setText(this.elSplitDelta, delta);
+    setClass(this.elSplitDelta, `hs-delta mono${tone ? ` is-${tone}` : ''}`);
+    this.elSplitSectors.replaceChildren(...(sectors || []).map((s) => {
+      const el = document.createElement('span');
+      const name = document.createElement('b');
+      name.textContent = s.name;
+      el.append(name, s.text);
+      el.className = s.best ? 'is-best' : 'is-slower';
+      return el;
+    }));
+    const g = this._gaps;
+    setText(this.elSplitAhead, g?.ahead ? `▲ ${g.ahead.code} ${g.ahead.gap.toFixed(2)}s` : g?.leading ? '▲ LEADING' : '');
+    setText(this.elSplitBehind, g?.behind ? `▼ ${g.behind.code} ${g.behind.gap.toFixed(2)}s` : '');
+    setClass(this.elSplit, `hud-split show${isLap ? ' is-lap' : ''}`);
+    this.splitTimer = duration;
+  }
+
   setVisible(v) {
     this.root.classList.toggle('hidden', !v);
+    if (!v) { this.splitTimer = 0; this.elSplit?.classList.remove('show'); }
     if (!v) {
       if (this.elAeroGlow) this.elAeroGlow.style.opacity = '0';
       if (this.elBoostGlow) this.elBoostGlow.style.opacity = '0';
@@ -549,9 +586,19 @@ export class TelemetryHUD {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.elToast.classList.remove('show');
     }
+    if (this.splitTimer > 0) {
+      this.splitTimer -= dt;
+      if (this.splitTimer <= 0) this.elSplit.classList.remove('show');
+    }
 
     // Live Hero Position Block (P1-P10 + /10 + overtake gain/loss flash!) & 3-Row 2-Decimal Battle Tower
     const prox = this._computeProximity(phys, aiCars, race);
+    // For the sector and lap read-out: who is ahead and behind in the race, and by how much
+    this._gaps = prox?.isRace ? {
+      leading: prox.pos === 1,
+      ahead: Number.isFinite(prox.aheadGap) ? { code: prox.aheadCode, gap: prox.aheadGap } : null,
+      behind: Number.isFinite(prox.behindGap) ? { code: prox.behindCode, gap: prox.behindGap } : null,
+    } : null;
     if (prox.active && this._lastPos > 0 && prox.pos !== this._lastPos) {
       this._posFlashDir = prox.pos < this._lastPos ? 1 : -1;
       this._posFlashTimer = 0.65;
