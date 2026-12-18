@@ -2669,13 +2669,13 @@ export class F1CarModel {
         map: getGloveClothTexture(),
         normalMap: fabricNorm,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        color: 0xd0d5dc,
+        color: 0x23262c, // gloves are always black
         roughness: 0.95,
         metalness: 0.0,
         envMapIntensity: 0.25,
       });
       this.gloveAccentMat = new THREE.MeshStandardMaterial({
-        color: 0x0b4c2c, // muted real FIA woven team fabric accent (zero bright plastic glow!)
+        color: 0x4a4f58, // grey trim
         roughness: 0.90,
         metalness: 0.0,
         envMapIntensity: 0.25,
@@ -4332,7 +4332,7 @@ export class F1CarModel {
       if (t < 0.50) return 0.042 - ((t - 0.25) / 0.25) * 0.005;    // bicep -> elbow
       if (t < 0.68) return 0.037 - ((t - 0.50) / 0.18) * 0.001;    // upper forearm
       const u = (t - 0.68) / 0.32;
-      return 0.036 - u * 0.007;                                    // forearm taper into the glove cuff
+      return 0.036 - u * 0.015;                                    // forearm taper into the glove cuff (slim enough to go inside it)
     };
 
     for (let i = 0; i < this.driverArms.length; i++) {

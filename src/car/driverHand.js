@@ -1,229 +1,213 @@
 import * as THREE from 'three';
 
 /**
- * The driver's gloved hand on the steering wheel, as ONE mesh. Built in the steering wheel's own frame: x across the
- * wheel (the right-hand grip is at x = +0.144), y up the wheel's face, z along the column (the driver is at -z).
- * Returns the right hand; pass side = -1 for the left.
+ * The driver's gloved hand on the steering wheel: ONE continuous skin, like a glove. Built in the steering wheel's own
+ * frame: x across the wheel (the right-hand grip is at x = +0.144), y up the wheel's face, z along the column (the
+ * driver is at -z). Returns the right hand; pass side = -1 for the left.
  *
- * The hand holds the grip as a hand holds an upright bar: the palm lies against the grip's outer rear, the knuckles
- * stand at its outer side, the four fingers go round its far side and come back through the opening in the wheel
- * (WHEEL_FINGER_HOLE), so the fingertips show on the driver's side; the thumb lies up along the grip.
+ * How it is made: the hand is described as a solid (fingers, palm, thumb and cuff as rounded bones that melt into one
+ * another), the wheel's grip and plate are carved out of that solid with 1 mm to spare, and a skin is then drawn over
+ * what is left. So there are no separate parts and no seams, and the glove CANNOT pass into the wheel: wherever it
+ * meets the grip or the plate it lies against them.
+ * (Two earlier hands were assembled from tubes and blobs pushed through each other. The owner: "chunky", "the parts
+ * are all separate", "going into the steering wheel".)
  *
- * Three parts of the mesh take three materials: 0 the glove's cloth, 1 the grip palm, 2 grey trim (knuckle patch, band).
+ * The hand holds the grip as a hand holds an upright bar: knuckles at its outer side, the four fingers round its far
+ * side and back through the opening in the wheel (WHEEL_FINGER_HOLE), the thumb up its driver's side.
+ *
+ * The mesh takes three materials: 0 the glove's cloth, 1 unused, 2 the narrow grey band round the cuff.
  */
 
-const GRIP_X = 0.144, GRIP_Y = -0.004, GRIP_Z = -0.004; // centre line of the wheel's hand grip
-const FINGER_Y = [0.0270, 0.0085, -0.0100, -0.0275];    // index, middle, ring, little finger
-const FINGER_R = [0.0093, 0.0097, 0.0092, 0.0082];
-const FINGER_END = [246, 254, 248, 232];                // how far round the grip each fingertip reaches, degrees
+// The wheel's hand grip (a capsule, leaning 0.08 rad outwards at the top; see carModel.js) and its plate
+const GRIP_X = 0.144, GRIP_Y = -0.004, GRIP_Z = -0.004, GRIP_LEAN = 0.08;
+const GRIP_RX = 0.0175 * 0.95, GRIP_RZ = 0.0175 * 1.15, GRIP_HALF = 0.0475;
+const PLATE_Z = 0.0145;
+
+const FINGER_Y = [0.0275, 0.0090, -0.0095, -0.0270];    // index, middle, ring, little finger
+const FINGER_R = [0.0088, 0.0092, 0.0087, 0.0078];
+const FINGER_END = [292, 296, 292, 284];                // how far round the grip each fingertip reaches, degrees
 
 /** The opening in the wheel between the grip and the middle of the wheel, right-hand side: the fingers pass through it. */
 export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 };
 
 // The wrist, and the way the forearm leaves it (it comes up from below and behind: the wheel is close to the driver)
 const WRIST = [0.1790, GRIP_Y - 0.047, -0.0840];
-const FOREARM = [0.0, -0.82, -0.57];
+// (measured from the arm with the wheel straight: if the cuff points another way, the sleeve comes out through its side)
+const FOREARM = [0.220, -0.870, -0.441];
+const BACK = [0.90, 0.0, -0.40];     // out of the back of the hand, roughly
+const WIDE = (() => {                // across the wrist, towards the thumb's side
+  const w = [BACK[1] * FOREARM[2] - BACK[2] * FOREARM[1], BACK[2] * FOREARM[0] - BACK[0] * FOREARM[2], BACK[0] * FOREARM[1] - BACK[1] * FOREARM[0]];
+  const l = Math.hypot(w[0], w[1], w[2]);
+  return w.map((v) => v / l);
+})();
 /** Where the forearm's sleeve ends, just inside the glove's cuff (the arm is steered to this point). */
 export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.016, WRIST[1] + FOREARM[1] * 0.016, WRIST[2] + FOREARM[2] * 0.016];
 
-class Builder {
-  constructor() { this.parts = [[], [], []]; }
+const CUFF_END = 0.046;              // the cuff's length down the forearm from the wrist
+const BAND = [0.026, 0.034];         // the grey band's place along it
 
-  /**
-   * A tube swept along a smooth line through `pts`. `size(t)` gives the half sizes [across `wide`, across the other
-   * way] at t = 0..1; `box` > 0 squares the section off (0 = ellipse). Ends are rounded shut unless told otherwise.
-   */
-  tube(mat, pts, size, { wide = new THREE.Vector3(0, 1, 0), rings = 14, segs = 12, box = 0, capA = true, capB = true } = {}) {
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const rows = [];
-    const T = new THREE.Vector3(), N = new THREE.Vector3(), B = new THREE.Vector3(), c = new THREE.Vector3();
-    const ring = (t, along, shrink) => {
-      curve.getPoint(t, c);
-      curve.getTangent(t, T);
-      N.copy(wide).addScaledVector(T, -wide.dot(T)).normalize();
-      B.crossVectors(T, N).normalize();
-      const [ra, rb] = size(t);
-      const row = [];
-      const e = 1 - box * 0.55;
-      for (let k = 0; k <= segs; k++) {
-        const a = (k / segs) * Math.PI * 2;
-        const ca = Math.cos(a), sa = Math.sin(a);
-        const x = Math.sign(ca) * Math.pow(Math.abs(ca), e) * ra * shrink;
-        const y = Math.sign(sa) * Math.pow(Math.abs(sa), e) * rb * shrink;
-        row.push([
-          c.x + N.x * x + B.x * y + T.x * along,
-          c.y + N.y * x + B.y * y + T.y * along,
-          c.z + N.z * x + B.z * y + T.z * along,
-          k / segs, t,
-        ]);
-      }
-      rows.push(row);
-    };
-    const cap = (t, dir) => {
-      const r = Math.min(...size(t));
-      const steps = dir < 0 ? [0.02, 0.45, 0.80] : [0.80, 0.45, 0.02];
-      for (const s of steps) ring(t, dir * r * Math.sqrt(1 - s * s), s);
-    };
-    if (capA) cap(0, -1);
-    for (let i = 0; i <= rings; i++) ring(i / rings, 0, 1);
-    if (capB) cap(1, 1);
-    const out = [];
-    for (let i = 0; i + 1 < rows.length; i++) {
-      for (let k = 0; k < segs; k++) {
-        const a = rows[i][k], b = rows[i][k + 1], d = rows[i + 1][k], e2 = rows[i + 1][k + 1];
-        out.push(a, b, d, b, e2, d);
-      }
-    }
-    this.add(mat, out);
-  }
+const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
-  /** Adds one shape's triangles, turned so that they all face outwards. */
-  add(mat, tris) {
-    let cx = 0, cy = 0, cz = 0;
-    for (const p of tris) { cx += p[0]; cy += p[1]; cz += p[2]; }
-    cx /= tris.length; cy /= tris.length; cz /= tris.length;
-    let vol = 0;
-    for (let i = 0; i < tris.length; i += 3) {
-      const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]].map((p) => [p[0] - cx, p[1] - cy, p[2] - cz]);
-      vol += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
-    }
-    const out = this.parts[mat];
-    for (let i = 0; i < tris.length; i += 3) {
-      if (vol >= 0) out.push(tris[i], tris[i + 1], tris[i + 2]);
-      else out.push(tris[i], tris[i + 2], tris[i + 1]);
-    }
-  }
-
-  /** A squashed ball: knuckle pads, the heel of the hand, the panel on the back of the hand. */
-  blob(mat, centre, radii, segs = 10) {
-    const rows = [];
-    for (let i = 0; i <= segs; i++) {
-      const v = (i / segs) * Math.PI, row = [];
-      for (let k = 0; k <= segs; k++) {
-        const u = (k / segs) * Math.PI * 2;
-        row.push([
-          centre[0] + radii[0] * Math.sin(v) * Math.cos(u),
-          centre[1] + radii[1] * Math.cos(v),
-          centre[2] + radii[2] * Math.sin(v) * Math.sin(u),
-          k / segs, i / segs,
-        ]);
-      }
-      rows.push(row);
-    }
-    const out = [];
-    for (let i = 0; i < segs; i++) {
-      for (let k = 0; k < segs; k++) {
-        const a = rows[i][k], b = rows[i][k + 1], d = rows[i + 1][k], e = rows[i + 1][k + 1];
-        out.push(a, d, b, b, d, e);
-      }
-    }
-    this.add(mat, out);
-  }
-
-  geometry(side) {
-    // Corners that coincide are shared, so that the light runs smoothly over each shape instead of showing every facet
-    const pos = [], uv = [], index = [], seen = new Map();
-    const geo = new THREE.BufferGeometry();
-    let start = 0;
-    this.parts.forEach((tris, m) => {
-      for (let i = 0; i < tris.length; i += 3) {
-        // The left hand is the mirror image: flip x and the order of each triangle's corners
-        const order = side > 0 ? [0, 1, 2] : [0, 2, 1];
-        for (const o of order) {
-          const p = tris[i + o];
-          const key = `${m}|${Math.round(p[0] * 2e5)}|${Math.round(p[1] * 2e5)}|${Math.round(p[2] * 2e5)}`;
-          let at = seen.get(key);
-          if (at === undefined) {
-            at = pos.length / 3;
-            seen.set(key, at);
-            pos.push(p[0] * side, p[1], p[2]);
-            uv.push(p[3] * 3, p[4] * 4);
-          }
-          index.push(at);
-        }
-      }
-      geo.addGroup(start, tris.length, m);
-      start += tris.length;
-    });
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(index);
-    return geo;
-  }
+/** A bone: distance from (x, y, z) to a rounded stick from a (radius ra) to b (radius rb). c = [ax,ay,az,bx,by,bz,ra,rb]. */
+function bone(c, x, y, z) {
+  const ex = c[3] - c[0], ey = c[4] - c[1], ez = c[5] - c[2];
+  const px = x - c[0], py = y - c[1], pz = z - c[2];
+  let t = (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez || 1e-9);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = px - ex * t, dy = py - ey * t, dz = pz - ez * t;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz) - (c[6] + (c[7] - c[6]) * t);
 }
 
-/**
- * A point on a finger's line round the grip. `deg` starts at the driver's side of the grip (0) and runs round its
- * outside (90) and far side (180) back to its inside (270).
- */
-function roundGrip(deg, y, r, lift = 0) {
-  const a = (deg * Math.PI) / 180;
-  return new THREE.Vector3(
-    GRIP_X + Math.sin(a) * (0.0170 + r * 0.92 + lift),
-    y,
-    GRIP_Z - Math.cos(a) * (0.0205 + r * 0.92 + lift)
-  );
+/** Distance to the wheel near the right hand: its grip, and its plate with the finger opening. */
+function wheelDistance(x, y, z) {
+  // grip: a capsule with an oval section
+  const ly = y - GRIP_Y;
+  const lx = (x - GRIP_X - GRIP_LEAN * ly) / GRIP_RX, lz = (z - GRIP_Z) / GRIP_RZ;
+  const over = Math.max(Math.abs(ly) - GRIP_HALF, 0) / GRIP_RX;
+  const grip = (Math.sqrt(lx * lx + lz * lz + over * over) - 1) * GRIP_RX;
+  // plate: a slab, less the opening
+  const H = WHEEL_FINGER_HOLE;
+  const slab = Math.max(Math.abs(z) - PLATE_Z, x - 0.150, y - 0.086, -0.078 - y);
+  const hole = Math.max(H.x0 - x, x - H.x1, H.y0 - y, y - H.y1); // negative inside the opening
+  return Math.min(grip, Math.max(slab, -hole));
+}
+
+function handBones() {
+  const add = (p, v, k) => [p[0] + v[0] * k, p[1] + v[1] * k, p[2] + v[2] * k];
+  // A finger's centre line round the grip: 0 degrees is the driver's side, 90 the outside, 180 the far side, 270 the inside
+  const round = (deg, y, r) => {
+    const a = (deg * Math.PI) / 180;
+    return [GRIP_X + GRIP_LEAN * (y - GRIP_Y) + Math.sin(a) * (GRIP_RX + r + 0.0010), y, GRIP_Z - Math.cos(a) * (GRIP_RZ + r + 0.0010)];
+  };
+  const fingers = [], palm = [];
+  FINGER_Y.forEach((fy, i) => {
+    const y = GRIP_Y + fy, r = FINGER_R[i], end = FINGER_END[i], N = 12, list = [];
+    for (let k = 0; k < N; k++) {
+      const d0 = 50 + ((end - 50) * k) / N, d1 = 50 + ((end - 50) * (k + 1)) / N;
+      const r0 = r * (1 - 0.16 * (k / N)), r1 = r * (1 - 0.16 * ((k + 1) / N));
+      list.push([...round(d0, y, r), ...round(d1, y, r), r0, r1]);
+    }
+    fingers.push(list);
+    // the bone in the hand behind each finger, from the knuckle to the wrist
+    const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
+    palm.push([...round(50, y, r + 0.0012), ...carpal, r + 0.0022, 0.0125]);
+  });
+  // The ball of the thumb and the thumb, up the driver's side of the grip, its tip turned in over the wheel
+  const t0 = add(add(add(WRIST, WIDE, 0.020), BACK, -0.008), FOREARM, -0.012);
+  const t1 = [0.1500, GRIP_Y + 0.004, -0.0400], t2 = [0.1400, GRIP_Y + 0.026, -0.0365], t3 = [0.1300, GRIP_Y + 0.044, -0.0320];
+  const thumb = [[...t0, ...t1, 0.0145, 0.0122], [...t1, ...t2, 0.0122, 0.0108], [...t2, ...t3, 0.0108, 0.0094]];
+  // Wrist and cuff: two bones side by side make its oval section; it widens a little down the forearm
+  const cuff = [-1, 1].map((sd) => {
+    const a = add(add(WRIST, WIDE, sd * 0.0100), FOREARM, -0.006), b = add(add(WRIST, WIDE, sd * 0.0115), FOREARM, 0.060);
+    return [...a, ...b, 0.0205, 0.0285];
+  });
+  return { fingers, palm, thumb, cuff };
+}
+
+/** The solid: negative inside the glove. */
+function makeHandDistance() {
+  const B = handBones();
+  return (x, y, z) => {
+    let palm = 1;
+    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.009);
+    for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.007);
+    let cuff = 1;
+    for (const c of B.cuff) cuff = smin(cuff, bone(c, x, y, z), 0.008);
+    const along = (x - WRIST[0]) * FOREARM[0] + (y - WRIST[1]) * FOREARM[1] + (z - WRIST[2]) * FOREARM[2];
+    cuff = Math.max(cuff, along - CUFF_END); // the cuff ends in a clean edge; the sleeve goes into it
+    let d = smin(palm, cuff, 0.007);
+    // the fingers stay four fingers: each melts into the hand, but hardly into its neighbour
+    let fingers = 1;
+    for (const list of B.fingers) {
+      let f = 1;
+      if (Math.abs(y - list[0][1]) < 0.03) for (const c of list) f = Math.min(f, bone(c, x, y, z));
+      fingers = smin(fingers, f, 0.0016);
+    }
+    d = smin(d, fingers, 0.005);
+    // carve the wheel out, with 1 mm to spare
+    const w = 0.0010 - wheelDistance(x, y, z);
+    return -smin(-d, -w, 0.0015);
+  };
+}
+
+/** Draws a skin over the solid ("surface nets": one point in every little cube the surface passes through). */
+function skinOf(dist, lo, hi, cell) {
+  const nx = Math.ceil((hi[0] - lo[0]) / cell) + 1, ny = Math.ceil((hi[1] - lo[1]) / cell) + 1, nz = Math.ceil((hi[2] - lo[2]) / cell) + 1;
+  const F = new Float32Array(nx * ny * nz);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    F[at(i, j, k)] = dist(lo[0] + i * cell, lo[1] + j * cell, lo[2] + k * cell);
+  }
+  const vert = new Int32Array(nx * ny * nz).fill(-1);
+  const pos = [], index = [];
+  const C = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const v = new Float32Array(8);
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    let inside = 0;
+    for (let c = 0; c < 8; c++) { v[c] = F[at(i + C[c][0], j + C[c][1], k + C[c][2])]; if (v[c] < 0) inside++; }
+    if (inside === 0 || inside === 8) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (const [a, b] of E) {
+      if ((v[a] < 0) === (v[b] < 0)) continue;
+      const t = v[a] / (v[a] - v[b]);
+      sx += C[a][0] + (C[b][0] - C[a][0]) * t; sy += C[a][1] + (C[b][1] - C[a][1]) * t; sz += C[a][2] + (C[b][2] - C[a][2]) * t;
+      n++;
+    }
+    vert[at(i, j, k)] = pos.length / 3;
+    pos.push(lo[0] + (i + sx / n) * cell, lo[1] + (j + sy / n) * cell, lo[2] + (k + sz / n) * cell);
+  }
+  const quad = (a, b, c, d, flip) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) index.push(a, c, b, a, d, c); else index.push(a, b, c, a, c, d);
+  };
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const f = F[at(i, j, k)] < 0;
+    if (f !== (F[at(i + 1, j, k)] < 0)) quad(vert[at(i, j - 1, k - 1)], vert[at(i, j, k - 1)], vert[at(i, j, k)], vert[at(i, j - 1, k)], !f);
+    if (f !== (F[at(i, j + 1, k)] < 0)) quad(vert[at(i - 1, j, k - 1)], vert[at(i - 1, j, k)], vert[at(i, j, k)], vert[at(i, j, k - 1)], !f);
+    if (f !== (F[at(i, j, k + 1)] < 0)) quad(vert[at(i - 1, j - 1, k)], vert[at(i, j - 1, k)], vert[at(i, j, k)], vert[at(i - 1, j, k)], !f);
+  }
+  return { pos, index };
+}
+
+let _right = null;
+const _hands = new Map();
+
+/** Positions and triangles of the right hand (worked out once). */
+export function driverHandSkin() {
+  if (!_right) _right = skinOf(makeHandDistance(), [0.100, -0.118, -0.150], [0.228, 0.054, 0.046], 0.0021);
+  return _right;
 }
 
 export function buildDriverHandGeometry(side = 1) {
-  const b = new Builder();
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const bump = (t, at, width) => Math.exp(-Math.pow((t - at) / width, 2));
-
-  // Four fingers, each one line from the knuckle round the far side of the grip and back through the wheel
-  FINGER_Y.forEach((fy, i) => {
-    const y = GRIP_Y + fy, r = FINGER_R[i], end = FINGER_END[i];
-    const fan = (i - 1.5) * 0.0011; // the fingers spread a little towards their tips
-    const stops = [48, 82, 116, 148, 178, 206, end - 18, end];
-    const pts = stops.map((d, k) => roundGrip(d, y + fan * k, r, k === 0 ? 0.003 : 0));
-    b.tube(0, pts, (t) => {
-      const joints = 1 + 0.09 * bump(t, 0.43, 0.06) + 0.07 * bump(t, 0.73, 0.055);
-      const taper = 1 - 0.14 * t;
-      return [r * joints * taper, r * 0.93 * joints * taper];
-    }, { rings: 22, segs: 10 });
-    // The knuckle
-    const k = roundGrip(52, y, r, 0.0045);
-    b.blob(0, [k.x, k.y, k.z], [0.0098, 0.0100, 0.0098], 8);
-  });
-
-  // Back of the hand, from the knuckles down and back to the wrist (the forearm comes up from below and behind, so
-  // the hand tilts that way): broad and flat, narrowing and rounding towards the wrist
-  b.tube(0, [
-    V(0.1705, GRIP_Y + 0.000, -0.0120),
-    V(0.1755, GRIP_Y - 0.011, -0.0330),
-    V(0.1775, GRIP_Y - 0.028, -0.0580),
-    V(WRIST[0], WRIST[1], WRIST[2]),
-  ], (t) => [0.0405 - 0.0100 * t * t, 0.0120 + 0.0045 * t], { rings: 12, segs: 16, box: 0.45 });
-
-  // The palm side, pressed against the grip: the heel of the hand and the ball of the thumb
-  b.blob(0, [0.1620, GRIP_Y - 0.026, -0.0450], [0.0130, 0.0240, 0.0240], 10);
-  b.blob(0, [0.1520, GRIP_Y + 0.004, -0.0400], [0.0140, 0.0200, 0.0170], 10);
-
-  // The thumb: up the driver's side of the grip, its tip turned in over the wheel towards the buttons
-  b.tube(0, [
-    V(0.1530, GRIP_Y + 0.006, -0.0440),
-    V(0.1455, GRIP_Y + 0.022, -0.0385),
-    V(0.1350, GRIP_Y + 0.034, -0.0330),
-    V(0.1235, GRIP_Y + 0.041, -0.0300),
-  ], (t) => {
-    const r = (0.0128 - 0.0030 * t) * (1 + 0.08 * bump(t, 0.50, 0.07));
-    return [r, r * 0.86];
-  }, { rings: 14, segs: 10, wide: V(0.6, -0.8, 0) });
-
-  // Grey patch on the back of the hand
-  b.blob(2, [0.1905, GRIP_Y - 0.018, -0.0440], [0.0024, 0.0160, 0.0130], 10);
-
-  // Gauntlet cuff: short, a little wider than the wrist, lying along the forearm; the sleeve goes into its end
-  const along = (d) => V(WRIST[0] + FOREARM[0] * d, WRIST[1] + FOREARM[1] * d, WRIST[2] + FOREARM[2] * d);
-  const across = V(0, -FOREARM[2], FOREARM[1]).normalize();
-  b.tube(0, [along(-0.008), along(0.006), along(0.020), along(0.034)],
-    (t) => [0.0305 + 0.0040 * t, 0.0190 + 0.0050 * t], { rings: 8, segs: 16, capA: false, wide: across });
-  // A narrow grey band round the cuff
-  b.tube(2, [along(0.014), along(0.019), along(0.024)],
-    (t) => [0.0340 + 0.0010 * t, 0.0228 + 0.0014 * t], { rings: 3, segs: 16, capA: false, capB: false, wide: across });
-
-  const geo = b.geometry(side);
+  if (_hands.has(side)) return _hands.get(side);
+  const { pos, index } = driverHandSkin();
+  const P = new Float32Array(pos), n = P.length / 3;
+  if (side < 0) for (let i = 0; i < n; i++) P[i * 3] = -P[i * 3];
+  const uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    uv[i * 2] = (pos[i * 3] * 0.7 + pos[i * 3 + 2] * 0.7) * 40;
+    uv[i * 2 + 1] = pos[i * 3 + 1] * 40;
+  }
+  // the cuff's band is the same skin, in the trim colour
+  const cloth = [], band = [];
+  for (let t = 0; t < index.length; t += 3) {
+    let along = 0;
+    for (let k = 0; k < 3; k++) {
+      const i = index[t + k] * 3;
+      along += ((pos[i] - WRIST[0]) * FOREARM[0] + (pos[i + 1] - WRIST[1]) * FOREARM[1] + (pos[i + 2] - WRIST[2]) * FOREARM[2]) / 3;
+    }
+    const to = along > BAND[0] && along < BAND[1] ? band : cloth;
+    if (side < 0) to.push(index[t], index[t + 2], index[t + 1]); else to.push(index[t], index[t + 1], index[t + 2]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex([...cloth, ...band]);
+  geo.addGroup(0, cloth.length, 0);
+  geo.addGroup(cloth.length, band.length, 2);
   geo.computeVertexNormals();
+  _hands.set(side, geo);
   return geo;
 }
 
