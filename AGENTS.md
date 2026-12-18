@@ -22,6 +22,8 @@ Most recent work, newest first:
 1. Cockpit edge redone as a thin plate on a tighter opening with hand cut-outs;
    mirror glass visible, slim mirror stays; Silverstone's kerbs raised one step; the driver's hands rebuilt as one
    glove mesh in the driver's colour.
+   Then (2026-12-18): the opening cut cleanly out of the body with a slim bead as its edge; hands redesigned again,
+   black, fingers through an opening in the wheel; mirror arms rebuilt as matching curved blades rooted in the body.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -219,22 +221,33 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   presses (`scrapeShare` in `f1Physics.js`), never a fixed share: that stopped the car dead. Leaning costs 16% of the push,
   a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
 - The cockpit opening follows onboard pictures the owner sent (T camera: Ferrari, Red Bull, Mercedes). One outline,
-  `COCKPIT_OUTLINE_HALF` in `fia2026BodyV2.js`, drives the body's opening (`cockpitWellMask`), the edge and the lining:
-  a narrow front wall a few centimetres ahead of the steering wheel (`COCKPIT_FRONT_Z`), cut-outs beside the wheel for
-  the hands (gloves reach 20 cm from the centre, so it cannot be tighter there), a waist, wider round the shoulders.
-- The edge (`conformingRim` in `fia2026Geometry.js`) is a thin plate in the car's colour: flat on the deck from 6 cm
-  out, ending over the opening in a crisp edge 12 mm thick. The body's wall falls away underneath it, so the coarse
-  body panels there never show. Rejected by the owner: a rolled lip on a raised collar ("looks awful"), a black rim,
-  an 18 cm slope in front of the wheel, a black edge that "goes up and down", anything floating in the opening.
-- The inside is `cockpitLiner` (`buildCockpitLiner` in `carModel.js`): the body's own panels wherever the deck has
-  started to fall (`EDGE`), 2 mm off the paint, unlit black, one mesh with the floor. Lit, or as glossy black paint,
-  the wall in front of the wheel mirrored the sky as a pale panel. A lining drawn through the paint (polygon offset)
-  showed through the rim; a sheet sampled from above leaves spikes on the steep walls.
+  `COCKPIT_OUTLINE_HALF` in `fia2026BodyV2.js`: a narrow front wall a few centimetres ahead of the steering wheel
+  (`COCKPIT_FRONT_Z`), cut-outs beside the wheel for the hands (gloves reach 20 cm from the centre, so it cannot be
+  tighter there), a waist, wider round the shoulders.
+- The opening is CUT out of the body along that outline (`cutCockpitOpening`: panels inside go, crossing ones are
+  trimmed), so the deck keeps its own shape, paint and lettering right up to a clean edge. Do not go back to pushing
+  the deck down inside the opening: the body's panels are up to 3 cm long, the edge came out ragged, and every cover
+  for it was rejected by the owner (a rolled lip 4.5 cm wide on a raised collar: "looks awful"; a flat plate 6 cm
+  wide: "not great"; also a black rim, and a black edge that "goes up and down").
+- The edge is a slim rolled bead in the car's colour, 1.5 cm wide and 3 mm proud (`conformingRim` in
+  `fia2026Geometry.js`). The inside is `buildCockpitLining`: a wall straight down from the outline and a floor, one
+  mesh, unlit black (lit or glossy, the wall in front of the wheel mirrored the sky as a pale panel).
   Check from T-CAM and COCKPIT on a bright car (papaya or Faenza White), not a dark one.
-- The driver's hands are one mesh a hand (`src/car/driverHand.js`, three materials: cloth, dark palm, team panel),
-  built in the steering wheel's frame. They were 22 spheres and capsules a hand, near black on a black wheel; the
-  owner: "really bad". Gloves take the livery's `gloveHex`. Fingers must end behind the wheel (`FINGER_END`), or the
-  fingertips come back through its face beside the buttons. The wrist anchor for the arm is separate and unchanged.
+- The driver's hands are one mesh a hand (`src/car/driverHand.js`; three materials: cloth, palm, grey trim), built in
+  the steering wheel's frame. Gloves are always black: the owner's choice, after rejecting coloured ones. Two earlier
+  versions were rejected ("really bad", "awful"): 22 spheres and capsules a hand, and a mitten with a fat cuff. What
+  makes it read as a hand: the wheel has an opening beside each grip (`WHEEL_FINGER_HOLE`) and the fingers go round
+  the grip and back through it; the back of the hand tilts down and back towards the forearm, which comes up from
+  below (`FOREARM`); the cuff is short. `HAND_WRIST` is where the arm's sleeve ends. To judge the shape, hide the body
+  and paint the glove pale for a moment: black on black shows nothing.
+- The cockpit lining's wall must reach the bead all the way round. Behind the driver's head the body rises towards
+  the air intake; with a lower height limit than the bead's, the wall stopped 10 cm short there and one could see
+  out through the back of the car (the body has no inside faces). Look into the opening from the front and above.
+- Mirror arms (`addArm` in `carModel.js`): blades swept along a curve, built point by point for each side, with
+  their feet measured from the body mesh and sunk into it. They used to be boxes turned towards their far end: the
+  turn differed left and right, and one started 5 cm above the body ("goes nowhere", "not the same on each side").
+  Check from straight ahead, where both sides show at once.
+- At full steering lock (0.98 rad) the upper hand's cuff just touches the edge of the opening. Not fixed.
 - Mirrors: the glass and its bezel must stand behind the housing's rear face (they once sat inside it, so the side
   the driver sees was plain paint), and both stays are slim: a deep blade read as a plate from the T camera.
 

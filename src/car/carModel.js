@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildDriverHandGeometry, getGloveClothTexture } from './driverHand.js';
+import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
@@ -12,9 +12,10 @@ import {
   buildFia2026Halo,
   buildFia2026WheelCover,
   buildFia2026MirrorShell,
+  buildCockpitLining,
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
-import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2, cockpitWellMask } from './fia2026BodyV2.js';
+import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
 import { WING_END_GONE, WING_GONE } from './damage.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
@@ -2261,47 +2262,6 @@ function createThickKinkedPanelGeo(stations, flipWinding = false) {
   return crisp;
 }
 
-/**
- * The cockpit's lining: the body's own panels inside the opening (those lying mostly in it), 2 mm off the paint, plus
- * the floor of the well. The top few centimetres of the walls are left to the rolled rim, which hangs down over them.
- * One part, so it costs no more to draw than the floor alone did.
- */
-function buildCockpitLiner(body, inWell) {
-  const P = body.attributes.position, Nn = body.attributes.normal, I = body.index.array;
-  const pos = [];
-  const LIFT = 0.002;
-  // Each panel is cut off where it leaves the opening (EDGE: how far sunk a point must be to count as inside), so the
-  // lining ends in a clean line just under the rim. Whole panels reached out over the deck as black wedges.
-  const EDGE = 0.004; // (as soon as the deck starts to fall: all of that is under the thin edge plate, which reaches 6 cm out)
-  const corner = (i) => [P.getX(i) + Nn.getX(i) * LIFT, P.getY(i) + Nn.getY(i) * LIFT, P.getZ(i) + Nn.getZ(i) * LIFT, inWell(i)];
-  for (let t = 0; t < I.length; t += 3) {
-    const tri = [corner(I[t]), corner(I[t + 1]), corner(I[t + 2])];
-    if (tri[0][3] < EDGE && tri[1][3] < EDGE && tri[2][3] < EDGE) continue;
-    const poly = [];
-    for (let k = 0; k < 3; k++) {
-      const a = tri[k], b = tri[(k + 1) % 3];
-      if (a[3] >= EDGE) poly.push(a);
-      if ((a[3] >= EDGE) !== (b[3] >= EDGE)) {
-        const f = (EDGE - a[3]) / (b[3] - a[3]);
-        poly.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, EDGE]);
-      }
-    }
-    for (let k = 1; k + 1 < poly.length; k++) {
-      for (const q of [poly[0], poly[k], poly[k + 1]]) pos.push(q[0], q[1], q[2]);
-    }
-  }
-  const floor = new THREE.BoxGeometry(0.36, 0.04, 0.68).toNonIndexed();
-  floor.translate(0, 0.345, 0.34);
-  pos.push(...floor.attributes.position.array);
-  floor.dispose();
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
-  g.computeBoundingSphere();
-  return g;
-}
-
 // Shared static high-res geometries across all F1 cars (v4 Unified Class-A FIA 2026 Spec!)
 let _sharedGeos = null;
 // Tyres: where the wheel sits across the car (x, to the tyre's middle) and how wide it is.
@@ -2314,30 +2274,9 @@ function getSharedGeos() {
   // 1. SINGLE CONTINUOUS UNIFIED BODYWORK: Thin Flush Wide Nose -> Smooth U-Cockpit -> Lush Elliptical-Teardrop
   //    Sidepods w/ Full Convex Belly -> Generous Shoulder Fillet -> Slim Extended Dorsal Spine -> Blunt Tail!
   const fuselage = buildFia2026BodyV2(); // rebuilt cockpit sides, sidepods and engine cover (see fia2026BodyV2.js)
-  let cockpitLiner = null;
-  {
-    // Where the inside of the cockpit lies on the body texture: every body point that has been sunk into the opening.
-    // The livery painter blacks these out, so stripes and paint never run down inside the cockpit.
-    const bp = fuselage.attributes.position, buv = fuselage.attributes.uv;
-    // (top of the body only: the tub's underside lies under the same patch of ground, but must stay painted)
-    const inWell = (i) => (bp.getY(i) > 0.20 && Math.abs(buv.getX(i) - 0.25) < 0.2 ? cockpitWellMask(bp.getX(i), bp.getZ(i)) : 0);
-    cockpitLiner = buildCockpitLiner(fuselage, inWell);
-    const pts = [];
-    const vs = new Set();
-    for (let i = 0; i < bp.count; i++) {
-      const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
-      if (Math.abs(x) < 0.26 && z > -0.22 && z < 0.86) vs.add(Math.round(buv.getY(i) * 1e5));
-      // (top of the body only: |u - 0.25| small. The tub's lower flanks are also this low and narrow, but must stay painted.)
-      // Everything sunk into the opening, right up to its edge under the rolled rim. (It used to stop 6 cm below the
-      // edge, which left a band of car colour with a ragged lower border on the wall in front of the steering wheel.)
-      // (at the front the black reaches the next row of body points, which lies under the rim: no line of paint below it)
-      if (inWell(i) > 0.10) pts.push([buv.getX(i), buv.getY(i), 0.62]);
-    }
-    const rows = [...vs].sort((a, b) => a - b);
-    let gap = 0;
-    for (let i = 1; i < rows.length; i++) gap = Math.max(gap, (rows[i] - rows[i - 1]) / 1e5);
-    _cockpitWellUV = { pts, dv: gap || 0.01 };
-  }
+  // The inside of the cockpit: a wall down from the opening's edge and a floor (the opening itself is cut out of the body)
+  const cockpitLiner = buildCockpitLining(fuselage);
+  _cockpitWellUV = null; // nothing of the body is left inside the opening, so the livery needs no blacking out there
 
   // 1a. Clean Spline-Lofted Body-Colored Cockpit Coaming Bezel + Integrated Flush Alcantara Headrest Surround!
   const { cockpitRim, headrest } = buildFia2026CockpitRim(fuselage); // rim is laid on the actual body surface
@@ -2402,6 +2341,21 @@ function getSharedGeos() {
   swShape.quadraticCurveTo(-0.156, -0.062, -0.152, -0.026);
   swShape.quadraticCurveTo(-0.128, -0.005, -0.150, 0.018);
   swShape.quadraticCurveTo(-0.158, 0.042, -0.142, 0.068);
+  // An opening each side between the grip and the middle of the wheel, as on a real wheel: the fingers go through it
+  for (const sd of [-1, 1]) {
+    const { x0, x1, y0, y1 } = WHEEL_FINGER_HOLE, r = 0.007;
+    const hole = new THREE.Path();
+    hole.moveTo(sd * (x0 + r), y0);
+    hole.lineTo(sd * (x1 - r), y0);
+    hole.quadraticCurveTo(sd * x1, y0, sd * x1, y0 + r);
+    hole.lineTo(sd * x1, y1 - r);
+    hole.quadraticCurveTo(sd * x1, y1, sd * (x1 - r), y1);
+    hole.lineTo(sd * (x0 + r), y1);
+    hole.quadraticCurveTo(sd * x0, y1, sd * x0, y1 - r);
+    hole.lineTo(sd * x0, y0 + r);
+    hole.quadraticCurveTo(sd * x0, y0, sd * (x0 + r), y0);
+    swShape.holes.push(hole);
+  }
   const swPlate = new THREE.ExtrudeGeometry(swShape, { depth: 0.020, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 });
   {
     const uv = swPlate.attributes.uv;
@@ -4048,25 +4002,46 @@ export class F1CarModel {
       return top;
     };
     for (const s of [-1, 1]) {
-      // Two thin stays that really reach the bodywork: their feet are placed on the actual body surface (measured from
-      // the body mesh), so the mirror stays attached whenever the cockpit sides or sidepods are reshaped.
-      const addStay = (x0, y0, z0, x1, y1, z1, chord = 0.024) => {
-        const a = new THREE.Vector3(s * x0, y0, z0), b = new THREE.Vector3(s * x1, y1, z1);
-        const stay = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b), 0.006, chord), this.solidPaintMat));
-        stay.position.copy(a).add(b).multiplyScalar(0.5);
-        stay.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), b.clone().sub(a).normalize());
-        this.chassis.add(stay);
+      // Two arms carry the housing, and both start IN the bodywork (their feet are measured from the body mesh and
+      // sunk 12 mm into it). Each is a slim blade swept along a curve, built point by point, so the left one is the
+      // exact mirror image of the right one.
+      // (They used to be boxes turned towards their far end. That turn was a different one on each side, so the two
+      // sides did not match, and the inner one started 5 cm above the cockpit's shoulder: a bar that went nowhere.)
+      const addArm = (pts, chord0, chord1, thick = 0.007) => {
+        const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(s * x, y, z)), false, 'centripetal');
+        const R = 14, S = 10, pos = [], idx = [];
+        const p = new THREE.Vector3(), t = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+        for (let r = 0; r <= R; r++) {
+          const u = r / R;
+          curve.getPoint(u, p);
+          curve.getTangent(u, t);
+          c.set(0, 0, 1).addScaledVector(t, -t.z).normalize(); // the blade's chord lies along the car
+          n.crossVectors(t, c).normalize();
+          const chord = (chord0 + (chord1 - chord0) * u) / 2;
+          for (let k = 0; k < S; k++) {
+            const a = (k / S) * Math.PI * 2;
+            pos.push(p.x + c.x * Math.cos(a) * chord + n.x * Math.sin(a) * thick / 2,
+              p.y + c.y * Math.cos(a) * chord + n.y * Math.sin(a) * thick / 2,
+              p.z + c.z * Math.cos(a) * chord + n.z * Math.sin(a) * thick / 2);
+          }
+        }
+        for (let r = 0; r < R; r++) for (let k = 0; k < S; k++) {
+          const a = r * S + k, b = r * S + (k + 1) % S, d = a + S, e = b + S;
+          idx.push(a, d, b, b, d, e);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        this.chassis.add(this._shadow(new THREE.Mesh(g, this.solidPaintMat)));
       };
-      // Inner stay: sleek horizontal aero blade from cockpit side straight out to inner end of mirror housing (Ref 3 & 4!)
-      // (2.6 cm deep, like the other stay. It was a blade 7.8 cm deep: from the camera above the helmet it read as a
-      // flat plate between the cockpit and the mirror.)
-      addStay(0.250, 0.730, 0.655, 0.480, 0.742, 0.640, 0.026);
-      // Lower stay: from the top of the sidepod shoulder up and out to the underside of the housing. Its foot is
-      // placed on the measured body surface (and sunk 12 mm into it). It used to aim at x = 0.568, z = 0.448, where
-      // the sidepod is only 0.48 m wide, so it ended in mid-air beside the pod and the mirror looked like it floated.
-      const footX = 0.50, footZ = 0.50;
-      const footY = (mirrorDeckY(footX, footZ) ?? 0.572) - 0.012;
-      addStay(footX, footY, footZ, 0.545, 0.738, 0.612);
+      // Inner arm: out of the cockpit's shoulder, up in a curve and level into the inner end of the housing
+      const rootY = (mirrorDeckY(0.325, 0.632) ?? 0.664) - 0.012;
+      addArm([[0.325, rootY, 0.634], [0.372, rootY + 0.034, 0.630], [0.430, 0.737, 0.625], [0.492, 0.749, 0.621]], 0.036, 0.026);
+      // Outer support: a short strut from the top of the sidepod up to the underside of the housing
+      const footY = (mirrorDeckY(0.545, 0.555) ?? 0.661) - 0.012;
+      addArm([[0.545, footY, 0.556], [0.547, (footY + 0.734) / 2, 0.590], [0.548, 0.734, 0.612]], 0.026, 0.022, 0.006);
 
       // Ultra-sleek wide low-profile painted FIA 2026 mirror housing
       const mShell = this._shadow(new THREE.Mesh(this.geos.mirrorShell, this.solidPaintMat));
@@ -4136,7 +4111,7 @@ export class F1CarModel {
     if (!this.isGhost && !this.isAI) {
       for (const s of [-1, 1]) {
         const shiftPad = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.020, 0.003), swCarbonMat);
-        shiftPad.position.set(s * 0.118, 0.022, 0.022);
+        shiftPad.position.set(s * 0.080, 0.022, 0.022); // (inboard of the finger opening)
         shiftPad.rotation.y = s * -0.14;
         swSpin.add(shiftPad);
         const clutchPad = new THREE.Mesh(new THREE.BoxGeometry(0.040, 0.015, 0.003), swCarbonMat);
@@ -4229,7 +4204,7 @@ export class F1CarModel {
 
         // Rear carbon gear-shift paddle + brushed thumb rotary wheel
         const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.026, 0.004), swCarbonMat);
-        paddle.position.set(s * 0.118, 0.006, 0.016);
+        paddle.position.set(s * 0.082, 0.006, 0.016); // (inboard of the finger opening)
         paddle.rotation.y = s * -0.18;
         swSpin.add(paddle);
 
@@ -4249,7 +4224,7 @@ export class F1CarModel {
 
           // Wrist IK target tucked smoothly inside the rear of the gauntlet!
           const wristAnchor = new THREE.Object3D();
-          wristAnchor.position.set(s * 0.161, -0.025, -0.072);
+          wristAnchor.position.set(s * HAND_WRIST[0], HAND_WRIST[1], HAND_WRIST[2]);
           swSpin.add(wristAnchor);
 
           // 5. Continuous single-mesh 20-ring x 16-seg organic deforming Nomex racing-suit arm!
@@ -4812,10 +4787,12 @@ export class F1CarModel {
       this.finNumMat.needsUpdate = true;
     }
     this.accentMat.color.setHex(liv.accent);
-    // Gloves in the driver's own colour, a little dulled as cloth is, with a dark panel and band. (They were near black
-    // on a black wheel, so the hands could hardly be made out.)
-    this.gloveMat.color.setHex(liv.gloveHex ?? 0xd0d5dc).lerp(new THREE.Color(0x2a2e36), 0.14);
-    this.gloveAccentMat.color.setHex(0x14171d).lerp(new THREE.Color(liv.primary), 0.18);
+    // Gloves are always black (the owner's choice): charcoal cloth, so that their shape still catches the light, a
+    // darker grip palm and grey trim.
+    this.gloveMat.color.setHex(0x23262c);
+    this.gloveMat.roughness = 0.70; // a soft sheen, so the fingers and knuckles show against the black wheel
+    this.gloveMat.envMapIntensity = 0.5;
+    this.gloveAccentMat.color.setHex(0x4a4f58);
   }
 
   setCompound(key) {

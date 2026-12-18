@@ -459,6 +459,42 @@ export function makeTopHeightSampler(geo, xMax, zMin, zMax, yMin = 0.40) {
   };
 }
 
+/**
+ * The inside of the cockpit: a wall straight down from the opening's edge and a floor, one mesh (drawn unlit black).
+ * It stands 4 mm inside the edge, just behind the rolled bead's inner face.
+ */
+export function buildCockpitLining(bodyGeo, floorY = 0.36) {
+  const topY = makeTopHeightSampler(bodyGeo, 0.45, -0.45, 1.0);
+  const pts = cockpitOutlineCurve().getSpacedPoints(160);
+  const n = pts.length - 1;
+  const ring = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], q = pts[i];
+    let ox = b.z - a.z, oz = -(b.x - a.x);
+    const len = Math.hypot(ox, oz) || 1;
+    ox /= len; oz /= len;
+    if (ox * q.x + oz * (q.z - 0.28) < 0) { ox = -ox; oz = -oz; } // pointing out of the opening
+    // (the same height limit as the bead uses: with a lower one the wall behind the driver's head, where the body
+    // rises towards the air intake, stopped 10 cm short and one could see out through the back of the cockpit)
+    const cap = 0.63 + cockpitShoulderRise(q.x, q.z) + 0.17;
+    const h = topY(q.x + ox * 0.008, q.z + oz * 0.008, cap) ?? topY(q.x + ox * 0.016, q.z + oz * 0.016, cap) ?? 0.66;
+    ring.push([q.x - ox * 0.004, h - 0.004, q.z - oz * 0.004]);
+  }
+  const pos = [];
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = ring[(i + 1) % n];
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], a[0], floorY, a[2]);
+    pos.push(b[0], b[1], b[2], b[0], floorY, b[2], a[0], floorY, a[2]);
+    pos.push(0, floorY, 0.28, a[0], floorY, a[2], b[0], floorY, b[2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeBoundingSphere();
+  return g;
+}
+
 export function buildFia2026CockpitRim(bodyGeo = null) {
   // Smooth closed U-loop tracing exact FIA 2026 cockpit aperture edge!
   // The edge follows the opening's outline exactly (COCKPIT_OUTLINE_HALF in fia2026BodyV2.js)
@@ -566,40 +602,36 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       for (let k = -n; k <= n; k++) sum += arr[(i + k + nS * 2) % nS];
       return sum / (2 * n + 1);
     };
-    // Measure the deck round the opening at every station: 4.5, 6 and 8 cm outside the edge, clear of the wall that
-    // falls into the opening (the body's panels are up to 3 cm long there, so nearer the edge the deck may already dip).
-    const hOut = [], hTop = [];
+    // The deck's height just outside the edge at every station (the deck is cut exactly along the outline, so it is
+    // sound right up to it), and where that would arrive at the edge itself.
+    const hEdge = [], hDeck = [];
     for (let i = 0; i < nS; i++) {
       frame(i);
       const at = (ro) => topY(p.x + out.x * ro, p.z + out.z * ro, p.y + 0.17); // (only the deck, not the intake's brow)
-      const a45 = at(0.045), a60 = at(0.060) ?? a45 ?? p.y, a80 = at(0.080) ?? a60;
-      hTop.push(Math.max(a45 ?? a60, a60));
-      hOut.push(Math.min(a60, a80 + 0.02));
+      const a8 = at(0.008) ?? at(0.014) ?? p.y, a20 = at(0.020) ?? a8;
+      hDeck.push(a8);
+      hEdge.push(a8 + Math.max(-0.004, Math.min(0.004, (a8 - a20) * 0.6)));
     }
-    // The edge is a thin plate, as on the real cars: it lies flat on the deck, starts flush with it 6 cm out, and ends
-    // over the opening in a crisp edge 12 mm thick. Nothing swells or rolls. (It used to be a rolled lip 4.5 cm wide on a
-    // raised collar; the owner: "it looks awful", next to onboard pictures.)
+    // The edge is a slim rolled bead in the car's colour, 1.5 cm wide and 3 mm proud: it starts in the deck, rolls over
+    // the cut and turns down 2 cm into the opening, where the black lining takes over. No plate, no collar.
+    // (Rejected by the owner, in turn: a rolled lip 4.5 cm wide on a raised collar, and a flat plate 6 cm wide.)
     for (let i = 0; i <= nS; i++) {
       frame(i);
       const k = i % nS;
-      const crown = avg(hTop, k, 5) + 0.004;
-      const outer = Math.min(avg(hOut, k, 5), crown) - 0.004;
+      const e = avg(hEdge, k, 3), d = avg(hDeck, k, 3);
       const prof = [
-        [0.062, outer],
-        [0.044, crown - 0.0025],
-        [0.018, crown - 0.0005],
-        [0.002, crown],
-        [0.000, crown - 0.002],
-        [0.000, crown - 0.012],
-        [0.014, crown - 0.016],
-        [0.052, Math.min(outer, crown - 0.020) - 0.004],
+        [0.0100, d - 0.0015],
+        [0.0070, d + 0.0018],
+        [0.0030, e + 0.0032],
+        [-0.0010, e + 0.0028],
+        [-0.0040, e + 0.0004],
+        [-0.0050, e - 0.0060],
+        [-0.0050, e - 0.0220],
+        [0.0040, e - 0.0240],
       ];
-      // Behind the driver's head there are only a few centimetres of deck before the air intake, so the plate sinks
-      // into the deck round the two rear corners and is gone across the back.
-      const sink = 0.030 * smoothstep(-0.05, -0.16, p.z);
       for (let j = 0; j <= PROF; j++) {
         const [ro, y0] = prof[j % PROF];
-        pos.push(p.x + out.x * ro, y0 - sink, p.z + out.z * ro);
+        pos.push(p.x + out.x * ro, y0, p.z + out.z * ro);
         uvs.push(i / nS, j / PROF);
       }
     }

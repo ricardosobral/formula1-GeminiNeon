@@ -512,13 +512,7 @@ function computeBody() {
         }
       }
 
-      // Cockpit opening: sink the deck inside the opening (the rolled lip is a separate part laid on this edge)
-      if (py > 0.36 && z > -0.21 && z < 0.82 && Math.abs(px) < 0.31) {
-        // The opening's rear wall stands right at the rolled edge (z about -0.21). It used to be a 20 cm ramp starting 6 cm
-        // further forward, which left the rear of the rolled edge lying on flat deck as two creases in front of the air intake.
-        const mask = cockpitWellMask(px, z);
-        if (mask > 0.001) py = py * (1 - mask) + 0.28 * mask;
-      }
+      // (The cockpit opening is cut out of the finished deck further down: cutCockpitOpening.)
 
       const k = (i * ring + j) * 3;
       pos[k] = px; pos[k + 1] = py; pos[k + 2] = pz;
@@ -634,9 +628,10 @@ function computeBody() {
   for (let j = 0; j < N; j++) index.push(tailC, last + j + 1, last + j);
 
   const geo = new THREE.BufferGeometry();
+  const cutIndex = cutCockpitOpening(P, U, index);
   geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-  geo.setIndex(index);
+  geo.setIndex(cutIndex);
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
@@ -719,14 +714,53 @@ export function cockpitEdgeDistance(x, z) {
 }
 
 /**
- * How far the top of the body is sunk into the cockpit opening at (x, z): 0 on the deck, 1 on the floor of the well.
- * The dark lining of the cockpit (carModel.js) is cut from the body with the same rule.
- * The deck starts to fall 1.5 cm outside the edge and is right down 3 cm inside it: a steep wall, hidden under the thin
- * edge laid over it (buildFia2026CockpitRim), which overhangs the opening a little.
+ * Cuts the cockpit opening out of the deck, exactly along the outline: panels inside it go, panels that cross it are
+ * trimmed to it (new points are added to P and U; the old ones keep their numbers). The deck therefore runs untouched,
+ * with its own shape, paint and lettering, right up to a clean edge. Returns the new list of triangles.
+ * (The deck used to be pushed down inside the opening instead. Its panels are up to 3 cm long, so the edge was ragged
+ * and had to be hidden under a wide plate, which the owner did not like the look of.)
  */
-export function cockpitWellMask(x, z) {
-  if (z <= -0.21 || z >= 0.82 || Math.abs(x) >= 0.31) return 0;
-  return smoothstep(-0.015, 0.030, cockpitEdgeDistance(x, z));
+function cutCockpitOpening(P, U, index) {
+  const dCache = new Map();
+  const dOf = (i) => {
+    let d = dCache.get(i);
+    if (d === undefined) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+      // (the top of the body only: the tub's underside lies under the same patch of ground)
+      d = y > 0.40 && z > -0.26 && z < 0.80 && Math.abs(x) < 0.31 ? cockpitEdgeDistance(x, z) : -1;
+      dCache.set(i, d);
+    }
+    return d;
+  };
+  const made = new Map();
+  const onEdge = (a, b) => {
+    const key = a < b ? a * 1e6 + b : b * 1e6 + a;
+    let v = made.get(key);
+    if (v === undefined) {
+      const f = dOf(a) / (dOf(a) - dOf(b));
+      v = P.length / 3;
+      for (let k = 0; k < 3; k++) P.push(P[a * 3 + k] + (P[b * 3 + k] - P[a * 3 + k]) * f);
+      for (let k = 0; k < 2; k++) U.push(U[a * 2 + k] + (U[b * 2 + k] - U[a * 2 + k]) * f);
+      dCache.set(v, 0);
+      made.set(key, v);
+    }
+    return v;
+  };
+  const out = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const tri = [index[t], index[t + 1], index[t + 2]];
+    const inside = tri.map((i) => dOf(i) > 0);
+    if (!inside[0] && !inside[1] && !inside[2]) { out.push(tri[0], tri[1], tri[2]); continue; }
+    if (inside[0] && inside[1] && inside[2]) continue;
+    const poly = [];
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k + 1) % 3];
+      if (!inside[k]) poly.push(a);
+      if (inside[k] !== inside[(k + 1) % 3]) poly.push(onEdge(a, b));
+    }
+    for (let k = 1; k + 1 < poly.length; k++) out.push(poly[0], poly[k], poly[k + 1]);
+  }
+  return out;
 }
 
 /** The whole painted body shell (nose, tub, sidepods, engine cover, tail). */

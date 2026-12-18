@@ -1,19 +1,30 @@
 import * as THREE from 'three';
 
 /**
- * The driver's gloved hand on the steering wheel, as ONE mesh (it used to be 22 spheres and capsules a hand, which read
- * as blobs). Built in the steering wheel's own frame: x across the wheel (the right-hand grip is at x = +0.144), y up
- * the wheel's face, z along the column (the driver is at -z). Returns the right hand; pass side = -1 for the left.
+ * The driver's gloved hand on the steering wheel, as ONE mesh. Built in the steering wheel's own frame: x across the
+ * wheel (the right-hand grip is at x = +0.144), y up the wheel's face, z along the column (the driver is at -z).
+ * Returns the right hand; pass side = -1 for the left.
  *
- * Three parts of the mesh take three materials: 0 the glove's cloth, 1 the dark grip palm, 2 the team panel and band.
+ * The hand holds the grip as a hand holds an upright bar: the palm lies against the grip's outer rear, the knuckles
+ * stand at its outer side, the four fingers go round its far side and come back through the opening in the wheel
+ * (WHEEL_FINGER_HOLE), so the fingertips show on the driver's side; the thumb lies up along the grip.
+ *
+ * Three parts of the mesh take three materials: 0 the glove's cloth, 1 the grip palm, 2 grey trim (knuckle patch, band).
  */
 
 const GRIP_X = 0.144, GRIP_Y = -0.004, GRIP_Z = -0.004; // centre line of the wheel's hand grip
-const FINGER_Y = [0.0265, 0.0085, -0.0095, -0.0265];    // index, middle, ring, little finger
-const FINGER_R = [0.0098, 0.0103, 0.0097, 0.0086];
-// How far round the grip each finger reaches, in degrees. They end behind the wheel: further round, the fingertips came
-// back through the wheel's face and showed beside the buttons.
-const FINGER_END = [150, 156, 150, 138];
+const FINGER_Y = [0.0270, 0.0085, -0.0100, -0.0275];    // index, middle, ring, little finger
+const FINGER_R = [0.0093, 0.0097, 0.0092, 0.0082];
+const FINGER_END = [246, 254, 248, 232];                // how far round the grip each fingertip reaches, degrees
+
+/** The opening in the wheel between the grip and the middle of the wheel, right-hand side: the fingers pass through it. */
+export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 };
+
+// The wrist, and the way the forearm leaves it (it comes up from below and behind: the wheel is close to the driver)
+const WRIST = [0.1790, GRIP_Y - 0.047, -0.0840];
+const FOREARM = [0.0, -0.82, -0.57];
+/** Where the forearm's sleeve ends, just inside the glove's cuff (the arm is steered to this point). */
+export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.016, WRIST[1] + FOREARM[1] * 0.016, WRIST[2] + FOREARM[2] * 0.016];
 
 class Builder {
   constructor() { this.parts = [[], [], []]; }
@@ -141,71 +152,75 @@ class Builder {
   }
 }
 
-/** A point on a finger's line round the grip: `deg` runs from the outside of the grip (0) round its front (90). */
+/**
+ * A point on a finger's line round the grip. `deg` starts at the driver's side of the grip (0) and runs round its
+ * outside (90) and far side (180) back to its inside (270).
+ */
 function roundGrip(deg, y, r, lift = 0) {
   const a = (deg * Math.PI) / 180;
   return new THREE.Vector3(
-    GRIP_X + Math.cos(a) * (0.0166 + r * 0.9 + lift),
+    GRIP_X + Math.sin(a) * (0.0170 + r * 0.92 + lift),
     y,
-    GRIP_Z + Math.sin(a) * (0.0200 + r * 0.9 + lift)
+    GRIP_Z - Math.cos(a) * (0.0205 + r * 0.92 + lift)
   );
 }
 
 export function buildDriverHandGeometry(side = 1) {
   const b = new Builder();
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const bump = (t, at, width) => Math.exp(-Math.pow((t - at) / width, 2));
 
-  // Four fingers, each one line curling round the front of the grip, a little thicker at the two joints
+  // Four fingers, each one line from the knuckle round the far side of the grip and back through the wheel
   FINGER_Y.forEach((fy, i) => {
     const y = GRIP_Y + fy, r = FINGER_R[i], end = FINGER_END[i];
-    const pts = [-22, 14, 50, 86, 118, end - 14, end].map((d, k) => roundGrip(d, y - k * 0.0006, r, k === 0 ? 0.004 : 0));
+    const fan = (i - 1.5) * 0.0011; // the fingers spread a little towards their tips
+    const stops = [48, 82, 116, 148, 178, 206, end - 18, end];
+    const pts = stops.map((d, k) => roundGrip(d, y + fan * k, r, k === 0 ? 0.003 : 0));
     b.tube(0, pts, (t) => {
-      const joint = 1 + 0.10 * Math.exp(-Math.pow((t - 0.40) / 0.07, 2)) + 0.07 * Math.exp(-Math.pow((t - 0.72) / 0.06, 2));
-      const taper = 1 - 0.16 * t;
-      return [r * 0.98 * taper, r * joint * taper];
-    }, { rings: 18, segs: 10 });
-    // Padded knuckle on the back of the hand
-    const k = roundGrip(-8, y, r, 0.0035);
-    b.blob(0, [k.x + 0.002, k.y, k.z], [0.0085, 0.0098, 0.0105], 8);
+      const joints = 1 + 0.09 * bump(t, 0.43, 0.06) + 0.07 * bump(t, 0.73, 0.055);
+      const taper = 1 - 0.14 * t;
+      return [r * joints * taper, r * 0.93 * joints * taper];
+    }, { rings: 22, segs: 10 });
+    // The knuckle
+    const k = roundGrip(52, y, r, 0.0045);
+    b.blob(0, [k.x, k.y, k.z], [0.0098, 0.0100, 0.0098], 8);
   });
 
-  // The body of the hand, from behind the knuckles back to the wrist: wide across the knuckles, flat, squared off
+  // Back of the hand, from the knuckles down and back to the wrist (the forearm comes up from below and behind, so
+  // the hand tilts that way): broad and flat, narrowing and rounding towards the wrist
   b.tube(0, [
-    V(0.1745, GRIP_Y + 0.000, -0.002),
-    V(0.1770, GRIP_Y - 0.003, -0.024),
-    V(0.1725, GRIP_Y - 0.010, -0.048),
-    V(0.1650, GRIP_Y - 0.018, -0.068),
-  ], (t) => [0.0420 - 0.011 * t * t, 0.0125 + 0.0065 * t], { rings: 12, segs: 16, box: 0.5 });
+    V(0.1705, GRIP_Y + 0.000, -0.0120),
+    V(0.1755, GRIP_Y - 0.011, -0.0330),
+    V(0.1775, GRIP_Y - 0.028, -0.0580),
+    V(WRIST[0], WRIST[1], WRIST[2]),
+  ], (t) => [0.0405 - 0.0100 * t * t, 0.0120 + 0.0045 * t], { rings: 12, segs: 16, box: 0.45 });
 
-  // The heel of the hand and the ball of the thumb, pressed against the grip: the dark grip side of the glove
-  b.blob(1, [0.1560, GRIP_Y - 0.010, -0.0300], [0.0150, 0.0330, 0.0220], 10);
-  b.blob(1, [0.1500, GRIP_Y + 0.016, -0.0400], [0.0150, 0.0200, 0.0170], 10);
+  // The palm side, pressed against the grip: the heel of the hand and the ball of the thumb
+  b.blob(0, [0.1620, GRIP_Y - 0.026, -0.0450], [0.0130, 0.0240, 0.0240], 10);
+  b.blob(0, [0.1520, GRIP_Y + 0.004, -0.0400], [0.0140, 0.0200, 0.0170], 10);
 
-  // The thumb, lying along the driver's side of the wheel and pointing in over its face
+  // The thumb: up the driver's side of the grip, its tip turned in over the wheel towards the buttons
   b.tube(0, [
-    V(0.1600, GRIP_Y + 0.014, -0.046),
-    V(0.1470, GRIP_Y + 0.029, -0.035),
-    V(0.1350, GRIP_Y + 0.037, -0.028),
-    V(0.1250, GRIP_Y + 0.041, -0.025),
+    V(0.1530, GRIP_Y + 0.006, -0.0440),
+    V(0.1455, GRIP_Y + 0.022, -0.0385),
+    V(0.1350, GRIP_Y + 0.034, -0.0330),
+    V(0.1235, GRIP_Y + 0.041, -0.0300),
   ], (t) => {
-    const r = 0.0150 - 0.0036 * t + 0.0012 * Math.exp(-Math.pow((t - 0.55) / 0.08, 2));
-    return [r, r * 0.94];
-  }, { rings: 14, segs: 10, wide: V(0, 0, 1) });
+    const r = (0.0128 - 0.0030 * t) * (1 + 0.08 * bump(t, 0.50, 0.07));
+    return [r, r * 0.86];
+  }, { rings: 14, segs: 10, wide: V(0.6, -0.8, 0) });
 
-  // Team-coloured panel on the back of the hand
-  b.blob(2, [0.1880, GRIP_Y - 0.004, -0.0260], [0.0035, 0.0270, 0.0190], 10);
+  // Grey patch on the back of the hand
+  b.blob(2, [0.1905, GRIP_Y - 0.018, -0.0440], [0.0024, 0.0160, 0.0130], 10);
 
-  // Gauntlet cuff: starts at the wrist, widens over the sleeve and is closed at its open end
-  const cuff = [
-    V(0.1660, GRIP_Y - 0.016, -0.060),
-    V(0.1630, GRIP_Y - 0.021, -0.078),
-    V(0.1605, GRIP_Y - 0.027, -0.098),
-    V(0.1585, GRIP_Y - 0.032, -0.116),
-  ];
-  b.tube(0, cuff, (t) => [0.0300 + 0.0075 * t, 0.0265 + 0.0085 * t], { rings: 10, segs: 16, capA: false });
-  // A narrow band round the cuff in the team colour
-  b.tube(2, [cuff[2].clone().lerp(cuff[1], 0.35), cuff[2], cuff[2].clone().lerp(cuff[3], 0.35)],
-    (t) => [0.0366 + 0.002 * t, 0.0336 + 0.002 * t], { rings: 3, segs: 16, capA: false, capB: false });
+  // Gauntlet cuff: short, a little wider than the wrist, lying along the forearm; the sleeve goes into its end
+  const along = (d) => V(WRIST[0] + FOREARM[0] * d, WRIST[1] + FOREARM[1] * d, WRIST[2] + FOREARM[2] * d);
+  const across = V(0, -FOREARM[2], FOREARM[1]).normalize();
+  b.tube(0, [along(-0.008), along(0.006), along(0.020), along(0.034)],
+    (t) => [0.0305 + 0.0040 * t, 0.0190 + 0.0050 * t], { rings: 8, segs: 16, capA: false, wide: across });
+  // A narrow grey band round the cuff
+  b.tube(2, [along(0.014), along(0.019), along(0.024)],
+    (t) => [0.0340 + 0.0010 * t, 0.0228 + 0.0014 * t], { rings: 3, segs: 16, capA: false, capB: false, wide: across });
 
   const geo = b.geometry(side);
   geo.computeVertexNormals();
