@@ -58,6 +58,7 @@ export class MultiplayerOverlay {
       aiDifficulty: 'club',
       collisions: 'soft',
       damage: 'off',
+      penalties: 'low',
       qualifying: false,
       handlingParity: 'open',
     };
@@ -252,6 +253,7 @@ export class MultiplayerOverlay {
     bindPills('mp-coll-pills', 'collisions');
     bindPills('mp-quali-pills', 'qualifying', (v) => v === 'true');
     bindPills('mp-damage-pills', 'damage');
+    bindPills('mp-penalties-pills', 'penalties');
     bindPills('mp-parity-pills', 'handlingParity');
 
     const nameIn = this._q('mp-room-name');
@@ -347,6 +349,7 @@ export class MultiplayerOverlay {
     bindRoomSel('mp-room-coll', 'collisions');
     bindRoomSel('mp-room-quali', 'qualifying', (v) => v === 'true');
     bindRoomSel('mp-room-damage', 'damage');
+    bindRoomSel('mp-room-penalties', 'penalties');
     bindRoomSel('mp-room-parity', 'handlingParity');
 
     // Live paddock chat
@@ -546,6 +549,7 @@ export class MultiplayerOverlay {
     setSel('mp-room-coll', cfg.collisions);
     setSel('mp-room-quali', Boolean(cfg.qualifying));
     setSel('mp-room-damage', cfg.damage || 'off');
+    setSel('mp-room-penalties', cfg.penalties || 'low');
     setSel('mp-room-parity', cfg.handlingParity);
 
     // Local driver compound & handling pills

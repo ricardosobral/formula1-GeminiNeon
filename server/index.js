@@ -51,6 +51,7 @@ const ALLOWED_LAPS = new Set([3, 5, 10, 18, 36]);
 const ALLOWED_WEATHER = new Set(['afternoon', 'golden', 'overcast']);
 const ALLOWED_AI_DIFF = new Set(['rookie', 'club', 'pro', 'legend']);
 const ALLOWED_DAMAGE = new Set(['off', 'low', 'high']);
+const ALLOWED_PENALTIES = new Set(['off', 'low', 'high']); // PENALTY_LEVELS in src/race/stewards.js
 const CAR_PARTS = ['wing', 'tire', 'body'];
 const DAMAGE_PART_COUNT = 9; // DAMAGE_PARTS in src/car/damage.js
 const ALLOWED_COLLISIONS = new Set(['realistic', 'soft', 'ghost']);
@@ -191,6 +192,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiDifficulty: 'club',
     collisions: 'soft',
     damage: 'off',
+    penalties: 'low',
     qualifying: false,
     handlingParity: 'open',
   };
@@ -203,6 +205,7 @@ function sanitizeConfig(raw = {}, prev = null) {
   const aiDifficulty = ALLOWED_AI_DIFF.has(raw.aiDifficulty) ? raw.aiDifficulty : base.aiDifficulty;
   const collisions = ALLOWED_COLLISIONS.has(raw.collisions) ? raw.collisions : base.collisions;
   const damage = ALLOWED_DAMAGE.has(raw.damage) ? raw.damage : base.damage;
+  const penalties = ALLOWED_PENALTIES.has(raw.penalties) ? raw.penalties : base.penalties || 'low';
   const qualifying = typeof raw.qualifying === 'boolean' ? raw.qualifying : Boolean(base.qualifying);
   const handlingParity = ALLOWED_PARITY.has(raw.handlingParity) ? raw.handlingParity : base.handlingParity;
   const defaultName =
@@ -226,6 +229,7 @@ function sanitizeConfig(raw = {}, prev = null) {
     aiDifficulty,
     collisions,
     damage,
+    penalties,
     qualifying,
     handlingParity,
   };
@@ -295,6 +299,7 @@ function serializeRoomSummary(room) {
     aiDifficulty: room.config.aiDifficulty,
     collisions: room.config.collisions,
     damage: room.config.damage,
+    penalties: room.config.penalties,
     qualifying: room.config.qualifying,
     handlingParity: room.config.handlingParity,
     humanCount: room.players.size,
@@ -1226,7 +1231,7 @@ wss.on('connection', (ws, req) => {
       case 'penalty': {
         // Each player's game judges its own driver; here it is counted, and everybody else is told
         const room = rooms.get(client.roomId);
-        if (!room || room.status !== 'racing' || client.finished) return;
+        if (!room || room.status !== 'racing' || client.finished || room.config.penalties === 'off') return;
         const sec = Number(msg.sec);
         if (sec !== 5 && sec !== 10) return;
         client.penaltySec = Math.min(300, (client.penaltySec || 0) + sec);

@@ -1001,7 +1001,9 @@ export class AIRivalManager {
         if (latGap >= passMargin) return; // clearly alongside in adjacent lane — free to overtake!
         const overlap = 1 - smoothstep(innerMargin, passMargin, latGap);
         const clearGap = dsAhead - 5.35; // 4.96 m car length + 0.39 m nose-to-diffuser margin
-        if (aheadSpeed < 9.5 && dsAhead < 32) {
+        // A slow car only blocks us if we would reach it within 1.6 s, or sit right behind it. Off the grid the whole column
+        // ahead is slow and pulling away at our own pace: that is no reason to leave the lane.
+        if (aheadSpeed < 9.5 && dsAhead < 32 && (clearGap < 4 || (c.speed - aheadSpeed) * 1.6 > clearGap)) {
           blockedBySlowObstacle = true;
           if (clearGap < nearestSlowClearGap) {
             nearestSlowClearGap = clearGap;
@@ -1522,12 +1524,16 @@ export class AIRivalManager {
 
       // Speed-scaled critically-damped lateral steering with physical slip-angle velocity cap
       // (strictly 0 when stopped so cars never crab-walk, yet allows full 1st-gear lock around Turn 1 wrecks!)
+      const offsetBefore = c.avoidOffset;
       if (recoveryMovedManually) {
         // Position & lateral path already driven directly by reverse/burnout-flick physics above
         c.avoidVel = 0;
       } else if (distSinceLaunch <= avoidStart && !isDisturbed && !c.hadContactSinceLaunch && !blockedBySlowObstacle) {
         // Keep exact grid lane world-lateral offset smoothly pinned as spline racingLine varies
-        c.avoidOffset = c.gridLat - spNow.racingLine;
+        // (steered there, never jumped: a car that had started to move over comes back as fast as it could steer)
+        const toLane = c.gridLat - spNow.racingLine - c.avoidOffset;
+        const reach = Math.max(c.speed * 0.085 * dt, 1e-4);
+        c.avoidOffset += Math.max(-reach, Math.min(reach, toLane));
         c.avoidVel = 0;
       } else {
         const curLatCheck = spNow.racingLine + c.avoidOffset;
@@ -1557,6 +1563,8 @@ export class AIRivalManager {
         c.avoidOffset += c.avoidVel * dt;
       }
 
+      const steeredSideways = dt > 0 ? (c.avoidOffset - offsetBefore) / dt : 0;
+
       // Integrate lateral contact knockback / slide momentum damped by tire scrub, bounded inside barriers
       if (Math.abs(c.latKnockVel || 0) > 1e-4) {
         c.avoidOffset += c.latKnockVel * dt;
@@ -1575,7 +1583,9 @@ export class AIRivalManager {
         }
         if (Math.abs(c.latKnockVel) < 0.03) c.latKnockVel = 0;
       }
-      const dAvoidDs = c.speed > 3.5 ? Math.max(-0.09, Math.min(0.09, c.avoidVel / c.speed)) : 0;
+      // The nose points where the car is really going: every sideways metre it steers shows as steering angle,
+      // so it never slides across the road while facing straight ahead. (A knock is a slide and turns nothing.)
+      const dAvoidDs = c.speed > 1.5 ? Math.max(-0.4, Math.min(0.4, steeredSideways / c.speed)) : 0;
 
       // C1-continuous cubic Catmull-Rom position & symmetric centered tangent -> continuous barrier clamp ONLY
       // (NO discontinuous isDisturbed boolean step clamp — eliminates 4.05 m off-track teleport/flicker!)

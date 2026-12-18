@@ -125,7 +125,7 @@ import { IS_PHONE, slimTextures, tunePhoneRenderer, showProblem } from './phone.
 import { VFXSystem } from './scene/vfx.js';
 import { crashSeverity, isWheelRub } from './scene/crashDebris.js';
 import { Qualifying } from './race/qualifying.js';
-import { Stewards } from './race/stewards.js';
+import { Stewards, PENALTY_LEVELS, DEFAULT_PENALTIES } from './race/stewards.js';
 import { Crossfade } from './ui/crossfade.js';
 import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitWeather.js';
 import { NameTags } from './net/nameTags.js';
@@ -163,7 +163,7 @@ const SETUP_PRESETS = {
 const PRESET_ROWS = ['setup-preset', 'menu-preset', 'start-preset'];
 /** What "Reset settings" in the Garage goes back to: the values a new player starts with. */
 const DEFAULT_SETTINGS = {
-  handling: 'simfun', aiLevel: 'club', racingLineMode: 'off', tireWearRate: 1, damage: 'off', ghostEnabled: true, radarMode: 'auto',
+  handling: 'simfun', aiLevel: 'club', racingLineMode: 'off', tireWearRate: 1, damage: 'off', penalties: DEFAULT_PENALTIES, ghostEnabled: true, radarMode: 'auto',
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
   engineSound: 'deep',
 };
@@ -3073,6 +3073,19 @@ class InterlagosSim {
     this._setDamageUI = setDamageLevel;
     for (const id of DAMAGE_ROWS) this._bindPillGroup(id, (val) => setDamageLevel(val));
     setDamageLevel(this.damage.choice, false);
+    const setPenalties = (val, announce = true) => {
+      this.penaltyChoice = val in PENALTY_LEVELS ? val : DEFAULT_PENALTIES;
+      try { localStorage.setItem('f1_penalties_v1', this.penaltyChoice); } catch { /* storage unavailable */ }
+      this._syncPillGroup('setup-penalties', this.penaltyChoice);
+      this.stewards.setLevel(this._penaltyLevel());
+      this._scheduleCloudSettings();
+      if (announce && this.started) this.hud.showToast(`PENALTIES: ${this.penaltyChoice.toUpperCase()}`, 1.5);
+    };
+    this._setPenaltiesUI = setPenalties;
+    this._bindPillGroup('setup-penalties', (val) => setPenalties(val));
+    let savedPenalties = DEFAULT_PENALTIES;
+    try { savedPenalties = localStorage.getItem('f1_penalties_v1') || DEFAULT_PENALTIES; } catch { /* storage unavailable */ }
+    setPenalties(savedPenalties, false);
     let savedWear = 1;
     try {
       const sw = localStorage.getItem('interlagos_tire_wear_v1');
@@ -3438,6 +3451,9 @@ class InterlagosSim {
       } else if (r.trackLimitWarnings === 3) {
         r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
         this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)`, 2.8);
+      } else if (this._penaltyLevel() === 'off') {
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what}${cTag}` });
+        this.hud.showToast(`⚠ ${what}${cTag}`, 2.2);
       } else {
         this._givePenalty(5, 'limits', null, `${what}${cTag}`);
       }
@@ -3446,6 +3462,13 @@ class InterlagosSim {
       this.timing.lapValid = false;
       this.hud.showToast(`⚠ ${what}${cTag} — LAP TIME DELETED`, 2.4);
     }
+  }
+
+  /** 'off', 'low' or 'high': the player's own choice, or online the room's (a server that does not know it yet: low). */
+  _penaltyLevel() {
+    const room = this._mpActive ? this.mp?.room : null;
+    if (!room) return this.penaltyChoice || DEFAULT_PENALTIES;
+    return room.config?.penalties in PENALTY_LEVELS ? room.config.penalties : DEFAULT_PENALTIES;
   }
 
   /** Seconds added to our race time. Online, everybody is told. `car`: the one we hit, for a collision. */
@@ -3671,7 +3694,7 @@ class InterlagosSim {
     this.race.finishPos = slot + 1;
     this.race.trackLimitWarnings = 0;
     this.race.penaltySec = 0;
-    this.stewards.reset();
+    this.stewards.setLevel(this._penaltyLevel());
     for (const c of this.ai.cars) c.penaltySec = 0;
     this.race.offTrackCooldown = 0;
     this.race.offTrackTime = 0;
@@ -5277,6 +5300,7 @@ class InterlagosSim {
       racingLineMode: this.racingLineMode || 'off',
       tireWearRate: s.tireWearRate ?? 1,
       damage: this.damage?.choice || 'off',
+      penalties: this.penaltyChoice || DEFAULT_PENALTIES,
       ghostEnabled: Boolean(this.ghostEnabled),
       radarMode: this.radarMode || 'auto',
       frontWingPct: s.frontWingPct,
@@ -5351,6 +5375,7 @@ class InterlagosSim {
         this._setTireWearUI?.(Number(d.tireWearRate), false);
       }
       if (DAMAGE_LEVELS[d.damage]) this._setDamageUI?.(d.damage, false);
+      if (d.penalties in PENALTY_LEVELS) this._setPenaltiesUI?.(d.penalties, false);
       if (typeof d.ghostEnabled === 'boolean') {
         this._setGhostEnabled(d.ghostEnabled, false);
       }

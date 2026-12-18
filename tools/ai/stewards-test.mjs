@@ -4,7 +4,7 @@ const {Stewards}=await import('../../src/race/stewards.js');
 const road={fx:0,fz:1}; // x = sideways
 const v=(vx,vz)=>({vx,vz});
 // `out`: the other car spins or leaves the road half a second later
-const run=(name,want,me,ot,n,closing,opt={})=>{let now=10;const got=[];const s=new Stewards(x=>got.push(x),()=>Boolean(opt.out&&now>10.5));if(opt.pre)opt.pre(s);const N=opt.n||1;
+const run=(name,want,me,ot,n,closing,opt={})=>{let now=10;const got=[];const s=new Stewards(x=>got.push(x),()=>Boolean(opt.out&&now>10.5));s.setLevel(opt.level||'high');if(opt.pre)opt.pre(s);const N=opt.n||1;
 for(let i=0;i<N;i++){now=10+i/60;s.contact(now,'a',{yaw:0,...me},{yaw:0,...ot},{x:n[0],z:n[1]},road,closing,opt.lost||closing*.5,opt.ka||'body',opt.kb||'body')}
 for(;now<14;now+=.05)s.tick(now);const g=got.reduce((a,b)=>a+b,0);console.log(g===want?'ok  ':'FAIL',name,g,'want',want)};
 run('touch from behind, 9 km/h',0,v(0,52),v(0,50),[0,-1],2.5);
@@ -25,3 +25,17 @@ run('wheels rub side by side',0,v(5,50),v(0,50),[-1,0],5,{ka:'tire',kb:'tire',ou
 run('car ahead is standing',0,v(0,40),v(0,1),[0,-1],39);
 run('car ahead is spun sideways',0,v(0,50),{vx:0,vz:25,yaw:1.5},[0,-1],25);
 run('pushed by another into the car ahead',0,v(0,61),v(0,50),[0,-1],11,{pre:s=>s.contact(9.5,'b',{vx:0,vz:45,yaw:0},{vx:0,vz:60,yaw:0},{x:0,z:1},road,15,8,'body','body')});
+
+// The softer level (the default), and off
+const low={level:'low'};
+run('low: knock from behind, 25 km/h, they spin',0,v(0,57),v(0,50),[0,-1],7,{...low,out:1});
+run('low: crash from behind, 40 km/h, they drive on',0,v(0,61),v(0,50),[0,-1],11,low);
+run('low: crash from behind, 40 km/h, they spin',5,v(0,61),v(0,50),[0,-1],11,{...low,out:1});
+run('low: crash from behind, 72 km/h',5,v(0,60),v(0,40),[0,-1],20,low);
+run('low: crash from behind, 100 km/h',10,v(0,68),v(0,40),[0,-1],28,low);
+run('low: long push, using them as a brake',0,v(0,52),v(0,50),[0,-1],1.5,{...low,n:60,lost:.2});
+run('low: very long push',5,v(0,52),v(0,50),[0,-1],1.5,{...low,n:90,lost:.2});
+run('low: I move over and put them off the road',0,v(6,50),v(0,50),[-1,0],6,{...low,out:1});
+run('low: I swerve hard and put them off the road',5,v(10,50),v(0,50),[-1,0],10,{...low,out:1});
+run('low: mostly me, but they moved too, they spin',0,v(9,50),v(-2.5,50),[-1,0],11.5,{...low,out:1});
+run('off: crash from behind, 100 km/h',0,v(0,68),v(0,40),[0,-1],28,{level:'off',out:1});

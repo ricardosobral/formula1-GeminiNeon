@@ -1034,6 +1034,17 @@
                       <button class="pill" data-val="high">High damage</button>
                     </div>
                   </div>
+                  <div class="setup-section">
+                    <label class="label-split">
+                      <span>PENALTIES</span>
+                      <span class="label-meta mono">TIME ADDED FOR CAUSING A CRASH OR LEAVING THE TRACK</span>
+                    </label>
+                    <div class="pill-row" id="setup-penalties">
+                      <button class="pill" data-val="off" title="No time penalties for crashes or track limits">Off</button>
+                      <button class="pill active" data-val="low" title="Only for hard crashes that are clearly your doing">Low</button>
+                      <button class="pill" data-val="high" title="Also for smaller crashes, and for using the car ahead as a brake">High</button>
+                    </div>
+                  </div>
                   <div class="setup-section" style="margin-bottom:0;">
                     <label>WEATHER / LIGHTING</label>
                     <div class="pill-row" id="setup-weather">
@@ -1627,6 +1638,15 @@
               </div>
 
               <div class="mp-field mp-span2">
+                <label>PENALTIES</label>
+                <div class="pill-row" id="mp-penalties-pills">
+                  <button class="pill" data-val="off">Off</button>
+                  <button class="pill active" data-val="low">Low</button>
+                  <button class="pill" data-val="high">High</button>
+                </div>
+              </div>
+
+              <div class="mp-field mp-span2">
                 <label>HANDLING PARITY</label>
                 <div class="pill-row" id="mp-parity-pills">
                   <button class="pill active" data-val="open">Open (SF/PRO Badge)</button>
@@ -1683,6 +1703,7 @@
                   <label><span>Collisions</span><select id="mp-room-coll"><option value="realistic">Realistic (Full Push &amp; Spin)</option><option value="soft">Soft + Auto-Ghost</option><option value="ghost">Ghost (No Contact)</option></select></label>
                   <label><span>Qualifying</span><select id="mp-room-quali"><option value="false">No qualifying</option><option value="true">One lap each</option></select></label>
                   <label><span>Car Damage</span><select id="mp-room-damage"><option value="off">No damage</option><option value="low">Low damage</option><option value="high">High damage</option></select></label>
+                  <label><span>Penalties</span><select id="mp-room-penalties"><option value="off">Off</option><option value="low">Low</option><option value="high">High</option></select></label>
                   <label><span>Handling Parity</span><select id="mp-room-parity"><option value="open">Open (Mixed + SF/PRO Badge)</option><option value="simfun">Locked: Sim-Fun (All Drivers)</option><option value="pro">Locked: Pro Sim (All Drivers)</option></select></label>
                 </div>
               </div>

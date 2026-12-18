@@ -20,10 +20,10 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 Most recent work, newest first:
 
 1. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
-   car setup, painted run-offs, new stands, gantries and landmarks. **Not published yet** unless the log shows it.
+   car setup, painted run-offs, new stands, gantries and landmarks.
 2. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
    and equipment redone after a video of a real stop.
-3. Time penalties for causing a crash; smooth circuit switching in the menu; weather per circuit.
+3. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
 4. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
 5. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
 6. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
@@ -33,6 +33,8 @@ Most recent work, newest first:
 
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
+- **The multiplayer server does not know the penalties setting yet** (off, low, high; in `server/` but not deployed). Until
+  it is, every online race uses low, whatever the room says.
 - **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
 - **Imola and Interlagos** have not been matched to real map data and onboard video. The owner said references for
@@ -111,12 +113,14 @@ phones the old circuit is removed first, because there is no memory for two. New
 **Weather.** Each circuit has a default in `trackRegistry.js`. A player's own choice is kept per circuit in the browser and
 deliberately not synced through the account. A room's weather applies only to that race.
 
-**Penalties.** Only for obvious crashes; the first version was too strict for the owner ("racing incidents should not count").
-By closing speed: +10 s from 15 m/s; +5 s from 9 m/s; from 5 m/s +5 s only if the other car then spins or leaves the road;
-+5 s for shedding 9 m/s by pushing the car ahead (using it as a brake). A speed difference along the road counts against the
-car behind, sideways movement against whoever moved across; 75% of the closing must be one driver's doing. Hitting a spinning
-or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Each player's game judges only its
-own driver; the server counts the seconds and tells the others.
+**Penalties.** A setting, `PENALTY_LEVELS` in `src/race/stewards.js`: off, low (the default) or high. Alone it is the
+player's choice (Garage, Race & Track); online it is the room's, and a server that does not send one means low. The owner
+found the rules too strict twice ("racing incidents should not count"), so do not tighten low. By closing speed, low / high:
++10 s from 24 / 15 m/s; +5 s from 15 / 9 m/s; from 9 / 5 m/s +5 s only if the other car then spins or leaves the road; +5 s for
+shedding 15 / 9 m/s by pushing the car ahead (using it as a brake). A speed difference along the road counts against the car
+behind, sideways movement against whoever moved across; 85% / 75% of the closing must be one driver's doing. Hitting a spinning
+or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Off also drops the +5 s for track
+limits (the warnings stay). Each player's game judges only its own driver; the server counts the seconds and tells the others.
 
 **Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
 The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
@@ -185,6 +189,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - Moving a road means remapping every `s` value: kerbs, stands, boards, cameras, pits, shots.
 - After adding scenery, check that nothing blocks the road, or the view from `track.tvCameras`. Use a building's real foot
   for clearance: in Monaco, towers on a lower street can reach through an upper one.
+- Rivals move sideways only by steering (`avoidOffset` in `aiAndGhost.js`), and the nose follows that movement. Never set
+  `avoidOffset` in one step: at the start that made every car jump sideways. A slow car ahead counts as blocking only if it
+  would be reached within 1.6 s, otherwise the whole grid dodges the row in front.
 - A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
 - Rivals corner by their own formula, which allows far more grip than the player's car has. Jagged road data used to
   hide that. On a smooth road check their lap times in a real race (`raceDist` over time) and set `drive.rivalGrip`.

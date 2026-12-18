@@ -7,16 +7,25 @@
  *  - sideways movement counts against whoever moved towards the other.
  * If neither did clearly more than the other it is a racing incident, and nobody is punished. The same goes for touches
  * and knocks that the other car drives on from: only an obvious crash counts, or a knock that takes the other car out.
+ * How hard a crash has to be is a setting: off, low (the default) or high.
  */
 import { isWheelRub } from '../scene/crashDebris.js';
 
-const KNOCK = 5; // m/s (18 km/h) of closing speed: from here on it counts if the other car spins or is put off the road
-const CRASH = 9; // m/s (32 km/h): an obvious crash, whatever comes of it
-const BIG = 15; // m/s (54 km/h)
+/**
+ * How strict the stewards are. Speeds are closing speeds in m/s.
+ *  knock: from here on it counts if the other car then spins or is put off the road
+ *  crash: an obvious crash, whatever comes of it (+5 s);  big: +10 s
+ *  leaning: speed lost by pushing against the car ahead, using it as a brake
+ *  clearly: this share of the closing has to be one driver's doing
+ */
+export const PENALTY_LEVELS = {
+  off: null,
+  low: { name: 'Low', knock: 9, crash: 15, big: 24, leaning: 15, clearly: 0.85 }, // 32, 54, 86 km/h
+  high: { name: 'High', knock: 5, crash: 9, big: 15, leaning: 9, clearly: 0.75 }, // 18, 32, 54 km/h
+};
+export const DEFAULT_PENALTIES = 'low';
 const HIT = 4; // m/s: being hit this hard by somebody else excuses what we hit next
-const CLEARLY = 0.75; // this share of the closing has to be one driver's doing
 const RUB = 0.6; // two wheels rubbing count for less
-const LEANING = 9; // m/s (32 km/h) of speed lost by pushing against the car ahead: using it as a brake
 const DECIDE_AFTER = 0.6; // s: the hardest moment of a crash may come a little after the first touch
 const SAME_CRASH = 2; // s without contact, after which the next one is a new crash
 const EXCUSED = 2.5; // s after somebody else has hit us: what we hit then is not our doing
@@ -58,6 +67,13 @@ export class Stewards {
   constructor(punish, isOut) {
     this.punish = punish;
     this.isOut = isOut;
+    this.setLevel('high');
+  }
+
+  /** 'off', 'low' or 'high'. Crashes still being looked at are dropped. */
+  setLevel(level) {
+    this.level = level in PENALTY_LEVELS ? level : DEFAULT_PENALTIES;
+    this.rules = PENALTY_LEVELS[this.level];
     this.reset();
   }
 
@@ -68,6 +84,8 @@ export class Stewards {
 
   /** One moment of contact. `lost`: how much speed (m/s) the push took from our car or gave to it. */
   contact(now, key, me, other, n, road, closing, lost, kindA, kindB) {
+    const R = this.rules;
+    if (!R) return;
     const felt = closing * (isWheelRub(kindA, kindB) ? RUB : 1);
     const { share, pushing } = myShare(me, other, n.x, n.z, road.fx, road.fz);
     let c = this.crashes.get(key);
@@ -76,22 +94,24 @@ export class Stewards {
       this.crashes.set(key, c);
     }
     c.last = now;
-    if (share <= 1 - CLEARLY && felt >= HIT) {
+    if (share <= 0.25 && felt >= HIT) {
       // Hit by the other one. The shove may well push us back into them, or into somebody else
       this.excusedUntil = now + EXCUSED;
       if (!c.worst) c.excused = true;
     }
-    if (share < CLEARLY || c.excused) return;
+    if (share < R.clearly || c.excused) return;
     if (pushing) c.lost += lost;
     c.worst = Math.max(c.worst, felt);
   }
 
   /** Call every step; `final`: the race is over, decide what is still open. */
   tick(now, final = false) {
+    const R = this.rules;
+    if (!R) return;
     for (const [key, c] of this.crashes) {
-      if (c.worst >= KNOCK && !c.wasOut && !c.knockedOut) c.knockedOut = this.isOut(key);
+      if (c.worst >= R.knock && !c.wasOut && !c.knockedOut) c.knockedOut = this.isOut(key);
       if (final || now - c.first >= DECIDE_AFTER) {
-        const sec = c.worst >= BIG ? 10 : c.worst >= CRASH || c.lost >= LEANING || c.knockedOut ? 5 : 0;
+        const sec = c.worst >= R.big ? 10 : c.worst >= R.crash || c.lost >= R.leaning || c.knockedOut ? 5 : 0;
         if (sec > c.done) {
           const more = sec - c.done;
           c.done = sec;
