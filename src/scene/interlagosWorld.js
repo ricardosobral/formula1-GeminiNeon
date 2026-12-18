@@ -1,3 +1,4 @@
+import { legsBehindBarriers } from '../track/barrierLine.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wrapS } from '../track/trackSpline.js';
@@ -2497,7 +2498,9 @@ function _buildStartGantry(world, track, tex, circuitBoards) {
   // Place pit-side pillar directly atop the concrete pit divider wall (lat = pitSide*(hw + 1.40)),
   // keeping the entire pit fast lane & working lane 100% unobstructed on BOTH left & right pit circuits!
   const pitWallLegX = -pitSide * (sp.hw + 1.40);
-  const oppLegX = pitSide * (sp.hw + 3.40);
+  // The other leg stands behind the barrier on its side, not on the verge where a car could reach it
+  const [gantryL, gantryR] = legsBehindBarriers(track, 1.8, track.theme?.streetBarrierPad ? 1.2 : 1.6);
+  const oppLegX = pitSide * (pitSide > 0 ? gantryL : gantryR);
   const minX = Math.min(pitWallLegX, oppLegX);
   const maxX = Math.max(pitWallLegX, oppLegX);
   const span = maxX - minX;
@@ -2584,11 +2587,11 @@ function _buildOverheadBridge(world, track, s, boardTex) {
   const streetPad = track.theme?.streetBarrierPad || 0;
   const pitCfg = resolvePitConfig(track);
   const pitSide = pitCfg.side ?? -1;
-  const baseHalf = streetPad ? (sp.hw + streetPad + 1.2) : (sp.hw + 5.8);
+  const [behindL, behindR] = legsBehindBarriers(track, s, streetPad ? 1.2 : 1.9); // never on the road side of a barrier
   const overPitCorridor = isInPitWrapSpan(s, pitCfg.ribbonStartS - 6, pitCfg.exitRibbonEndS + 6);
   // Keep overhead bridge pillars strictly outside the pit lane / exit apron (local +X = LEFT, -X = RIGHT!)
-  let leftExt = baseHalf;
-  let rightExt = baseHalf;
+  let leftExt = behindL;
+  let rightExt = behindR;
   if (overPitCorridor) {
     if (pitSide < 0) leftExt = Math.max(leftExt, sp.hw + 13.4);
     else rightExt = Math.max(rightExt, sp.hw + 13.8);

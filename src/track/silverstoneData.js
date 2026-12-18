@@ -195,8 +195,8 @@ export const THEME = {
   aiLabels: {
     rookie: '~1:49',
     club:   '~1:36',
-    pro:    '~1:32',
-    legend: '~1:27',
+    pro:    '~1:30',
+    legend: '~1:24',
   },
   weatherLabels: {
     afternoon: 'British Sun',
@@ -242,7 +242,7 @@ export const TRACK_DEF = {
     power: 1.10,
     downforce: 1.15,
     grip: 1.08,
-    rivalGrip: 0.60, // rivals' cornering, set so that the top level laps at about the reference lap's pace
+    rivalGrip: 0.67, // rivals' cornering. At 0.60 the top level only matched the reference lap and the owner found it far too easy
     traction: 1.25,
   },
   // Silverstone's kerbs are flat and the cars run right out over them

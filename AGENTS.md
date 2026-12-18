@@ -19,20 +19,25 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
-1. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
+1. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
+   the inside of the cockpit is one matt black lining and the rim is black on every car; penalties start with a warning,
+   and a corner cut that gains over 2 s costs 5 s at once; Silverstone's rivals made faster.
+2. Silverstone redone after an onboard lap (F1 26, 1:27.1): road from OpenStreetMap, start line moved 150 m, its own
    car setup, painted run-offs, new stands, gantries and landmarks.
-2. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
+3. Pit stops re-animated (jointed crew, the car's own wheels), and shown in the replay; then the crew's helmets, overalls
    and equipment redone after a video of a real stop.
-3. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
-4. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
-5. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
-6. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
-7. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
+4. Time penalties for causing a crash (softened twice, now a setting: off, low, high); smooth circuit switching in the menu; weather per circuit.
+5. Race weekend with qualifying, alone and online; driver names above cars online; wing damage that can be felt.
+6. Car damage (none, low, high; none is the default); fastest-laps board; experience (lap counter); new home screen.
+7. Monaco and Monza on their real roads, with their own car setup; Monaco's town rebuilt.
+8. Cars reshaped after the 2026 Red Bull RB22; new liveries; phone version with touch controls.
 
 ### Open items
 
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
+- **Not tried by hand:** the warning before the first penalty, the 2 s corner-cut rule, the softer barrier contact, and the
+  new cockpit on a phone. Bridges were checked by their numbers and two pictures, not by driving every circuit.
 - **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
 - **Imola and Interlagos** have not been matched to real map data and onboard video. The owner said references for
@@ -94,7 +99,7 @@ npm run build
 | Penalties | `src/race/stewards.js`, `_givePenalty` and `_judgeContact` in `src/main.js` |
 | Pit stop | `src/scene/pitCrewRig.js` (crew, wheels, jacks), `_stepPitSequence` in `src/main.js`, `src/track/pitLanePath.js` (way in and out) |
 | Qualifying | `src/race/qualifying.js` |
-| Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js` |
+| Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js`, `barrierLine.js` (where the barriers stand) |
 | Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js` (`silverstoneScenery.js`: landmarks in one mesh), `monacoCity.js` |
 | Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
 | Display and menu | `src/ui/hud.js`, `mainMenu.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
@@ -118,7 +123,11 @@ found the rules too strict twice ("racing incidents should not count"), so do no
 shedding 15 / 9 m/s by pushing the car ahead (using it as a brake). A speed difference along the road counts against the car
 behind, sideways movement against whoever moved across; 85% / 75% of the closing must be one driver's doing. Hitting a spinning
 or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Off also drops the +5 s for track
-limits (the warnings stay). Each player's game judges only its own driver; the server counts the seconds and tells the others.
+limits (the warnings stay). The first crash of a race that would cost 5 s is only a warning (`Stewards.warned`, shown by
+`_warnCollision`); a crash worth 10 s is punished at once. Leaving the road: three warnings, then +5 s each. Besides that, any
+cut that gained more than 2 s (`CUT_GAIN_LIMIT` in `src/main.js`) costs 5 s on the spot: the gain is the time a Pro rival needs
+for that stretch, times the player's pace (at most 1.15), less the time taken. Measured: 2.4 s straight on at Monza's first
+chicane at 220 km/h and across Monaco's harbour chicane; a slow pass through Monza's escape road gains nothing. Each player's game judges only its own driver; the server counts the seconds and tells the others.
 
 **Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
 The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
@@ -193,8 +202,16 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 **Cars**
 - Wheels are skinned to bones. Hide one with `carModel.setWheelVisible(i, on)`, not `spinPivot.visible`.
 - Compile shaders with the composer's `renderTarget1` bound, or they are compiled again on the first frame.
+- A car touches a barrier 240 times a second. Anything taken off its speed "per touch" must be in proportion to how hard it
+  presses (`scrapeShare` in `f1Physics.js`), never a fixed share: that stopped the car dead. Leaning costs 16% of the push,
+  a knock of 3 m/s or more the full share. Test by steering into a Monaco barrier with the gears settled first.
+- The inside of the cockpit is `cockpitLiner`: the body's own sunk panels (`cockpitWellMask` in `fia2026BodyV2.js`) lifted
+  4 mm, in matt black, one mesh with the floor. Glossy black paint there mirrored the sky and looked like a grey panel.
 
 **Circuits**
+- Legs of bridges and gantries stand behind the barriers: take their place from `legsBehindBarriers` in
+  `src/track/barrierLine.js`, which repeats the wall distances of the car's own barrier contact. The owner: no pillars on
+  the track side of a barrier, on any circuit. The start gantry's pit-side leg stands on the pit wall.
 - `track.sampleTerrainElevation` walks the whole lap on every call. Never call it thousands of times; use a grid.
 - Moving a road means remapping every `s` value: kerbs, stands, boards, cameras, pits, shots.
 - After adding scenery, check that nothing blocks the road, or the view from `track.tvCameras`. Use a building's real foot
@@ -208,6 +225,10 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - A clear road does not prove that a corner can be driven. Run `drive-lap.mjs`.
 - Rivals corner by their own formula, which allows far more grip than the player's car has. Jagged road data used to
   hide that. On a smooth road check their lap times in a real race (`raceDist` over time) and set `drive.rivalGrip`.
+- Silverstone's rivals (`rivalGrip` 0.67): flying laps in a race are 84 to 91 s on Legend, 90 to 97 s on Pro, 96 to 103 s on Club;
+  Rookie was not measured. At 0.60 Legend only did 87.5 to 95 s and the owner was "substantially faster". Interlagos, which the
+  owner finds right, has Legend at 66 to 71 s against the owner's best lap of about 70.8 s: the leaders should be a few
+  seconds quicker than a good player.
 - `drive-lap.mjs` assumes the standard car's grip. With a `drive` setup that changes grip it brakes too late or too
   early; in Silverstone it runs wide at Club although the game's own test driver does not.
 - To match another circuit to reality, follow Monaco and Monza: road line from OpenStreetMap, speeds and gears from an

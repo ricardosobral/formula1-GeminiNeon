@@ -62,11 +62,13 @@ export function myShare(me, other, nx, nz, fx, fz) {
 export class Stewards {
   /**
    * `punish(seconds, key)` is called once for each crash that was our driver's fault. `isOut(key)` tells whether that
-   * car is off the road or facing the wrong way.
+   * car is off the road or facing the wrong way. With `warn(key)`, the first crash of a race that would cost 5 seconds
+   * is only a warning; every one after it, and any crash worth 10 seconds, is punished.
    */
-  constructor(punish, isOut) {
+  constructor(punish, isOut, warn = null) {
     this.punish = punish;
     this.isOut = isOut;
+    this.warn = warn;
     this.setLevel('high');
   }
 
@@ -82,6 +84,7 @@ export class Stewards {
   reset() {
     this.crashes = new Map();
     this.excusedUntil = -1;
+    this.warned = false; // the one warning of this race has been used
   }
 
   /** One moment of contact. `lost`: how much speed (m/s) the push took from our car or gave to it. */
@@ -117,7 +120,14 @@ export class Stewards {
         if (sec > c.done) {
           const more = sec - c.done;
           c.done = sec;
-          this.punish(more, key);
+          if (this.warn && !this.warned && sec === 5) {
+            // The first lighter one is let off with a warning. (Should the same crash turn out to be a big one after
+            // all, the next look adds the 5 seconds that separate the two.)
+            this.warned = true;
+            this.warn(key);
+          } else {
+            this.punish(more, key);
+          }
         }
       }
       if (now - c.last > SAME_CRASH) this.crashes.delete(key);

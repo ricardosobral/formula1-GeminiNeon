@@ -1,3 +1,4 @@
+import { legsBehindBarriers } from '../track/barrierLine.js';
 import { IS_PHONE } from '../phone.js';
 import * as THREE from 'three';
 import { createMonacoCatchFenceTexture } from './monacoScenery.js';
@@ -614,8 +615,9 @@ export function buildMonzaOverheadBridge(world, track, s, style = 'tricolore') {
 
   const pitCfg = resolvePitConfig(track);
   const overPit = isInPitWrapSpan(s, pitCfg.ribbonStartS - 6, pitCfg.exitRibbonEndS + 6);
-  const leftExt = sp.hw + 13.8;
-  const rightExt = overPit ? sp.hw + 14.5 : sp.hw + 13.8;
+  const [behindL, behindR] = legsBehindBarriers(track, s); // never on the road side of a barrier
+  const leftExt = Math.max(behindL, sp.hw + 13.8);
+  const rightExt = Math.max(behindR, overPit ? sp.hw + 14.5 : sp.hw + 13.8);
   const span = leftExt + rightExt;
   const cx = 0.5 * (leftExt - rightExt);
 

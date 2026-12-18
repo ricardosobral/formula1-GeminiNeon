@@ -20,6 +20,17 @@ const GEAR_RATIOS = [0, 3.15, 2.42, 1.94, 1.60, 1.35, 1.16, 1.01, 0.89];
 const FINAL_DRIVE = 3.55;
 const GEAR_TORQUE = [0, 0.90, 0.94, 0.98, 1.0, 1.0, 1.0, 1.0, 1.0];
 const RUB_FRICTION = 0.6; // tyre sidewall dragging along a wall
+const LEAN_FRICTION = 0.16; // the same, while only leaning on it
+
+/**
+ * How much of the speed driven into a wall is lost along it. A real knock (3 m/s and more in one step) costs the full
+ * `hard` share. Leaning on the wall is hundreds of tiny knocks a second, each a few centimetres a second: those cost
+ * far less, or steering against a barrier at 1.5 g braked the car at 0.9 g with the throttle wide open.
+ */
+function scrapeShare(hit, hard) {
+  const t = clamp((hit - 0.5) / 2.5, 0, 1);
+  return LEAN_FRICTION + (hard - LEAN_FRICTION) * t * t * (3 - 2 * t);
+}
 const WHEEL_RADIUS = 0.36; // 18-inch F1 wheel outer radius (720mm diameter)
 const WHEEL_INERTIA_F = 2.4;
 const WHEEL_INERTIA_R = 4.8; // includes reflected gearbox/halfshaft inertia!
@@ -516,7 +527,7 @@ export class F1Physics {
     this.vx -= nx * hit;
     this.vz -= nz * hit;
     const along = Math.hypot(this.vx, this.vz);
-    const drag = Math.min(0.12 * along, RUB_FRICTION * hit);
+    const drag = Math.min(0.12 * along, scrapeShare(hit, RUB_FRICTION) * hit);
     if (along > 0.1) {
       this.vx *= 1 - drag / along;
       this.vz *= 1 - drag / along;
@@ -1507,10 +1518,15 @@ export class F1Physics {
         const restitution = hitTireWall ? 0.14 : 0.22;
         this.vx -= hitRx * hitSide * vOut * (1 + restitution);
         this.vz -= hitRz * hitSide * vOut * (1 + restitution);
-        // Tangential scrape friction (softer energy absorption in tire stacks!)
-        const scrapeKeep = hitTireWall ? 0.78 : 0.88;
-        this.vx *= scrapeKeep;
-        this.vz *= scrapeKeep;
+        // Scraping along the wall slows the car in proportion to how hard it presses into it, never more.
+        // (A fixed share taken on each of the 240 steps a second stopped the car dead for the lightest lean.)
+        const press = vOut * (1 + restitution);
+        const along = Math.hypot(this.vx, this.vz);
+        const scrape = Math.min(0.22 * along, scrapeShare(press, hitTireWall ? 0.75 : 0.45) * press);
+        if (along > 0.1) {
+          this.vx *= 1 - scrape / along;
+          this.vz *= 1 - scrape / along;
+        }
         // Glancing-impact yaw deflection swings nose/tail smoothly parallel to barrier instead of wedging stuck!
         // Positive yawRate turns nose LEFT (-rgt): hitting RIGHT wall (+1) at nose (lx > 0) deflects nose LEFT (+yawRate)!
         const yawDeflect = hitSide * (hitLx / 2.9) * clamp(vOut * 0.14, 0, 1.45);
@@ -1518,9 +1534,9 @@ export class F1Physics {
         this.barrierHit = vOut > 0.65 ? clamp(vOut / 13, 0.08, 1) : 0;
         this._noteWallStrike(vOut, hitLx, hitLz, hitRx * hitSide, hitRz * hitSide, Math.abs(hitLx) > 2.2 ? 'wing' : 'body');
       } else {
-        // Gentle lateral wall slide friction while scraping parallel along barrier
-        this.vx *= 0.992;
-        this.vz *= 0.992;
+        // Sliding along the barrier without pressing into it: a light drag (about a quarter of the speed a second)
+        this.vx *= 0.9988;
+        this.vz *= 0.9988;
         this.yawRate *= 0.86;
       }
       // Refresh chassis elevation after barrier pushback so tires stay flush on the verge!

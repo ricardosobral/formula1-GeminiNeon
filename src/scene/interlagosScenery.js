@@ -1,3 +1,4 @@
+import { legsBehindBarriers } from '../track/barrierLine.js';
 import * as THREE from 'three';
 import { resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
 import { createBotanicalCanopyGeo } from './monzaScenery.js';
@@ -411,8 +412,9 @@ export function buildInterlagosOverheadBridge(world, track, s, style = 'heineken
   const overPit = isInPitWrapSpan(s, pitCfg.ribbonStartS - 6, pitCfg.exitRibbonEndS + 6);
   const rightHasGravel = track.hasGravelAt(s, 1, 8.0);
   // Local +X = LEFT (side = -1), local -X = RIGHT (side = +1)
-  const leftExt = overPit ? sp.hw + 14.6 : sp.hw + 13.8;
-  const rightExt = rightHasGravel ? sp.hw + 22.8 : sp.hw + 14.4;
+  const [behindL, behindR] = legsBehindBarriers(track, s); // never on the road side of a barrier
+  const leftExt = Math.max(behindL, overPit ? sp.hw + 14.6 : sp.hw + 13.8);
+  const rightExt = Math.max(behindR, rightHasGravel ? sp.hw + 22.8 : sp.hw + 14.4);
   const span = leftExt + rightExt;
   const cx = 0.5 * (leftExt - rightExt);
 

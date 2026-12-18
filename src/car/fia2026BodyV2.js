@@ -514,9 +514,7 @@ function computeBody() {
       if (py > 0.36 && z > -0.18 && z < 0.82 && Math.abs(px) < 0.31) {
         // The opening's rear wall stands right at the rolled edge (z about -0.21). It used to be a 20 cm ramp starting 6 cm
         // further forward, which left the rear of the rolled edge lying on flat deck as two creases in front of the air intake.
-        const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(0.62, 0.80, z));
-        const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
-        const mask = zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(px)));
+        const mask = cockpitWellMask(px, z);
         if (mask > 0.001) py = py * (1 - mask) + 0.28 * mask;
       }
 
@@ -666,6 +664,17 @@ function computeBody() {
 
   _cache = { geo, outlineL: outline('L'), outlineR: outline('R'), outlineCover: outlineCover(), zs, N };
   return _cache;
+}
+
+/**
+ * How far the top of the body is sunk into the cockpit opening at (x, z): 0 on the deck, 1 on the floor of the well.
+ * The dark lining of the cockpit (carModel.js) is cut from the body with the same rule.
+ */
+export function cockpitWellMask(x, z) {
+  if (z <= -0.18 || z >= 0.82 || Math.abs(x) >= 0.31) return 0;
+  const zIn = smoothstep(-0.215, -0.125, z) * (1 - smoothstep(0.62, 0.80, z));
+  const wellHW = 0.188 + 0.036 * smoothstep(0.76, 0.16, z);
+  return zIn * (1 - smoothstep(wellHW - 0.040, wellHW + 0.028, Math.abs(x)));
 }
 
 /** The whole painted body shell (nose, tub, sidepods, engine cover, tail). */

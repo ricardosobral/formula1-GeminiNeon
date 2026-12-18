@@ -13,7 +13,7 @@ import {
   buildFia2026MirrorShell,
   buildFia2026Helmet,
 } from './fia2026Geometry.js';
-import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2 } from './fia2026BodyV2.js';
+import { buildFia2026BodyV2, buildFia2026SidepodIntakeV2, buildFia2026AirboxIntakeV2, cockpitWellMask } from './fia2026BodyV2.js';
 import { WING_END_GONE, WING_GONE } from './damage.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
@@ -2259,6 +2259,37 @@ function createThickKinkedPanelGeo(stations, flipWinding = false) {
   return crisp;
 }
 
+/**
+ * The cockpit's lining: every panel of the body that lies wholly inside the opening, lifted 4 mm off the paint, plus
+ * the floor of the well. One part, so it costs no more to draw than the floor alone did.
+ */
+function buildCockpitLiner(body, inWell) {
+  const P = body.attributes.position, Nn = body.attributes.normal, U = body.attributes.uv, I = body.index.array;
+  const pos = [], nor = [], uv = [];
+  const LIFT = 0.004;
+  for (let t = 0; t < I.length; t += 3) {
+    if (inWell(I[t]) < 0.03 || inWell(I[t + 1]) < 0.03 || inWell(I[t + 2]) < 0.03) continue;
+    for (let k = 0; k < 3; k++) {
+      const i = I[t + k];
+      pos.push(P.getX(i) + Nn.getX(i) * LIFT, P.getY(i) + Nn.getY(i) * LIFT, P.getZ(i) + Nn.getZ(i) * LIFT);
+      nor.push(Nn.getX(i), Nn.getY(i), Nn.getZ(i));
+      uv.push(U.getX(i), U.getY(i));
+    }
+  }
+  const floor = new THREE.BoxGeometry(0.36, 0.04, 0.68).toNonIndexed();
+  floor.translate(0, 0.345, 0.34);
+  pos.push(...floor.attributes.position.array);
+  nor.push(...floor.attributes.normal.array);
+  uv.push(...floor.attributes.uv.array);
+  floor.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeBoundingSphere();
+  return g;
+}
+
 // Shared static high-res geometries across all F1 cars (v4 Unified Class-A FIA 2026 Spec!)
 let _sharedGeos = null;
 // Tyres: where the wheel sits across the car (x, to the tyre's middle) and how wide it is.
@@ -2271,17 +2302,23 @@ function getSharedGeos() {
   // 1. SINGLE CONTINUOUS UNIFIED BODYWORK: Thin Flush Wide Nose -> Smooth U-Cockpit -> Lush Elliptical-Teardrop
   //    Sidepods w/ Full Convex Belly -> Generous Shoulder Fillet -> Slim Extended Dorsal Spine -> Blunt Tail!
   const fuselage = buildFia2026BodyV2(); // rebuilt cockpit sides, sidepods and engine cover (see fia2026BodyV2.js)
+  let cockpitLiner = null;
   {
     // Where the inside of the cockpit lies on the body texture: every body point that has been sunk into the opening.
     // The livery painter blacks these out, so stripes and paint never run down inside the cockpit.
     const bp = fuselage.attributes.position, buv = fuselage.attributes.uv;
+    // (top of the body only: the tub's underside lies under the same patch of ground, but must stay painted)
+    const inWell = (i) => (bp.getY(i) > 0.20 && Math.abs(buv.getX(i) - 0.25) < 0.2 ? cockpitWellMask(bp.getX(i), bp.getZ(i)) : 0);
+    cockpitLiner = buildCockpitLiner(fuselage, inWell);
     const pts = [];
     const vs = new Set();
     for (let i = 0; i < bp.count; i++) {
       const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
       if (Math.abs(x) < 0.26 && z > -0.22 && z < 0.86) vs.add(Math.round(buv.getY(i) * 1e5));
       // (top of the body only: |u - 0.25| small. The tub's lower flanks are also this low and narrow, but must stay painted.)
-      if (Math.abs(x) < 0.24 && z > -0.20 && z < 0.84 && y > 0.20 && y < 0.585 && Math.abs(buv.getX(i) - 0.25) < 0.115) pts.push([buv.getX(i), buv.getY(i)]);
+      // Everything sunk into the opening, right up to its edge under the rolled rim. (It used to stop 6 cm below the
+      // edge, which left a band of car colour with a ragged lower border on the wall in front of the steering wheel.)
+      if (inWell(i) > 0.015) pts.push([buv.getX(i), buv.getY(i)]);
     }
     const rows = [...vs].sort((a, b) => a - b);
     let gap = 0;
@@ -2399,6 +2436,7 @@ function getSharedGeos() {
 
   _sharedGeos = {
     fuselage,
+    cockpitLiner,
     cockpitRim,
     headrest,
     airboxOuter,
@@ -3686,41 +3724,14 @@ export class F1CarModel {
       ? this.paintMat
       : new THREE.MeshStandardMaterial({ color: 0x090c11, roughness: 0.96, metalness: 0.04, envMapIntensity: 0.08 });
 
-    // Deep recessed dark cockpit floor well (ZERO boxy dark-gray bathtub walls poking above painted coaming!)
-    const tubWell = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.68), tubDeepMat);
-    tubWell.position.set(0, 0.345, 0.34);
-    this.chassis.add(tubWell);
+    // The inside of the cockpit: one matt black lining over everything the body sinks into the opening (floor, walls and
+    // the slope in front of the steering wheel). Always black, whatever the car's colour, and never shiny: as glossy
+    // paint it mirrored the sky and read as a grey panel. (A small tinted screen and a trim ring used to float in the
+    // opening here; from the driver's seat they were two grey arcs that belonged to nothing.)
+    this.chassis.add(new THREE.Mesh(this.geos.cockpitLiner, tubDeepMat));
 
-    // Subtle curved matte-Alcantara front rim trim + sleek low tinted windscreen nestled flush inside U-cutout!
-    const frontLipGeo = new THREE.TorusGeometry(0.185, 0.008, 8, 22, Math.PI * 0.86);
-    frontLipGeo.rotateZ(Math.PI * 0.07);
-    const frontLip = new THREE.Mesh(frontLipGeo, alcantaraMat);
-    frontLip.scale.set(1.00, 0.36, 1.0);
-    frontLip.position.set(0, 0.562, 0.675);
-    this.chassis.add(frontLip);
-
-    if (!this.isGhost) {
-      const screenGeo = new THREE.CylinderGeometry(0.180, 0.190, 0.048, 22, 1, true, -Math.PI * 0.38, Math.PI * 0.76);
-      screenGeo.rotateX(-Math.PI * 0.5);
-      const screenMat = new THREE.MeshPhysicalMaterial({
-        color: 0x0c1118,
-        roughness: 0.14,
-        metalness: 0.15,
-        clearcoat: 1.0,
-        transparent: true,
-        opacity: 0.68,
-        side: THREE.DoubleSide,
-      });
-      const windscreen = new THREE.Mesh(screenGeo, screenMat);
-      windscreen.scale.set(1.00, 0.42, 1.0);
-      windscreen.position.set(0, 0.565, 0.695);
-      windscreen.rotation.x = 0.24;
-      this.chassis.add(windscreen);
-    }
-
-    // Clean spline-lofted body-colored cockpit coaming bezel + flush integrated high-density FIA Alcantara headrest!
-    // (100% eliminates sawtooth cutout edges & floating tubular black donut!)
-    const cockpitRim = this._shadow(new THREE.Mesh(this.geos.cockpitRim, this.solidPaintMat));
+    // The rolled edge of the opening is padded black like the headrest, on every car
+    const cockpitRim = this._shadow(new THREE.Mesh(this.geos.cockpitRim, alcantaraMat));
     this.chassis.add(cockpitRim);
 
     const headrest = this._shadow(new THREE.Mesh(this.geos.headrest, alcantaraMat));

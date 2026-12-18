@@ -169,6 +169,7 @@ const DEFAULT_SETTINGS = {
 };
 const DAMAGE_ROWS = ['setup-damage', 'menu-damage', 'start-damage'];
 
+const CUT_GAIN_LIMIT = 2.0; // seconds gained by leaving the road that cost 5 seconds on the spot
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
 const REPLAY_CAMS = ['tv', 'heli', 'low', 'tcam', 'chase'];
 const REPLAY_HZ = 20; // 20 Hz smoothly interpolated at display FPS -> ~4.4 MB for a full 5L GP, ~33 MB for a full 36L GP!
@@ -271,7 +272,7 @@ class InterlagosSim {
     bootMark('track');
     this.textures = createTrackTextures(maxAniso);
     bootMark('textures');
-    this.stewards = new Stewards((sec, car) => this._givePenalty(sec, 'collision', car), (car) => this._isOut(car));
+    this.stewards = new Stewards((sec, car) => this._givePenalty(sec, 'collision', car), (car) => this._isOut(car), (car) => this._warnCollision(car));
     this.crossfade = new Crossfade(this.canvas);
     this._currentWeather = circuitWeather(this.trackId);
     this.sky = new SkyAndLighting(this.scene, this.renderer, this._currentWeather);
@@ -3506,6 +3507,17 @@ class InterlagosSim {
     if (this._mpActive && this.mp?.status === 'connected') this.mp.sendPenalty(sec, reason, car?.gridSlot);
   }
 
+  /** The first lighter crash of a race that was our doing: a warning. The next one costs time. */
+  _warnCollision(car) {
+    const r = this.race;
+    const who = car?.code || 'ANOTHER CAR';
+    r.collisionWarnings = (r.collisionWarnings || 0) + 1;
+    r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ WARNING: COLLISION WITH ${who}` });
+    this.hud.showToast(`⚠ WARNING — COLLISION WITH ${who} · THE NEXT ONE IS A TIME PENALTY`, 3.4);
+    r.recentContactGrace = 0; // going wide after it was not somebody else's doing
+    if (r.excursion) r.excursion.contact = false;
+  }
+
   /** Another driver online got a penalty. */
   _onRivalPenalty(evt) {
     const car = this._mpSlotToCar.get(evt.slotId);
@@ -4462,8 +4474,22 @@ class InterlagosSim {
         //  (b) a faster route (straight across a chicane without slowing for it) — judged against the time
         //      this driver could realistically have done on the real track for the same stretch.
         r.excursion = null;
-        const judgeable = ds > 15 && ds < 500 && ex.time >= 0.3 && !ex.contact && !ex.flagged;
+        const inRange = ds > 15 && ds < 500 && ex.time >= 0.3 && !ex.contact;
+        const judgeable = inRange && !ex.flagged;
         const lostIt = ex.spun || ex.minSpeed < 8;
+        // A cut that gained more than 2 seconds costs 5 seconds at once, whatever the count of warnings stands at
+        // (straight on at Monza's first chicane, or across the harbour chicane in Monaco). The gain is the time this
+        // driver would have needed on the road for the same stretch, less the time taken. For that the driver is
+        // taken to be at most 15% slower than a Pro rival, so a slow best lap cannot turn a small gain into a big one.
+        if (inRange && !lostIt && r.isRace && r.phase === 'racing' && this._penaltyLevel() !== 'off') {
+          const fairT = this._refSectionTime(ex.s0, ds, 'pro') * Math.min(1.15, this._playerPaceFactor());
+          const gained = fairT - ex.time;
+          if (fairT > 0 && gained > CUT_GAIN_LIMIT) {
+            const c = this.track.getCornerAtS(ex.s0 + ds * 0.5);
+            const where = c?.short || (c?.dir && c.dir !== 'S' ? c.id : '');
+            this._givePenalty(5, 'limits', null, `CORNER CUT${where ? ` ${where}` : ''}, GAINED ${gained.toFixed(1)}s`);
+          }
+        }
         if (judgeable && !lostIt) {
           const saved = ds - ex.path;
           const shorter = saved >= Math.max(3.0, ds * 0.06);

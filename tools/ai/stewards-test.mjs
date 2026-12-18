@@ -39,3 +39,15 @@ run('low: I move over and put them off the road',0,v(6,50),v(0,50),[-1,0],6,{...
 run('low: I swerve hard and put them off the road',5,v(10,50),v(0,50),[-1,0],10,{...low,out:1});
 run('low: mostly me, but they moved too, they spin',0,v(9,50),v(-2.5,50),[-1,0],11.5,{...low,out:1});
 run('off: crash from behind, 100 km/h',0,v(0,68),v(0,40),[0,-1],28,{level:'off',out:1});
+
+// With a warning first (as the game runs it): the first 5-second crash of a race is only a warning
+{const hit=(s,key,t,closing)=>s.contact(t,key,{yaw:0,vx:0,vz:50+closing},{yaw:0,vx:0,vz:50},{x:0,z:-1},road,closing,closing*.5,'body','body');
+const go=(name,want,wantWarn,crashes)=>{const got=[],warned=[];let now=0;const s=new Stewards(x=>got.push(x),()=>false,k=>warned.push(k));s.setLevel('low');s.reset();
+crashes.forEach(([key,t,closing])=>{for(;now<t;now+=.05)s.tick(now);hit(s,key,t,closing)});for(;now<60;now+=.05)s.tick(now);
+const g=got.reduce((a,b)=>a+b,0);console.log(g===want&&warned.length===wantWarn?'ok  ':'FAIL',name,g,'want',want,'warnings',warned.length,'want',wantWarn)};
+go('warning: first 5 s crash is a warning',0,1,[['a',10,17]]);
+go('warning: the second one costs 5 s',5,1,[['a',10,17],['b',30,17]]);
+go('warning: three of them cost 10 s',10,1,[['a',10,17],['b',25,17],['a',40,17]]);
+go('warning: a big crash first costs 10 s at once',10,0,[['a',10,28]]);
+go('warning: big crash first, then a lighter one is still only warned',10,1,[['a',10,28],['b',30,17]]);
+go('warning: light touches never use it up',0,0,[['a',10,5],['b',30,5]]);}
