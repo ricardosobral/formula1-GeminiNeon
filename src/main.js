@@ -117,7 +117,9 @@ import { F1Physics, COMPOUNDS, bodyPitchForAccel, bodyRollForAccel } from './phy
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld, worldSteps } from './scene/interlagosWorld.js';
-import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS } from './car/carModel.js';
+import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS, setCustomDesign } from './car/carModel.js';
+import { initTabSounds, playTabClick, setUiSoundVolume } from './ui/uiSound.js';
+import { decodeDesign, encodeDesign, optimiseDesign, designSwatch, nearestLivery } from './car/customDesign.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
@@ -163,6 +165,8 @@ const SETUP_PRESETS = {
 // Rows of buttons for the same choice in the main menu, the race setup and the garage
 const PRESET_ROWS = ['setup-preset', 'menu-preset', 'start-preset'];
 /** What "Reset settings" in the Garage goes back to: the values a new player starts with. */
+const CUSTOM_DESIGN_KEY = 'f1_gn_custom_design_v1'; // (the design studio page keeps its design under the same name)
+const TEAM_MATE = 3; // which rival wears the player's own design with them
 const DEFAULT_SETTINGS = {
   handling: 'simfun', aiLevel: 'club', racingLineMode: 'off', tireWearRate: 1, damage: 'off', penalties: DEFAULT_PENALTIES, ghostEnabled: true, radarMode: 'auto',
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
@@ -1061,7 +1065,7 @@ class InterlagosSim {
           code: d.code || 'YOU',
           number: d.number || 12,
           teamName: d.teamName || 'Brasil GP',
-          livery: this._currentLivery || d.livery || 'brasil',
+          livery: this._sharedLivery() || d.livery || 'brasil',
           handling: this.physics?.setup?.handling || 'simfun',
           compound: this.physics?.setup?.compound || 'soft',
           photoURL: profileStore.user?.photoURL || d.portraitUrl || null,
@@ -1139,6 +1143,7 @@ class InterlagosSim {
       this._mpRaceMeta = null;
       this._mpSlotToCar.clear();
       this.ai.restoreDefaultSpecs();
+      this._dressTeamMate();
       this._useWeather(circuitWeather(this.trackId));
       this.stewards.setLevel(this._penaltyLevel());
     }
@@ -1405,7 +1410,8 @@ class InterlagosSim {
     this._syncPillGroup?.('setup-compound', myComp);
     this._syncPillGroup?.('menu-compound', myComp);
 
-    const myLivery = me?.driver?.livery || this._currentLivery || 'silver';
+    // (a player in their own design keeps it on their own screen; the others see the nearest team livery)
+    const myLivery = this._currentLivery === 'custom' ? 'custom' : (me?.driver?.livery || this._currentLivery || 'silver');
     this._currentLivery = myLivery;
     this.carModel.setLivery(myLivery);
 
@@ -1421,6 +1427,7 @@ class InterlagosSim {
     this._mpTxTick = 0;
     this._mpRaceMeta = room.raceMeta || null;
     this.ai.restoreDefaultSpecs();
+    this._dressTeamMate();
 
     document.getElementById('title-overlay')?.classList.add('hidden');
     document.getElementById('race-results')?.classList.add('hidden');
@@ -2848,18 +2855,26 @@ class InterlagosSim {
     };
 
     const setLivery = (val) => {
+      if (val === 'custom' && !this._customDesign) val = 'silver'; // (no design made on this device yet)
       this._currentLivery = val;
       this.carModel.setLivery(val);
+      this._dressTeamMate();
       this._syncPillGroup('start-livery', val);
       this._syncPillGroup('setup-livery', val);
       this._syncPillGroup('menu-livery', val);
       const named = document.querySelector('#menu-livery .active');
       const nameEl = document.getElementById('menu-livery-name');
       if (named && nameEl) nameEl.textContent = named.title;
+      const startName = document.getElementById('start-livery-name');
+      if (named && startName) startName.textContent = named.title;
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
     };
     this._setLiveryUI = setLivery;
+    this._initDesignStudio();
+    // the tab click follows the game's master volume and mute
+    document.addEventListener('click', () => setUiSoundVolume(this.audio?.muted ? 0 : this.audio?.volumes?.master ?? 1), true);
+    initTabSounds();
 
     this._bindPillGroup('start-handling', setHandling);
     this._bindPillGroup('setup-handling', setHandling);
@@ -2881,6 +2896,14 @@ class InterlagosSim {
         b.className = 'pill';
         b.type = 'button';
         b.dataset.val = val;
+        if (id === 'start-helmet') { // race setup: colour chips only, the name is written beside the row
+          b.className = 'pill gs-swatch gs-helmet';
+          b.title = label;
+          b.setAttribute('aria-label', label);
+          b.style.background = d ? `linear-gradient(180deg, ${d.base} 0 46%, ${d.a} 46% 64%, ${d.b} 64% 78%, ${d.base} 78%)` : 'linear-gradient(135deg, #cbd5e1 0 50%, #475569 50%)';
+          row.appendChild(b);
+          continue;
+        }
         if (d) {
           const dot = document.createElement('span');
           dot.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;background:${d.base};box-shadow:0 0 0 2px ${d.a};`;
@@ -2896,6 +2919,8 @@ class InterlagosSim {
       this.carModel.setHelmet(key === 'team' ? null : key);
       this._syncPillGroup('start-helmet', key);
       this._syncPillGroup('setup-helmet', key);
+      const helmetName = document.getElementById('start-helmet-name');
+      if (helmetName) helmetName.textContent = key === 'team' ? 'Team' : HELMET_DESIGNS[key].name;
       try { localStorage.setItem('f1_gn_helmet_v1', key); } catch {}
     };
     this._bindPillGroup('start-helmet', setHelmet);
@@ -4768,7 +4793,7 @@ class InterlagosSim {
         trackLimits: r.trackLimitWarnings || 0,
         contacts: r.contactCount || 0,
         weather: this._currentWeather || 'golden',
-        livery: this._currentLivery || 'brasil',
+        livery: this._sharedLivery() || 'brasil',
         lapTimes: laps.map((lr) => lr.time || 0),
       });
     }
@@ -5079,6 +5104,9 @@ class InterlagosSim {
     const order = ['car', 'assists', 'race', 'livery', 'audio'];
     const switchTab = (tab) => {
       const valid = order.includes(tab) ? tab : 'car';
+      // (a mouse click has already made the sound and marked nothing yet; the number keys come straight here)
+      const viaKey = !document.querySelector('#garage-tabs .g-tab:hover');
+      if (viaKey && this._garageActiveTab && this._garageActiveTab !== valid && !document.getElementById('setup-drawer')?.classList.contains('hidden')) playTabClick();
       this._garageActiveTab = valid;
       document.querySelectorAll('#garage-tabs .g-tab').forEach((b) => {
         b.classList.toggle('active', b.dataset.gtab === valid);
@@ -5363,6 +5391,7 @@ class InterlagosSim {
       aiLevel: this.ai?.difficulty || 'club',
       weather: this._currentWeather || 'golden',
       livery: this._currentLivery || 'brasil',
+      ...(this._customDesign ? { customDesign: encodeDesign(this._customDesign) } : {}),
       compound: s.compound || 'soft',
       racingLineMode: this.racingLineMode || 'off',
       tireWearRate: s.tireWearRate ?? 1,
@@ -5400,6 +5429,122 @@ class InterlagosSim {
     this.hud.showToast('ALL SETTINGS ARE BACK TO DEFAULT', 2.4);
   }
 
+  // ---------------------------------------------------------------- the player's own car design
+
+  /** The livery other people are told about: a player's own design is only painted on their own screen for now. */
+  _sharedLivery() {
+    if (this._currentLivery !== 'custom') return this._currentLivery;
+    return this._customDesign ? nearestLivery(this._customDesign, LIVERIES) : 'silver';
+  }
+
+  /**
+   * In the player's own design, one rival is the team mate and wears it too (the same pictures: no extra cost).
+   * Alone only: online, that car may be another player.
+   */
+  _dressTeamMate() {
+    const mate = this.ai?.cars?.[TEAM_MATE];
+    const spec = this.ai?.defaultSpecs?.[TEAM_MATE];
+    if (!mate || !spec || mate.isRemote || mate.netControlled) return;
+    const own = this._currentLivery === 'custom' && Boolean(this._customDesign);
+    const wear = own ? 'custom' : spec.livery;
+    if (mate.livery !== wear) {
+      mate.livery = wear;
+      mate.model.setLivery(wear);
+    } else if (own) {
+      mate.model.refreshCustomDesign();
+    }
+    mate.team = own ? (this._customDesign.name || spec.team) : spec.team;
+    mate.dotColor = own ? liveryMark('custom') : spec.dotColor;
+  }
+
+  /** Takes a design into use: paints it, shows it in the menus, and (unless told not to) keeps it. */
+  _useCustomDesign(design, { save = true, wear = false } = {}) {
+    const d = setCustomDesign(optimiseDesign(design).design);
+    this._customDesign = d;
+    if (save) { try { localStorage.setItem(CUSTOM_DESIGN_KEY, encodeDesign(d)); } catch {} }
+    const swatch = designSwatch(d);
+    const card = document.getElementById('setup-livery-custom');
+    if (card) {
+      card.classList.remove('hidden');
+      document.getElementById('setup-livery-custom-swatch').style.background = swatch;
+      document.getElementById('setup-livery-custom-name').textContent = d.name;
+    }
+    const pill = document.getElementById('menu-livery-custom');
+    for (const p of [pill, document.getElementById('start-livery-custom')]) {
+      if (p) { p.classList.remove('hidden'); p.style.background = swatch; p.title = d.name; }
+    }
+    if (wear || this._currentLivery === 'custom') {
+      this.carModel.refreshCustomDesign();
+      this._setLiveryUI?.('custom');
+      slimTextures(this.scene);
+    }
+    if (save) this._scheduleCloudSettings();
+  }
+
+  _initDesignStudio() {
+    let saved = null;
+    try { saved = decodeDesign(localStorage.getItem(CUSTOM_DESIGN_KEY)); } catch {}
+    if (saved) this._useCustomDesign(saved, { save: false });
+    document.getElementById('btn-design-studio')?.addEventListener('click', () => this._openDesignStudio());
+
+    window.addEventListener('message', async (e) => {
+      const frame = this._studioFrame;
+      if (!frame || e.origin !== window.location.origin || e.source !== frame.contentWindow) return;
+      const m = e.data || {};
+      const tell = (type, data = {}) => frame.contentWindow.postMessage({ type, ...data }, window.location.origin);
+      if (m.type === 'f1-designer-ready') {
+        const dev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+        const canChat = Boolean(profileStore.user) || dev;
+        tell('f1-designer-init', { design: this._customDesign, canChat, why: 'Sign in to talk to the Team designer.' });
+      } else if (m.type === 'f1-designer-chat') {
+        let status = 0, json = { message: 'The designer cannot be reached.' };
+        try {
+          const token = profileStore.user?.getIdToken ? await profileStore.user.getIdToken() : '';
+          const r = await fetch('/api/designer', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify(m.body || {}),
+          });
+          status = r.status;
+          json = await r.json().catch(() => ({ message: 'The designer could not answer. Please try again.' }));
+        } catch {}
+        if (this._studioFrame === frame) tell('f1-designer-chat-reply', { id: m.id, status, json });
+      } else if (m.type === 'f1-designer-save') {
+        this._useCustomDesign(m.design, { wear: true });
+        this._closeDesignStudio();
+        this.hud.showToast('YOUR DESIGN IS SAVED', 2.4);
+      } else if (m.type === 'f1-designer-close') {
+        this._closeDesignStudio();
+      }
+    });
+  }
+
+  /** The design studio is the car studio page in a frame over the game. Signed-in players only. */
+  _openDesignStudio() {
+    const dev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    if (!profileStore.user && !dev) {
+      this.hud.showToast('SIGN IN TO DESIGN YOUR OWN CAR', 2.6);
+      this._openProfileModal?.('account');
+      return;
+    }
+    if (this.started) { // from the Garage before a session, not in the middle of one
+      this.hud.showToast('FINISH THE SESSION FIRST', 2.2);
+      return;
+    }
+    if (this._studioFrame) return;
+    const frame = document.createElement('iframe');
+    frame.src = '/car-studio.html?designer=1';
+    frame.title = 'Design studio';
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:5000;background:#011947;';
+    document.body.appendChild(frame);
+    this._studioFrame = frame;
+  }
+
+  _closeDesignStudio() {
+    this._studioFrame?.remove();
+    this._studioFrame = null;
+  }
+
   _scheduleCloudSettings() {
     if (this._applyingCloudSettings) return;
     profileStore.scheduleSettingsSync(this._collectAllSettings());
@@ -5425,6 +5570,10 @@ class InterlagosSim {
       }
       if (d.aiLevel && AI_DIFFICULTY[d.aiLevel]) {
         this._setAiDifficultyUI?.(d.aiLevel, false);
+      }
+      if (typeof d.customDesign === 'string') {
+        const fromAccount = decodeDesign(d.customDesign);
+        if (fromAccount) this._useCustomDesign(fromAccount, { save: false });
       }
       if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
         this._setLiveryUI?.(d.livery);
@@ -8265,7 +8414,7 @@ class InterlagosSim {
 
   _loop(nowMs) {
     requestAnimationFrame((t) => this._loop(t));
-    if (this.docHidden) return;
+    if (this.docHidden || this._studioFrame) return; // (the design studio covers the game: one 3D picture at a time)
     const driving = Boolean(this.touch?.active && this.started && !this.paused && !this.menuOpen && !this.replay?.active);
     if (driving !== this._touchShown) {
       this._touchShown = driving;

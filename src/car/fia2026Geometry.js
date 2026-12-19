@@ -661,6 +661,13 @@ export function buildFia2026CockpitRim(bodyGeo = null) {
       nrm.setXYZ(a, x / l, y / l, z / l);
       nrm.setXYZ(b, x / l, y / l, z / l);
     }
+    // The bead's inner face ends in a sharp lower edge, just in front of the black lining. Shaded as a rounded corner
+    // (the average of the face and the underside), that edge mirrored the sky and the sun as a bright hairline right
+    // across the cockpit above the steering wheel. It is shaded as the flat face it belongs to.
+    for (let i = 0; i <= nS; i++) {
+      const a = i * stride + 5, b = i * stride + 6;
+      nrm.setXYZ(b, nrm.getX(a), nrm.getY(a), nrm.getZ(a));
+    }
     // Same along the strip: profile point 0 and point PROF of every ring coincide (the lip is a closed section).
     for (let i = 0; i <= nS; i++) {
       const a = i * stride, b = i * stride + PROF;

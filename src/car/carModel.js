@@ -21,6 +21,7 @@ import { WING_END_GONE, WING_GONE } from './damage.js';
 import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, buildRefRearDeck, FRONT_WING, REAR_WING, easyCurve } from './refShapeParts.js';
 
 import { IS_PHONE } from '../phone.js';
+import { DEFAULT_DESIGN, liveryFromDesign, helmetFromDesign, paintDesignLayers, sanitizeDesign } from './customDesign.js';
 import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf, hasArtwork } from './teamDecals.js';
 
 let _sennaHelmetPromise = null;
@@ -226,7 +227,7 @@ function applyHelmetShellDesign(mat, key) {
 export const LIVERIES = {
   brasil: {
     name: 'Brasil Emerald',
-    design: 'sweep',
+    design: 'brasil', // emerald over a blue underbody, a broad yellow sweep between them, yellow along the fin
     primary: 0x006633,
     secondary: 0xffd000,
     accent: 0x0a399e,
@@ -307,7 +308,7 @@ export const LIVERIES = {
   },
   aston: {
     name: 'British Racing Green',
-    design: 'spine',
+    design: 'amr', // racing green, lime over the sidepod tops breaking into dots, a fin that darkens towards the tail
     primary: 0x004d43,
     secondary: 0xcedc00,
     accent: 0x0b171a,
@@ -322,7 +323,7 @@ export const LIVERIES = {
   },
   alpine: {
     name: 'Azure Pink',
-    design: 'sweep',
+    design: 'a526', // blue front, pink tail behind leaning slashes, black underbody
     primary: 0x006cc2,
     secondary: 0xf472b6,
     accent: 0x111827,
@@ -337,7 +338,7 @@ export const LIVERIES = {
   },
   williams: {
     name: 'Royal Blue',
-    design: 'fade',
+    design: 'fw48', // cobalt blue, a white panel over the rear of the engine cover behind a black slash, fine white and red lines
     primary: 0x004ee0,
     secondary: 0x38bdf8,
     accent: 0x0c1426,
@@ -352,13 +353,13 @@ export const LIVERIES = {
   },
   haas: {
     name: 'Apex White',
-    design: 'split',
+    design: 'vf26', // white, a red swoosh over a black underbody, red roll hoop, black tail
     primary: 0xeef2f6,
-    secondary: 0xef4444,
+    secondary: 0xd4141c,
     accent: 0x111318,
     hexPrimary: '#eef2f6',
     hexPrimaryDark: '#94a3b8',
-    hexSecondary: '#ef4444',
+    hexSecondary: '#d4141c',
     hexAccent: '#111318',
     gloveHex: 0xef4444,
     number: '27',
@@ -421,6 +422,9 @@ export const LIVERIES = {
   },
 };
 
+// The player's own design (see customDesign.js) is one more livery, 'custom', painted from its recipe.
+LIVERIES.custom = liveryFromDesign(DEFAULT_DESIGN);
+
 /** The colour that tells a team apart in a list: the first of its colours that shows on a dark background. */
 export function liveryMark(key) {
   const l = LIVERIES[key] || LIVERIES.silver;
@@ -442,10 +446,11 @@ export const HELMET_DESIGNS = {
   azure: { name: 'Azure', base: '#1677d2', pattern: 'bands', a: '#f472b6', b: '#0c1426', pin: '#f8fafc' },
   lime: { name: 'Racing Lime', base: '#0a4d43', pattern: 'stripe', a: '#cedc00', b: '#f8fafc', pin: '#cedc00' },
 };
+HELMET_DESIGNS.custom = helmetFromDesign(DEFAULT_DESIGN);
 /** The helmet a car wears when its driver has not picked one: one per team, so the grid is not ten identical helmets. */
 const LIVERY_HELMET = {
   brasil: 'classic', crimson: 'rosso', papaya: 'sunset', silver: 'ice', cobalt: 'royal',
-  aston: 'lime', alpine: 'azure', williams: 'ice', haas: 'rosso', sauber: 'stealth', fia2026: 'classic',
+  aston: 'lime', alpine: 'azure', williams: 'ice', haas: 'rosso', sauber: 'stealth', fia2026: 'classic', custom: 'custom',
 };
 
 /**
@@ -458,6 +463,83 @@ export const LIVERY_DESIGNS = {
   fade: 'C - Carbon tail',
   spine: 'D - Racing stripe',
 };
+/**
+ * Makes `design` the 'custom' livery and helmet. Returns the design as the game will show it (checked; the
+ * saving step optimises it first, see optimiseDesign). Cars already wearing it must be told with `car.refreshCustomDesign()`.
+ * The old pictures are thrown away, so there is never more than one custom livery in memory.
+ */
+/**
+ * The rear crash structure as one skin: cross-sections with rounded corners (a superellipse), wide and tall where
+ * it leaves the gearbox, slimmer towards the back, and closed by a rounded end. In the car's frame (z backwards negative).
+ */
+function crashStructureGeometry() {
+  // [z, centre height, half width, half height, roundness (2 = ellipse, higher = squarer)]
+  const sections = [
+    [-2.060, 0.372, 0.118, 0.142, 2.6],
+    [-2.180, 0.360, 0.104, 0.126, 2.8],
+    [-2.330, 0.346, 0.090, 0.110, 3.2],
+    [-2.500, 0.335, 0.078, 0.097, 3.6],
+    [-2.610, 0.330, 0.071, 0.090, 3.8],
+  ];
+  // the end: a quarter-round fillet 2.6 cm deep, then a flat face for the light
+  const [zE, yE, wE, hE, nE] = sections[sections.length - 1];
+  const R = 0.026;
+  for (let k = 1; k <= 4; k++) {
+    const a = (k / 4) * Math.PI * 0.5;
+    sections.push([zE - R * Math.sin(a), yE, wE - R * (1 - Math.cos(a)), hE - R * (1 - Math.cos(a)), nE]);
+  }
+  const N = 36;
+  const pos = [], uv = [], idx = [];
+  sections.forEach(([z, cy, hw, hh, n], i) => {
+    for (let j = 0; j <= N; j++) {
+      const t = (j / N) * Math.PI * 2;
+      const c = Math.cos(t), sn = Math.sin(t);
+      pos.push(Math.sign(c) * Math.abs(c) ** (2 / n) * hw, cy + Math.sign(sn) * Math.abs(sn) ** (2 / n) * hh, z);
+      uv.push((j / N) * 2, i * 0.6);
+    }
+  });
+  const ring = N + 1;
+  for (let i = 0; i < sections.length - 1; i++) {
+    for (let j = 0; j < N; j++) {
+      const a = i * ring + j, b = a + 1, c = a + ring, d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  // flat end face
+  const last = (sections.length - 1) * ring;
+  const centre = pos.length / 3;
+  pos.push(0, yE, zE - R);
+  uv.push(0.5, 0.5);
+  for (let j = 0; j < N; j++) idx.push(last + j, last + j + 1, centre);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // the seam's two columns are the same points: give them the same normal, or a line shows along the beam
+  const nrm = g.attributes.normal;
+  for (let i = 0; i < sections.length; i++) {
+    const a = i * ring, b = a + N;
+    const x = nrm.getX(a) + nrm.getX(b), y = nrm.getY(a) + nrm.getY(b), z = nrm.getZ(a) + nrm.getZ(b);
+    const l = Math.hypot(x, y, z) || 1;
+    nrm.setXYZ(a, x / l, y / l, z / l);
+    nrm.setXYZ(b, x / l, y / l, z / l);
+  }
+  return g;
+}
+
+export function setCustomDesign(design) {
+  const d = sanitizeDesign(design);
+  LIVERIES.custom = liveryFromDesign(d);
+  HELMET_DESIGNS.custom = helmetFromDesign(d);
+  for (const cache of [_liveryTexCache, _decalSheetCache, _wingDecalCache, _fwMainTexCache, _fwFlapTexCache, _helmetTexCache]) {
+    for (const [key, tex] of cache) {
+      if (key === 'custom' || key.startsWith('custom|') || key.startsWith('custom_')) { tex.dispose?.(); cache.delete(key); }
+    }
+  }
+  return d;
+}
+
 let _designPreview = null;
 /** Car studio only: show every team livery in one chosen layout (null = each livery's own). */
 export function setLiveryDesignPreview(design) {
@@ -1708,12 +1790,21 @@ function getLiveryBodyTexture(liveryKey, liv) {
       wash.addColorStop(1, 'rgba(197,202,209,0.95)');
       ctx.fillStyle = wash;
       ctx.fillRect(X0, Y0, X1 - X0, 2048 - Y0);
+      // The fin is a tall, flat panel that gets only a narrow strip of the picture: stars there smeared into upright
+      // bars. It gets a plain wash of silver instead, growing towards the tail like the stars do.
+      const FIN0 = 0.196 * 1024, FIN1 = (0.5 - 0.196) * 1024;
+      const finWash = ctx.createLinearGradient(0, Y0 + 120, 0, Y1);
+      finWash.addColorStop(0, 'rgba(197,202,209,0)');
+      finWash.addColorStop(1, 'rgba(197,202,209,0.9)');
+      ctx.fillStyle = finWash;
+      ctx.fillRect(FIN0, Y0 + 120, FIN1 - FIN0, 2048 - Y0 - 120);
       ctx.fillStyle = liv.hexAccent;
       const DX = 7, DY = 26;
       for (let row = 0, y = Y0; y < 2048 + DY; y += DY * 0.5, row++) {
         const t = Math.min(1, Math.max(0, (y - Y0) / (Y1 - Y0)));
         const ry = 2 + 15 * t * t, rx = ry * 0.27;
         for (let x = X0 + (row % 2 ? DX * 0.5 : 0); x <= X1; x += DX) {
+          if (x > FIN0 && x < FIN1) continue;
           ctx.beginPath(); // a four-pointed star
           ctx.moveTo(x, y - ry); ctx.lineTo(x + rx * 0.3, y - ry * 0.3); ctx.lineTo(x + rx, y); ctx.lineTo(x + rx * 0.3, y + ry * 0.3);
           ctx.lineTo(x, y + ry); ctx.lineTo(x - rx * 0.3, y + ry * 0.3); ctx.lineTo(x - rx, y); ctx.lineTo(x - rx * 0.3, y - ry * 0.3);
@@ -1799,6 +1890,71 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
         }
       }
       stripe([[0.082, 150], [0.088, 520], [0.100, 800], [0.118, 880], [0.132, 920]], 5, liv.hexAccent);
+    } else if (design === 'brasil' || design === 'amr' || design === 'a526' || design === 'fw48' || design === 'vf26') {
+      // K to O: the five liveries that used to share three generic layouts, redrawn for the reshaped body after
+      // descriptions of the 2026 cars (colour blocks and lines only: no lettering).
+      const edge = [[0.020, 40], [0.030, 560], [0.046, 800], [0.070, 880], [0.090, 916], [0.100, 926], [0.060, 942],
+        [0.020, 956], [-0.002, 978], [-0.010, 1045], [-0.016, 1180], [-0.028, 1420], [-0.028, 2048]];
+      const belly = (color) => fill([...edge, [-0.125, 2048], [-0.125, 40]], color);
+      const shift = (pts, du, dy = 0) => pts.map(([u, y]) => [u + du, y + dy]);
+      // round dots that shrink along the car (texture pixels are about four times longer across the body than along it)
+      const dotsAlong = (u0, u1, y0, y1, color) => {
+        ctx.fillStyle = color;
+        for (let y = y0, row = 0; y < y1; y += 14, row++) {
+          const ry = 6.6 * (1 - (y - y0) / (y1 - y0)) ** 0.8;
+          for (let u = u0 + (row % 2 ? 0.0038 : 0); u <= u1; u += 0.0076) {
+            for (const x of [u * 1024, (0.5 - u) * 1024]) { ctx.beginPath(); ctx.ellipse(x, y, ry * 0.3, ry, 0, 0, Math.PI * 2); ctx.fill(); }
+          }
+        }
+      };
+      const noseLine = lineHi.filter(([, y]) => y < 930);
+      if (design === 'brasil') {
+        belly(liv.hexAccent);
+        stripe(shift(edge, 0.013), 26, liv.hexSecondary);
+        stripe(noseLine, 6, liv.hexSecondary);
+        fill([[0.262, 1290], [0.262, 2048], [0.236, 2048], [0.236, 1340]], liv.hexSecondary);
+      } else if (design === 'amr') {
+        // the fin and the top of the engine cover grade from a lighter green to the body's own towards the tail
+        const X0 = 0.150 * 1024, X1 = (0.5 - 0.150) * 1024;
+        const grade = ctx.createLinearGradient(0, 1250, 0, 2048);
+        grade.addColorStop(0, 'rgba(38,150,118,0.85)');
+        grade.addColorStop(1, 'rgba(38,150,118,0)');
+        ctx.fillStyle = grade;
+        ctx.fillRect(X0, 1250, X1 - X0, 798);
+        stripe([[0.150, 1250], [0.150, 2048]], 4, liv.hexSecondary);
+        // lime over the tops of the sidepods, breaking up into dots towards the rear
+        fill([[0.118, 905], [0.132, 920], [0.118, 960], [0.078, 990], [0.074, 1240], [0.036, 1240], [0.036, 1012], [0.052, 986], [0.085, 974]], liv.hexSecondary);
+        dotsAlong(0.039, 0.073, 1246, 1600, liv.hexSecondary);
+        stripe(noseLine, 6, liv.hexSecondary);
+        stripe(lineLo, 5, liv.hexSecondary);
+      } else if (design === 'a526') {
+        belly(liv.hexAccent);
+        const slash = [[0.262, 1620], [0.170, 1685], [0.100, 1760], [0.030, 1870], [-0.028, 1965]];
+        fill([...slash, [-0.028, 2048], [0.262, 2048]], liv.hexSecondary);
+        stripe(shift(slash, 0, -64), 20, liv.hexSecondary);
+        stripe(shift(slash, 0, -112), 8, liv.hexSecondary);
+        stripe(edge, 6, liv.hexSecondary);
+        stripe(noseLine, 5, '#f4f6f8');
+      } else if (design === 'fw48') {
+        belly(liv.hexAccent);
+        const slash = [[0.262, 1530], [0.170, 1595], [0.110, 1670], [0.040, 1790], [-0.028, 1900]];
+        fill([...slash, ...shift(slash, 0, 90).reverse()], liv.hexAccent); // the black break
+        fill([...shift(slash, 0, 90).slice(0, 3), [0.110, 2048], [0.262, 2048]], '#f4f6f8'); // white upper tail
+        stripe(shift(slash, 0, -22), 5, liv.hexSecondary);
+        stripe(lineHi, 5, '#f4f6f8');
+        stripe(shift(lineHi, -0.006), 3, '#e11d2e');
+      } else {
+        belly(liv.hexAccent);
+        stripe(shift(edge, 0.016), 30, liv.hexSecondary);
+        fill([[0.262, 1215], [0.262, 1500], [0.215, 1440], [0.180, 1330], [0.160, 1215]], liv.hexSecondary);
+        const tail = [[0.262, 1760], [0.150, 1850], [0.060, 1960], [0.060, 2048]];
+        fill([...tail, [0.262, 2048]], liv.hexAccent);
+        stripe(shift(tail.slice(0, 3), 0, -14), 8, liv.hexSecondary);
+        if (design === 'vf26') coverInk = '#ffffff';
+      }
+    } else if (design === 'custom') {
+      // The player's own design: its layers, painted with the same tools and in the same places as the team layouts
+      paintDesignLayers(ctx, liv.recipe, { each, trace, stripe, fill, lineHi, lineLo });
     } else if (design === 'spine') {
       // D: a racing stripe down the centre line from nose to tail, with a fine line each side.
       fill([[0.224, 44], [0.224, 2048], [0.262, 2048], [0.262, 44]], liv.hexSecondary);
@@ -1812,7 +1968,7 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
 
     // The lines run on round the underside of the nose tip and meet their twins from the other side, so the tip is
     // finished with fine lines in the team colours (no coloured cap or wedge on the nose).
-    const teamLook = design === 'mcl' || design === 'audi' || design === 'sf' || design === 'rb' || design === 'vcarb';
+    const teamLook = ['mcl', 'audi', 'sf', 'rb', 'vcarb', 'custom', 'brasil', 'amr', 'a526', 'fw48', 'vf26'].includes(design);
     if (!teamLook) stripe([[0.082, 60], [0.070, 34], [0.020, 20], [-0.100, 13], [-0.250, 11]], 8, liv.hexSecondary);
     if (design !== 'fade' && design !== 'w17' && !teamLook) stripe([[0.050, 76], [0.040, 54], [0.000, 42], [-0.110, 35], [-0.250, 33]], 10, liv.hexAccent);
 
@@ -1823,6 +1979,11 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
     ctx.translate(256, 470);
     ctx.rotate(Math.PI);
     ctx.fillStyle = noseInk;
+    if (design === 'custom') {
+      // (a design can paint anything under the number: take the ink from what is really there)
+      const px = ctx.getImageData(256, 470, 1, 1).data;
+      ctx.fillStyle = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2] > 153 ? '#12151b' : '#ffffff';
+    }
     ctx.font = 'italic 900 ' + (design === 'spine' ? 40 : 92) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (!ownNose) ctx.fillText(liv.number, 0, 0);
@@ -3584,18 +3745,18 @@ export class F1CarModel {
       this.chassis.add(exhLining);
     }
 
-    // Rectangular carbon rear FIA crash structure protruding beneath rear wing (Refs 2 & 6!)
-    const crashBox = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.190, 0.52), this.carbonMat));
-    crashBox.position.set(0, 0.336, -2.39);
+    // Rear crash structure: a rounded carbon beam that grows out of the gearbox and tapers to a soft-cornered end
+    // carrying the rain light (after a picture of a 2026 car the owner sent; it used to be a plain square box).
+    const crashBox = this._shadow(new THREE.Mesh(crashStructureGeometry(), this.carbonMat));
     this.chassis.add(crashBox);
 
-    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.120, 0.098, 0.020), deepDuctMat);
-    crashBezel.position.set(0, 0.336, -2.652);
+    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.104, 0.012), deepDuctMat);
+    crashBezel.position.set(0, 0.330, -2.655);
     this.chassis.add(crashBezel);
 
     const rainLight = new THREE.Mesh(this.geos.rainLightOct, this.rainLightMat);
     rainLight.rotation.y = Math.PI;
-    rainLight.position.set(0, 0.336, -2.658);
+    rainLight.position.set(0, 0.330, -2.660);
     this.chassis.add(rainLight);
   }
 
@@ -4746,6 +4907,13 @@ export class F1CarModel {
     const at = open ? 'open' : 'rest';
     if (this.frontFlap2) this.frontFlap2.rotation.x = FRONT_WING.flap2Hinge[at];
     if (this.frontFlap3) this.frontFlap3.rotation.x = FRONT_WING.flap3Hinge[at];
+  }
+
+  /** After setCustomDesign(): repaint this car if it wears the player's own design. */
+  refreshCustomDesign() {
+    if (this.isGhost || this.liveryKey !== 'custom') return;
+    this.helmetKey = null; // (the helmet's key is still 'custom', but its picture is new)
+    this.setLivery('custom');
   }
 
   setLivery(key) {

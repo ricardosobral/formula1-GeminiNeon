@@ -5395,16 +5395,18 @@ kbd {
 }
 .gm-keyhint kbd { margin: 0 2px 0 10px; }
 
-/* ---- step 2: session setup panel ---- */
+/* ---- step 2: session setup panel ----
+   A short table in the home screen's own language: a dim label on the left, the choices as plain words, the chosen
+   one white with the red underline. Teams and helmets are colour chips. It must fit without scrolling. */
 .gm-setup {
   position: absolute;
   right: 40px;
   top: 76px;
-  width: 470px;
-  max-height: calc(100% - 132px);
+  width: 520px;
+  max-height: calc(100% - 116px);
   display: none;
   flex-direction: column;
-  padding: 18px 20px 18px;
+  padding: 18px 24px 20px;
   border-radius: 3px;
   border: 1px solid var(--gm-line);
   border-top: 3px solid var(--gm-accent);
@@ -5430,11 +5432,50 @@ kbd {
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
-  align-content: start;
-  gap: 13px 18px;
-  margin: 16px 0 18px;
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 16px;
 }
-.gm-setup-grid .selector-group { grid-column: 1 / -1; }
+.gs-sec {
+  margin: 12px 0 4px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--gm-line);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: #ffcf1f;
+}
+.gs-sec.hidden { display: none; }
+.gm-setup-grid .selector-group { display: flex; flex-direction: row; align-items: center; gap: 0; min-height: 30px; margin: 0; }
+.gm-setup-grid .selector-group.hidden { display: none; }
+.gm-setup-grid .selector-group > label { flex: 0 0 92px; margin: 0; font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--gm-dim); }
+.gm-setup-grid .pill-row { display: flex; flex-wrap: nowrap; gap: 20px; flex: 0 1 auto; min-width: 0; align-items: center; }
+.gm .gm-setup-grid .pill {
+  flex: none; min-width: 0; height: 30px; padding: 0; border: 0; border-radius: 0; background: none;
+  color: #c3ccd9; font-size: 13px; font-weight: 500; font-style: normal; white-space: nowrap; margin: 0;
+}
+.gm .gm-setup-grid .pill:hover { color: #fff; background: none; }
+.gm .gm-setup-grid .pill.active:not(.gs-swatch):not(.wx-pill) {
+  background: none; color: #fff; font-weight: 800; font-style: normal; margin: 0;
+  text-decoration: underline; text-decoration-color: var(--gm-accent); text-decoration-thickness: 2px; text-underline-offset: 5px;
+}
+.gm .gm-setup-grid .pill-stack { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+.gm .gm-setup-grid .pill-stack .pill-sub { font-size: 10.5px; color: var(--gm-dim); text-decoration: none; display: inline-block; }
+/* colour chips for teams and helmets */
+.gm-setup-grid .gs-swatches { gap: 11px; }
+.gm .gm-setup-grid .gs-swatch { width: 26px; height: 17px; border-radius: 2px; opacity: 0.72; }
+.gm .gm-setup-grid .gs-swatch.gs-helmet { width: 19px; height: 19px; border-radius: 50%; }
+.gm .gm-setup-grid .gs-swatch.hidden { display: none; }
+.gm .gm-setup-grid .gs-swatch:hover { opacity: 1; }
+.gm .gm-setup-grid .gs-swatch.active { opacity: 1; box-shadow: 0 0 0 2px #0b0e14, 0 0 0 3.5px #fff; margin: 0; }
+.gs-name { margin-left: 16px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* weather keeps its small drawn scenes */
+.gm-setup-grid .gs-wx { margin: 6px 0 2px; align-items: flex-start; }
+.gm-setup-grid .gs-wx > label { padding-top: 6px; }
+.gm-setup-grid .gs-wx .pill-row { gap: 10px; flex: 1 1 auto; }
+.gm .gm-setup-grid .pill.wx-pill { flex: 1 1 0; height: auto; padding: 3px 3px 5px; border: 1px solid var(--gm-line); border-radius: 3px; font-size: 11.5px; gap: 4px; }
+.gm .gm-setup-grid .pill.wx-pill.active { border-color: #fff; color: #fff; font-weight: 800; background: rgba(255, 255, 255, 0.06); font-style: normal; margin: 0; }
 .gm[data-mode="race"] .drive-only-group,
 .gm[data-mode="weekend"] .drive-only-group,
 .gm[data-mode="weekend"] #start-grid-opts { display: none; }
@@ -5450,8 +5491,6 @@ kbd {
   font-style: normal;
   font-weight: 600;
 }
-.gm-setup .pill { padding: 7px 12px; font-size: 12px; }
-.gm-setup .pill-stack { padding: 5px 13px; }
 .gm .pill:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.4); transform: none; }
 .gm .pill.active {
   background: #eef1f5;
@@ -5460,6 +5499,7 @@ kbd {
   box-shadow: none;
 }
 .gm .pill.active .pill-sub { color: #3d4654; }
+.gm .gm-setup-grid .pill.active .pill-sub { color: #dbe2ea; }
 .gm .btn-primary {
   width: 100%;
   padding: 14px 24px;
@@ -5749,9 +5789,85 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 
 /* Weather buttons: a picture of the sky above the name (src/ui/weatherArt.js) */
 .pill.wx-pill { display: flex; flex-direction: column; align-items: stretch; gap: 5px; flex: 1 1 0; min-width: 0; padding: 4px 4px 6px; text-align: center; white-space: nowrap; }
-.gm-setup .pill.wx-pill { padding: 4px 4px 6px; }
 .wx-art { display: block; width: 100%; height: 38px; border-radius: 1px 5px 1px 5px; }
 .wx-name { overflow: hidden; text-overflow: ellipsis; }
 .pill.wx-pill:not(.active) .wx-art { opacity: 0.78; }
 .pill.wx-pill:hover .wx-art { opacity: 1; }
 #mp-weather-pills .wx-art, #setup-weather .wx-art { height: 30px; }
+
+/* ==================== GARAGE, in the home screen's language ====================
+   Flat near-black panel, square corners, red top line, white italic title, text tabs with the red underline,
+   and yellow (the home screen's GARAGE button) for whatever is chosen. No green glow, no emoji. */
+.garage-overlay { background: rgba(5, 7, 11, 0.78); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.garage-shell {
+  border-radius: 3px;
+  border: 1px solid var(--gm-line, rgba(255, 255, 255, 0.14));
+  border-top: 3px solid var(--f1-red-bright, #ff1e2d);
+  background: rgba(11, 14, 20, 0.97);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+}
+.garage-header { padding: 14px 24px 0; background: none; border-bottom: 1px solid rgba(255, 255, 255, 0.14); align-items: flex-end; }
+.garage-brand { padding-bottom: 12px; }
+.garage-brand-bar { display: none; }
+.garage-title { font-size: 24px; font-weight: 900; font-style: italic; letter-spacing: 0.2px; text-transform: none; color: #fff; }
+.garage-tabs { gap: 26px; padding: 0; background: none; border: 0; border-radius: 0; margin-right: auto; margin-left: 28px; }
+.g-tab {
+  padding: 10px 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+  color: #93a0b2; font-size: 13px; font-weight: 700; letter-spacing: 0.2px; text-transform: none; margin-bottom: -1px;
+}
+.g-tab:hover { background: none; color: #fff; }
+.g-tab.active { background: none; color: #fff; border-color: transparent; border-bottom-color: var(--f1-red-bright, #ff1e2d); }
+.garage-close { margin-bottom: 10px; border-radius: 3px; }
+.garage-body { padding: 18px 24px; }
+.garage-footer { padding: 12px 24px; background: none; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+
+.garage-overlay .g-card { border-radius: 3px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.10); padding: 12px 16px; }
+.garage-overlay .g-card-title { font-size: 10.5px; letter-spacing: 1.6px; color: #ffc928; }
+.garage-overlay .g-card-sub { color: #93a0b2; }
+.garage-overlay .selector-group label { color: #93a0b2; }
+
+.garage-overlay .pill {
+  border-radius: 3px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none; font-style: normal; font-weight: 600; color: #c3ccd9;
+}
+.garage-overlay .pill:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.4); color: #fff; transform: none; }
+.garage-overlay .pill.active { background: #ffc928; border-color: #ffc928; color: #14171d; font-weight: 800; box-shadow: none; }
+.garage-overlay .pill.active .pill-sub,
+.garage-overlay .pill.active span,
+.garage-overlay .pill.active strong,
+.garage-overlay .g-sound-card.active span { color: #14171d; }
+.garage-overlay .pill.wx-pill.active { background: rgba(255, 201, 40, 0.10); color: #fff; }
+.garage-overlay .pill.hidden { display: none !important; }
+
+.garage-overlay .g-liv-card, .garage-overlay .g-sound-card { border-radius: 3px !important; }
+.garage-overlay .g-liv-swatch { border-radius: 2px; height: 96px; }
+.garage-overlay .g-liv-card.active { background: rgba(255, 201, 40, 0.10); border-color: #ffc928; box-shadow: inset 0 0 0 1px #ffc928; }
+.garage-overlay .g-liv-card.active strong { color: #fff; }
+.garage-overlay .g-liv-card.active span { color: #ffc928; }
+
+.garage-overlay .g-sliders-card .g-sl { border-radius: 3px; }
+.garage-overlay .g-sliders-card .g-sl:hover,
+.garage-overlay .g-sliders-card .g-sl.is-active { background: rgba(255, 201, 40, 0.06); border-color: rgba(255, 201, 40, 0.28); }
+.garage-overlay input[type="range"], .garage-overlay input[type="checkbox"] { accent-color: #ffc928; }
+.garage-overlay .g-key, .garage-overlay .g-keybind-btn, .garage-overlay .g-gamepad-strip, .garage-overlay .g-circuit-banner,
+.garage-overlay .g-zone-chip, .garage-overlay .pm-nano-teaser { border-radius: 3px; }
+.garage-overlay .g-gamepad-strip { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.10); }
+.garage-overlay .g-gamepad-strip strong { color: #ffc928; }
+
+.garage-overlay .btn-acct-ghost { border-radius: 3px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.30); color: #dbe2ea; font-weight: 700; padding: 8px 14px; }
+.garage-overlay .btn-acct-ghost:hover { border-color: #fff; color: #fff; background: transparent; }
+.garage-overlay .btn-primary, .garage-overlay .g-start-race-btn {
+  border-radius: 3px; background: #ffc928; color: #14171d; box-shadow: none; font-style: normal; font-weight: 800; letter-spacing: 1px;
+}
+.garage-overlay .btn-primary:hover, .garage-overlay .g-start-race-btn:hover { background: #ffdb6b; box-shadow: none; transform: none; }
+.garage-overlay .garage-done-btn { padding: 9px 26px !important; font-size: 13px !important; }
+.garage-overlay .pill.wx-pill.active span { color: #fff; }
+.garage-overlay .pill.wx-pill.active { border-color: #ffc928; }
+/* race setup: rows keep their height (they used to squeeze into each other on a low screen) */
+.gm-setup-grid > * { flex-shrink: 0; }
+.gm-setup-grid .wx-art { height: 30px; }
+.gm-setup-grid { margin: 4px 0 12px; }
+.gm-setup-grid .gs-sec { margin: 9px 0 2px; padding-bottom: 4px; }
+.gm-setup-grid .gs-wx { margin: 4px 0 0; }
+.gm-setup-grid .wx-art { height: 26px; }
+.gm-setup { padding-top: 14px; padding-bottom: 16px; }

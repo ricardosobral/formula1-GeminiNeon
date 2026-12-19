@@ -35,6 +35,12 @@ Most recent work, newest first:
    the grip; the driver's body rebuilt as one skin with new belts; roll-hoop intake with a flat lower edge, a
    smooth rim and dark full-height bars.
    Then: T camera and nose cameras as small black wings; slot above the air intake closed.
+   Then (2026-12-19): rear crash structure rounded and tapered; five liveries repainted for the reshaped body
+   (brasil, aston, alpine, williams, haas) and the silver car's smeared stars fixed; race setup panel rebuilt as a
+   short table that fits without scrolling; Garage restyled like the home screen; a click when changing tabs.
+   Published with it: the bright hairline under the cockpit's edge removed, and the design studio (own car
+   design, click the car to paint it, Team designer chat). The Team designer needs `ANTHROPIC_API_KEY` set in Vercel by the
+   owner; it has never been run against the real API.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -52,6 +58,9 @@ Most recent work, newest first:
 
 ### Open items
 
+- **Design studio:** the Team designer has never answered for real (no API key here): the request's shape is
+  untested. Not tried: with sign-in, saving to the account, a phone, a picture upload, the team mate seen on
+  track (only its state was checked), the number on the engine cover against a dark tail (it can be dark on dark).
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
 - **Not tried by hand:** the warning before the first penalty, the 2 s corner-cut rule, the softer barrier contact, and the
@@ -124,6 +133,7 @@ npm run build
 | Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js` (`silverstoneScenery.js`: landmarks in one mesh), `monacoCity.js` |
 | Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
 | Display and menu | `src/ui/hud.js`, `mainMenu.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
+| Own car design | `src/car/customDesign.js` (recipe, checks, painter), `designStudio.js` (studio panel, in `car-studio.html?designer=1`), `api/designer.js` (Team designer), `_initDesignStudio` and `_useCustomDesign` in `src/main.js` |
 | Phones | `src/phone.js`, `src/input/touchControls.js` |
 | Sign-in and saved data | `src/services/profileStore.js`, `firebase.js`, `firestore.rules` |
 
@@ -163,9 +173,40 @@ time against the player's best; at the line the lap time, its three sectors (bes
 lap. In a race it adds the gaps to the cars ahead and behind, taken from the same numbers as the position panel. It replaced
 the lap toasts. The first crossing after a standing start says "LAP 1 STARTED".
 
+**Menus' look.** The home screen sets it, and the owner likes it: flat near-black panels, square corners, a red top
+line, white italic titles, dim labels, choices as plain words with the chosen one white and underlined in red, and
+yellow (`#ffc928`, the home GARAGE button) for the main button or the chosen option. No green glow, no rounded
+neon pills, no emoji in tabs. The race setup panel (`.gm-setup`, rows `label + .pill-row`, teams and helmets as
+colour chips with the name beside them) must fit WITHOUT scrolling at 1280x720 and on a phone held sideways:
+measure `.gm-setup-grid` (`scrollHeight` against `clientHeight`) after adding a row. The Garage's look is one
+block at the end of `style.css` ("GARAGE, in the home screen's language") laid over the older rules.
+Changing tab clicks (`src/ui/uiSound.js`): any `.g-tab`, `.pm-tab`, `.gm-board-tab` or `[role="tab"]`; a new kind
+of tab needs adding to `TABS` there. It follows the master volume.
+
 **Weather buttons** (`src/ui/weatherArt.js`). Each has a small drawn scene above its name (SVG made in code, no
 emoji, no picture files): race setup, Garage and the online room. Change a button's name with `setWeatherPillName`,
 not `textContent`, or the picture is lost. A new weather needs a scene in `SCENES`.
+
+**Own car design** (Garage, livery tab: DESIGN STUDIO). A design is a small recipe (`customDesign.js`):
+base colour, finish (gloss, satin, matte: no metallic or mirror, the owner's rule), wing colour, number, up to six
+layers from a fixed list of shapes and patterns, and a helmet. It is the livery `custom`: `setCustomDesign` puts it
+in `LIVERIES.custom` and `HELMET_DESIGNS.custom` and throws the old pictures away, and the team painter draws its
+layers (`paintDesignLayers`). So it uses the same textures and materials as any livery: no extra draw calls
+(measured, 60 frames a second either way), and there is no way to put words, logos or pictures on a car. New
+looks are new layer types there, never free drawing. `optimiseDesign` runs before saving (drops unseen layers,
+keeps six, enlarges patterns that would shimmer, fixes an unreadable helmet) and the studio tells the player what
+it changed. Kept in the browser (`f1_gn_custom_design_v1`) and in the account's `settings.customDesign`.
+In the studio the player CLICKS THE CAR to paint it (`pickAt` in `designStudio.js`): the helmet, the wings, or the
+body, where the paint under the click is read from the body's own picture and matched to the base or a layer
+(`paintAt`), and a card of round paints opens beside the click (shape, size and finish as chips). The owner asked
+for this instead of dropdowns ("feels very corporate, this is a game"): no `<select>` in the studio.
+The studio is the car studio page in a frame over the game (the game stops drawing meanwhile); they talk by
+`postMessage` (list at the top of `designStudio.js`). The Team designer (`api/designer.js`, a Vercel function; in
+development Vite serves the same code) asks Claude for a recipe as strict JSON and checks it with the same code;
+it needs sign-in (checked with Firebase) and `ANTHROPIC_API_KEY`, and allows 30 messages a player a day, counted
+in the function's memory only. Without a key or sign-in the Paint shop tab still works. Alone, rival number 3
+(`TEAM_MATE`) wears the design too. Online, others see the nearest team livery (`_sharedLivery`): designs are
+not sent to other players yet, and the multiplayer server only knows team liveries.
 
 **Team artwork** (`SHEETS` in `src/car/teamDecals.js`). A livery with a whole sheet has lettering on every panel
 (`teamSheetOf`). A partial one, such as the papaya car (`mcl`: only the Gemini mark on the engine cover, which is silver for
@@ -247,6 +288,9 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   `fia2026Geometry.js`). The inside is `buildCockpitLining`: a wall straight down from the outline and a floor, one
   mesh, unlit black (lit or glossy, the wall in front of the wheel mirrored the sky as a pale panel).
   Check from T-CAM and COCKPIT on a bright car (papaya or Faenza White), not a dark one.
+- The bead's inner face ends in a sharp lower edge in front of the lining. It is shaded as part of the flat face
+  (`conformingRim`, the loop that copies normal 5 to 6): shaded as a rounded corner it mirrored sky and sun as a
+  bright hairline across the cockpit above the steering wheel ("annoying line"). Raising the lining does not help.
 - The driver's hands (`src/car/driverHand.js`) are ONE continuous skin a hand, always black (the owner's choice).
   The hand is described as a solid (rounded bones for fingers, knuckles, palm and thumb that melt into one another),
   the wheel's grip and plate are carved out of it with 1 mm to spare, and a skin is drawn over the rest (`skinOf`),
@@ -301,6 +345,14 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
 - The cockpit lining's wall must reach the bead all the way round. Behind the driver's head the body rises towards
   the air intake; with a lower height limit than the bead's, the wall stopped 10 cm short there and one could see
   out through the back of the car (the body has no inside faces). Look into the opening from the front and above.
+- Liveries are painted in [u, y] on the body's picture (`getLiveryBodyTexture`). The fin and the top of the engine
+  cover get only a narrow strip of it: small repeated shapes there (stars, dots, scales) smear into upright bars.
+  Use plain colour or a gradient on the fin (u above about 0.2) and keep patterns on the flanks. Check every
+  livery after reshaping the body: a contact sheet from `car-studio.html` (`__CAR_STUDIO__.captureDataUrl`).
+  Brasil, aston, alpine, williams and haas have their own layouts now (designs `brasil`, `amr`, `a526`, `fw48`,
+  `vf26`), drawn after written descriptions of the 2026 cars: colour blocks and lines, no new lettering.
+- The rear crash structure is one rounded, tapering skin (`crashStructureGeometry`), after a picture the owner
+  sent; it was a square box ("a bit squared").
 - Mirror arms (`addArm` in `carModel.js`): blades swept along a curve, built point by point for each side, with
   their feet measured from the body mesh and sunk into it. They used to be boxes turned towards their far end: the
   turn differed left and right, and one started 5 cm above the body ("goes nowhere", "not the same on each side").

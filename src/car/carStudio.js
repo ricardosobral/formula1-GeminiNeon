@@ -576,6 +576,18 @@ window.__CAR_STUDIO__ = {
 if (params.get('nohelmet') === '1' && car.helmetGrp) car.helmetGrp.visible = false;
 setView(initView);
 
+// The Garage's design studio: this page with a panel for designing your own car (see designStudio.js)
+if (params.get('designer') === '1') {
+  import('./designStudio.js').then((m) => m.startDesigner({
+    car,
+    setView,
+    renderNow,
+    setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); },
+    camera: () => activeCam,
+    dom: renderer.domElement,
+  }));
+}
+
 function animate() {
   requestAnimationFrame(animate);
   if (!['grid6', 'grid10', 'sheet1', 'sheet2', 'sheet3'].includes(currentView) && activeCam === perspCam) {

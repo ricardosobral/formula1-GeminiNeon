@@ -102,35 +102,37 @@
             <button id="btn-setup-back" class="gm-back">‹ BACK</button>
             <div id="gm-setup-title" class="gm-setup-title">Race setup</div>
           </div>
-          <div class="mode-grid gm-setup-grid">
-            <div class="selector-group selector-full drive-only-group">
-              <label>TRACK TRAFFIC</label>
+          <div class="gm-setup-grid">
+            <div class="gs-sec drive-only-group race-sec">The session</div>
+            <div class="selector-group drive-only-group">
+              <label>Traffic</label>
               <div class="pill-row" id="start-session">
                 <button class="pill gm-hide" data-val="race">Grand Prix (10 Cars)</button>
                 <button class="pill" data-val="trackday">With AI cars</button>
                 <button class="pill" data-val="timetrial">Empty track with ghost</button>
               </div>
             </div>
-            <div class="selector-group selector-full race-only-group" id="start-race-opts">
-              <label>RACE DISTANCE</label>
+            <div class="gs-sec race-only-group">The race</div>
+            <div class="selector-group race-only-group" id="start-race-opts">
+              <label>Distance</label>
               <div class="pill-row" id="start-laps">
-                <button class="pill" data-val="3">3 Laps</button>
-                <button class="pill active" data-val="5">5 Laps</button>
-                <button class="pill" data-val="10">10 Laps</button>
-                <button class="pill" data-val="18">18 Laps</button>
-                <button class="pill" data-val="36">36 Laps</button>
+                <button class="pill" data-val="3">3 laps</button>
+                <button class="pill active" data-val="5">5</button>
+                <button class="pill" data-val="10">10</button>
+                <button class="pill" data-val="18">18</button>
+                <button class="pill" data-val="36">36</button>
               </div>
             </div>
-            <div class="selector-group selector-full race-only-group" id="start-grid-opts">
-              <label>GRID POSITION</label>
+            <div class="selector-group race-only-group" id="start-grid-opts">
+              <label>You start</label>
               <div class="pill-row" id="start-grid">
                 <button class="pill" data-val="0">P1 Pole</button>
                 <button class="pill active" data-val="4">P5 Midfield</button>
                 <button class="pill" data-val="9">P10 Back</button>
               </div>
             </div>
-            <div class="selector-group selector-full rivals-only-group" id="start-ai-opts">
-              <label>AI DIFFICULTY</label>
+            <div class="selector-group rivals-only-group" id="start-ai-opts">
+              <label>Rivals</label>
               <span id="start-ai-desc" class="gm-hide"></span>
               <div class="pill-row" id="start-ai">
                 <button class="pill pill-stack" data-val="rookie"><span>Rookie</span><small class="pill-sub mono">~1:22</small></button>
@@ -139,15 +141,24 @@
                 <button class="pill pill-stack" data-val="legend"><span>Legend</span><small class="pill-sub mono">~1:07</small></button>
               </div>
             </div>
+            <div class="selector-group gs-wx">
+              <label>Weather</label>
+              <div class="pill-row" id="start-weather">
+                <button class="pill" data-val="afternoon">São Paulo Sun</button>
+                <button class="pill active" data-val="golden">Golden Hour</button>
+                <button class="pill" data-val="overcast">Overcast GP</button>
+              </div>
+            </div>
+            <div class="gs-sec">The car</div>
             <div class="selector-group">
-              <label>HANDLING MODEL</label>
+              <label>Handling</label>
               <div class="pill-row" id="start-handling">
                 <button class="pill active" data-val="simfun">Sim-Fun</button>
                 <button class="pill" data-val="pro">Pro Sim</button>
               </div>
             </div>
             <div class="selector-group">
-              <label>CAR SETUP</label>
+              <label>Setup</label>
               <div class="pill-row" id="start-preset">
                 <button class="pill" data-val="highdf">High downforce</button>
                 <button class="pill" data-val="balanced">Balanced</button>
@@ -155,37 +166,32 @@
               </div>
             </div>
             <div class="selector-group">
-              <label>CAR DAMAGE</label>
+              <label>Damage</label>
               <div class="pill-row" id="start-damage">
-                <button class="pill active" data-val="off">No damage</button>
-                <button class="pill" data-val="low">Low damage</button>
-                <button class="pill" data-val="high">High damage</button>
+                <button class="pill active" data-val="off">None</button>
+                <button class="pill" data-val="low">Low</button>
+                <button class="pill" data-val="high">High</button>
               </div>
             </div>
             <div class="selector-group">
-              <label>WEATHER / TIME</label>
-              <div class="pill-row" id="start-weather">
-                <button class="pill" data-val="afternoon">São Paulo Sun</button>
-                <button class="pill active" data-val="golden">Golden Hour</button>
-                <button class="pill" data-val="overcast">Overcast GP</button>
+              <label>Team</label>
+              <div class="pill-row gs-swatches" id="start-livery">
+                <button class="pill gs-swatch" data-val="brasil" title="Brasil Emerald" aria-label="Brasil Emerald" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></button>
+                <button class="pill gs-swatch" data-val="crimson" title="Scuderia Red" aria-label="Scuderia Red" style="background:linear-gradient(125deg,#990610 0%,#d90a17 50%,#f3f4f6 50%,#f3f4f6 64%,#18181b 64%,#18181b 100%)"></button>
+                <button class="pill gs-swatch" data-val="papaya" title="Papaya Gold" aria-label="Papaya Gold" style="background:linear-gradient(125deg,#cc5f00 0%,#ff7a00 56%,#22d3ee 56%,#22d3ee 59%,#11151d 59%,#11151d 100%)"></button>
+                <button class="pill gs-swatch active" data-val="silver" title="Silver Arrow" aria-label="Silver Arrow" style="background:linear-gradient(125deg,#050607 0%,#0b0d10 52%,#00d2be 52%,#00d2be 56%,#c5cad1 56%,#8b929b 100%)"></button>
+                <button class="pill gs-swatch" data-val="cobalt" title="Midnight Bull" aria-label="Midnight Bull" style="background:linear-gradient(125deg,#070c20 0%,#0e183b 52%,#facc15 52%,#facc15 57%,#dc2626 57%,#dc2626 62%,#0e183b 62%,#070c20 100%)"></button>
+                <button class="pill gs-swatch" data-val="sauber" title="Titan Lava" aria-label="Titan Lava" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></button>
+                <button class="pill gs-swatch" data-val="bulls" title="Faenza White" aria-label="Faenza White" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></button>
+                <button class="pill gs-swatch" data-val="fia2026" title="FIA 2026 Concept" aria-label="FIA 2026 Concept" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></button>
+                <button class="pill gs-swatch hidden" data-val="custom" id="start-livery-custom" title="My Design" aria-label="My design"></button>
               </div>
+              <span id="start-livery-name" class="gs-name">Silver Arrow</span>
             </div>
-            <div class="selector-group selector-full">
-              <label>LIVERY</label>
-              <div class="pill-row" id="start-livery">
-                <button class="pill" data-val="brasil">Brasil Emerald</button>
-                <button class="pill" data-val="crimson">Scuderia Red</button>
-                <button class="pill" data-val="papaya">Papaya Gold</button>
-                <button class="pill active" data-val="silver">Silver Arrow</button>
-                <button class="pill" data-val="cobalt">Midnight Bull</button>
-                <button class="pill" data-val="sauber">Titan Lava</button>
-                <button class="pill" data-val="bulls">Faenza White</button>
-                <button class="pill" data-val="fia2026">FIA 2026</button>
-              </div>
-            </div>
-            <div class="selector-group selector-full">
-              <label>HELMET</label>
-              <div class="pill-row" id="start-helmet"></div>
+            <div class="selector-group">
+              <label>Helmet</label>
+              <div class="pill-row gs-swatches" id="start-helmet"></div>
+              <span id="start-helmet-name" class="gs-name">Team</span>
             </div>
           </div>
           <div class="gm-setup-foot">
@@ -222,6 +228,7 @@
               <button class="pill gm-yc-swatch" data-val="sauber" title="Titan Lava" aria-label="Titan Lava" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></button>
               <button class="pill gm-yc-swatch" data-val="bulls" title="Faenza White" aria-label="Faenza White" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></button>
               <button class="pill gm-yc-swatch" data-val="fia2026" title="FIA 2026 Concept" aria-label="FIA 2026 Concept" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></button>
+              <button class="pill gm-yc-swatch hidden" data-val="custom" id="menu-livery-custom" title="My Design" aria-label="My design"></button>
             </div>
             <span id="menu-livery-name" class="gm-yc-team">Silver Arrow</span>
           </div>
@@ -704,17 +711,16 @@
           <div class="garage-brand">
             <div class="garage-brand-bar"><span class="s-g"></span><span class="s-y"></span><span class="s-b"></span></div>
             <div>
-              <div class="garage-eyebrow mono">RACE ENGINEER • LIVE TELEMETRY TUNING</div>
-              <h2 id="garage-title" class="garage-title">GARAGE <span class="accent">SETUP HUB</span></h2>
+              <h2 id="garage-title" class="garage-title">Garage</h2>
             </div>
           </div>
 
           <nav class="garage-tabs" id="garage-tabs" aria-label="Garage Setup Sections">
-            <button class="g-tab active" data-gtab="car"><span>🏎</span> Car &amp; Tires</button>
-            <button class="g-tab" data-gtab="assists"><span>🎮</span> Assists &amp; Keys</button>
-            <button class="g-tab" data-gtab="race"><span>🏁</span> Race &amp; Track</button>
-            <button class="g-tab" data-gtab="livery"><span>🎨</span> Livery</button>
-            <button class="g-tab" data-gtab="audio"><span>🔊</span> Audio</button>
+            <button class="g-tab active" data-gtab="car">Car &amp; Tires</button>
+            <button class="g-tab" data-gtab="assists">Assists &amp; Keys</button>
+            <button class="g-tab" data-gtab="race">Race &amp; Track</button>
+            <button class="g-tab" data-gtab="livery">Livery</button>
+            <button class="g-tab" data-gtab="audio">Audio</button>
           </nav>
 
           <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / U)">✕</button>
@@ -1149,6 +1155,19 @@
                   <strong>FIA 2026 Concept</strong>
                   <span class="mono">#26 • FIA TECHNICAL SPEC</span>
                 </button>
+                <button class="pill g-liv-card hidden" data-val="custom" id="setup-livery-custom">
+                  <div class="g-liv-swatch" id="setup-livery-custom-swatch"></div>
+                  <strong id="setup-livery-custom-name">My Design</strong>
+                  <span class="mono">YOUR OWN DESIGN</span>
+                </button>
+              </div>
+
+              <div class="pm-nano-teaser g-nano-banner" style="margin-top:12px;">
+                <div>
+                  <strong>DESIGN STUDIO: your own car and helmet</strong>
+                  <p id="design-studio-note">Tell the Team designer what you want, add pictures for inspiration, or mix the paint yourself. Your team mate races in it too.</p>
+                </div>
+                <button id="btn-design-studio" class="btn-acct-ghost" type="button">OPEN DESIGN STUDIO →</button>
               </div>
 
               <div class="g-card-head" style="margin:14px 0 4px;">
@@ -1234,7 +1253,7 @@
             <button type="button" id="btn-reset-all" class="btn-acct-ghost garage-reset" title="Put every setting back to how the game comes. Lap times, race history and your car's look stay.">↺ RESET SETTINGS</button>
             <button id="btn-garage-profile" class="btn-acct-ghost" type="button">🏆 PROFILE &amp; HISTORY</button>
             <button id="btn-garage-replay" class="btn-acct-ghost hidden" type="button">📺 REPLAY (V)</button>
-            <button id="btn-garage-done" class="btn-primary garage-done-btn" type="button">✓ DONE &amp; BACK TO TRACK</button>
+            <button id="btn-garage-done" class="btn-primary garage-done-btn" type="button">DONE</button>
           </div>
         </footer>
       </div>
