@@ -52,6 +52,12 @@ Most recent work, newest first:
    (Arrows right-hand with R-Shift boost & / aero, WASD left-hand) and a live interactive QWERTY + Arrow keyboard map;
    Online Multiplayer overlay (`#mp-overlay`) redesigned in the flat near-black / red-line / yellow-CTA Home & Garage
    language, mounted on `document.body`, with compact 2-column race setup and restyled waiting room.
+   Local working tree (built & verified locally, not yet pushed to `main` as of this doc update): floating 3-letter
+   driver name tags enabled for AI cars as well as online players (`src/net/nameTags.js`); redundant Garage "Race &
+   Track" tab removed (Garage is now 5 tabs `1–5`; solo Penalties moved to Assists & Keys); synchronous `<head>`
+   stage/`--ui-scale` pre-computation in `index.html` and deferred framed reveal in `car-studio.html` / `carStudio.js`
+   / `designStudio.js` eliminating startup & studio resize jumps; Lap 2 "Overtake Mode Enabled" toast removed;
+   Fullscreen `Esc` locked via `navigator.keyboard.lock(['Escape'])` in `src/ui/fullscreen.js` (Chrome/Edge/Brave).
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -69,13 +75,22 @@ Most recent work, newest first:
 
 ### Open items
 
-- **Design studio:** the Team designer has never answered for real (no API key here): the request's shape is
-  untested. Not tried: with sign-in, saving to the account, a phone, a picture upload, the team mate seen on
-  track (only its state was checked), the number on the engine cover against a dark tail (it can be dark on dark).
+- **Design studio:** the Team designer was run live by the owner with `GEMINI_API_KEY` (answered cleanly and generated a
+  themed livery + emblems, declining real brand logos/character art per its recipe & prompt rules). The owner wants to
+  explore letting the Team designer draw custom logos/graphics itself (three options discussed: AI-generated sanitized
+  SVG/`Path2D` vector decals, AI image generation, or direct local PNG/SVG decal upload; no choice made yet). Still not
+  tested: on a phone, picture upload end-to-end, live window resize inside the studio, the team mate seen on track
+  (only its state was checked), and the number on the engine cover against a dark tail (it can be dark on dark).
+- **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` (in local working tree) could not be tested in
+  headless windows (they reject fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore
+  Keyboard Lock (an automatic `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
+- **Multiplayer redesign:** live Cloud Run connection (`GCP CLOUD RUN LIVE`) and waiting-room/setup layout were verified
+  visually, but a full 2-player online race with the new `#mp-overlay` has not been driven end-to-end.
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
   board need it. Posting a time while signed in has not been tested.
-- **Not tried by hand:** the warning before the first penalty, the 2 s corner-cut rule, the softer barrier contact, and the
-  new cockpit on a phone. Bridges were checked by their numbers and two pictures, not by driving every circuit.
+- **Not tried by hand:** the warning before the first penalty, the 2 s corner-cut rule, the softer barrier contact, the
+  new cockpit on a phone, AI name tags across a full race, and Lap 1 → Lap 2 without the Overtake toast. Bridges were
+  checked by their numbers and two pictures, not by driving every circuit.
 - **Penalties have not been tried by real people online.** The limits may need adjusting.
   Computer-driven cars are never penalised, and there are no collision penalties outside races.
 - **Imola and Interlagos** have not been matched to real map data and onboard video. The owner said references for
@@ -86,7 +101,6 @@ Most recent work, newest first:
 - **iPhone:** the game was reported unusable on one; memory was the likely cause and has been cut. There is no record of
   a confirmed cause, and no test on a real phone by an AI.
 - Circuit switching still has hitches, mostly about 30 ms, now and then up to about 100 ms.
-- `README.md` is partly out of date: it still describes a single circuit, and not the newer features.
 
 ## Rules from the owner
 
@@ -142,8 +156,8 @@ npm run build
 | Qualifying | `src/race/qualifying.js` |
 | Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js`, `barrierLine.js` (where the barriers stand) |
 | Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js` (`silverstoneScenery.js`: landmarks in one mesh), `monacoCity.js` |
-| Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
-| Display and menu | `src/ui/hud.js`, `mainMenu.js`, `garagePreview.js` (blank-canvas Livery & Helmet showrooms), `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
+| Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`, `nameTags.js` (AI + online 3-letter tags); `server/index.js`, `server/protocol.js` |
+| Display and menu | `src/ui/hud.js`, `mainMenu.js`, `garagePreview.js` (blank-canvas Livery & Helmet showrooms), `keyboardLayout.js` (visual Controls map & one-hand presets), `fullscreen.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
 | Own car design | `src/car/customDesign.js` (recipe, checks, painter), `designStudio.js` (studio panel, in `car-studio.html?designer=1`), `api/designer.js` (Team designer), `_initDesignStudio` and `_useCustomDesign` in `src/main.js` |
 | Phones | `src/phone.js`, `src/input/touchControls.js` |
 | Sign-in and saved data | `src/services/profileStore.js`, `firebase.js`, `firestore.rules` |
@@ -159,7 +173,7 @@ phones the old circuit is removed first, because there is no memory for two. New
 deliberately not synced through the account. A room's weather applies only to that race.
 
 **Penalties.** A setting, `PENALTY_LEVELS` in `src/race/stewards.js`: off, low (the default) or high. Alone it is the
-player's choice (Garage, Race & Track); online it is the room's, and a server that does not send one means low. The owner
+player's choice (Garage → Assists & Keys); online it is the room's, and a server that does not send one means low. The owner
 found the rules too strict twice ("racing incidents should not count"), so do not tighten low. By closing speed, low / high:
 +10 s from 24 / 15 m/s; +5 s from 15 / 9 m/s; from 9 / 5 m/s +5 s only if the other car then spins or leaves the road; +5 s for
 shedding 15 / 9 m/s by pushing the car ahead (using it as a brake). A speed difference along the road counts against the car
@@ -195,16 +209,36 @@ Choosing an option must not move anything: the chosen word keeps its weight and 
 and a rival level and its lap time are one word under one underline ("Club~1:15"). The owner asked for both.
 Changing tab clicks (`src/ui/uiSound.js`): any `.g-tab`, `.pm-tab`, `.gm-board-tab` or `[role="tab"]`; a new kind
 of tab needs adding to `TABS` there. It follows the master volume.
-The Garage has six tabs (`1–6`: Car & Tires, Assists & Keys, Race & Track, Livery, Helmet, Audio). Opening Garage
-pauses and darkens the underlying screen (home orbit, race, or replay), mounts `#setup-drawer` on `document.body` so
-it maximizes cleanly to fill the browser viewport, and skips background rendering while open. On the Livery and Helmet
-tabs (`src/ui/garagePreview.js`), the main loop renders only the live 3D car or isolated helmet onto a blank dark
-studio canvas with horizontal scroll-snap carousels and a promoted Design Studio card; `carModel.root` and `helmetGrp`
-are restored seamlessly on exit or tab change.
+The Garage has five tabs (`1–5`: Car & Tires, Assists & Keys, Livery, Helmet, Audio; the redundant Race & Track tab was
+removed locally, moving solo Penalties into Assists & Keys). Opening Garage pauses and darkens the underlying screen
+(home orbit, race, or replay), mounts `#setup-drawer` on `document.body` so it sizes cleanly with outer padding (up to
+1440×860) and a 2×2 Car & Tires tuning grid, and skips background rendering while open. On the Livery and Helmet tabs
+(`src/ui/garagePreview.js`), the main loop renders only the live 3D car or isolated helmet onto a blank dark studio
+canvas with horizontal scroll-snap carousels and a promoted Design Studio card; `carModel.root` and `helmetGrp` are
+restored seamlessly on exit or tab change. Home & Race Setup Team/Helmet quick-select rows use horizontal swatch strips
+with `‹`/`›` arrows and include all saved custom liveries and independent custom helmets (`custom:<id>`). The session
+setup panels (Just drive / Race / Full weekend) omit duplicate car settings (keeping Sim-Fun / Pro Sim) for roomier
+controls. The Controls modal (`src/ui/keyboardLayout.js`) includes a One-Hand Friendly accessibility banner (`Arrows`
+right-hand with `R-Shift` boost & `/` aero; `WASD` left-hand) and a live interactive QWERTY + Arrow keyboard diagram.
+Online Multiplayer (`#mp-overlay`) shares the exact same flat near-black / red-line / yellow-CTA design language and is
+also mounted on `document.body`.
+
+**Startup sizing (zero resize jump).** In `index.html`, a synchronous inline `<head>` script pre-computes `--stage-w`,
+`--stage-h`, and `--ui-scale` before `style.css` loads, matching `_computeStageSize()` and `resize()` in `src/main.js`
+(including phone/touch detection) so menus paint at their final scale from Frame 1. Similarly, `car-studio.html`
+synchronously marks `html.is-designer`, paints `#0b0f17`, hides dev `#hud`/`#label`, and keeps the canvas and studio UI
+hidden until `designStudio.js` mounts, frames the car, receives `f1-designer-init`, and sets `html.designer-ready`;
+`carStudio.js` defers its first render in designer mode and routes window resize synchronously through `frameCar()`.
+
+**Driver name tags** (`src/net/nameTags.js`). Floating 3-letter broadcast tags appear above both AI rivals and online
+players (toggled with `J` / `Driver Names` in `src/input/keyBindings.js`).
 
 **Full screen** (`src/ui/fullscreen.js`). Any button with class `fs-toggle` switches it (home screen dock, pause
 menu), and Alt+Enter; F is taken by the frame counter. Hidden where the browser cannot do it (iPhone Safari).
-The switch itself was never seen working by an AI: the test windows refuse or lack full screen.
+When entering full screen, it calls `navigator.keyboard?.lock?.(['Escape'])` (unlocked on exit) so Chrome/Edge/Brave
+users can tap `Esc` once to open/close menus without leaving full screen (holding `Esc` or pressing `Alt+Enter` still
+exits); `src/main.js` clears `'Escape'` from `this.keys` on `fullscreenchange` so held-Esc exits never leave the key
+stuck. The switch itself was never seen working by an AI: the test windows refuse or lack full screen.
 
 **Weather buttons** (`src/ui/weatherArt.js`). Each has a small drawn scene above its name (SVG made in code, no
 emoji, no picture files): race setup, Garage and the online room. Change a button's name with `setWeatherPillName`,
@@ -397,7 +431,8 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   Brasil, aston, alpine, williams and haas have their own layouts now (designs `brasil`, `amr`, `a526`, `fw48`,
   `vf26`), drawn after written descriptions of the 2026 cars: colour blocks and lines, no new lettering.
 - The rear crash structure is one rounded, tapering skin (`crashStructureGeometry`), after a picture the owner
-  sent; it was a square box ("a bit squared").
+  sent; it was a square box ("a bit squared"). Keep its triangle winding outward and the rear bezel sealed so it never
+  renders transparent from behind.
 - Mirror arms (`addArm` in `carModel.js`): blades swept along a curve, built point by point for each side, with
   their feet measured from the body mesh and sunk into it. They used to be boxes turned towards their far end: the
   turn differed left and right, and one started 5 cm above the body ("goes nowhere", "not the same on each side").
@@ -444,6 +479,17 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   early; in Silverstone it runs wide at Club although the game's own test driver does not.
 - To match another circuit to reality, follow Monaco and Monza: road line from OpenStreetMap, speeds and gears from an
   onboard video, then kerbs, walls and scenery. Check that a video really shows the circuit it is said to.
+
+**UI & overlays**
+- `#game-stage` uses `transform: translateZ(0)`, which makes it a containing block for `position: fixed` descendants.
+  Full-viewport modals and frames (`#setup-drawer`, `#mp-overlay`, Design Studio `<iframe>`) must be mounted directly
+  on `document.body` so they are never clipped to the 16:9 stage.
+- Horizontal scroll strips (`.strip-track`, `.g-carousel-track`) need `position: relative` so `el.offsetLeft` measures
+  relative to the track when auto-centering the active chip/card.
+- Keep the inline `<head>` pre-scale script in `index.html` strictly in sync with `_computeStageSize()` and `uiScale` in
+  `src/main.js` so menus never flash at `1.0` scale and jump after boot.
+- In Design Studio (`designStudio.js` / `carStudio.js`), always call `setView(name, { silent: true })`, then
+  `frameCar()`, then `renderNow()` — an unsilenced `setView()` clears view offset/zoom and flashes an un-framed car.
 
 **Phones**
 - Keep memory low: about 300 MB, down from 800. New large canvas textures must go through `slimTextures`.
