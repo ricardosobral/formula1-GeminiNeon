@@ -5871,3 +5871,15 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .gm-setup-grid .gs-wx { margin: 4px 0 0; }
 .gm-setup-grid .wx-art { height: 26px; }
 .gm-setup { padding-top: 14px; padding-bottom: 16px; }
+
+/* Choosing an option must not move anything: the chosen word keeps the weight and width it had, and is marked
+   by colour and the red underline only (bold made it wider and pushed its neighbours along). */
+.gm .gm-setup-grid .pill,
+.gm .gm-setup-grid .pill.active:not(.gs-swatch):not(.wx-pill),
+.gm .gm-setup-grid .pill.wx-pill.active,
+.gm .gm-yc .pill,
+.gm .gm-yc .pill.active:not(.gm-yc-swatch) { font-weight: 600; }
+/* rival level and its lap time read as one word, under one unbroken underline */
+.gm .gm-setup-grid .pill-stack { display: inline-block; gap: 0; line-height: 30px; }
+.gm .gm-setup-grid .pill-stack > span,
+.gm .gm-setup-grid .pill-stack .pill-sub { display: inline; }

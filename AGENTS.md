@@ -180,6 +180,8 @@ neon pills, no emoji in tabs. The race setup panel (`.gm-setup`, rows `label + .
 colour chips with the name beside them) must fit WITHOUT scrolling at 1280x720 and on a phone held sideways:
 measure `.gm-setup-grid` (`scrollHeight` against `clientHeight`) after adding a row. The Garage's look is one
 block at the end of `style.css` ("GARAGE, in the home screen's language") laid over the older rules.
+Choosing an option must not move anything: the chosen word keeps its weight and width (never bold on active),
+and a rival level and its lap time are one word under one underline ("Club~1:15"). The owner asked for both.
 Changing tab clicks (`src/ui/uiSound.js`): any `.g-tab`, `.pm-tab`, `.gm-board-tab` or `[role="tab"]`; a new kind
 of tab needs adding to `TABS` there. It follows the master volume.
 
