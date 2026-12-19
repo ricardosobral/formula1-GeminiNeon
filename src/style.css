@@ -5798,15 +5798,30 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 /* ==================== GARAGE, in the home screen's language ====================
    Flat near-black panel, square corners, red top line, white italic title, text tabs with the red underline,
    and yellow (the home screen's GARAGE button) for whatever is chosen. No green glow, no emoji. */
-.garage-overlay { background: rgba(5, 7, 11, 0.78); backdrop-filter: none; -webkit-backdrop-filter: none; }
+#title-overlay.drawer-open {
+  filter: brightness(0.32);
+  pointer-events: none;
+  transition: filter 0.18s ease;
+}
+.garage-overlay {
+  padding: clamp(8px, 1.4vmin, 20px);
+  background: rgba(3, 5, 9, 0.88);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
 .garage-shell {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  transform: none;
   border-radius: 3px;
   border: 1px solid var(--gm-line, rgba(255, 255, 255, 0.14));
   border-top: 3px solid var(--f1-red-bright, #ff1e2d);
   background: rgba(11, 14, 20, 0.97);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.82);
 }
-.garage-header { padding: 14px 24px 0; background: none; border-bottom: 1px solid rgba(255, 255, 255, 0.14); align-items: flex-end; }
+.garage-header { padding: 14px clamp(16px, 2dvw, 28px) 0; background: none; border-bottom: 1px solid rgba(255, 255, 255, 0.14); align-items: flex-end; flex-shrink: 0; }
 .garage-brand { padding-bottom: 12px; }
 .garage-brand-bar { display: none; }
 .garage-title { font-size: 24px; font-weight: 900; font-style: italic; letter-spacing: 0.2px; text-transform: none; color: #fff; }
@@ -5818,8 +5833,36 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .g-tab:hover { background: none; color: #fff; }
 .g-tab.active { background: none; color: #fff; border-color: transparent; border-bottom-color: var(--f1-red-bright, #ff1e2d); }
 .garage-close { margin-bottom: 10px; border-radius: 3px; }
-.garage-body { padding: 18px 24px; }
-.garage-footer { padding: 12px 24px; background: none; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.garage-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: clamp(12px, 1.8dvh, 22px) clamp(16px, 2dvw, 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+@supports not (scrollbar-color: auto) {
+  .garage-body::-webkit-scrollbar { width: 8px; }
+  .garage-body::-webkit-scrollbar-track { background: transparent; }
+  .garage-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 3px; }
+}
+.garage-footer { padding: 12px clamp(16px, 2dvw, 28px); background: none; border-top: 1px solid rgba(255, 255, 255, 0.14); flex-shrink: 0; }
+.garage-overlay .g-pane { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; }
+.garage-overlay #g-pane-livery,
+.garage-overlay #g-pane-helmet { flex: 1 1 0; }
+.garage-overlay .g-grid-car,
+.garage-overlay .g-grid-2,
+.garage-overlay .g-grid-race { flex: 1 0 auto; gap: clamp(14px, 1.6dvw, 24px); }
+.garage-overlay .g-col { gap: clamp(10px, 1.3dvh, 16px); }
+.garage-overlay .g-sliders-card { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: space-between; }
+.garage-overlay .g-car-svg { max-width: clamp(300px, 28dvw, 460px); max-height: clamp(270px, 44dvh, 480px); }
+.garage-overlay .g-svg-track-wrap { flex: 1 1 auto; }
+.garage-overlay .g-track-svg { max-height: clamp(235px, 40dvh, 460px); }
+.garage-overlay .g-audio-wrap { flex: 1 0 auto; gap: clamp(14px, 1.8dvh, 22px); }
 
 .garage-overlay .g-card { border-radius: 3px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.10); padding: 12px 16px; }
 .garage-overlay .g-card-title { font-size: 10.5px; letter-spacing: 1.6px; color: #ffc928; }
@@ -5883,3 +5926,493 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .gm .gm-setup-grid .pill-stack { display: inline-block; gap: 0; line-height: 30px; }
 .gm .gm-setup-grid .pill-stack > span,
 .gm .gm-setup-grid .pill-stack .pill-sub { display: inline; }
+
+/* ==================== GARAGE: LIVERY & HELMET SHOWROOM CAROUSELS ==================== */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Blank dark canvas behind Garage when Livery or Helmet showroom is active (no track distraction) */
+.garage-overlay.is-studio-tab {
+  background: #070a0f;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Keep the 6 Garage tabs on a single scrollable row (never wrap onto two rows) */
+.garage-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  gap: 22px;
+}
+.garage-tabs::-webkit-scrollbar { display: none; }
+.garage-tabs .g-tab { flex: none; white-space: nowrap; scroll-snap-align: start; }
+
+.g-showroom {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.4dvh, 16px);
+}
+
+.g-showroom-top {
+  flex: 1 1 0;
+  min-height: 260px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(292px, 23dvw, 376px);
+  gap: clamp(14px, 1.5dvw, 22px);
+  align-items: stretch;
+}
+
+/* Blank-canvas 3D live preview stage */
+.g-stage {
+  position: relative;
+  min-height: 260px;
+  height: 100%;
+  background: #0b0f17;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.g-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.g-stage-canvas.is-dragging { cursor: grabbing; }
+
+.g-stage-meta {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.g-stage-num {
+  padding: 4px 8px;
+  background: rgba(11, 15, 23, 0.84);
+  border: 1px solid rgba(255, 201, 40, 0.55);
+  border-radius: 2px;
+  color: #ffc928;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+
+.g-stage-name {
+  display: block;
+  font-size: 18px;
+  font-weight: 900;
+  font-style: italic;
+  color: #fff;
+  line-height: 1.1;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
+}
+
+.g-stage-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+  color: #93a0b2;
+}
+
+.g-stage-views {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 4px;
+  z-index: 2;
+}
+
+.g-view-btn {
+  min-width: 34px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+  background: rgba(11, 15, 23, 0.78);
+  color: #93a0b2;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.g-view-btn:hover { color: #fff; border-color: rgba(255, 255, 255, 0.42); }
+.g-view-btn.active {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+  border-bottom: 2px solid var(--f1-red-bright, #ff1e2d);
+  background: rgba(255, 255, 255, 0.08);
+}
+.g-view-btn:focus-visible,
+.g-arrow-btn:focus-visible,
+.g-nav-btn:focus-visible,
+.g-carousel-track .pill:focus-visible {
+  outline: 2px solid #ffc928;
+  outline-offset: 2px;
+}
+
+.g-stage-arrows {
+  position: absolute;
+  inset: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.g-arrow-btn {
+  pointer-events: auto;
+  width: 38px;
+  height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 3px;
+  background: rgba(11, 15, 23, 0.74);
+  color: #e2e8f0;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.g-arrow-btn:hover {
+  background: rgba(255, 201, 40, 0.16);
+  border-color: #ffc928;
+  color: #fff;
+}
+
+.g-stage-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: rgba(147, 160, 178, 0.78);
+  pointer-events: none;
+}
+
+/* Promoted Design Studio card (and Helmet right-hand info panel) */
+.g-studio-promo {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 201, 40, 0.34);
+  border-top: 3px solid #ffc928;
+  border-radius: 3px;
+}
+
+.g-helmet-side {
+  border-color: rgba(255, 255, 255, 0.12);
+  border-top: 3px solid var(--f1-red-bright, #ff1e2d);
+}
+
+.g-studio-eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.8px;
+  color: #ffc928;
+}
+
+.g-studio-heading {
+  margin: 4px 0 8px;
+  font-size: 20px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.2px;
+  color: #fff;
+  line-height: 1.15;
+}
+
+.g-studio-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: #b7c2d1;
+}
+
+.g-studio-points {
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #dbe2ea;
+}
+.g-studio-points li {
+  position: relative;
+  padding-left: 13px;
+}
+.g-studio-points li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  background: #ffc928;
+}
+
+.g-studio-saved {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  background: rgba(255, 201, 40, 0.08);
+  border: 1px solid rgba(255, 201, 40, 0.35);
+  border-radius: 2px;
+}
+.g-studio-saved.hidden { display: none; }
+.g-studio-saved-swatch {
+  width: 34px;
+  height: 22px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.g-studio-saved-lbl {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.2px;
+  color: #ffc928;
+}
+.g-studio-saved strong {
+  display: block;
+  font-size: 12.5px;
+  color: #fff;
+  font-weight: 800;
+}
+
+.g-studio-actions {
+  margin-top: auto;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.g-studio-cta {
+  width: 100%;
+  padding: 11px 14px !important;
+  font-size: 12.5px !important;
+  text-align: center;
+  letter-spacing: 0.9px;
+}
+
+.g-studio-secondary {
+  width: 100%;
+  text-align: center;
+  font-size: 11.5px;
+}
+
+/* Helmet colour chips inside right panel */
+.g-hlm-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.g-hlm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  font-size: 10.5px;
+  color: #c3ccd9;
+}
+.g-hlm-chip i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+/* Native horizontal scroll-snap carousel strip */
+.g-carousel-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.g-carousel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.g-carousel-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93a0b2;
+  letter-spacing: 0.8px;
+}
+
+.g-carousel-nav {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.g-nav-btn {
+  width: 30px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  color: #dbe2ea;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.g-nav-btn:hover { border-color: #ffc928; color: #fff; background: rgba(255, 201, 40, 0.12); }
+
+.g-carousel-track {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+  padding: 2px 2px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .g-carousel-track { scroll-behavior: smooth; }
+}
+
+.garage-overlay .g-liv-slide,
+.garage-overlay .g-hlm-slide {
+  flex: 0 0 156px;
+  scroll-snap-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 7px;
+  text-align: left;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-top: 2px solid transparent;
+  color: #c3ccd9;
+  cursor: pointer;
+}
+
+.garage-overlay .g-liv-slide .g-liv-swatch {
+  height: 48px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.garage-overlay .g-hlm-slide .g-hlm-swatch {
+  position: relative;
+  height: 48px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.g-hlm-visor {
+  position: absolute;
+  right: 8px;
+  top: 14px;
+  width: 34px;
+  height: 15px;
+  border-radius: 2px 8px 4px 2px;
+  background: linear-gradient(135deg, #0c121b 0%, #3b4f66 65%, #111827 100%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.g-slide-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.g-slide-foot strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e6ecf4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.g-slide-foot span {
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  color: #93a0b2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.garage-overlay .g-liv-slide.active,
+.garage-overlay .g-hlm-slide.active {
+  background: rgba(255, 201, 40, 0.11);
+  border-color: #ffc928;
+  border-top: 3px solid #ffc928;
+  color: #fff;
+}
+.garage-overlay .g-liv-slide.active strong,
+.garage-overlay .g-hlm-slide.active strong { color: #fff; font-weight: 700; }
+.garage-overlay .g-liv-slide.active span,
+.garage-overlay .g-hlm-slide.active span { color: #ffc928; }
+
+@media (max-width: 860px) {
+  .garage-overlay #g-pane-livery,
+  .garage-overlay #g-pane-helmet { flex: 1 0 auto; }
+  .g-showroom-top { flex: 0 0 auto; min-height: 0; grid-template-columns: 1fr; }
+  .g-stage { min-height: 220px; height: 240px; }
+  .g-studio-points { display: none; }
+}
+@media (max-height: 540px) {
+  .garage-overlay { padding: 6px; }
+  .garage-header { padding: 8px 14px 0; }
+  .garage-title { font-size: 19px; }
+  .garage-body { padding: 10px 14px; }
+  .garage-footer { padding: 8px 14px; }
+  .garage-overlay #g-pane-livery,
+  .garage-overlay #g-pane-helmet { flex: 1 0 auto; }
+  .g-showroom-top { flex: 0 0 auto; min-height: 200px; }
+  .g-stage { min-height: 190px; }
+}

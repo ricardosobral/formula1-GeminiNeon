@@ -7,7 +7,7 @@
  * All lettering and emblems are drawn here in code. Nothing is copied from a model, a photograph or a logo file.
  */
 import * as THREE from 'three';
-import { sponsorsOf } from './customDesign.js';
+import { sponsorsOf, marksOf } from './customDesign.js';
 
 export const SHEET_W = 2048;
 export const SHEET_H = 896;
@@ -442,8 +442,58 @@ const SPONSOR_ART = {
   visa: (ctx, w, h, ink) => word(ctx, 'VISA', w * 0.50, h * 0.50, h * 0.66, { weight: 900, style: 'italic', color: ink, wide: 1.15, maxW: w * 0.7 }),
   att: (ctx, w, h, ink) => word(ctx, 'AT&T', w * 0.50, h * 0.50, h * 0.62, { weight: 600, color: ink, maxW: w * 0.7 }),
 };
+// Emblems for made-up sponsors: plain shapes in a box 100 high, centred on (0, 0). Nobody's logo.
+const EMBLEMS = {
+  shield: (g) => { g.fill(new Path2D('M-37 -50 H37 V-2 C37 24 19 40 0 50 C-19 40 -37 24 -37 -2 Z')); },
+  badge: (g) => { // a seven-pointed star on a disc, as on a police badge
+    g.beginPath();
+    for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2 - Math.PI / 2, r = k % 2 ? 30 : 50; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    g.closePath(); g.fill();
+    g.save(); g.globalCompositeOperation = 'destination-out'; g.beginPath(); g.arc(0, 0, 17, 0, Math.PI * 2); g.lineWidth = 5; g.stroke(); g.restore();
+  },
+  star: (g) => { g.beginPath(); for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2 - Math.PI / 2, r = k % 2 ? 21 : 50; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); g.fill(); },
+  ring: (g) => { g.beginPath(); g.arc(0, 0, 40, 0, Math.PI * 2); g.lineWidth = 16; g.stroke(); },
+  diamond: (g) => { g.beginPath(); g.moveTo(0, -50); g.lineTo(42, 0); g.lineTo(0, 50); g.lineTo(-42, 0); g.closePath(); g.fill(); },
+  wings: (g) => { for (const s of [-1, 1]) { g.save(); g.scale(s, 1); g.fill(new Path2D('M4 6 C30 -34 62 -40 92 -30 C78 -24 72 -14 74 -6 C62 -12 54 -6 54 4 C44 -4 36 2 36 12 C26 4 14 4 4 20 Z')); g.restore(); } },
+  bolt: (g) => { g.fill(new Path2D('M12 -50 L-30 6 H-4 L-14 50 L30 -10 H4 Z')); },
+  crown: (g) => { g.fill(new Path2D('M-46 34 L-50 -24 L-24 4 L0 -36 L24 4 L50 -24 L46 34 Z')); },
+  tower: (g) => { for (const [x, w, top] of [[-48, 18, -4], [-27, 16, -30], [-8, 18, -50], [13, 15, -22], [31, 17, -38]]) g.fillRect(x, top, w, 50 - top); },
+};
+const MARK_FONT = {
+  block: { weight: 900 }, italic: { weight: 800, style: 'italic' }, serif: { weight: 700, font: 'Georgia, "Times New Roman", serif' },
+  stencil: { weight: 900, font: 'Impact, "Arial Narrow", "Helvetica Neue", sans-serif', wide: 1.08 }, rounded: { weight: 900, font: ROUND }, wide: { weight: 700, wide: 1.4 },
+};
+/** A made-up sponsor (see cleanMark in customDesign.js) about the middle of a panel w wide and h high. */
+function drawMark(ctx, m, w, h, ink) {
+  const color = m.color || ink, look = MARK_FONT[m.style] || MARK_FONT.block;
+  const hasEmblem = m.emblem !== 'none' && EMBLEMS[m.emblem];
+  const eh = h * 0.66, ew = hasEmblem ? eh * (m.emblem === 'wings' ? 1.9 : 1) : 0, gap = hasEmblem ? h * 0.10 : 0;
+  const size = h * (m.sub ? 0.44 : 0.58), subSize = h * 0.20;
+  const roomW = w * 0.88 - ew - gap;
+  ctx.save();
+  ctx.font = `${look.style || ''} ${look.weight} ${size}px ${look.font || SANS}`;
+  const tw = Math.min(roomW, ctx.measureText(m.text).width * (look.wide || 1));
+  ctx.restore();
+  const total = ew + gap + tw, x0 = (w - total) / 2;
+  if (m.plate) {
+    const px = Math.max(0, x0 - h * 0.12), pw = Math.min(w, total + h * 0.24), r = h * 0.10;
+    ctx.fillStyle = m.plate; ctx.beginPath(); ctx.roundRect(px, h * 0.08, pw, h * 0.84, r); ctx.fill();
+  }
+  if (hasEmblem) {
+    ctx.save();
+    ctx.translate(x0 + ew / 2, h * 0.50); ctx.scale(eh / 100, eh / 100);
+    if (m.emblem === 'wings') ctx.scale(0.98, 0.98);
+    ctx.fillStyle = ctx.strokeStyle = m.emblemColor || color;
+    EMBLEMS[m.emblem](ctx);
+    ctx.restore();
+  }
+  const tx = x0 + ew + gap + tw / 2;
+  word(ctx, m.text, tx, h * (m.sub ? 0.40 : 0.51), size, { ...look, color, maxW: tw });
+  if (m.sub) word(ctx, m.sub, tx, h * 0.76, subSize, { weight: 700, color, wide: 1.15, maxW: tw });
+}
+
 /** Does this livery (a player's own design) carry sponsors? Then its sheet has to be sharp. */
-export const hasSponsors = (liv) => Object.keys(sponsorsOf(liv?.recipe)).length > 0;
+export const hasSponsors = (liv) => Object.keys(sponsorsOf(liv?.recipe)).length + Object.keys(marksOf(liv?.recipe)).length > 0;
 
 /** The team's own sheet, if its livery has a whole one (lettering all over the car). */
 export const teamSheetOf = (design) => (SHEETS[design]?.frontPlate ? SHEETS[design] : null);
@@ -474,10 +524,12 @@ export function paintDecalSheet(design, liv, scale, plain) {
   }
   // a player's own design: its sponsors, on the panels the race number does not use
   const pale = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6; };
+  const how = liv.recipe?.sponsorInk;
+  const ink = how === 'light' ? '#ffffff' : how === 'dark' ? '#12151b' : pale(liv.hexPrimary || '#000000') ? '#12151b' : '#ffffff';
+  const marks = marksOf(liv.recipe);
+  for (const [place, m] of Object.entries(marks)) at(place, (g, w, h) => drawMark(g, m, w, h, ink));
   for (const [place, key] of Object.entries(sponsorsOf(liv.recipe))) {
-    const how = liv.recipe.sponsorInk;
-    const ink = how === 'light' ? '#ffffff' : how === 'dark' ? '#12151b' : pale(liv.hexPrimary) ? '#12151b' : '#ffffff';
-    at(place, (g, w, h) => SPONSOR_ART[key](g, w, h, ink));
+    if (!marks[place]) at(place, (g, w, h) => SPONSOR_ART[key](g, w, h, ink));
   }
   if (!team || !team.frontPlate) {
     // [panel, centre across and down, size]: the same places and sizes as before the sheet existed

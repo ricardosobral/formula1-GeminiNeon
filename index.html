@@ -210,6 +210,7 @@
             <button id="btn-menu-replay" class="gm-pause-item hidden" title="Watch the replay (V)">REPLAY</button>
             <button id="btn-pause-setup" class="gm-pause-item"><span>GARAGE &amp; CAR SETUP</span><kbd>U</kbd></button>
             <button id="btn-pause-controls" class="gm-pause-item"><span>CONTROLS</span></button>
+            <button id="btn-pause-fullscreen" class="gm-pause-item fs-toggle"><span>FULL SCREEN</span><kbd>Alt+Enter</kbd></button>
             <button id="btn-pause-mp" class="gm-pause-item"><span>MULTIPLAYER</span></button>
             <button id="btn-pause-exit" class="gm-pause-item gm-pause-danger"><span>EXIT TO MAIN MENU</span></button>
           </div>
@@ -263,6 +264,7 @@
         <div class="gm-dock">
           <button id="btn-menu-setup" class="gm-dock-btn" title="Car setup, assists, livery, audio &amp; keybindings (U)">GARAGE</button>
           <button id="btn-open-controls" class="gm-dock-btn" title="Driving keys &amp; keyboard layout">CONTROLS</button>
+          <button id="btn-menu-fullscreen" class="gm-dock-btn fs-toggle" title="Cover the whole screen (Alt+Enter)">FULL SCREEN</button>
         </div>
         <div class="gm-keyhint mono"><kbd>←</kbd><kbd>→</kbd> circuit <kbd>Enter</kbd> select <kbd>Esc</kbd> back</div>
 
@@ -715,12 +717,13 @@
             </div>
           </div>
 
-          <nav class="garage-tabs" id="garage-tabs" aria-label="Garage Setup Sections">
-            <button class="g-tab active" data-gtab="car">Car &amp; Tires</button>
-            <button class="g-tab" data-gtab="assists">Assists &amp; Keys</button>
-            <button class="g-tab" data-gtab="race">Race &amp; Track</button>
-            <button class="g-tab" data-gtab="livery">Livery</button>
-            <button class="g-tab" data-gtab="audio">Audio</button>
+          <nav class="garage-tabs" id="garage-tabs" role="tablist" aria-label="Garage Setup Sections">
+            <button type="button" class="g-tab active" id="g-tab-car" role="tab" aria-selected="true" data-gtab="car">Car &amp; Tires</button>
+            <button type="button" class="g-tab" id="g-tab-assists" role="tab" aria-selected="false" data-gtab="assists">Assists &amp; Keys</button>
+            <button type="button" class="g-tab" id="g-tab-race" role="tab" aria-selected="false" data-gtab="race">Race &amp; Track</button>
+            <button type="button" class="g-tab" id="g-tab-livery" role="tab" aria-selected="false" data-gtab="livery">Livery</button>
+            <button type="button" class="g-tab" id="g-tab-helmet" role="tab" aria-selected="false" data-gtab="helmet">Helmet</button>
+            <button type="button" class="g-tab" id="g-tab-audio" role="tab" aria-selected="false" data-gtab="audio">Audio</button>
           </nav>
 
           <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / U)">✕</button>
@@ -1107,86 +1110,196 @@
             </div>
           </section>
 
-          <!-- TAB 4: LIVERY & GARAGE -->
-          <section class="g-pane hidden" id="g-pane-livery">
-            <div class="g-livery-wrap">
-              <div class="g-card-head" style="margin-bottom:4px;">
-                <span class="g-card-title">SELECT CONSTRUCTOR CHASSIS LIVERY</span>
-                <span class="mono g-card-sub">UPDATES LIVE 3D CAR INSTANTLY</span>
-              </div>
-              <div class="g-livery-grid" id="setup-livery">
-                <button class="pill g-liv-card" data-val="brasil">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></div>
-                  <strong>Brasil Emerald</strong>
-                  <span class="mono">#12 • INTERLAGOS WORKS</span>
-                </button>
-                <button class="pill g-liv-card" data-val="crimson">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#990610 0%,#d90a17 50%,#f3f4f6 50%,#f3f4f6 64%,#18181b 64%,#18181b 100%)"></div>
-                  <strong>Scuderia Red</strong>
-                  <span class="mono">#16 • MARANELLO ROSSO</span>
-                </button>
-                <button class="pill g-liv-card" data-val="papaya">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#cc5f00 0%,#ff7a00 56%,#22d3ee 56%,#22d3ee 59%,#11151d 59%,#11151d 100%)"></div>
-                  <strong>Papaya Gold</strong>
-                  <span class="mono">#04 • WOKING AERO</span>
-                </button>
-                <button class="pill g-liv-card active" data-val="silver">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#050607 0%,#0b0d10 52%,#00d2be 52%,#00d2be 56%,#c5cad1 56%,#8b929b 100%)"></div>
-                  <strong>Silver Arrow</strong>
-                  <span class="mono">#63 • BRACKLEY PETRONAS</span>
-                </button>
-                <button class="pill g-liv-card" data-val="cobalt">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#070c20 0%,#0e183b 52%,#facc15 52%,#facc15 57%,#dc2626 57%,#dc2626 62%,#0e183b 62%,#070c20 100%)"></div>
-                  <strong>Midnight Bull</strong>
-                  <span class="mono">#1 • MILTON KEYNES NAVY</span>
-                </button>
-                <button class="pill g-liv-card" data-val="sauber">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></div>
-                  <strong>Titan Lava</strong>
-                  <span class="mono">#5 • TITANIUM &amp; RED</span>
-                </button>
-                <button class="pill g-liv-card" data-val="bulls">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></div>
-                  <strong>Faenza White</strong>
-                  <span class="mono">#30 • WHITE &amp; ROYAL BLUE</span>
-                </button>
-                <button class="pill g-liv-card" data-val="fia2026">
-                  <div class="g-liv-swatch" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></div>
-                  <strong>FIA 2026 Concept</strong>
-                  <span class="mono">#26 • FIA TECHNICAL SPEC</span>
-                </button>
-                <button class="pill g-liv-card hidden" data-val="custom" id="setup-livery-custom">
-                  <div class="g-liv-swatch" id="setup-livery-custom-swatch"></div>
-                  <strong id="setup-livery-custom-name">My Design</strong>
-                  <span class="mono">YOUR OWN DESIGN</span>
-                </button>
-              </div>
-
-              <div class="pm-nano-teaser g-nano-banner" style="margin-top:12px;">
-                <div>
-                  <strong>DESIGN STUDIO: your own car and helmet</strong>
-                  <p id="design-studio-note">Tell the Team designer what you want, add pictures for inspiration, or mix the paint yourself. Your team mate races in it too.</p>
+          <!-- TAB 4: LIVERY SHOWROOM & DESIGN STUDIO -->
+          <section class="g-pane hidden" id="g-pane-livery" role="tabpanel" aria-labelledby="g-tab-livery">
+            <div class="g-showroom">
+              <div class="g-showroom-top">
+                <!-- Blank-canvas live 3D car preview -->
+                <div class="g-stage">
+                  <canvas id="garage-livery-canvas" class="g-stage-canvas" aria-label="3D car livery preview"></canvas>
+                  <div class="g-stage-meta">
+                    <span id="g-liv-active-num" class="g-stage-num mono">#63</span>
+                    <div>
+                      <strong id="g-liv-active-name" class="g-stage-name">Silver Arrow</strong>
+                      <span id="g-liv-active-sub" class="g-stage-sub mono">BRACKLEY PETRONAS</span>
+                    </div>
+                  </div>
+                  <div class="g-stage-views" id="g-liv-views" role="group" aria-label="Camera angles">
+                    <button type="button" class="g-view-btn active" data-view="hero" aria-pressed="true">3/4</button>
+                    <button type="button" class="g-view-btn" data-view="side" aria-pressed="false">Side</button>
+                    <button type="button" class="g-view-btn" data-view="front" aria-pressed="false">Front</button>
+                    <button type="button" class="g-view-btn" data-view="rear" aria-pressed="false">Rear</button>
+                    <button type="button" class="g-view-btn" data-view="top" aria-pressed="false">Top</button>
+                  </div>
+                  <div class="g-stage-arrows">
+                    <button type="button" id="btn-liv-prev" class="g-arrow-btn" aria-label="Previous livery">‹</button>
+                    <button type="button" id="btn-liv-next" class="g-arrow-btn" aria-label="Next livery">›</button>
+                  </div>
+                  <span class="g-stage-hint mono">DRAG TO ROTATE</span>
                 </div>
-                <button id="btn-design-studio" class="btn-acct-ghost" type="button">OPEN DESIGN STUDIO →</button>
+
+                <!-- Promoted Design Studio card -->
+                <aside class="g-studio-promo" aria-label="Design Studio">
+                  <div class="g-studio-eyebrow mono">DESIGN STUDIO</div>
+                  <h3 class="g-studio-heading">Build Your Own Car</h3>
+                  <p id="design-studio-note" class="g-studio-copy">Describe any theme to the Team designer, drop in inspiration photos, or click the car to paint panels and sponsors yourself. Your team mate races in it too.</p>
+                  <ul class="g-studio-points">
+                    <li>AI Team designer chat + web theme research</li>
+                    <li>Click-to-paint bodywork, wings, helmet &amp; sponsors</li>
+                    <li>Saved to your profile for solo &amp; team mate</li>
+                  </ul>
+                  <div id="g-studio-saved-row" class="g-studio-saved hidden">
+                    <span id="g-studio-saved-swatch" class="g-studio-saved-swatch"></span>
+                    <div>
+                      <span class="g-studio-saved-lbl mono">SAVED DESIGN</span>
+                      <strong id="g-studio-saved-name">My Design</strong>
+                    </div>
+                  </div>
+                  <div class="g-studio-actions">
+                    <button id="btn-design-studio" class="btn-primary g-studio-cta" type="button">OPEN DESIGN STUDIO →</button>
+                    <button id="btn-design-studio-new" class="btn-acct-ghost g-studio-secondary hidden" type="button">+ NEW DESIGN</button>
+                  </div>
+                </aside>
               </div>
 
-              <div class="g-card-head" style="margin:14px 0 4px;">
-                <span class="g-card-title">SELECT DRIVER HELMET</span>
-                <span class="mono g-card-sub">UPDATES LIVE 3D DRIVER INSTANTLY</span>
-              </div>
-              <div class="pill-row" id="setup-helmet"></div>
-
-              <div class="pm-nano-teaser g-nano-banner">
-                <div>
-                  <strong>✨ Custom Driver Portrait, 3D Helmet &amp; Team Crest Studio (Nano Banana)</strong>
-                  <p>Edit your Driver Name, 3-letter FIA code, car number &amp; team identity now — AI-generated driver portraits &amp; custom helmet liveries arrive in Phase 3.</p>
+              <!-- Native horizontal scroll-snap livery carousel -->
+              <div class="g-carousel-wrap" role="region" aria-roledescription="carousel" aria-label="Constructor liveries">
+                <div class="g-carousel-head">
+                  <span class="g-card-title">SELECT LIVERY</span>
+                  <span id="g-liv-counter" class="g-carousel-count mono">4 / 8</span>
+                  <div class="g-carousel-nav">
+                    <button type="button" id="btn-liv-track-prev" class="g-nav-btn" aria-label="Previous livery">‹</button>
+                    <button type="button" id="btn-liv-track-next" class="g-nav-btn" aria-label="Next livery">›</button>
+                  </div>
                 </div>
-                <button id="btn-garage-driver-card" class="btn-acct-ghost" type="button">EDIT DRIVER CARD →</button>
+                <div class="g-carousel-track" id="setup-livery" tabindex="0" role="group" aria-label="Livery slides">
+                  <button type="button" class="pill g-liv-slide hidden" data-val="custom" id="setup-livery-custom" data-num="★" data-name="My Design" data-sub="YOUR OWN DESIGN">
+                    <div class="g-liv-swatch" id="setup-livery-custom-swatch"></div>
+                    <div class="g-slide-foot">
+                      <strong id="setup-livery-custom-name">My Design</strong>
+                      <span class="mono">YOUR DESIGN</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="brasil" data-num="#12" data-name="Brasil Emerald" data-sub="INTERLAGOS WORKS">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Brasil Emerald</strong>
+                      <span class="mono">#12 • INTERLAGOS</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="crimson" data-num="#16" data-name="Scuderia Red" data-sub="MARANELLO ROSSO">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#990610 0%,#d90a17 50%,#f3f4f6 50%,#f3f4f6 64%,#18181b 64%,#18181b 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Scuderia Red</strong>
+                      <span class="mono">#16 • MARANELLO</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="papaya" data-num="#04" data-name="Papaya Gold" data-sub="WOKING AERO">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#cc5f00 0%,#ff7a00 56%,#22d3ee 56%,#22d3ee 59%,#11151d 59%,#11151d 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Papaya Gold</strong>
+                      <span class="mono">#04 • WOKING</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide active" data-val="silver" data-num="#63" data-name="Silver Arrow" data-sub="BRACKLEY PETRONAS">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#050607 0%,#0b0d10 52%,#00d2be 52%,#00d2be 56%,#c5cad1 56%,#8b929b 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Silver Arrow</strong>
+                      <span class="mono">#63 • BRACKLEY</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="cobalt" data-num="#1" data-name="Midnight Bull" data-sub="MILTON KEYNES NAVY">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#070c20 0%,#0e183b 52%,#facc15 52%,#facc15 57%,#dc2626 57%,#dc2626 62%,#0e183b 62%,#070c20 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Midnight Bull</strong>
+                      <span class="mono">#1 • MILTON KEYNES</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="sauber" data-num="#5" data-name="Titan Lava" data-sub="TITANIUM &amp; RED">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Titan Lava</strong>
+                      <span class="mono">#5 • TITANIUM</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="bulls" data-num="#30" data-name="Faenza White" data-sub="WHITE &amp; ROYAL BLUE">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>Faenza White</strong>
+                      <span class="mono">#30 • FAENZA</span>
+                    </div>
+                  </button>
+                  <button type="button" class="pill g-liv-slide" data-val="fia2026" data-num="#26" data-name="FIA 2026 Concept" data-sub="FIA TECHNICAL SPEC">
+                    <div class="g-liv-swatch" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></div>
+                    <div class="g-slide-foot">
+                      <strong>FIA 2026 Concept</strong>
+                      <span class="mono">#26 • FIA SPEC</span>
+                    </div>
+                  </button>
+                </div>
+                <p id="g-liv-status" class="visually-hidden" role="status" aria-live="polite"></p>
               </div>
             </div>
           </section>
 
-          <!-- TAB 5: AUDIO & ENGINE -->
+          <!-- TAB 5: HELMET SHOWROOM -->
+          <section class="g-pane hidden" id="g-pane-helmet" role="tabpanel" aria-labelledby="g-tab-helmet">
+            <div class="g-showroom">
+              <div class="g-showroom-top">
+                <!-- Blank-canvas live 3D isolated helmet preview -->
+                <div class="g-stage">
+                  <canvas id="garage-helmet-canvas" class="g-stage-canvas" aria-label="3D driver helmet preview"></canvas>
+                  <div class="g-stage-meta">
+                    <span id="g-hlm-active-tag" class="g-stage-num mono">AUTO</span>
+                    <div>
+                      <strong id="g-hlm-active-name" class="g-stage-name">Team Helmet</strong>
+                      <span id="g-hlm-active-sub" class="g-stage-sub mono">MATCHES CHOSEN LIVERY</span>
+                    </div>
+                  </div>
+                  <div class="g-stage-views" id="g-hlm-views" role="group" aria-label="Helmet camera angles">
+                    <button type="button" class="g-view-btn active" data-view="hero" aria-pressed="true">3/4</button>
+                    <button type="button" class="g-view-btn" data-view="front" aria-pressed="false">Front</button>
+                    <button type="button" class="g-view-btn" data-view="side" aria-pressed="false">Side</button>
+                    <button type="button" class="g-view-btn" data-view="rear" aria-pressed="false">Rear</button>
+                    <button type="button" class="g-view-btn" data-view="top" aria-pressed="false">Top</button>
+                  </div>
+                  <div class="g-stage-arrows">
+                    <button type="button" id="btn-hlm-prev" class="g-arrow-btn" aria-label="Previous helmet">‹</button>
+                    <button type="button" id="btn-hlm-next" class="g-arrow-btn" aria-label="Next helmet">›</button>
+                  </div>
+                  <span class="g-stage-hint mono">DRAG TO ROTATE 360°</span>
+                </div>
+
+                <!-- Helmet info + Design Studio & Driver Card panel -->
+                <aside class="g-studio-promo g-helmet-side" aria-label="Helmet &amp; Driver Identity">
+                  <div class="g-studio-eyebrow mono">DRIVER HELMET</div>
+                  <h3 id="g-hlm-panel-title" class="g-studio-heading">Team Match</h3>
+                  <p id="g-hlm-panel-desc" class="g-studio-copy">Wears the signature helmet paired with your selected team livery. Switch to any fixed scheme below or create your own in the Design Studio.</p>
+                  <div class="g-hlm-palette" id="g-hlm-palette" aria-label="Helmet colours"></div>
+                  <div class="g-studio-actions">
+                    <button id="btn-helmet-design-studio" class="btn-primary g-studio-cta" type="button">DESIGN CUSTOM HELMET →</button>
+                    <button id="btn-garage-driver-card" class="btn-acct-ghost g-studio-secondary" type="button">EDIT DRIVER CARD →</button>
+                  </div>
+                </aside>
+              </div>
+
+              <!-- Native horizontal scroll-snap helmet carousel -->
+              <div class="g-carousel-wrap" role="region" aria-roledescription="carousel" aria-label="Driver helmets">
+                <div class="g-carousel-head">
+                  <span class="g-card-title">SELECT HELMET</span>
+                  <span id="g-hlm-counter" class="g-carousel-count mono">1 / 10</span>
+                  <div class="g-carousel-nav">
+                    <button type="button" id="btn-hlm-track-prev" class="g-nav-btn" aria-label="Previous helmet">‹</button>
+                    <button type="button" id="btn-hlm-track-next" class="g-nav-btn" aria-label="Next helmet">›</button>
+                  </div>
+                </div>
+                <div class="g-carousel-track" id="setup-helmet" tabindex="0" role="group" aria-label="Helmet slides"></div>
+                <p id="g-hlm-status" class="visually-hidden" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 6: AUDIO & ENGINE -->
           <section class="g-pane hidden" id="g-pane-audio">
             <div class="g-audio-wrap">
               <div class="g-card">
@@ -1248,7 +1361,7 @@
 
         <!-- Persistent Footer Action Bar -->
         <footer class="garage-footer">
-          <span id="garage-sync-pill" class="acct-sync mono">AUTO-SAVED LOCALLY • KEYS 1–5 SWITCH TABS</span>
+          <span id="garage-sync-pill" class="acct-sync mono">AUTO-SAVED LOCALLY • KEYS 1–6 SWITCH TABS</span>
           <div class="garage-footer-actions">
             <button type="button" id="btn-reset-all" class="btn-acct-ghost garage-reset" title="Put every setting back to how the game comes. Lap times, race history and your car's look stay.">↺ RESET SETTINGS</button>
             <button id="btn-garage-profile" class="btn-acct-ghost" type="button">🏆 PROFILE &amp; HISTORY</button>

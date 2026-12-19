@@ -119,7 +119,11 @@ import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld, worldSteps } from './scene/interlagosWorld.js';
 import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS, setCustomDesign } from './car/carModel.js';
 import { initTabSounds, playTabClick, setUiSoundVolume } from './ui/uiSound.js';
-import { decodeDesign, encodeDesign, optimiseDesign, designSwatch, nearestLivery } from './car/customDesign.js';
+import { initFullscreen } from './ui/fullscreen.js';
+import {
+  decodeDesign, encodeDesign, optimiseDesign, designSwatch, nearestLivery,
+  normalizeDesignLibrary, packDesignLibrary, loadLocalDesignLibrary, saveLocalDesignLibrary, newDesignId,
+} from './car/customDesign.js';
 import { MultiplayerClient } from './net/mpClient.js';
 import { MultiplayerOverlay, escapeHtml } from './net/mpOverlay.js';
 import { KeyBindingsManager, ACTION_DEFS, KEY_PRESETS, formatKeyCode } from './input/keyBindings.js';
@@ -137,6 +141,7 @@ import { F1Audio, DEFAULT_AUDIO_MIX, ENGINE_SOUNDS } from './audio/f1Audio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu, circuitLine } from './ui/mainMenu.js';
+import { GarageStudioPreview, bindGarageCarousel } from './ui/garagePreview.js';
 import { isInMonzaOpenChicane } from './track/monzaChicane.js';
 import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
 import { PitCrewRig, PIT_WHEEL_GUN_TIMES } from './scene/pitCrewRig.js';
@@ -311,6 +316,7 @@ class InterlagosSim {
       ...carExtra,
     });
     this.scene.add(this.carModel.root);
+    this.garagePreview = new GarageStudioPreview(this.renderer, this.scene, this.carModel);
     this.modeFx = new ModeFx(this.carModel.root);
     this._reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     slimTextures(this.scene);
@@ -770,6 +776,7 @@ class InterlagosSim {
     );
     this._updateCamera(0.016);
     this.renderer.shadowMap.needsUpdate = true;
+    if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
     this._renderAccountUI(profileStore.getSnapshot());
   }
 
@@ -2627,6 +2634,7 @@ class InterlagosSim {
       // Continuously scale the entire HUD, start overlay, Driver Passport & Garage Hub proportionally inside the stage!
       const uiScale = Math.max(0.36, Math.min(1.18, Math.min(w / 1280, h / (this.touch?.active && h < 500 ? 620 : 720)))); // larger text on a phone
       document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(4));
+      if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
     };
     window.addEventListener('resize', resize);
     if (window.visualViewport) {
@@ -2804,12 +2812,12 @@ class InterlagosSim {
   _bindPillGroup(containerId, onSelect) {
     const el = document.getElementById(containerId);
     if (!el) return;
-    el.querySelectorAll('.pill').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        el.querySelectorAll('.pill').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        onSelect(btn.dataset.val);
-      });
+    el.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pill');
+      if (!btn || !el.contains(btn)) return;
+      el.querySelectorAll('.pill').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      onSelect(btn.dataset.val);
     });
   }
 
@@ -2854,27 +2862,71 @@ class InterlagosSim {
       if (soft) this._nextFrame().then(() => this._nextFrame()).then(() => this.crossfade.release());
     };
 
+    const updateLiveryStageMeta = (val) => {
+      const trackEl = document.getElementById('setup-livery');
+      const items = trackEl ? Array.from(trackEl.querySelectorAll('.pill:not(.hidden)')) : [];
+      const matchVal = val === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : val;
+      const idx = items.findIndex((b) => b.dataset.val === matchVal);
+      const card = idx >= 0 ? items[idx] : null;
+      const numEl = document.getElementById('g-liv-active-num');
+      const titleEl = document.getElementById('g-liv-active-name');
+      const subEl = document.getElementById('g-liv-active-sub');
+      const cntEl = document.getElementById('g-liv-counter');
+      if (numEl && card) numEl.textContent = card.dataset.num || '';
+      if (titleEl && card) titleEl.textContent = card.dataset.name || card.querySelector('strong')?.textContent || '';
+      if (subEl && card) subEl.textContent = card.dataset.sub || '';
+      if (cntEl && items.length) cntEl.textContent = `${Math.max(1, idx + 1)} / ${items.length}`;
+    };
+
     const setLivery = (val) => {
-      if (val === 'custom' && !this._customDesign) val = 'silver'; // (no design made on this device yet)
+      let chosenCustomId = null;
+      if (typeof val === 'string' && val.startsWith('custom:')) {
+        chosenCustomId = val.slice(7);
+        val = 'custom';
+      }
+      if (val === 'custom') {
+        const entry = (chosenCustomId && this._customDesigns?.find((e) => e.id === chosenCustomId))
+          || (this._activeCustomId && this._customDesigns?.find((e) => e.id === this._activeCustomId))
+          || this._customDesigns?.[0];
+        if (entry) {
+          this._activeCustomId = entry.id;
+          this._customDesign = setCustomDesign(entry.design);
+          saveLocalDesignLibrary(this._customDesigns, this._activeCustomId, CUSTOM_DESIGN_KEY);
+          this._syncCustomDesignChrome();
+        } else if (!this._customDesign) {
+          val = 'silver'; // (no design made on this device yet)
+        }
+      }
       this._currentLivery = val;
-      this.carModel.setLivery(val);
+      if (val === 'custom') {
+        if (this.carModel.liveryKey === 'custom') this.carModel.refreshCustomDesign();
+        else this.carModel.setLivery('custom');
+      } else {
+        this.carModel.setLivery(val);
+      }
       this._dressTeamMate();
       this._syncPillGroup('start-livery', val);
-      this._syncPillGroup('setup-livery', val);
+      const setupVal = val === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : val;
+      this._syncPillGroup('setup-livery', setupVal);
       this._syncPillGroup('menu-livery', val);
       const named = document.querySelector('#menu-livery .active');
       const nameEl = document.getElementById('menu-livery-name');
       if (named && nameEl) nameEl.textContent = named.title;
       const startName = document.getElementById('start-livery-name');
       if (named && startName) startName.textContent = named.title;
+      updateLiveryStageMeta(setupVal);
+      this._liveryCarousel?.syncToValue(setupVal);
+      if (this._currentHelmet === 'team') this._syncHelmetStageMeta?.('team');
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
     };
     this._setLiveryUI = setLivery;
+    this._updateLiveryStageMeta = updateLiveryStageMeta;
     this._initDesignStudio();
     // the tab click follows the game's master volume and mute
     document.addEventListener('click', () => setUiSoundVolume(this.audio?.muted ? 0 : this.audio?.volumes?.master ?? 1), true);
     initTabSounds();
+    initFullscreen();
 
     this._bindPillGroup('start-handling', setHandling);
     this._bindPillGroup('setup-handling', setHandling);
@@ -2887,33 +2939,100 @@ class InterlagosSim {
 
     // Driver helmet: "Team" wears the helmet that goes with the chosen livery; the others are fixed paint schemes.
     // The choice is remembered on this device.
+    const helmetSwatchBg = (d) => (d
+      ? `linear-gradient(160deg, ${d.base} 0 44%, ${d.a} 44% 62%, ${d.b} 62% 76%, ${d.base} 76%)`
+      : 'linear-gradient(135deg, #cbd5e1 0 50%, #334155 50%)');
+    const patternLabel = (d) => (!d ? 'MATCHES LIVERY' : d.pattern === 'stripe' ? 'CROWN STRIPE' : d.pattern === 'cap' ? 'TOP CAP' : 'CLASSIC BANDS');
     for (const id of ['start-helmet', 'setup-helmet']) {
       const row = document.getElementById(id);
       if (!row) continue;
       const opts = [['team', 'Team', null], ...Object.entries(HELMET_DESIGNS).map(([k, d]) => [k, d.name, d])];
       for (const [val, label, d] of opts) {
         const b = document.createElement('button');
-        b.className = 'pill';
         b.type = 'button';
         b.dataset.val = val;
         if (id === 'start-helmet') { // race setup: colour chips only, the name is written beside the row
           b.className = 'pill gs-swatch gs-helmet';
+          if (val === 'custom' && !this._customDesign) b.classList.add('hidden');
           b.title = label;
           b.setAttribute('aria-label', label);
-          b.style.background = d ? `linear-gradient(180deg, ${d.base} 0 46%, ${d.a} 46% 64%, ${d.b} 64% 78%, ${d.base} 78%)` : 'linear-gradient(135deg, #cbd5e1 0 50%, #475569 50%)';
+          b.style.background = helmetSwatchBg(d);
           row.appendChild(b);
           continue;
         }
-        if (d) {
-          const dot = document.createElement('span');
-          dot.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;background:${d.base};box-shadow:0 0 0 2px ${d.a};`;
-          b.appendChild(dot);
+        // Garage Helmet tab: horizontal showroom carousel cards
+        b.className = 'pill g-hlm-slide';
+        if (val === 'custom') {
+          b.id = 'setup-helmet-custom';
+          if (!this._customDesign) b.classList.add('hidden');
         }
-        b.appendChild(document.createTextNode(label));
+        b.dataset.name = val === 'team' ? 'Team Helmet' : label;
+        b.dataset.sub = val === 'custom' ? 'YOUR OWN DESIGN' : patternLabel(d);
+        const sw = document.createElement('div');
+        sw.className = 'g-hlm-swatch';
+        sw.style.background = helmetSwatchBg(d);
+        const visor = document.createElement('span');
+        visor.className = 'g-hlm-visor';
+        visor.setAttribute('aria-hidden', 'true');
+        sw.appendChild(visor);
+        const foot = document.createElement('div');
+        foot.className = 'g-slide-foot';
+        const strong = document.createElement('strong');
+        strong.textContent = val === 'team' ? 'Team Match' : label;
+        const sub = document.createElement('span');
+        sub.className = 'mono';
+        sub.textContent = val === 'custom' ? 'YOUR DESIGN' : patternLabel(d);
+        foot.append(strong, sub);
+        b.append(sw, foot);
         row.appendChild(b);
       }
     }
+
+    const syncHelmetStageMeta = (key) => {
+      const effectiveKey = key === 'team' ? (this.carModel.helmetKey || 'classic') : key;
+      const d = HELMET_DESIGNS[effectiveKey] || HELMET_DESIGNS.classic;
+      const tagEl = document.getElementById('g-hlm-active-tag');
+      const nameEl = document.getElementById('g-hlm-active-name');
+      const subEl = document.getElementById('g-hlm-active-sub');
+      const pTitle = document.getElementById('g-hlm-panel-title');
+      const pDesc = document.getElementById('g-hlm-panel-desc');
+      const palEl = document.getElementById('g-hlm-palette');
+      const cntEl = document.getElementById('g-hlm-counter');
+
+      if (tagEl) tagEl.textContent = key === 'team' ? 'AUTO' : key === 'custom' ? 'CUSTOM' : patternLabel(d).split(' ')[0];
+      if (nameEl) nameEl.textContent = key === 'team' ? `Team (${d.name})` : d.name;
+      if (subEl) subEl.textContent = key === 'team' ? 'FOLLOWS CHOSEN LIVERY' : patternLabel(d);
+      if (pTitle) pTitle.textContent = key === 'team' ? 'Team Match' : d.name;
+      if (pDesc) {
+        pDesc.textContent = key === 'team'
+          ? `Automatically wears the signature ${d.name} helmet for your selected team livery. Pick any fixed helmet below or design your own.`
+          : `${patternLabel(d)} paint scheme worn across every team livery. Drag the 3D helmet to inspect all angles, or build a custom helmet in the Design Studio.`;
+      }
+      if (palEl && d) {
+        const chips = [
+          ['Shell', d.base],
+          ['Primary', d.a],
+          ['Accent', d.b],
+          ...(d.pin && d.pin !== d.a ? [['Pin', d.pin]] : []),
+        ];
+        palEl.replaceChildren(...chips.map(([lbl, hex]) => {
+          const span = document.createElement('span');
+          span.className = 'g-hlm-chip mono';
+          const sw = document.createElement('i');
+          sw.style.background = hex;
+          span.append(sw, document.createTextNode(lbl));
+          return span;
+        }));
+      }
+      const trackEl = document.getElementById('setup-helmet');
+      const items = trackEl ? Array.from(trackEl.querySelectorAll('.pill:not(.hidden)')) : [];
+      const idx = items.findIndex((b) => b.dataset.val === key);
+      if (cntEl && items.length) cntEl.textContent = `${Math.max(1, idx + 1)} / ${items.length}`;
+    };
+    this._syncHelmetStageMeta = syncHelmetStageMeta;
+
     const setHelmet = (val) => {
+      if (val === 'custom' && !this._customDesign) val = 'team';
       const key = HELMET_DESIGNS[val] ? val : 'team';
       this._currentHelmet = key;
       this.carModel.setHelmet(key === 'team' ? null : key);
@@ -2921,10 +3040,30 @@ class InterlagosSim {
       this._syncPillGroup('setup-helmet', key);
       const helmetName = document.getElementById('start-helmet-name');
       if (helmetName) helmetName.textContent = key === 'team' ? 'Team' : HELMET_DESIGNS[key].name;
+      syncHelmetStageMeta(key);
+      this._helmetCarousel?.syncToValue(key);
       try { localStorage.setItem('f1_gn_helmet_v1', key); } catch {}
     };
+    this._setHelmetUI = setHelmet;
     this._bindPillGroup('start-helmet', setHelmet);
     this._bindPillGroup('setup-helmet', setHelmet);
+
+    this._liveryCarousel = bindGarageCarousel({
+      track: document.getElementById('setup-livery'),
+      prevBtns: [document.getElementById('btn-liv-prev'), document.getElementById('btn-liv-track-prev')],
+      nextBtns: [document.getElementById('btn-liv-next'), document.getElementById('btn-liv-track-next')],
+      statusEl: document.getElementById('g-liv-status'),
+      onSelect: setLivery,
+    });
+    this._helmetCarousel = bindGarageCarousel({
+      track: document.getElementById('setup-helmet'),
+      prevBtns: [document.getElementById('btn-hlm-prev'), document.getElementById('btn-hlm-track-prev')],
+      nextBtns: [document.getElementById('btn-hlm-next'), document.getElementById('btn-hlm-track-next')],
+      statusEl: document.getElementById('g-hlm-status'),
+      onSelect: setHelmet,
+    });
+    updateLiveryStageMeta(this._currentLivery || 'silver');
+
     let savedHelmet = 'team';
     try { savedHelmet = localStorage.getItem('f1_gn_helmet_v1') || 'team'; } catch {}
     setHelmet(savedHelmet);
@@ -3635,6 +3774,7 @@ class InterlagosSim {
     this.sky.applyWeather(val);
     this._syncPillGroup('start-weather', val);
     this._syncPillGroup('setup-weather', val);
+    if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
   }
 
   startDrive(opts = {}) {
@@ -5073,6 +5213,7 @@ class InterlagosSim {
     const menuBtn = document.getElementById('btn-menu-setup');
     const wasOpen = drawer ? !drawer.classList.contains('hidden') : false;
     const isOpen = Boolean(open);
+    this._garageOpen = isOpen;
     if (drawer) drawer.classList.toggle('hidden', !isOpen);
     if (overlay) overlay.classList.toggle('drawer-open', isOpen);
     if (menuBtn) {
@@ -5083,25 +5224,73 @@ class InterlagosSim {
     if (rpBtn) rpBtn.classList.toggle('hidden', !this.started);
     if (isOpen) {
       this._updateGarageBlueprint?.();
-      if (!wasOpen && this.started && !this.menuOpen && !this.replay?.active && !this.paused) {
-        this._pausedBySetup = true;
-        this.paused = true;
+      if (!wasOpen) {
+        this._garageFreezeDirty = false;
         this.keys.clear();
-        this.audio.setPaused(true);
+        if (this.started && !this.menuOpen && !this.replay?.active && !this.paused) {
+          this._pausedBySetup = true;
+          this.paused = true;
+          this.audio.setPaused(true);
+        } else if (this.replay?.active && this.replay.playing) {
+          this._replayPausedBySetup = true;
+          this.replay.playing = false;
+          this.audio.setPaused(true);
+        }
       }
-    } else if (wasOpen && this._pausedBySetup) {
-      this._pausedBySetup = false;
-      if (this.started && !this.menuOpen && !this.replay?.active) {
-        this.paused = false;
-        this.lastFrameMs = performance.now();
-        this.accumulator = 0;
-        this.audio.setPaused(false);
+    } else if (wasOpen) {
+      this._garageFreezeDirty = false;
+      this.lastFrameMs = performance.now();
+      this.accumulator = 0;
+      if (this._pausedBySetup) {
+        this._pausedBySetup = false;
+        if (this.started && !this.menuOpen && !this.replay?.active) {
+          this.paused = false;
+          this.audio.setPaused(false);
+        }
       }
+      if (this._replayPausedBySetup) {
+        this._replayPausedBySetup = false;
+        if (this.replay?.active) {
+          this.replay.playing = true;
+          this.audio.setPaused(false);
+        }
+      }
+    }
+    this._syncGaragePreview?.();
+  }
+
+  _syncGaragePreview() {
+    const drawer = document.getElementById('setup-drawer');
+    const isOpen = Boolean(drawer && !drawer.classList.contains('hidden'));
+    const tab = this._garageActiveTab || 'car';
+    const studioMode = isOpen && (tab === 'livery' || tab === 'helmet') ? tab : null;
+    const wasStudio = Boolean(this.garagePreview?.isActive());
+    if (drawer) drawer.classList.toggle('is-studio-tab', Boolean(studioMode));
+    if (studioMode) {
+      this.garagePreview?.activate(studioMode);
+      if (studioMode === 'livery') {
+        const livVal = (this._currentLivery === 'custom' && this._activeCustomId)
+          ? `custom:${this._activeCustomId}`
+          : (this._currentLivery || 'silver');
+        this._updateLiveryStageMeta?.(livVal);
+        this._liveryCarousel?.syncToValue(livVal, true);
+      } else {
+        this._syncHelmetStageMeta?.(this._currentHelmet || 'team');
+        this._helmetCarousel?.syncToValue(this._currentHelmet || 'team', true);
+      }
+      if (this._shadersReady) this.garagePreview?.render(0);
+    } else {
+      this.garagePreview?.deactivate();
+      // Returning from a blank-canvas studio tab to a regular Garage tab: redraw one frozen background frame
+      if (isOpen && wasStudio) this._garageFreezeDirty = true;
     }
   }
 
   _initGarageHub() {
-    const order = ['car', 'assists', 'race', 'livery', 'audio'];
+    const order = ['car', 'assists', 'race', 'livery', 'helmet', 'audio'];
+    this.garagePreview?.attachCanvas('livery', document.getElementById('garage-livery-canvas'), document.getElementById('g-liv-views'));
+    this.garagePreview?.attachCanvas('helmet', document.getElementById('garage-helmet-canvas'), document.getElementById('g-hlm-views'));
+
     const switchTab = (tab) => {
       const valid = order.includes(tab) ? tab : 'car';
       // (a mouse click has already made the sound and marked nothing yet; the number keys come straight here)
@@ -5109,12 +5298,16 @@ class InterlagosSim {
       if (viaKey && this._garageActiveTab && this._garageActiveTab !== valid && !document.getElementById('setup-drawer')?.classList.contains('hidden')) playTabClick();
       this._garageActiveTab = valid;
       document.querySelectorAll('#garage-tabs .g-tab').forEach((b) => {
-        b.classList.toggle('active', b.dataset.gtab === valid);
+        const active = b.dataset.gtab === valid;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+        if (active) b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
       });
       for (const id of order) {
         document.getElementById(`g-pane-${id}`)?.classList.toggle('hidden', id !== valid);
       }
       if (valid === 'car') this._updateGarageBlueprint();
+      this._syncGaragePreview();
     };
     this._switchGarageTab = switchTab;
 
@@ -5123,6 +5316,10 @@ class InterlagosSim {
     });
 
     const overlay = document.getElementById('setup-drawer');
+    // Mount outside #game-stage (which uses a 16:9 transform containing block) so the Garage fills the full browser viewport
+    if (overlay && overlay.parentElement !== document.body) {
+      document.body.appendChild(overlay);
+    }
     overlay?.addEventListener('click', (ev) => {
       if (ev.target === overlay) this._setSetupDrawerOpen(false);
     });
@@ -5144,11 +5341,11 @@ class InterlagosSim {
       }
     });
 
-    // Number keys 1-5 quickly switch Garage Setup Hub tabs while open
+    // Number keys 1-6 quickly switch Garage Setup Hub tabs while open
     window.addEventListener('keydown', (ev) => {
       if (!overlay || overlay.classList.contains('hidden')) return;
       if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
-      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
+      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(ev.code);
       if (idx >= 0) {
         ev.preventDefault();
         switchTab(order[idx]);
@@ -5392,6 +5589,7 @@ class InterlagosSim {
       weather: this._currentWeather || 'golden',
       livery: this._currentLivery || 'brasil',
       ...(this._customDesign ? { customDesign: encodeDesign(this._customDesign) } : {}),
+      ...(this._customDesigns?.length ? { customDesigns: packDesignLibrary(this._customDesigns), activeDesignId: this._activeCustomId || '' } : {}),
       compound: s.compound || 'soft',
       racingLineMode: this.racingLineMode || 'off',
       tireWearRate: s.tireWearRate ?? 1,
@@ -5457,35 +5655,147 @@ class InterlagosSim {
     mate.dotColor = own ? liveryMark('custom') : spec.dotColor;
   }
 
-  /** Takes a design into use: paints it, shows it in the menus, and (unless told not to) keeps it. */
-  _useCustomDesign(design, { save = true, wear = false } = {}) {
-    const d = setCustomDesign(optimiseDesign(design).design);
-    this._customDesign = d;
-    if (save) { try { localStorage.setItem(CUSTOM_DESIGN_KEY, encodeDesign(d)); } catch {} }
-    const swatch = designSwatch(d);
-    const card = document.getElementById('setup-livery-custom');
-    if (card) {
-      card.classList.remove('hidden');
-      document.getElementById('setup-livery-custom-swatch').style.background = swatch;
-      document.getElementById('setup-livery-custom-name').textContent = d.name;
+  /** Updates the Garage livery carousel, Design Studio promo card, home swatches & helmet chip for saved custom designs. */
+  _syncCustomDesignChrome() {
+    const list = this._customDesigns || [];
+    const active = list.find((e) => e.id === this._activeCustomId) || list[0] || null;
+    const d = active?.design || this._customDesign || null;
+
+    // Render one carousel card per saved custom design at the front of #setup-livery
+    const track = document.getElementById('setup-livery');
+    const placeholder = document.getElementById('setup-livery-custom');
+    if (placeholder) placeholder.classList.add('hidden');
+    if (track) {
+      track.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const anchor = track.firstElementChild;
+      for (const entry of list) {
+        const ed = entry.design;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill g-liv-slide is-custom-slot';
+        btn.dataset.val = `custom:${entry.id}`;
+        btn.dataset.num = `#${ed.number || 7}`;
+        btn.dataset.name = ed.name;
+        btn.dataset.sub = 'YOUR DESIGN';
+        const sw = document.createElement('div');
+        sw.className = 'g-liv-swatch';
+        sw.style.background = designSwatch(ed);
+        const foot = document.createElement('div');
+        foot.className = 'g-slide-foot';
+        const strong = document.createElement('strong');
+        strong.textContent = ed.name;
+        const sub = document.createElement('span');
+        sub.className = 'mono';
+        sub.textContent = `#${ed.number || 7} • YOUR DESIGN`;
+        foot.append(strong, sub);
+        btn.append(sw, foot);
+        track.insertBefore(btn, anchor);
+      }
+      if (this._currentLivery === 'custom' && active) {
+        this._syncPillGroup('setup-livery', `custom:${active.id}`);
+      }
     }
-    const pill = document.getElementById('menu-livery-custom');
-    for (const p of [pill, document.getElementById('start-livery-custom')]) {
-      if (p) { p.classList.remove('hidden'); p.style.background = swatch; p.title = d.name; }
+
+    const savedRow = document.getElementById('g-studio-saved-row');
+    const studioBtn = document.getElementById('btn-design-studio');
+    const newBtn = document.getElementById('btn-design-studio-new');
+    if (d && list.length) {
+      const swatch = designSwatch(d);
+      if (savedRow) {
+        savedRow.classList.remove('hidden');
+        document.getElementById('g-studio-saved-swatch').style.background = swatch;
+        document.getElementById('g-studio-saved-name').textContent = d.name;
+        const lbl = savedRow.querySelector('.g-studio-saved-lbl');
+        if (lbl) lbl.textContent = list.length > 1 ? `ACTIVE · ${list.length} SAVED DESIGNS` : 'SAVED DESIGN';
+      }
+      if (studioBtn) studioBtn.textContent = 'EDIT IN DESIGN STUDIO →';
+      if (newBtn) newBtn.classList.remove('hidden');
+      for (const p of [document.getElementById('menu-livery-custom'), document.getElementById('start-livery-custom')]) {
+        if (p) { p.classList.remove('hidden'); p.style.background = swatch; p.title = d.name; }
+      }
+    } else {
+      savedRow?.classList.add('hidden');
+      if (studioBtn) studioBtn.textContent = 'OPEN DESIGN STUDIO →';
+      newBtn?.classList.add('hidden');
+      for (const p of [document.getElementById('menu-livery-custom'), document.getElementById('start-livery-custom')]) {
+        p?.classList.add('hidden');
+      }
     }
-    if (wear || this._currentLivery === 'custom') {
+
+    const hlmCustom = document.getElementById('setup-helmet-custom');
+    const startHlmCustom = document.querySelector('#start-helmet [data-val="custom"]');
+    const hd = HELMET_DESIGNS.custom;
+    if (d && hd) {
+      const hBg = `linear-gradient(160deg, ${hd.base} 0 44%, ${hd.a} 44% 62%, ${hd.b} 62% 76%, ${hd.base} 76%)`;
+      if (hlmCustom) {
+        hlmCustom.classList.remove('hidden');
+        hlmCustom.dataset.name = d.name;
+        const sw = hlmCustom.querySelector('.g-hlm-swatch');
+        if (sw) sw.style.background = hBg;
+        const strong = hlmCustom.querySelector('strong');
+        if (strong) strong.textContent = d.name;
+      }
+      if (startHlmCustom) {
+        startHlmCustom.classList.remove('hidden');
+        startHlmCustom.style.background = hBg;
+      }
+    } else {
+      hlmCustom?.classList.add('hidden');
+      startHlmCustom?.classList.add('hidden');
+    }
+  }
+
+  /** Applies a full saved design library (from studio, localStorage, or cloud) and activates one entry. */
+  _applyCustomDesignLibrary(list, activeId = null, { save = true, wear = false } = {}) {
+    const clean = normalizeDesignLibrary(list);
+    this._customDesigns = clean;
+    const picked = (activeId && clean.find((e) => e.id === activeId)) || clean[0] || null;
+    this._activeCustomId = picked?.id || null;
+    if (picked) {
+      const d = setCustomDesign(optimiseDesign(picked.design).design);
+      picked.design = d;
+      this._customDesign = d;
+    } else {
+      this._customDesign = null;
+    }
+    if (save) saveLocalDesignLibrary(this._customDesigns, this._activeCustomId, CUSTOM_DESIGN_KEY);
+    this._syncCustomDesignChrome();
+    if (picked && (wear || this._currentLivery === 'custom')) {
       this.carModel.refreshCustomDesign();
-      this._setLiveryUI?.('custom');
+      this._setLiveryUI?.(`custom:${picked.id}`);
       slimTextures(this.scene);
+    } else if (!picked && this._currentLivery === 'custom') {
+      this._setLiveryUI?.('silver');
+    } else {
+      const curVal = this._currentLivery === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : (this._currentLivery || 'silver');
+      this._updateLiveryStageMeta?.(curVal);
+    }
+    if (this._currentHelmet === 'custom' || this._currentHelmet === 'team') {
+      this._syncHelmetStageMeta?.(this._currentHelmet);
     }
     if (save) this._scheduleCloudSettings();
   }
 
+  /** Takes a single design into use (legacy path / single design): puts it into the library and activates it. */
+  _useCustomDesign(design, { save = true, wear = false } = {}) {
+    const d = optimiseDesign(design).design;
+    const list = [...(this._customDesigns || [])];
+    const id = this._activeCustomId && list.some((e) => e.id === this._activeCustomId) ? this._activeCustomId : newDesignId();
+    const idx = list.findIndex((e) => e.id === id);
+    const entry = { id, design: d, updatedAt: Date.now() };
+    if (idx >= 0) list[idx] = entry;
+    else list.unshift(entry);
+    this._applyCustomDesignLibrary(list, id, { save, wear });
+  }
+
   _initDesignStudio() {
-    let saved = null;
-    try { saved = decodeDesign(localStorage.getItem(CUSTOM_DESIGN_KEY)); } catch {}
-    if (saved) this._useCustomDesign(saved, { save: false });
-    document.getElementById('btn-design-studio')?.addEventListener('click', () => this._openDesignStudio());
+    this._customDesigns = [];
+    this._activeCustomId = null;
+    const localLib = loadLocalDesignLibrary(CUSTOM_DESIGN_KEY);
+    if (localLib.length) this._applyCustomDesignLibrary(localLib, localLib[0].id, { save: false });
+    document.getElementById('btn-design-studio')?.addEventListener('click', () => this._openDesignStudio({ fresh: false, part: 'car' }));
+    document.getElementById('btn-design-studio-new')?.addEventListener('click', () => this._openDesignStudio({ fresh: true, part: 'car' }));
+    document.getElementById('btn-helmet-design-studio')?.addEventListener('click', () => this._openDesignStudio({ fresh: false, part: 'helmet' }));
 
     window.addEventListener('message', async (e) => {
       const frame = this._studioFrame;
@@ -5495,7 +5805,14 @@ class InterlagosSim {
       if (m.type === 'f1-designer-ready') {
         const dev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
         const canChat = Boolean(profileStore.user) || dev;
-        tell('f1-designer-init', { design: this._customDesign, canChat, why: 'Sign in to talk to the Team designer.' });
+        tell('f1-designer-init', {
+          design: this._customDesign,
+          activeId: this._activeCustomId,
+          designs: this._customDesigns,
+          startFresh: Boolean(this._studioStartFresh),
+          canChat,
+          why: 'Sign in to talk to the Team designer.',
+        });
       } else if (m.type === 'f1-designer-chat') {
         let status = 0, json = { message: 'The designer cannot be reached.' };
         try {
@@ -5510,9 +5827,18 @@ class InterlagosSim {
         } catch {}
         if (this._studioFrame === frame) tell('f1-designer-chat-reply', { id: m.id, status, json });
       } else if (m.type === 'f1-designer-save') {
-        this._useCustomDesign(m.design, { wear: true });
-        this._closeDesignStudio();
-        this.hud.showToast('YOUR DESIGN IS SAVED', 2.4);
+        if (Array.isArray(m.designs)) {
+          this._applyCustomDesignLibrary(m.designs, m.activeId, { save: true, wear: true });
+        } else if (m.design) {
+          this._useCustomDesign(m.design, { save: true, wear: true });
+        }
+        if (m.close !== false) this._closeDesignStudio();
+        const savedName = (m.design?.name || this._customDesign?.name || 'MY DESIGN').toUpperCase();
+        this.hud.showToast(`DESIGN SAVED: ${savedName}`, 2.4);
+      } else if (m.type === 'f1-designer-library') {
+        if (Array.isArray(m.designs)) {
+          this._applyCustomDesignLibrary(m.designs, m.activeId, { save: true, wear: this._currentLivery === 'custom' });
+        }
       } else if (m.type === 'f1-designer-close') {
         this._closeDesignStudio();
       }
@@ -5520,7 +5846,7 @@ class InterlagosSim {
   }
 
   /** The design studio is the car studio page in a frame over the game. Signed-in players only. */
-  _openDesignStudio() {
+  _openDesignStudio({ fresh = false, part = 'car' } = {}) {
     const dev = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     if (!profileStore.user && !dev) {
       this.hud.showToast('SIGN IN TO DESIGN YOUR OWN CAR', 2.6);
@@ -5532,10 +5858,11 @@ class InterlagosSim {
       return;
     }
     if (this._studioFrame) return;
+    this._studioStartFresh = Boolean(fresh);
     const frame = document.createElement('iframe');
-    frame.src = '/car-studio.html?designer=1';
+    frame.src = `/car-studio.html?designer=1${part === 'helmet' ? '&part=helmet' : ''}`;
     frame.title = 'Design studio';
-    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:5000;background:#011947;';
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:5000;background:#0b0f17;';
     document.body.appendChild(frame);
     this._studioFrame = frame;
   }
@@ -5543,6 +5870,7 @@ class InterlagosSim {
   _closeDesignStudio() {
     this._studioFrame?.remove();
     this._studioFrame = null;
+    this._studioStartFresh = false;
   }
 
   _scheduleCloudSettings() {
@@ -5571,11 +5899,15 @@ class InterlagosSim {
       if (d.aiLevel && AI_DIFFICULTY[d.aiLevel]) {
         this._setAiDifficultyUI?.(d.aiLevel, false);
       }
-      if (typeof d.customDesign === 'string') {
+      if (Array.isArray(d.customDesigns) && d.customDesigns.length) {
+        this._applyCustomDesignLibrary(d.customDesigns, d.activeDesignId || null, { save: false });
+      } else if (typeof d.customDesign === 'string') {
         const fromAccount = decodeDesign(d.customDesign);
         if (fromAccount) this._useCustomDesign(fromAccount, { save: false });
       }
-      if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
+      if (d.livery === 'custom' && this._customDesign) {
+        this._setLiveryUI?.('custom');
+      } else if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
         this._setLiveryUI?.(d.livery);
       }
       if (d.compound && ['soft', 'medium', 'hard'].includes(d.compound)) {
@@ -5818,7 +6150,7 @@ class InterlagosSim {
     const gSync = document.getElementById('garage-sync-pill');
     if (gSync && syncEl) {
       gSync.className = syncEl.className;
-      gSync.textContent = `${syncEl.textContent} • KEYS 1–5 SWITCH TABS`;
+      gSync.textContent = `${syncEl.textContent} • KEYS 1–6 SWITCH TABS`;
       gSync.title = syncEl.title;
     }
 
@@ -8423,6 +8755,27 @@ class InterlagosSim {
     }
     if (!this._shadersReady) {
       this.lastFrameMs = nowMs; // still building shaders: draw nothing, and let no time pass in the game
+      return;
+    }
+    // Blank-canvas Garage showroom (Livery / Helmet tabs): skip track, AI, sky & bloom completely for fast preview
+    if (this.garagePreview?.isActive()) {
+      const elapsedMs = Math.max(0.5, nowMs - this.lastFrameMs);
+      const rawDt = Math.min(0.05, elapsedMs / 1000);
+      this.lastFrameMs = nowMs;
+      this.garagePreview.render(rawDt);
+      return;
+    }
+    // Pause and freeze the previous screen (home orbit, race, or replay) while the Garage overlay is open
+    if (this._garageOpen) {
+      this.lastFrameMs = nowMs;
+      if (this._garageFreezeDirty) {
+        this._garageFreezeDirty = false;
+        if (this.composer && !this.replay?.active) {
+          this.composer.render();
+        } else {
+          this.renderer.render(this.scene, this.camera);
+        }
+      }
       return;
     }
     const firstFrameT0 = this._drewFirstFrame ? 0 : performance.now();

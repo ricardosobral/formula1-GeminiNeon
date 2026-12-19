@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { F1CarModel, LIVERIES, LIVERY_DESIGNS, HELMET_DESIGNS, setLiveryDesignPreview, getBodySideMap } from './carModel.js';
+import { F1CarModel, LIVERIES, LIVERY_DESIGNS, HELMET_DESIGNS, setLiveryDesignPreview, getBodySideMap, setCustomDesign } from './carModel.js';
 import { createTrackTextures } from '../scene/textures.js';
 
-const BG_HEX = 0x011947; // Exact FIA 2026 reference navy backdrop
+const _isDesigner = new URLSearchParams(window.location.search).get('designer') === '1';
+const BG_HEX = _isDesigner ? 0x0b0f17 : 0x011947; // Dark Garage studio backdrop in Designer mode; FIA navy for reference shots
+if (_isDesigner) {
+  document.documentElement.style.background = '#0b0f17';
+  document.body.style.background = '#0b0f17';
+}
 
 // 10 camera presets carefully matched to the 10 FIA 2026 reference images!
 // Car orientation in F1CarModel: +Z = forward (nose), -Z = rear (rear wing), +X = car LEFT, -X = car RIGHT, +Y = up.
@@ -197,6 +202,13 @@ const VIEW_PRESETS = {
     ortho: false, fov: 26,
     pos: [1.25, 2.1, 0.55],
     target: [0.55, 0.50, 0.15],
+  },
+  helmet_close: {
+    label: 'HELMET',
+    ortho: false,
+    fov: 20,
+    pos: [0.78, 1.02, 1.02],
+    target: [0, 0.70, 0.02],
   },
   cockpit_34: {
     label: 'COCKPIT / AIRBOX / HELMET / WHEEL CLOSEUP',
@@ -541,6 +553,20 @@ window.__CAR_STUDIO__ = {
   sideToTexture: (z, h) => getBodySideMap()(z, h),
   setView,
   setLivery: (k) => { car.setLivery(k); selLiv.value = k; renderNow(); },
+  // for the Garage's small pictures (src/ui/liveryPreviews.js)
+  setHelmet: (k) => { car.setHelmet(k || null); renderNow(); },
+  setCustomDesign: (d) => { setCustomDesign(d); car.refreshCustomDesign?.(); },
+  setBackground: (hex) => { scene.background = new THREE.Color(hex); },
+  /** A small JPEG of a view, w by h, cut from the middle of the picture. */
+  capturePreview: (viewName, w, h) => {
+    setView(viewName);
+    renderNow();
+    const src = renderer.domElement, c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const k = Math.max(w / src.width, h / src.height), sw = w / k, sh = h / k;
+    c.getContext('2d').drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.82);
+  },
   setCompound: (c) => { car.setCompound(c); renderNow(); },
   setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); renderNow(); },
   setDrs: (v) => { drsActive = Boolean(v); applyDrs(); renderNow(); },
@@ -585,6 +611,8 @@ if (params.get('designer') === '1') {
     setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); },
     camera: () => activeCam,
     dom: renderer.domElement,
+    part: params.get('part') === 'helmet' ? 'helmet' : 'car',
+    preview: (view, w, h) => window.__CAR_STUDIO__.capturePreview(view, w, h),
   }));
 }
 

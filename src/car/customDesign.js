@@ -12,6 +12,8 @@
  */
 
 export const MAX_LAYERS = 6;
+export const MAX_SAVED_DESIGNS = 12;
+export const DESIGN_LIBRARY_KEY = 'f1_gn_custom_designs_v1';
 
 /** Paint finishes. No metallic or mirror finish: they are hard to read on track (the owner's rule). */
 export const FINISHES = {
@@ -59,10 +61,42 @@ export const SPONSORS = {
   gemini: 'Gemini', oracle: 'Oracle', shell: 'Shell', hp: 'HP', mobil: 'Mobil 1', ford: 'Ford',
   revolut: 'Revolut', castrol: 'Castrol', ibm: 'IBM', pirelli: 'Pirelli', visa: 'Visa', att: 'AT&T',
 };
-export const SPONSOR_PLACES = { pod: 'Sidepod', rear: 'Lower engine cover', cockpit: 'Cockpit side', shoulder: 'Shoulder' };
+export const SPONSOR_PLACES = { pod: 'Sidepod', rear: 'Lower engine cover', cockpit: 'Cockpit side', shoulder: 'Shoulder', fin: 'Engine cover fin' };
 export const SPONSOR_INKS = { auto: 'Auto', light: 'White', dark: 'Black' };
 /** The places of a design that carry a sponsor: { place: sponsor }. */
 export const sponsorsOf = (design) => Object.fromEntries(Object.entries(design?.sponsors || {}).filter(([p, k]) => SPONSOR_PLACES[p] && SPONSORS[k]));
+
+// A made-up sponsor ("mark"): a name in one of a few lettering styles, with an emblem from a fixed list of plain
+// shapes. Lettering only: letters, digits and a few signs. A place carries a mark OR a sponsor from the list.
+export const MARK_STYLES = { block: 'Block', italic: 'Italic', serif: 'Serif', stencil: 'Stencil', rounded: 'Rounded', wide: 'Wide' };
+export const MARK_EMBLEMS = { none: 'None', shield: 'Shield', badge: 'Badge', star: 'Star', ring: 'Ring', diamond: 'Diamond', wings: 'Wings', bolt: 'Bolt', crown: 'Crown', tower: 'Skyline' };
+const cleanWords = (raw, max) => (typeof raw === 'string' ? raw.replace(/[^A-Za-z0-9 &.'\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+/** One mark, checked. null when it has no name. */
+export function cleanMark(raw) {
+  const m = raw && typeof raw === 'object' ? raw : {};
+  const text = cleanWords(m.text, 16);
+  if (!text) return null;
+  const plate = cleanHex(m.plate);
+  return {
+    text,
+    sub: cleanWords(m.sub, 22),
+    style: MARK_STYLES[m.style] ? m.style : 'block',
+    color: cleanHex(m.color) || '',
+    emblem: MARK_EMBLEMS[m.emblem] ? m.emblem : 'none',
+    emblemColor: cleanHex(m.emblemColor) || '',
+    plate: plate || '',
+  };
+}
+/** The places of a design that carry a made-up mark: { place: mark }. Accepts that, or a list with a place each. */
+export function marksOf(design) {
+  const raw = design?.marks, out = {};
+  const list = Array.isArray(raw) ? raw.map((m) => [m?.place, m]) : Object.entries(raw && typeof raw === 'object' ? raw : {});
+  for (const [place, m] of list) {
+    const mark = SPONSOR_PLACES[place] && !out[place] ? cleanMark(m) : null;
+    if (mark) out[place] = mark;
+  }
+  return out;
+}
 
 export const HELMET_PATTERNS = { bands: 'Bands', stripe: 'Stripe', cap: 'Cap' };
 
@@ -141,6 +175,7 @@ export function sanitizeDesign(raw) {
     layers: [],
     helmet: null,
     sponsors: sponsorsOf(d),
+    marks: marksOf(d),
     sponsorInk: SPONSOR_INKS[d.sponsorInk] ? d.sponsorInk : 'auto',
   };
   for (const l of Array.isArray(d.layers) ? d.layers : []) {
@@ -155,6 +190,7 @@ export function sanitizeDesign(raw) {
     out.layers.push(layer);
     if (out.layers.length >= MAX_LAYERS * 2) break; // (optimiseDesign brings it down to MAX_LAYERS)
   }
+  for (const place of Object.keys(out.marks)) delete out.sponsors[place]; // (a place carries one or the other)
   const h = d.helmet && typeof d.helmet === 'object' ? d.helmet : {};
   const hb = paintable(cleanHex(h.base) || out.base);
   out.helmet = {
@@ -227,6 +263,67 @@ export function encodeDesign(design) {
 export function decodeDesign(text) {
   if (typeof text !== 'string' || text.length > 4000) return null;
   try { return sanitizeDesign(JSON.parse(text)); } catch { return null; }
+}
+
+export function newDesignId() {
+  return `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Clean a list of saved designs: [{ id, design, updatedAt }]. Accepts raw objects, JSON strings, or a legacy single
+ * design fallback so upgrades never lose an existing car.
+ */
+export function normalizeDesignLibrary(rawList, legacySingle = null) {
+  const out = [];
+  const seen = new Set();
+  const list = Array.isArray(rawList) ? rawList : [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const d = typeof item.d === 'string'
+      ? decodeDesign(item.d)
+      : item.design && typeof item.design === 'object'
+        ? sanitizeDesign(item.design)
+        : null;
+    if (!d) continue;
+    const rawId = typeof item.id === 'string' ? item.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) : '';
+    const id = rawId && !seen.has(rawId) ? rawId : newDesignId();
+    seen.add(id);
+    out.push({ id, design: d, updatedAt: Number(item.updatedAt) || Date.now() });
+    if (out.length >= MAX_SAVED_DESIGNS) break;
+  }
+  if (!out.length && legacySingle) {
+    const d = typeof legacySingle === 'string' ? decodeDesign(legacySingle) : sanitizeDesign(legacySingle);
+    if (d) out.push({ id: 'd_default', design: d, updatedAt: Date.now() });
+  }
+  return out;
+}
+
+/** Compact cloud/localStorage representation of a saved design library. */
+export function packDesignLibrary(list) {
+  return normalizeDesignLibrary(list).map((e) => ({
+    id: e.id,
+    d: encodeDesign(e.design),
+    updatedAt: e.updatedAt,
+  }));
+}
+
+export function loadLocalDesignLibrary(legacyKey = 'f1_gn_custom_design_v1') {
+  let raw = null;
+  let legacy = null;
+  try { raw = JSON.parse(localStorage.getItem(DESIGN_LIBRARY_KEY) || 'null'); } catch {}
+  try { legacy = localStorage.getItem(legacyKey); } catch {}
+  return normalizeDesignLibrary(raw, legacy);
+}
+
+export function saveLocalDesignLibrary(list, activeId = null, legacyKey = 'f1_gn_custom_design_v1') {
+  const clean = normalizeDesignLibrary(list);
+  try { localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(packDesignLibrary(clean))); } catch {}
+  const active = clean.find((e) => e.id === activeId) || clean[0] || null;
+  try {
+    if (active) localStorage.setItem(legacyKey, encodeDesign(active.design));
+    else localStorage.removeItem(legacyKey);
+  } catch {}
+  return clean;
 }
 
 // ---------------------------------------------------------------- what the game needs from a design
@@ -467,13 +564,31 @@ export function designSchema() {
         properties: Object.fromEntries(Object.keys(SPONSOR_PLACES).map((p) => [p, { type: 'string', enum: ['none', ...Object.keys(SPONSORS)] }])),
         required: Object.keys(SPONSOR_PLACES),
       },
+      marks: {
+        type: 'array',
+        description: 'Sponsors you make up for this car: at most one per place. Empty when the player asked for none.',
+        items: {
+          type: 'object',
+          properties: {
+            place: { type: 'string', enum: Object.keys(SPONSOR_PLACES) },
+            text: { type: 'string', description: 'The name, at most 16 characters: letters, digits, spaces, & . - only' },
+            sub: { type: 'string', description: 'A small second line under the name, at most 22 characters, or empty' },
+            style: { type: 'string', enum: Object.keys(MARK_STYLES) },
+            color: { ...hex, description: 'Lettering colour, #rrggbb: must stand out from the paint under it' },
+            emblem: { type: 'string', enum: Object.keys(MARK_EMBLEMS) },
+            emblemColor: hex,
+            plate: { type: 'string', description: 'Colour of a solid plate behind the mark, #rrggbb, or empty for none' },
+          },
+          required: ['place', 'text', 'sub', 'style', 'color', 'emblem', 'emblemColor', 'plate'],
+        },
+      },
       helmet: {
         type: 'object',
         properties: { base: hex, pattern: { type: 'string', enum: Object.keys(HELMET_PATTERNS) }, a: hex, b: hex, pin: hex },
         required: ['base', 'pattern', 'a', 'b', 'pin'],
       },
     },
-    required: ['name', 'finish', 'base', 'wings', 'number', 'layers', 'sponsors', 'helmet'],
+    required: ['name', 'finish', 'base', 'wings', 'number', 'layers', 'sponsors', 'marks', 'helmet'],
   };
 }
 

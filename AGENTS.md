@@ -2,7 +2,7 @@
 
 Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
 has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
-sources. Last updated **2026-12-18**.
+sources. Last updated **2026-12-19**.
 
 **Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
 other personal details in it.
@@ -41,6 +41,11 @@ Most recent work, newest first:
    Published with it: the bright hairline under the cockpit's edge removed, and the design studio (own car
    design, click the car to paint it, Team designer chat). The Team designer needs `GEMINI_API_KEY` set in Vercel by the
    owner; it has never been run against the real API.
+   Then (2026-12-19): Garage Livery redesigned as a blank-canvas 3D showroom carousel with a promoted Design Studio card
+   and a dedicated Helmet tab; Design Studio restyled to match Home/Garage with top-left Back + save/ignore prompt,
+   flat top-level camera view buttons, larger auto-growing Team Designer textbox, and a 12-slot named design library;
+   rear crash structure inside-out triangle winding and bezel gap fixed; Garage darkens/pauses the previous screen and
+   maximises to fill the browser viewport.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -132,7 +137,7 @@ npm run build
 | Circuits | `src/track/trackRegistry.js` (list), `*Data.js`, `trackSpline.js` (road and racing line), `circuitWeather.js`, `barrierLine.js` (where the barriers stand) |
 | Scenery | `src/scene/interlagosWorld.js` (builds **every** circuit), `*Scenery.js` (`silverstoneScenery.js`: landmarks in one mesh), `monacoCity.js` |
 | Online | `src/net/mpClient.js`, `mpOverlay.js` (rooms), `mpProtocol.js`; `server/index.js`, `server/protocol.js` |
-| Display and menu | `src/ui/hud.js`, `mainMenu.js`, `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
+| Display and menu | `src/ui/hud.js`, `mainMenu.js`, `garagePreview.js` (blank-canvas Livery & Helmet showrooms), `fastestLaps.js`, `crossfade.js`, `src/style.css`, `index.html` |
 | Own car design | `src/car/customDesign.js` (recipe, checks, painter), `designStudio.js` (studio panel, in `car-studio.html?designer=1`), `api/designer.js` (Team designer), `_initDesignStudio` and `_useCustomDesign` in `src/main.js` |
 | Phones | `src/phone.js`, `src/input/touchControls.js` |
 | Sign-in and saved data | `src/services/profileStore.js`, `firebase.js`, `firestore.rules` |
@@ -184,6 +189,16 @@ Choosing an option must not move anything: the chosen word keeps its weight and 
 and a rival level and its lap time are one word under one underline ("Club~1:15"). The owner asked for both.
 Changing tab clicks (`src/ui/uiSound.js`): any `.g-tab`, `.pm-tab`, `.gm-board-tab` or `[role="tab"]`; a new kind
 of tab needs adding to `TABS` there. It follows the master volume.
+The Garage has six tabs (`1–6`: Car & Tires, Assists & Keys, Race & Track, Livery, Helmet, Audio). Opening Garage
+pauses and darkens the underlying screen (home orbit, race, or replay), mounts `#setup-drawer` on `document.body` so
+it maximizes cleanly to fill the browser viewport, and skips background rendering while open. On the Livery and Helmet
+tabs (`src/ui/garagePreview.js`), the main loop renders only the live 3D car or isolated helmet onto a blank dark
+studio canvas with horizontal scroll-snap carousels and a promoted Design Studio card; `carModel.root` and `helmetGrp`
+are restored seamlessly on exit or tab change.
+
+**Full screen** (`src/ui/fullscreen.js`). Any button with class `fs-toggle` switches it (home screen dock, pause
+menu), and Alt+Enter; F is taken by the frame counter. Hidden where the browser cannot do it (iPhone Safari).
+The switch itself was never seen working by an AI: the test windows refuse or lack full screen.
 
 **Weather buttons** (`src/ui/weatherArt.js`). Each has a small drawn scene above its name (SVG made in code, no
 emoji, no picture files): race setup, Garage and the online room. Change a button's name with `setWeatherPillName`,
@@ -197,12 +212,27 @@ layers (`paintDesignLayers`). So it uses the same textures and materials as any 
 (measured, 60 frames a second either way), and there is no way to put free words, logos or pictures on a car (sponsors: below). New
 looks are new layer types there, never free drawing. `optimiseDesign` runs before saving (drops unseen layers,
 keeps six, enlarges patterns that would shimmer, fixes an unreadable helmet) and the studio tells the player what
-it changed. Kept in the browser (`f1_gn_custom_design_v1`) and in the account's `settings.customDesign`.
+it changed. Players can name and save up to 12 designs (`MAX_SAVED_DESIGNS` in `customDesign.js`), kept in
+`localStorage` (`f1_gn_custom_designs_v1` plus `f1_gn_custom_design_v1` for the active design) and synced in
+`settings.customDesigns` / `settings.activeDesignId` / `settings.customDesign`; all saved designs appear at the
+front of the Garage Livery carousel (`custom:<id>`). The Design Studio (`designStudio.js`) matches the flat
+near-black / red-line / yellow-CTA look with a top-left `← Back` button (prompting Save vs Ignore on unsaved
+changes via native `<dialog>`), top-level flat camera view buttons, inline design naming, an auto-growing Team
+Designer prompt box with styled dark scrollbars, and a `Saved` tab for switching/renaming/duplicating/deleting.
 Sponsors (the owner asked for them, in the Paint shop and from the Team designer): a design may put one mark
 from a FIXED list (`SPONSORS` in `customDesign.js`, drawn by `SPONSOR_ART` in `teamDecals.js`, all marks the game
 already drew on team cars) on each of four places (`SPONSOR_PLACES`: sidepod, lower engine cover, cockpit side,
 shoulder). They go on the car's existing decal sheet, so no extra draw calls. Still no free text: a new sponsor
 is a new entry in both lists. Clicks on the clear decal patches pass through to the paint unless a sponsor is there.
+Made-up sponsors ("marks", `cleanMark`, `marksOf`; drawn by `drawMark` in `teamDecals.js`): the owner asked the
+Team designer for a Batman car "sponsored by Gotham City and Gotham PD" and was refused, and wanted it to create
+them. A mark is a name (16 characters: letters, digits, & . ' -), an optional small second line, one of six
+lettering styles, colours, an emblem from a fixed list of plain shapes (`EMBLEMS`: shield, badge, star, skyline...)
+and an optional plate. The Team designer makes them and may search the web (Gemini's `googleSearch` tool,
+`DESIGNER_SEARCH=off` stops it) to learn a theme's colours and style; the player can also type one in the sponsor
+card. Pictures and logos from the web are NOT put on cars (the owner's own rule on logo files, and copyright):
+a new look is a new emblem shape or lettering style drawn in code. A fifth place was added, the fin.
+Hovering the car shows a label naming what a click would paint; the paint card is see-through with an X.
 In the studio the player CLICKS THE CAR to paint it (`pickAt` in `designStudio.js`): the helmet, the wings, or the
 body, where the paint under the click is read from the body's own picture and matched to the base or a layer
 (`paintAt`), and a card of round paints opens beside the click (shape, size and finish as chips). The owner asked

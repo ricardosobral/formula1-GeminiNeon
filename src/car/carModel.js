@@ -479,7 +479,7 @@ function crashStructureGeometry() {
     [-2.180, 0.360, 0.104, 0.126, 2.8],
     [-2.330, 0.346, 0.090, 0.110, 3.2],
     [-2.500, 0.335, 0.078, 0.097, 3.6],
-    [-2.610, 0.330, 0.071, 0.090, 3.8],
+    [-2.625, 0.330, 0.071, 0.090, 3.8],
   ];
   // the end: a quarter-round fillet 2.6 cm deep, then a flat face for the light
   const [zE, yE, wE, hE, nE] = sections[sections.length - 1];
@@ -502,15 +502,15 @@ function crashStructureGeometry() {
   for (let i = 0; i < sections.length - 1; i++) {
     for (let j = 0; j < N; j++) {
       const a = i * ring + j, b = a + 1, c = a + ring, d = c + 1;
-      idx.push(a, b, c, b, d, c);
+      idx.push(a, c, b, b, c, d);
     }
   }
-  // flat end face
+  // flat end face (facing rearward along -z)
   const last = (sections.length - 1) * ring;
   const centre = pos.length / 3;
   pos.push(0, yE, zE - R);
   uv.push(0.5, 0.5);
-  for (let j = 0; j < N; j++) idx.push(last + j, last + j + 1, centre);
+  for (let j = 0; j < N; j++) idx.push(last + j, centre, last + j + 1);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -3750,8 +3750,8 @@ export class F1CarModel {
     const crashBox = this._shadow(new THREE.Mesh(crashStructureGeometry(), this.carbonMat));
     this.chassis.add(crashBox);
 
-    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.104, 0.012), deepDuctMat);
-    crashBezel.position.set(0, 0.330, -2.655);
+    const crashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.120, 0.014), deepDuctMat);
+    crashBezel.position.set(0, 0.330, -2.653);
     this.chassis.add(crashBezel);
 
     const rainLight = new THREE.Mesh(this.geos.rainLightOct, this.rainLightMat);
