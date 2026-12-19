@@ -62,6 +62,11 @@ Most recent work, newest first:
    + live 3D car screenshot (`captureCarShot`), visible Nano Banana step cards in chat with previews & Retry/Remove,
    client-side transparent/chroma-key cutout & WebP compression (`prepareDecalImage`), and rendering onto the existing
    decal sheet across 7 panels (`DECAL_PLACES` including engine cover & nose cone) with zero extra draw calls.
+   Then (`284f066`): after live testing showed Nano Banana 3 & Nano Banana 2 working for crests/logos while blocking
+   copyrighted character prompts silently, removed raw `userPrompt` from `buildNanoBananaPrompt`, instructed the Team
+   Designer to write purely visual original descriptions without trademarked names in `artRequests`, surfaced
+   `candidates[0].finishReason` / `finishMessage` / `tried` diagnostics directly on Nano Banana error cards, and added
+   a 50 s server deadline inside Vercel's 60 s limit.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -79,13 +84,13 @@ Most recent work, newest first:
 
 ### Open items
 
-- **Design studio:** the Team designer was run live by the owner with `GEMINI_API_KEY` (answered cleanly), and the new
-  two-stage **Nano Banana** decal pipeline (`gemini-nano-banana-3` → `gemini-3.1-flash-image-preview` →
-  `gemini-3-pro-image-preview` → `gemini-2.5-flash-image`) was verified visually with mocked responses in WebKit, but
-  has **not yet been run live against Google's Nano Banana API** with the real `GEMINI_API_KEY` or driven on track
-  after saving. Still not tested: on a phone, picture upload end-to-end, live window resize inside the studio, the team
-  mate seen on track (only its state was checked), and the number on the engine cover against a dark tail (it can be
-  dark on dark).
+- **Design studio:** the two-stage **Team Designer → Nano Banana** pipeline was run live on Vercel with the owner's
+  `GEMINI_API_KEY`: **Nano Banana 3** (`gemini-nano-banana-3`) and **Nano Banana 2** (`gemini-3.1-flash-image-preview`)
+  both generated and applied decals cleanly onto the car (nose cone crest & sidepod logo). Character prompts containing
+  trademarked names were blocked silently before `284f066`; the prompt-hygiene + refusal-reason diagnostics fix in
+  `284f066` is deployed live and ready for re-test by the owner. Still not tested: driving a saved Nano Banana car on
+  track, on a phone, picture upload end-to-end, live window resize inside the studio, the team mate seen on track (only
+  its state was checked), and the number on the engine cover against a dark tail (it can be dark on dark).
 - **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` could not be tested in headless windows (they reject
   fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore Keyboard Lock (an automatic
   `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
@@ -290,13 +295,17 @@ no library, sign-in checked with Firebase):
    recipe JSON (`optimiseDesign`), plus optional `artRequests` (0–3 items) and `clearDecals`.
 2. Stage 2 (`mode: 'art'`; `gemini-nano-banana-3` with automatic fallback to `gemini-3.1-flash-image-preview`,
    `gemini-3-pro-image-preview`, `gemini-2.5-flash-image`; overridable via `DESIGNER_IMAGE_MODEL`; 90 decals/day in
-   memory) receives a live 3/4 car screenshot (`captureCarShot` in `carStudio.js`) plus an expanded panel-aware brief
-   (target panel size/aspect, underlying paint hex, theme, die-cut rules). Shown as live **NANO BANANA** step cards in
-   the chat with preview thumbnails and Retry/Remove buttons. Client-side `prepareDecalImage` preserves native alpha or
-   performs edge + enclosed-hole chroma-key cutout & spill cleanup, trims padding, compresses to compact WebP/PNG
-   (`design.decals` in `customDesign.js`, up to 5 panels across `DECAL_PLACES`: `pod`, `cover`, `rear`, `cockpit`,
-   `shoulder`, `fin`, `nose`), and paints straight onto the existing `2048×896` decal sheet in `teamDecals.js` (zero
-   extra draw calls; `packDesignLibrary` keeps Firestore sync under 420 KB while `localStorage` keeps full decals).
+   memory; 50 s internal deadline inside Vercel's 60 s `maxDuration`) receives a live 3/4 car screenshot
+   (`captureCarShot` in `carStudio.js`) plus an expanded panel-aware brief (`buildNanoBananaPrompt`: target panel
+   size/aspect, underlying paint hex, die-cut rules, and the Team Designer's purely visual brief — deliberately omitting
+   the raw `userPrompt` so trademarked words do not trip Google's image copyright filter). Shown as live **NANO BANANA**
+   step cards in the chat with preview thumbnails, model badge, Retry/Remove buttons, and explicit refusal/error
+   diagnostics (`explainNoImage` reads `candidates[0].finishReason`, `finishMessage`, and `promptFeedback.blockReason`,
+   stopping after at most 2 blocked models). Client-side `prepareDecalImage` preserves native alpha or performs edge +
+   enclosed-hole chroma-key cutout & spill cleanup, trims padding, compresses to compact WebP/PNG (`design.decals` in
+   `customDesign.js`, up to 5 panels across `DECAL_PLACES`: `pod`, `cover`, `rear`, `cockpit`, `shoulder`, `fin`,
+   `nose`), and paints straight onto the existing `2048×896` decal sheet in `teamDecals.js` (zero extra draw calls;
+   `packDesignLibrary` keeps Firestore sync under 420 KB while `localStorage` keeps full decals).
 Without a key or sign-in the Paint shop tab still works. Alone, rival number 3 (`TEAM_MATE`) wears the design too.
 Online, others see the nearest team livery (`_sharedLivery`): designs are not sent to other players yet, and the
 multiplayer server only knows team liveries.
