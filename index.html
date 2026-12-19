@@ -141,15 +141,6 @@
                 <button class="pill pill-stack" data-val="legend"><span>Legend</span><small class="pill-sub mono">~1:07</small></button>
               </div>
             </div>
-            <div class="selector-group gs-wx">
-              <label>Weather</label>
-              <div class="pill-row" id="start-weather">
-                <button class="pill" data-val="afternoon">São Paulo Sun</button>
-                <button class="pill active" data-val="golden">Golden Hour</button>
-                <button class="pill" data-val="overcast">Overcast GP</button>
-              </div>
-            </div>
-            <div class="gs-sec">The car</div>
             <div class="selector-group">
               <label>Handling</label>
               <div class="pill-row" id="start-handling">
@@ -157,49 +148,13 @@
                 <button class="pill" data-val="pro">Pro Sim</button>
               </div>
             </div>
-            <div class="selector-group">
-              <label>Setup</label>
-              <div class="pill-row" id="start-preset">
-                <button class="pill" data-val="highdf">High downforce</button>
-                <button class="pill" data-val="balanced">Balanced</button>
-                <button class="pill" data-val="lowdrag">Low drag</button>
+            <div class="selector-group gs-wx">
+              <label>Weather</label>
+              <div class="pill-row" id="start-weather">
+                <button class="pill" data-val="afternoon">São Paulo Sun</button>
+                <button class="pill active" data-val="golden">Golden Hour</button>
+                <button class="pill" data-val="overcast">Overcast GP</button>
               </div>
-            </div>
-            <div class="selector-group">
-              <label>Damage</label>
-              <div class="pill-row" id="start-damage">
-                <button class="pill active" data-val="off">None</button>
-                <button class="pill" data-val="low">Low</button>
-                <button class="pill" data-val="high">High</button>
-              </div>
-            </div>
-            <div class="selector-group">
-              <label>Team</label>
-              <div class="swatch-strip gs-strip" data-strip="start-livery">
-                <button type="button" class="strip-arrow" data-dir="-1" aria-label="Previous team livery">‹</button>
-                <div class="pill-row gs-swatches strip-track" id="start-livery" tabindex="0">
-                  <button class="pill gs-swatch" data-val="brasil" title="Brasil Emerald" aria-label="Brasil Emerald" style="background:linear-gradient(125deg,#074d2e 0%,#0d7d4a 52%,#ffd000 52%,#ffd000 58%,#00d66c 58%,#063d24 100%)"></button>
-                  <button class="pill gs-swatch" data-val="crimson" title="Scuderia Red" aria-label="Scuderia Red" style="background:linear-gradient(125deg,#990610 0%,#d90a17 50%,#f3f4f6 50%,#f3f4f6 64%,#18181b 64%,#18181b 100%)"></button>
-                  <button class="pill gs-swatch" data-val="papaya" title="Papaya Gold" aria-label="Papaya Gold" style="background:linear-gradient(125deg,#cc5f00 0%,#ff7a00 56%,#22d3ee 56%,#22d3ee 59%,#11151d 59%,#11151d 100%)"></button>
-                  <button class="pill gs-swatch active" data-val="silver" title="Silver Arrow" aria-label="Silver Arrow" style="background:linear-gradient(125deg,#050607 0%,#0b0d10 52%,#00d2be 52%,#00d2be 56%,#c5cad1 56%,#8b929b 100%)"></button>
-                  <button class="pill gs-swatch" data-val="cobalt" title="Midnight Bull" aria-label="Midnight Bull" style="background:linear-gradient(125deg,#070c20 0%,#0e183b 52%,#facc15 52%,#facc15 57%,#dc2626 57%,#dc2626 62%,#0e183b 62%,#070c20 100%)"></button>
-                  <button class="pill gs-swatch" data-val="sauber" title="Titan Lava" aria-label="Titan Lava" style="background:linear-gradient(125deg,#8b9097 0%,#b3b8be 50%,#0c0d10 50%,#0c0d10 72%,#f50537 72%,#f50537 100%)"></button>
-                  <button class="pill gs-swatch" data-val="bulls" title="Faenza White" aria-label="Faenza White" style="background:linear-gradient(125deg,#f1f3f6 0%,#f1f3f6 52%,#e11d48 52%,#e11d48 55%,#1736d6 55%,#101c52 100%)"></button>
-                  <button class="pill gs-swatch" data-val="fia2026" title="FIA 2026 Concept" aria-label="FIA 2026 Concept" style="background:linear-gradient(125deg,#031338 0%,#062666 50%,#facc15 50%,#facc15 55%,#ea580c 55%,#ea580c 60%,#dc2626 60%,#041740 100%)"></button>
-                  <button class="pill gs-swatch hidden" data-val="custom" id="start-livery-custom" title="My Design" aria-label="My design"></button>
-                </div>
-                <button type="button" class="strip-arrow" data-dir="1" aria-label="Next team livery">›</button>
-              </div>
-              <span id="start-livery-name" class="gs-name">Silver Arrow</span>
-            </div>
-            <div class="selector-group">
-              <label>Helmet</label>
-              <div class="swatch-strip gs-strip" data-strip="start-helmet">
-                <button type="button" class="strip-arrow" data-dir="-1" aria-label="Previous helmet">‹</button>
-                <div class="pill-row gs-swatches strip-track" id="start-helmet" tabindex="0"></div>
-                <button type="button" class="strip-arrow" data-dir="1" aria-label="Next helmet">›</button>
-              </div>
-              <span id="start-helmet-name" class="gs-name">Team</span>
             </div>
           </div>
           <div class="gm-setup-foot">
@@ -292,7 +247,10 @@
         <!-- Controls popover (opened from dock / pause menu) -->
         <div id="gm-controls" class="gm-controls hidden" role="dialog" aria-label="Controls">
           <div class="gm-controls-head">
-            <span>Controls</span>
+            <div class="gm-controls-title-wrap">
+              <span>Controls</span>
+              <span class="gm-a11y-pill mono">ONE-HAND FRIENDLY</span>
+            </div>
             <button id="btn-close-controls" class="gm-back">CLOSE</button>
           </div>
           <div class="touch-help">
@@ -301,37 +259,32 @@
             <p><b>Double tap left</b> Boost on / off</p>
             <p><b>Double tap right</b> Active aero on / off (straights only)</p>
           </div>
-          <div class="kb-quick-bar" role="group" aria-label="Quick driving keyboard preset">
-            <span class="kb-qb-lbl mono">DRIVING KEYS</span>
-            <div class="pill-row kb-qb-pills" id="start-key-preset">
-              <button class="pill active" data-val="qaop" title="Default two-hand F1 layout: Q Throttle, A Brake, O Left, P Right">Q/A + O/P</button>
-              <button class="pill" data-val="arrows" title="Accessible single-hand Arrow Keys driving: ↑ Throttle, ↓ Brake, ← Left, → Right">Arrows ↑↓←→</button>
-              <button class="pill" data-val="wasd" title="PC gamer layout: W/S pedals, A/D steering, L-Shift boost">WASD</button>
-              <button class="pill" data-val="legacy" title="Legacy comma / period steering">Q/A + ,/.</button>
+          <div class="kb-a11y-banner">
+            <p class="kb-a11y-note"><strong>Built for one-hand play:</strong> drive with just your <strong>right hand</strong> (<b>Arrows</b>) or <strong>left hand</strong> (<b>WASD</b>) — auto-shift is on, or remap any key.</p>
+            <div class="kb-quick-bar" role="group" aria-label="Quick driving keyboard preset">
+              <div class="kb-preset-groups" id="start-key-preset">
+                <div class="kb-pg kb-pg-onehand">
+                  <span class="kb-pg-lbl mono">ONE-HAND</span>
+                  <button type="button" class="pill" data-val="arrows" title="One-hand right-side driving: ↑ Gas, ↓ Brake, ← → Steer, R-Shift Boost, / Aero">
+                    <strong>Arrows ↑↓←→</strong><small>Right hand</small>
+                  </button>
+                  <button type="button" class="pill" data-val="wasd" title="One-hand left-side driving: W Gas, S Brake, A D Steer, L-Shift Boost, Tab Aero">
+                    <strong>WASD</strong><small>Left hand</small>
+                  </button>
+                </div>
+                <div class="kb-pg">
+                  <span class="kb-pg-lbl mono">TWO-HAND</span>
+                  <button type="button" class="pill active" data-val="qaop" title="Classic two-hand F1 layout: Q Throttle, A Brake, O Left, P Right">Q/A + O/P</button>
+                  <button type="button" class="pill" data-val="legacy" title="Two-hand comma / period steering">Q/A + ,/.</button>
+                </div>
+              </div>
+              <button type="button" id="btn-start-custom-keys" class="tp-btn g-mini-btn kb-custom-btn" title="Customize every keybinding in Garage Setup Hub">Customize…</button>
             </div>
-            <button id="btn-start-custom-keys" class="tp-btn g-mini-btn" title="Customize every keybinding in Garage Setup Hub">Customize…</button>
           </div>
-          <div class="controls-strip" id="title-controls-strip">
-            <span><kbd>Q</kbd>/<kbd>↑</kbd> Throttle</span>
-            <span><kbd>A</kbd>/<kbd>↓</kbd> Brake / Reverse</span>
-            <span><kbd>O</kbd><kbd>P</kbd>/<kbd>←</kbd><kbd>→</kbd> Steer</span>
-            <span><kbd>Space</kbd> Shift Gears</span>
-            <span><kbd>Tab</kbd> Straight Mode</span>
-            <span><kbd>W</kbd> Boost / Overtake</span>
-            <span><kbd>C</kbd> Camera</span>
-            <span><kbd>Z</kbd> Look Back</span>
-            <span><kbd>T</kbd> Standings</span>
-            <span><kbd>B</kbd> Box / Pit</span>
-            <span><kbd>L</kbd> Racing Line</span>
-            <span><kbd>G</kbd> Ghost</span>
-            <span><kbd>Y</kbd> Tires</span>
-            <span><kbd>H</kbd> HUD Mode</span>
-            <span><kbd>U</kbd> Car Setup</span>
-            <span><kbd>K</kbd> Pause</span>
-            <span><kbd>F</kbd> Perf</span>
-            <span><kbd>R</kbd> Reset</span>
-            <span><kbd>Esc</kbd> Menu</span>
-            <span>🎮 Gamepad Auto-Detected</span>
+          <div id="kb-visual-map" class="kb-visual-map" aria-label="Interactive keyboard layout"></div>
+          <div class="kb-readout-bar">
+            <span id="kb-readout" class="kb-readout"></span>
+            <span class="kb-readout-tip mono">HOVER ANY KEY FOR DETAILS</span>
           </div>
         </div>
       </div>
@@ -762,36 +715,38 @@
                     <button id="btn-clear-pb" class="tp-btn g-mini-btn" title="Clear Saved Best Lap &amp; Ghost">Clear PB &amp; Ghost</button>
                   </div>
                   <div class="pill-row g-pills-3" id="setup-preset">
-                    <button class="pill" data-val="highdf">High DF</button>
-                    <button class="pill active" data-val="balanced">Balanced</button>
-                    <button class="pill" data-val="lowdrag">Low Drag</button>
+                    <button class="pill g-preset-btn" data-val="highdf"><strong>High DF</strong><span class="pill-sub">Corner grip &amp; rotation</span></button>
+                    <button class="pill g-preset-btn active" data-val="balanced"><strong>Balanced</strong><span class="pill-sub">All-round pace</span></button>
+                    <button class="pill g-preset-btn" data-val="lowdrag"><strong>Low Drag</strong><span class="pill-sub">Straight-line speed</span></button>
                   </div>
                 </div>
 
                 <div class="g-card g-sliders-card">
                   <div class="g-card-head">
                     <span class="g-card-title">AERO &amp; MECHANICAL BALANCE</span>
-                    <span class="mono g-card-sub">LIVE ON TRACK</span>
+                    <span class="mono g-card-sub">LIVE ON TRACK · HOVER TO INSPECT</span>
                   </div>
-                  <div class="slider-row g-sl" data-zone="wing">
-                    <div class="sl-head"><span>Front Wing / Aero Balance</span><strong id="val-frontwing" class="mono">45%</strong></div>
-                    <input id="sl-frontwing" type="range" min="36" max="52" step="1" value="45" />
-                    <div class="sl-tips"><span>◀ Understeer (Stable)</span><span>Oversteer (Sharp) ▶</span></div>
-                  </div>
-                  <div class="slider-row g-sl" data-zone="brakes">
-                    <div class="sl-head"><span>Brake Bias (Front %)</span><strong id="val-brakebias" class="mono">58%</strong></div>
-                    <input id="sl-brakebias" type="range" min="50" max="64" step="1" value="58" />
-                    <div class="sl-tips"><span>◀ Loose Trail-Brake</span><span>Front Lockup ▶</span></div>
-                  </div>
-                  <div class="slider-row g-sl" data-zone="arb">
-                    <div class="sl-head"><span>Anti-Roll Bar Balance (Front %)</span><strong id="val-arb" class="mono">54%</strong></div>
-                    <input id="sl-arb" type="range" min="35" max="65" step="1" value="54" />
-                    <div class="sl-tips"><span>◀ Rear Rotates</span><span>Front Pushes ▶</span></div>
-                  </div>
-                  <div class="slider-row g-sl" data-zone="diff" style="margin-bottom:0;">
-                    <div class="sl-head"><span>On-Throttle Diff Lock</span><strong id="val-diff" class="mono">60%</strong></div>
-                    <input id="sl-diff" type="range" min="40" max="95" step="5" value="60" />
-                    <div class="sl-tips"><span>◀ Open / Gentle</span><span>Locked / Snap OS ▶</span></div>
+                  <div class="g-sliders-grid">
+                    <div class="slider-row g-sl" data-zone="wing">
+                      <div class="sl-head"><span>Front Wing / Aero</span><strong id="val-frontwing" class="mono">45%</strong></div>
+                      <input id="sl-frontwing" type="range" min="36" max="52" step="1" value="45" />
+                      <div class="sl-tips"><span>◀ Understeer (Stable)</span><span>Oversteer (Sharp) ▶</span></div>
+                    </div>
+                    <div class="slider-row g-sl" data-zone="brakes">
+                      <div class="sl-head"><span>Brake Bias (Front)</span><strong id="val-brakebias" class="mono">58%</strong></div>
+                      <input id="sl-brakebias" type="range" min="50" max="64" step="1" value="58" />
+                      <div class="sl-tips"><span>◀ Loose Trail-Brake</span><span>Front Lockup ▶</span></div>
+                    </div>
+                    <div class="slider-row g-sl" data-zone="arb">
+                      <div class="sl-head"><span>Anti-Roll Bar (Front)</span><strong id="val-arb" class="mono">54%</strong></div>
+                      <input id="sl-arb" type="range" min="35" max="65" step="1" value="54" />
+                      <div class="sl-tips"><span>◀ Rear Rotates</span><span>Front Pushes ▶</span></div>
+                    </div>
+                    <div class="slider-row g-sl" data-zone="diff">
+                      <div class="sl-head"><span>On-Throttle Diff Lock</span><strong id="val-diff" class="mono">60%</strong></div>
+                      <input id="sl-diff" type="range" min="40" max="95" step="5" value="60" />
+                      <div class="sl-tips"><span>◀ Open / Gentle</span><span>Locked / Snap OS ▶</span></div>
+                    </div>
                   </div>
                 </div>
 
@@ -995,9 +950,9 @@
                 </div>
                 <div class="kb-preset-bar">
                   <div class="pill-row" id="setup-key-preset" role="group" aria-label="Keyboard layout preset">
+                    <button class="pill" data-val="arrows">Arrows ↑↓←→ (1-Hand R)</button>
+                    <button class="pill" data-val="wasd">WASD (1-Hand L)</button>
                     <button class="pill active" data-val="qaop">Q/A + O/P</button>
-                    <button class="pill" data-val="arrows">♿ ↑↓←→ Arrows</button>
-                    <button class="pill" data-val="wasd">WASD</button>
                     <button class="pill" data-val="legacy">Q/A + ,/.</button>
                   </div>
                   <label class="kb-alt-toggle" title="Accessibility: keep Arrow Keys working as alternate driving keys alongside your custom bindings">

@@ -45,8 +45,11 @@ Most recent work, newest first:
    and a dedicated Helmet tab; Design Studio restyled to match Home/Garage with top-left Back + save/ignore prompt,
    flat top-level camera view buttons, larger auto-growing Team Designer textbox, and a 12-slot named design library;
    rear crash structure inside-out triangle winding and bezel gap fixed; Garage darkens/pauses the previous screen and
-   maximises to fill the browser viewport; Home & Race Setup Team/Helmet quick-select rows now show all saved custom
-   liveries and independent custom helmets (`custom:<id>`) inside horizontal swatch strips with back/forward arrows.
+   sizes cleanly up to 1440×860 with outer padding and a 2×2 Car & Tires tuning grid; Home Team/Helmet quick-select
+   rows show all saved custom liveries and independent custom helmets (`custom:<id>`) inside horizontal swatch strips
+   with back/forward arrows; Just drive / Race / Full weekend setup panels drop duplicate car settings (keeping
+   Sim-Fun / Pro Sim) for larger, roomier controls; Controls modal redesigned with a one-hand accessibility banner
+   (Arrows right-hand with R-Shift boost & / aero, WASD left-hand) and a live interactive QWERTY + Arrow keyboard map.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;

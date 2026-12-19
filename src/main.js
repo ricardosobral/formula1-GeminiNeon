@@ -142,6 +142,7 @@ import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu, circuitLine } from './ui/mainMenu.js';
 import { GarageStudioPreview, bindGarageCarousel } from './ui/garagePreview.js';
+import { renderKeyboardLayout } from './ui/keyboardLayout.js';
 import { isInMonzaOpenChicane } from './track/monzaChicane.js';
 import { loadTrackDefinition, getTrackCatalogEntry } from './track/trackRegistry.js';
 import { PitCrewRig, PIT_WHEEL_GUN_TIMES } from './scene/pitCrewRig.js';
@@ -168,7 +169,7 @@ const SETUP_PRESETS = {
 };
 
 // Rows of buttons for the same choice in the main menu, the race setup and the garage
-const PRESET_ROWS = ['setup-preset', 'menu-preset', 'start-preset'];
+const PRESET_ROWS = ['setup-preset', 'menu-preset'];
 /** What "Reset settings" in the Garage goes back to: the values a new player starts with. */
 const CUSTOM_DESIGN_KEY = 'f1_gn_custom_design_v1'; // (the design studio page keeps its design under the same name)
 const TEAM_MATE = 3; // which rival wears the player's own design with them
@@ -177,7 +178,7 @@ const DEFAULT_SETTINGS = {
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
   engineSound: 'deep',
 };
-const DAMAGE_ROWS = ['setup-damage', 'menu-damage', 'start-damage'];
+const DAMAGE_ROWS = ['setup-damage', 'menu-damage'];
 
 const CUT_GAIN_LIMIT = 2.0; // seconds gained by leaving the road that cost 5 seconds on the spot
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
@@ -958,43 +959,10 @@ class InterlagosSim {
       }).join('');
     }
 
-    // 2. Sync Start Screen bottom controls-strip dynamically!
-    const strip = document.getElementById('title-controls-strip');
-    if (strip) {
-      const altArrows = kb.arrowAltEnabled;
-      const thrKey = kb.get('throttle');
-      const brkKey = kb.get('brake');
-      const lKey = kb.get('steerLeft');
-      const rKey = kb.get('steerRight');
-      const thrHtml = altArrows && thrKey !== 'ArrowUp' ? `<kbd>${escapeHtml(kb.label('throttle'))}</kbd>/<kbd>↑</kbd>` : `<kbd>${escapeHtml(kb.label('throttle'))}</kbd>`;
-      const brkHtml = altArrows && brkKey !== 'ArrowDown' ? `<kbd>${escapeHtml(kb.label('brake'))}</kbd>/<kbd>↓</kbd>` : `<kbd>${escapeHtml(kb.label('brake'))}</kbd>`;
-      const steerHtml =
-        altArrows && (lKey !== 'ArrowLeft' || rKey !== 'ArrowRight')
-          ? `<kbd>${escapeHtml(kb.label('steerLeft'))}</kbd><kbd>${escapeHtml(kb.label('steerRight'))}</kbd>/<kbd>←</kbd><kbd>→</kbd>`
-          : `<kbd>${escapeHtml(kb.label('steerLeft'))}</kbd><kbd>${escapeHtml(kb.label('steerRight'))}</kbd>`;
-
-      strip.innerHTML =
-        `<span>${thrHtml} Throttle</span>` +
-        `<span>${brkHtml} Brake / Reverse</span>` +
-        `<span>${steerHtml} Steer</span>` +
-        `<span><kbd>${escapeHtml(kb.label('shift'))}</kbd> Shift Gears</span>` +
-        `<span><kbd>${escapeHtml(kb.label('drs'))}</kbd> Straight Mode</span>` +
-        `<span><kbd>${escapeHtml(kb.label('ers'))}</kbd> Boost / Overtake</span>` +
-        `<span><kbd>${escapeHtml(kb.label('camera'))}</kbd> Camera</span>` +
-        `<span><kbd>${escapeHtml(kb.label('lookBack'))}</kbd> Look Back</span>` +
-        `<span><kbd>${escapeHtml(kb.label('standings'))}</kbd> Standings</span>` +
-        `<span><kbd>${escapeHtml(kb.label('pit'))}</kbd> Box / Pit</span>` +
-        `<span><kbd>${escapeHtml(kb.label('racingLine'))}</kbd> Racing Line</span>` +
-        `<span><kbd>${escapeHtml(kb.label('ghost'))}</kbd> Ghost</span>` +
-        `<span><kbd>${escapeHtml(kb.label('tireView'))}</kbd> Tires</span>` +
-        `<span><kbd>${escapeHtml(kb.label('nameTags'))}</kbd> Names Online</span>` +
-        `<span><kbd>${escapeHtml(kb.label('hudMode'))}</kbd> HUD Mode</span>` +
-        `<span><kbd>${escapeHtml(kb.label('setup'))}</kbd> Car Setup</span>` +
-        `<span><kbd>${escapeHtml(kb.label('pause'))}</kbd> Pause</span>` +
-        `<span><kbd>${escapeHtml(kb.label('perf'))}</kbd> Perf</span>` +
-        `<span><kbd>${escapeHtml(kb.label('reset'))}</kbd> Reset</span>` +
-        `<span><kbd>Esc</kbd> Menu</span>` +
-        `<span>🎮 Gamepad Auto-Detected</span>`;
+    // 2. Sync Controls dialog's interactive visual keyboard layout
+    const kbMap = document.getElementById('kb-visual-map');
+    if (kbMap) {
+      renderKeyboardLayout(kbMap, document.getElementById('kb-readout'), kb);
     }
 
     // 3. Sync HUD Quick Tools <kbd> badges & key tooltips
@@ -2911,18 +2879,14 @@ class InterlagosSim {
       }
       this._dressTeamMate();
       const setupVal = val === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : val;
-      this._syncPillGroup('start-livery', setupVal);
       this._syncPillGroup('setup-livery', setupVal);
       this._syncPillGroup('menu-livery', setupVal);
-      const named = document.querySelector('#menu-livery .active') || document.querySelector('#start-livery .active');
+      const named = document.querySelector('#menu-livery .active');
       const label = named?.title || (val === 'custom' ? (this._customDesign?.name || 'My Design') : (LIVERIES[val]?.name || val));
       const nameEl = document.getElementById('menu-livery-name');
       if (nameEl) nameEl.textContent = label;
-      const startName = document.getElementById('start-livery-name');
-      if (startName) startName.textContent = label;
       updateLiveryStageMeta(setupVal);
       this._liveryCarousel?.syncToValue(setupVal);
-      this._startLiveryStrip?.syncToValue(setupVal);
       this._menuLiveryStrip?.syncToValue(setupVal);
       if (this._currentHelmet === 'team') this._syncHelmetStageMeta?.('team');
       this._updateGarageBlueprint?.();
@@ -2941,7 +2905,6 @@ class InterlagosSim {
     decorateWeatherPills(['start-weather', 'setup-weather', 'mp-weather-pills']);
     this._bindPillGroup('start-weather', setWeather);
     this._bindPillGroup('setup-weather', setWeather);
-    this._bindPillGroup('start-livery', setLivery);
     this._bindPillGroup('setup-livery', setLivery);
     this._bindPillGroup('menu-livery', setLivery);
 
@@ -2951,7 +2914,7 @@ class InterlagosSim {
       ? `linear-gradient(160deg, ${d.base} 0 44%, ${d.a} 44% 62%, ${d.b} 62% 76%, ${d.base} 76%)`
       : 'linear-gradient(135deg, #cbd5e1 0 50%, #334155 50%)');
     const patternLabel = (d) => (!d ? 'MATCHES LIVERY' : d.pattern === 'stripe' ? 'CROWN STRIPE' : d.pattern === 'cap' ? 'TOP CAP' : 'CLASSIC BANDS');
-    for (const id of ['menu-helmet', 'start-helmet', 'setup-helmet']) {
+    for (const id of ['menu-helmet', 'setup-helmet']) {
       const row = document.getElementById(id);
       if (!row) continue;
       const opts = [['team', 'Team', null], ...Object.entries(HELMET_DESIGNS).filter(([k]) => k !== 'custom').map(([k, d]) => [k, d.name, d])];
@@ -2959,8 +2922,8 @@ class InterlagosSim {
         const b = document.createElement('button');
         b.type = 'button';
         b.dataset.val = val;
-        if (id === 'start-helmet' || id === 'menu-helmet') {
-          b.className = id === 'menu-helmet' ? 'pill gm-yc-swatch gm-yc-helmet' : 'pill gs-swatch gs-helmet';
+        if (id === 'menu-helmet') {
+          b.className = 'pill gm-yc-swatch gm-yc-helmet';
           b.title = label;
           b.setAttribute('aria-label', label);
           b.style.background = helmetSwatchBg(d);
@@ -3081,22 +3044,17 @@ class InterlagosSim {
       }
       const syncVal = key === 'custom' && customEntry ? `custom:${customEntry.id}` : key;
       this._syncPillGroup('menu-helmet', syncVal);
-      this._syncPillGroup('start-helmet', syncVal);
       this._syncPillGroup('setup-helmet', syncVal);
       const dispName = key === 'team' ? 'Team' : (customEntry ? customEntry.design.name : HELMET_DESIGNS[key].name);
-      const helmetName = document.getElementById('start-helmet-name');
-      if (helmetName) helmetName.textContent = dispName;
       const menuHelmetName = document.getElementById('menu-helmet-name');
       if (menuHelmetName) menuHelmetName.textContent = dispName;
       syncHelmetStageMeta(syncVal);
       this._helmetCarousel?.syncToValue(syncVal);
-      this._startHelmetStrip?.syncToValue(syncVal);
       this._menuHelmetStrip?.syncToValue(syncVal);
       try { localStorage.setItem('f1_gn_helmet_v1', syncVal); } catch {}
     };
     this._setHelmetUI = setHelmet;
     this._bindPillGroup('menu-helmet', setHelmet);
-    this._bindPillGroup('start-helmet', setHelmet);
     this._bindPillGroup('setup-helmet', setHelmet);
 
     const bindQuickStrip = (trackId, onSelect) => {
@@ -3114,16 +3072,12 @@ class InterlagosSim {
       return bindGarageCarousel({ track, prevBtns: [prev], nextBtns: [next], onSelect });
     };
 
-    this._startLiveryStrip = bindQuickStrip('start-livery', setLivery);
     this._menuLiveryStrip = bindQuickStrip('menu-livery', setLivery);
-    this._startHelmetStrip = bindQuickStrip('start-helmet', setHelmet);
     this._menuHelmetStrip = bindQuickStrip('menu-helmet', setHelmet);
     this._syncQuickStrips = (instant = false) => {
       const livVal = this._currentLivery === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : (this._currentLivery || 'silver');
       const hlmVal = this._currentHelmet === 'custom' && this._activeCustomHelmetId ? `custom:${this._activeCustomHelmetId}` : (this._currentHelmet || 'team');
-      this._startLiveryStrip?.syncToValue(livVal, instant);
       this._menuLiveryStrip?.syncToValue(livVal, instant);
-      this._startHelmetStrip?.syncToValue(hlmVal, instant);
       this._menuHelmetStrip?.syncToValue(hlmVal, instant);
     };
 
@@ -5745,7 +5699,7 @@ class InterlagosSim {
     const d = active?.design || this._customDesign || null;
 
     // Hide legacy single-slot placeholders (all saved designs now render as individual custom:<id> slots)
-    for (const phId of ['setup-livery-custom', 'start-livery-custom', 'menu-livery-custom']) {
+    for (const phId of ['setup-livery-custom', 'menu-livery-custom']) {
       document.getElementById(phId)?.classList.add('hidden');
     }
 
@@ -5782,24 +5736,23 @@ class InterlagosSim {
       }
     }
 
-    for (const [rowId, cls] of [['start-livery', 'pill gs-swatch is-custom-slot'], ['menu-livery', 'pill gm-yc-swatch is-custom-slot']]) {
-      const row = document.getElementById(rowId);
-      if (!row) continue;
-      row.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
-      const anchor = row.firstElementChild;
+    const menuLivRow = document.getElementById('menu-livery');
+    if (menuLivRow) {
+      menuLivRow.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const anchor = menuLivRow.firstElementChild;
       for (const entry of list) {
         const ed = entry.design;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = cls;
+        btn.className = 'pill gm-yc-swatch is-custom-slot';
         btn.dataset.val = `custom:${entry.id}`;
         btn.title = ed.name;
         btn.setAttribute('aria-label', ed.name);
         btn.style.background = designSwatch(ed);
-        row.insertBefore(btn, anchor);
+        menuLivRow.insertBefore(btn, anchor);
       }
       if (this._currentLivery === 'custom' && active) {
-        this._syncPillGroup(rowId, `custom:${active.id}`);
+        this._syncPillGroup('menu-livery', `custom:${active.id}`);
       }
     }
 
@@ -5823,30 +5776,29 @@ class InterlagosSim {
       newBtn?.classList.add('hidden');
     }
 
-    // Render one helmet option per saved custom design right after "Team" in #menu-helmet, #start-helmet, and #setup-helmet
+    // Render one helmet option per saved custom design right after "Team" in #menu-helmet and #setup-helmet
     const hlmBgOf = (hd) => `linear-gradient(160deg, ${hd.base} 0 44%, ${hd.a} 44% 62%, ${hd.b} 62% 76%, ${hd.base} 76%)`;
     const activeHlmVal = this._currentHelmet === 'custom' && this._activeCustomHelmetId
       ? `custom:${this._activeCustomHelmetId}`
       : (this._currentHelmet || 'team');
 
-    for (const [rowId, cls] of [['menu-helmet', 'pill gm-yc-swatch gm-yc-helmet is-custom-slot'], ['start-helmet', 'pill gs-swatch gs-helmet is-custom-slot']]) {
-      const row = document.getElementById(rowId);
-      if (!row) continue;
-      row.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
-      const teamBtn = row.querySelector('[data-val="team"]');
-      const anchor = teamBtn ? teamBtn.nextSibling : row.firstElementChild;
+    const menuHlmRow = document.getElementById('menu-helmet');
+    if (menuHlmRow) {
+      menuHlmRow.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const teamBtn = menuHlmRow.querySelector('[data-val="team"]');
+      const anchor = teamBtn ? teamBtn.nextSibling : menuHlmRow.firstElementChild;
       for (const entry of list) {
         const hd = helmetFromDesign(entry.design);
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = cls;
+        btn.className = 'pill gm-yc-swatch gm-yc-helmet is-custom-slot';
         btn.dataset.val = `custom:${entry.id}`;
         btn.title = entry.design.name;
         btn.setAttribute('aria-label', entry.design.name);
         btn.style.background = hlmBgOf(hd);
-        row.insertBefore(btn, anchor);
+        menuHlmRow.insertBefore(btn, anchor);
       }
-      this._syncPillGroup(rowId, activeHlmVal);
+      this._syncPillGroup('menu-helmet', activeHlmVal);
     }
 
     const setupHlmTrack = document.getElementById('setup-helmet');
