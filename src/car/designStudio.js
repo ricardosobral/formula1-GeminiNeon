@@ -13,8 +13,8 @@
  */
 import {
   DEFAULT_DESIGN, FINISHES, AREAS, LAYER_TYPES, HELMET_PATTERNS, MAX_LAYERS,
-  sanitizeDesign, optimiseDesign, encodeDesign, decodeDesign,
-} from './customDesign.js';
+  sanitizeDesign, optimiseDesign, encodeDesign, decodeDesign, SPONSORS, SPONSOR_PLACES, SPONSOR_INKS } from './customDesign.js';
+import { DECAL_SLOTS } from './teamDecals.js';
 import * as THREE from 'three';
 import { setCustomDesign } from './carModel.js';
 import { initTabSounds } from '../ui/uiSound.js';
@@ -72,6 +72,7 @@ const CSS = `
 .ds-chip{padding:4px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:#c3ccd9;font-size:11.5px;font-weight:600}
 .ds-chip:hover{border-color:rgba(255,255,255,.45);color:#fff}
 .ds-chip.on{background:#ffc928;border-color:#ffc928;color:#14171d;font-weight:800}
+.ds-pop-sub{margin:8px 0 0;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#93a0b2}
 .ds-size{width:100%;accent-color:#ffc928;margin:4px 0}
 .ds-wide{width:100%;margin-top:8px;padding:8px;border-radius:3px}
 .ds-dot{width:28px;height:28px;flex:none;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,.3);cursor:pointer}
@@ -314,7 +315,10 @@ export function startDesigner(api) {
     const own = el('input', { type: 'color', value: get(), title: 'Mix your own', oninput: (e) => { set(e.target.value); mark(); } });
     grid.append(el('label', { class: 'ds-paint ds-mix', title: 'Mix your own' }, own));
     mark();
-    pop.replaceChildren(el('div', { class: 'ds-pop-title' }, title), ...top, grid, ...bottom);
+    showCard([el('div', { class: 'ds-pop-title' }, title), ...top, grid, ...bottom], x, y, beside);
+  }
+  function showCard(kids, x, y, beside) {
+    pop.replaceChildren(...kids);
     pop.classList.add('on');
     const w = pop.offsetWidth, h = pop.offsetHeight;
     // on the car the card stands beside the spot that was clicked, so the paint under it stays in view
@@ -343,7 +347,7 @@ export function startDesigner(api) {
         d.layers.push({ type: 'band', color: d.base.toLowerCase() === '#f4f6f8' ? '#e11d2e' : '#f4f6f8', size: 0.4, line: 'low' });
         changed(true);
         popLayer(d.layers.length - 1, x, y);
-      } }, '+ Add a shape')],
+      } }, '+ Add a shape'), ...sponsorHere()],
     });
   }
   function popLayer(i, x, y) {
@@ -357,9 +361,32 @@ export function startDesigner(api) {
     if (uses.includes('area')) top.push(chips(AREAS, l.area || 'all', (v) => { l.area = v; again(); }));
     openPalette({
       beside: onCar, x, y, title: LAYER_TYPES[l.type].name, get: () => l.color, set: (v) => { l.color = v; changed(true); }, top,
-      bottom: [el('button', { class: 'ds-wide', onclick: () => { d.layers.splice(i, 1); changed(true); closePop(); } }, 'Remove this shape')],
+      bottom: [el('button', { class: 'ds-wide', onclick: () => { d.layers.splice(i, 1); changed(true); closePop(); } }, 'Remove this shape'), ...sponsorHere()],
     });
   }
+  // ---- sponsors: a mark from the game's own list on a fixed place of the car
+  let herePlace = null; // (the sponsor place under the last click on the car, if any)
+  const sponsorHere = () => (herePlace ? [el('button', { class: 'ds-wide', onclick: () => popSponsor(herePlace, lastX, lastY) }, `+ Sponsor on the ${SPONSOR_PLACES[herePlace].toLowerCase()}`)] : []);
+  let lastX = 0, lastY = 0;
+  function popSponsor(place, x, y) {
+    const d = design;
+    const set = (k) => { if (k === 'none') delete d.sponsors[place]; else d.sponsors[place] = k; changed(true); popSponsor(place, x, y); };
+    showCard([
+      el('div', { class: 'ds-pop-title' }, `Sponsor: ${SPONSOR_PLACES[place].toLowerCase()}`),
+      chips({ none: 'None', ...SPONSORS }, d.sponsors[place] || 'none', set),
+      el('div', { class: 'ds-pop-sub' }, 'Lettering'),
+      chips(SPONSOR_INKS, d.sponsorInk, (v) => { d.sponsorInk = v; changed(true); popSponsor(place, x, y); }),
+    ], x, y, onCar);
+  }
+  /** The sponsor place at a point of the car's side (chassis coordinates), if any. */
+  function placeAt(local) {
+    for (const place of Object.keys(SPONSOR_PLACES)) {
+      const [z, yy, len, high] = DECAL_SLOTS[place].at;
+      if (Math.abs(local.z - z) < len / 2 && Math.abs(local.y - yy) < high / 2) return place;
+    }
+    return null;
+  }
+
   function popWings(x, y) {
     openPalette({ beside: onCar, x, y, title: 'Wings', get: () => design.wings, set: (v) => { design.wings = v; changed(true); } });
   }
@@ -401,17 +428,25 @@ export function startDesigner(api) {
     const rect = api.dom.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     ray.setFromCamera(ndc, api.camera());
-    const hit = ray.intersectObject(api.car.root, true).find((h) => h.object.isMesh && isShown(h.object));
+    const matsOf = (o) => (Array.isArray(o.material) ? o.material : [o.material]);
+    const toCar = (h) => (api.car.chassis || api.car.root).worldToLocal(h.point.clone());
+    const hits = ray.intersectObject(api.car.root, true).filter((h) => h.object.isMesh && isShown(h.object));
+    // Numbers and sponsors lie on thin clear patches over the paint: a click on a sponsor opens that sponsor,
+    // anywhere else on a patch it goes through to the paint under it.
+    const isDecal = (h) => matsOf(h.object).includes(api.car.finNumMat);
+    onCar = true; lastX = clientX; lastY = clientY;
+    herePlace = hits[0] ? placeAt(toCar(hits[0])) : null;
+    if (hits[0] && isDecal(hits[0]) && herePlace && design.sponsors[herePlace]) return popSponsor(herePlace, clientX, clientY);
+    const hit = hits.find((h) => !isDecal(h));
     if (!hit) return closePop();
     const o = hit.object, y = clientY;
-    onCar = true;
-    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const mats = matsOf(o);
     if (api.car.helmetGrp && isUnder(o, api.car.helmetGrp)) return popHelmet(clientX, y);
     if (mats.includes(api.car.paintMat)) {
       const what = paintAt(hit.uv);
       return what === 'base' ? popBody(clientX, y) : popLayer(what, clientX, y);
     }
-    const local = (api.car.chassis || api.car.root).worldToLocal(hit.point.clone());
+    const local = toCar(hit);
     if (mats.includes(api.car.wingSolidMat) || local.z > 2.15 || (local.z < -1.95 && local.y > 0.45)) return popWings(clientX, y);
     hint.textContent = 'That part stays carbon black. Try the body, the wings or the helmet.';
     closePop();
@@ -468,6 +503,11 @@ export function startDesigner(api) {
       kids.push(box);
     });
     kids.push(el('button', { class: 'ds-wide', disabled: d.layers.length >= MAX_LAYERS, onclick: () => { d.layers.push({ type: 'band', color: '#f4f6f8', size: 0.4, line: 'low' }); openLayer = d.layers.length - 1; changed(true); } }, '+ Add a shape'));
+    kids.push(el('div', { class: 'ds-h' }, 'SPONSORS'));
+    for (const [place, name] of Object.entries(SPONSOR_PLACES)) {
+      const b = el('button', { class: `ds-chip${d.sponsors[place] ? ' on' : ''}`, onclick: () => { const r = b.getBoundingClientRect(); onCar = false; popSponsor(place, r.left + r.width / 2, r.bottom + 6); } }, SPONSORS[d.sponsors[place]] || 'None');
+      kids.push(row(name, b));
+    }
     kids.push(
       el('div', { class: 'ds-h' }, 'HELMET'),
       row('Colours', dot('Helmet shell', () => d.helmet.base, (v) => { d.helmet.base = v; }), dot('Helmet colour 1', () => d.helmet.a, (v) => { d.helmet.a = v; }),
@@ -528,7 +568,7 @@ export function startDesigner(api) {
 
   api.setDriver(true);
   say('ai', 'Hi, I am your Team designer. Tell me the car you have in mind: colours, a mood, a country, an animal, anything. You can add a picture for inspiration.');
-  say('note', 'No chrome or mirror paint, and no logos or words: they do not read at racing speed.');
+  say('note', 'No chrome or mirror paint. Sponsors come from the game\'s own list; other words and logos are not possible.');
   chatAllowed();
   paint();
   showView('front_right_34');

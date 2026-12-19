@@ -7,6 +7,7 @@
  * All lettering and emblems are drawn here in code. Nothing is copied from a model, a photograph or a logo file.
  */
 import * as THREE from 'three';
+import { sponsorsOf } from './customDesign.js';
 
 export const SHEET_W = 2048;
 export const SHEET_H = 896;
@@ -425,6 +426,25 @@ const SHEETS = {
   },
 };
 
+// Sponsors a player can put on an own design (the list is SPONSORS in customDesign.js). Each is drawn about the
+// middle of a panel w wide and h high; `ink` is the lettering colour for marks that have none of their own.
+const SPONSOR_ART = {
+  gemini: (ctx, w, h, ink) => gemini(ctx, w * 0.50, h * 0.50, Math.min(h * 0.60, w * 0.15), ink),
+  oracle: (ctx, w, h, ink) => strokedWord(ctx, 'ORACLE', w * 0.50, h * 0.50, Math.min(h * 0.40, w * 0.086), ink),
+  shell: (ctx, w, h) => shell(ctx, w * 0.50, h * 0.50, h * 0.36),
+  hp: (ctx, w, h) => hp(ctx, w * 0.50, h * 0.50, h * 0.38),
+  mobil: (ctx, w, h, ink) => mobil(ctx, w * 0.50, h * 0.50, Math.min(h * 0.50, w * 0.21), { color: ink, one: true }),
+  ford: (ctx, w, h) => ford(ctx, w * 0.50, h * 0.50, Math.min(h * 1.9, w * 0.8)),
+  revolut: (ctx, w, h, ink) => word(ctx, 'Revolut', w * 0.50, h * 0.50, h * 0.62, { weight: 800, color: ink, maxW: w * 0.78 }),
+  castrol: (ctx, w, h, ink) => word(ctx, 'Castrol', w * 0.50, h * 0.50, h * 0.62, { weight: 800, style: 'italic', color: ink, maxW: w * 0.78 }),
+  ibm: (ctx, w, h, ink) => word(ctx, 'IBM', w * 0.50, h * 0.50, h * 0.70, { weight: 900, font: '"Rockwell", "Courier New", Georgia, serif', color: ink, wide: 1.15, maxW: w * 0.7 }),
+  pirelli: (ctx, w, h, ink) => word(ctx, 'PIRELLI', w * 0.50, h * 0.50, h * 0.56, { weight: 800, style: 'italic', color: ink, wide: 1.25, maxW: w * 0.8 }),
+  visa: (ctx, w, h, ink) => word(ctx, 'VISA', w * 0.50, h * 0.50, h * 0.66, { weight: 900, style: 'italic', color: ink, wide: 1.15, maxW: w * 0.7 }),
+  att: (ctx, w, h, ink) => word(ctx, 'AT&T', w * 0.50, h * 0.50, h * 0.62, { weight: 600, color: ink, maxW: w * 0.7 }),
+};
+/** Does this livery (a player's own design) carry sponsors? Then its sheet has to be sharp. */
+export const hasSponsors = (liv) => Object.keys(sponsorsOf(liv?.recipe)).length > 0;
+
 /** The team's own sheet, if its livery has a whole one (lettering all over the car). */
 export const teamSheetOf = (design) => (SHEETS[design]?.frontPlate ? SHEETS[design] : null);
 /** Does the livery have any artwork of its own? Then its sheet has to be sharp. */
@@ -451,6 +471,13 @@ export function paintDecalSheet(design, liv, scale, plain) {
   };
   if (team) {
     for (const name of Object.keys(DECAL_SLOTS)) if (team[name]) at(name, team[name]);
+  }
+  // a player's own design: its sponsors, on the panels the race number does not use
+  const pale = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6; };
+  for (const [place, key] of Object.entries(sponsorsOf(liv.recipe))) {
+    const how = liv.recipe.sponsorInk;
+    const ink = how === 'light' ? '#ffffff' : how === 'dark' ? '#12151b' : pale(liv.hexPrimary) ? '#12151b' : '#ffffff';
+    at(place, (g, w, h) => SPONSOR_ART[key](g, w, h, ink));
   }
   if (!team || !team.frontPlate) {
     // [panel, centre across and down, size]: the same places and sizes as before the sheet existed

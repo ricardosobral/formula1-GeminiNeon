@@ -22,7 +22,7 @@ import { buildRefFrontWing, buildRefRearWing, buildRefFloor, buildRefFinBlade, b
 
 import { IS_PHONE } from '../phone.js';
 import { DEFAULT_DESIGN, liveryFromDesign, helmetFromDesign, paintDesignLayers, sanitizeDesign } from './customDesign.js';
-import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf, hasArtwork } from './teamDecals.js';
+import { DECAL_SLOTS, SHEET_W, SHEET_H, sidePatches, nosePatch, paintDecalSheet, teamSheetOf, hasArtwork, hasSponsors } from './teamDecals.js';
 
 let _sennaHelmetPromise = null;
 /**
@@ -2045,7 +2045,7 @@ function getDecalSheetTexture(liveryKey, liv) {
   const key = `${liveryKey}|${design}`;
   if (_decalSheetCache.has(key)) return _decalSheetCache.get(key);
   // Teams with lettering all over get a sharp sheet; the others only carry their number, which needs far less
-  const scale = (hasArtwork(design) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
+  const scale = (hasArtwork(design) || hasSponsors(liv) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
   const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint) => {
     if (liveryKey === 'fia2026') {
       drawGlobeRoundel(ctx, h * 0.39, '#f4f6fa');

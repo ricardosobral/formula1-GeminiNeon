@@ -194,10 +194,15 @@ base colour, finish (gloss, satin, matte: no metallic or mirror, the owner's rul
 layers from a fixed list of shapes and patterns, and a helmet. It is the livery `custom`: `setCustomDesign` puts it
 in `LIVERIES.custom` and `HELMET_DESIGNS.custom` and throws the old pictures away, and the team painter draws its
 layers (`paintDesignLayers`). So it uses the same textures and materials as any livery: no extra draw calls
-(measured, 60 frames a second either way), and there is no way to put words, logos or pictures on a car. New
+(measured, 60 frames a second either way), and there is no way to put free words, logos or pictures on a car (sponsors: below). New
 looks are new layer types there, never free drawing. `optimiseDesign` runs before saving (drops unseen layers,
 keeps six, enlarges patterns that would shimmer, fixes an unreadable helmet) and the studio tells the player what
 it changed. Kept in the browser (`f1_gn_custom_design_v1`) and in the account's `settings.customDesign`.
+Sponsors (the owner asked for them, in the Paint shop and from the Team designer): a design may put one mark
+from a FIXED list (`SPONSORS` in `customDesign.js`, drawn by `SPONSOR_ART` in `teamDecals.js`, all marks the game
+already drew on team cars) on each of four places (`SPONSOR_PLACES`: sidepod, lower engine cover, cockpit side,
+shoulder). They go on the car's existing decal sheet, so no extra draw calls. Still no free text: a new sponsor
+is a new entry in both lists. Clicks on the clear decal patches pass through to the paint unless a sponsor is there.
 In the studio the player CLICKS THE CAR to paint it (`pickAt` in `designStudio.js`): the helmet, the wings, or the
 body, where the paint under the click is read from the body's own picture and matched to the base or a layer
 (`paintAt`), and a card of round paints opens beside the click (shape, size and finish as chips). The owner asked

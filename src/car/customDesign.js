@@ -53,6 +53,17 @@ export const LAYER_TYPES = {
 };
 const LINES = ['low', 'high', 'belt'];
 
+// Sponsors: a fixed list of marks the game draws itself (teamDecals.js), on fixed places of the car. A design
+// can never carry free words or pictures, so a sponsor is a name from this list or nothing.
+export const SPONSORS = {
+  gemini: 'Gemini', oracle: 'Oracle', shell: 'Shell', hp: 'HP', mobil: 'Mobil 1', ford: 'Ford',
+  revolut: 'Revolut', castrol: 'Castrol', ibm: 'IBM', pirelli: 'Pirelli', visa: 'Visa', att: 'AT&T',
+};
+export const SPONSOR_PLACES = { pod: 'Sidepod', rear: 'Lower engine cover', cockpit: 'Cockpit side', shoulder: 'Shoulder' };
+export const SPONSOR_INKS = { auto: 'Auto', light: 'White', dark: 'Black' };
+/** The places of a design that carry a sponsor: { place: sponsor }. */
+export const sponsorsOf = (design) => Object.fromEntries(Object.entries(design?.sponsors || {}).filter(([p, k]) => SPONSOR_PLACES[p] && SPONSORS[k]));
+
 export const HELMET_PATTERNS = { bands: 'Bands', stripe: 'Stripe', cap: 'Cap' };
 
 export const DEFAULT_DESIGN = {
@@ -129,6 +140,8 @@ export function sanitizeDesign(raw) {
     number: String(d.number ?? '').replace(/[^0-9]/g, '').slice(0, 2) || DEFAULT_DESIGN.number,
     layers: [],
     helmet: null,
+    sponsors: sponsorsOf(d),
+    sponsorInk: SPONSOR_INKS[d.sponsorInk] ? d.sponsorInk : 'auto',
   };
   for (const l of Array.isArray(d.layers) ? d.layers : []) {
     if (!l || typeof l !== 'object' || !LAYER_TYPES[l.type]) continue;
@@ -448,13 +461,19 @@ export function designSchema() {
           required: ['type', 'color'],
         },
       },
+      sponsors: {
+        type: 'object',
+        description: "A sponsor's mark on each place of the car, or 'none'. Only when the player asks for sponsors.",
+        properties: Object.fromEntries(Object.keys(SPONSOR_PLACES).map((p) => [p, { type: 'string', enum: ['none', ...Object.keys(SPONSORS)] }])),
+        required: Object.keys(SPONSOR_PLACES),
+      },
       helmet: {
         type: 'object',
         properties: { base: hex, pattern: { type: 'string', enum: Object.keys(HELMET_PATTERNS) }, a: hex, b: hex, pin: hex },
         required: ['base', 'pattern', 'a', 'b', 'pin'],
       },
     },
-    required: ['name', 'finish', 'base', 'wings', 'number', 'layers', 'helmet'],
+    required: ['name', 'finish', 'base', 'wings', 'number', 'layers', 'sponsors', 'helmet'],
   };
 }
 
