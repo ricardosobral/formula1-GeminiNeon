@@ -49,7 +49,9 @@ Most recent work, newest first:
    rows show all saved custom liveries and independent custom helmets (`custom:<id>`) inside horizontal swatch strips
    with back/forward arrows; Just drive / Race / Full weekend setup panels drop duplicate car settings (keeping
    Sim-Fun / Pro Sim) for larger, roomier controls; Controls modal redesigned with a one-hand accessibility banner
-   (Arrows right-hand with R-Shift boost & / aero, WASD left-hand) and a live interactive QWERTY + Arrow keyboard map.
+   (Arrows right-hand with R-Shift boost & / aero, WASD left-hand) and a live interactive QWERTY + Arrow keyboard map;
+   Online Multiplayer overlay (`#mp-overlay`) redesigned in the flat near-black / red-line / yellow-CTA Home & Garage
+   language, mounted on `document.body`, with compact 2-column race setup and restyled waiting room.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;

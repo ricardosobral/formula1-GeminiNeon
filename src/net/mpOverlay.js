@@ -24,11 +24,11 @@ export function escapeHtml(str) {
 }
 
 const TRACK_LABELS = {
-  interlagos: '🇧🇷 Interlagos',
-  imola: '🇮🇹 Imola',
-  silverstone: '🇬🇧 Silverstone',
-  monza: '🇮🇹 Monza',
-  monaco: '🇲🇨 Monaco',
+  interlagos: 'Interlagos',
+  imola: 'Imola',
+  silverstone: 'Silverstone',
+  monza: 'Monza',
+  monaco: 'Monaco',
 };
 
 const PARITY_LABELS = {
@@ -64,6 +64,9 @@ export class MultiplayerOverlay {
     };
     this.pendingInviteCode = null;
     this.el = document.getElementById('mp-overlay');
+    if (this.el && this.el.parentElement !== document.body) {
+      document.body.appendChild(this.el);
+    }
     this._bindDom();
     this._bindMpEvents();
   }
@@ -171,6 +174,15 @@ export class MultiplayerOverlay {
     this._q('btn-mp-close')?.addEventListener('click', () => {
       this.close();
       this.cb.onReturnToMenu?.();
+    });
+    this.el.addEventListener('click', (ev) => {
+      if (ev.target === this.el) {
+        this.close();
+        this.cb.onReturnToMenu?.();
+      }
+      if (ev.target.closest('[data-mp-retry]')) {
+        this._connectWithAuth();
+      }
     });
 
     this._q('btn-mp-refresh')?.addEventListener('click', () => {
@@ -447,19 +459,24 @@ export class MultiplayerOverlay {
     if (createBtn) {
       createBtn.disabled = this.mp.status !== 'connected' || publicLocked;
       createBtn.textContent = isPublicCreate
-        ? (publicLocked ? '🔒 JOIN OPEN RACE FIRST' : '🏁 CREATE PUBLIC RACE')
-        : '🔐 CREATE PRIVATE RACE (CODE)';
+        ? (publicLocked ? 'JOIN OPEN RACE FIRST' : 'CREATE PUBLIC RACE')
+        : 'CREATE PRIVATE RACE (CODE)';
     }
 
     if (!listEl) return;
 
     if (this.mp.status !== 'connected') {
+      const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
       const errHtml = this.mp.lastError ? `<p class="mp-empty-err">${escapeHtml(this.mp.lastError)}</p>` : '';
+      const subHtml = isLocal
+        ? `<p class="mp-empty-sub">Start the local server with <code>cd server && npm start</code> or point <strong>Server URL</strong> to a live multiplayer server.</p>`
+        : `<p class="mp-empty-sub">Could not reach the multiplayer server right now. Check your connection or try reconnecting below.</p>`;
       listEl.innerHTML =
         `<div class="mp-empty">` +
-          `<div class="mp-empty-title">Google Cloud Run Realtime Server Offline</div>` +
+          `<div class="mp-empty-title">Multiplayer Server Offline</div>` +
           `${errHtml}` +
-          `<p class="mp-empty-sub">Run <code>cd server && npm start</code> locally (<code>ws://127.0.0.1:8080</code>) or deploy straight to <strong>Google Cloud Run</strong> with <code>./deploy-gcp.sh</code>, then click <strong>Server URL</strong> above.</p>` +
+          `${subHtml}` +
+          `<button type="button" class="btn-acct-ghost mp-retry-btn" data-mp-retry="1">RETRY CONNECTION</button>` +
         `</div>`;
       return;
     }
@@ -482,7 +499,7 @@ export class MultiplayerOverlay {
         const trackLbl = TRACK_LABELS[r.trackId] || r.trackId;
         const aiLbl = r.aiFill ? `AI FILL (${String(r.aiDifficulty || 'club').toUpperCase()})` : 'HUMANS ONLY';
         const dmgLbl = r.damage === 'high' ? ' • HIGH DAMAGE' : r.damage === 'low' ? ' • LOW DAMAGE' : '';
-        const collLbl = (r.collisions === 'ghost' ? 'GHOST' : r.collisions === 'realistic' ? '💥 REALISTIC' : 'SOFT CONTACT') + dmgLbl;
+        const collLbl = (r.collisions === 'ghost' ? 'GHOST' : r.collisions === 'realistic' ? 'REALISTIC' : 'SOFT CONTACT') + dmgLbl;
         const parLbl = PARITY_LABELS[r.handlingParity] || 'OPEN';
         const pitTag = r.laps >= 18 ? ' • 2-COMP' : '';
         return (
@@ -524,7 +541,7 @@ export class MultiplayerOverlay {
     if (titleEl) titleEl.textContent = cfg.name;
     const visBadge = this._q('mp-room-vis-badge');
     if (visBadge) {
-      visBadge.textContent = cfg.visibility === 'private' ? '🔐 PRIVATE' : '🌐 PUBLIC';
+      visBadge.textContent = cfg.visibility === 'private' ? 'PRIVATE' : 'PUBLIC';
       visBadge.className = `mp-chip mono ${cfg.visibility}`;
     }
     const codeEl = this._q('mp-room-code');
@@ -566,7 +583,7 @@ export class MultiplayerOverlay {
     const lockLbl = this._q('mp-my-handling-lock');
     if (lockLbl) {
       lockLbl.textContent = handLocked
-        ? `🔒 LOCKED BY HOST (${cfg.handlingParity === 'pro' ? 'PRO SIM' : 'SIM-FUN'})`
+        ? `LOCKED BY HOST (${cfg.handlingParity === 'pro' ? 'PRO SIM' : 'SIM-FUN'})`
         : 'OPEN • BADGE SHOWN ON GRID';
     }
 
@@ -594,7 +611,7 @@ export class MultiplayerOverlay {
               `<span class="mp-slot-pos mono">P${slot + 1}</span>` +
               avatarHtml +
               `<span class="mp-slot-code mono">${escapeHtml(p.driver.code)}</span>` +
-              `<span class="mp-slot-name">${escapeHtml(p.driver.name)}${p.isHost ? ' <em>👑</em>' : ''}${p.driver.verified ? ' <em class="v-ok" title="Verified Google Account">✓</em>' : ''}</span>` +
+              `<span class="mp-slot-name">${escapeHtml(p.driver.name)}${p.isHost ? ' <em class="mp-host-tag mono">HOST</em>' : ''}${p.driver.verified ? ' <em class="v-ok" title="Verified Google Account">✓</em>' : ''}</span>` +
               `<span class="mp-slot-pill h-${p.driver.handling} mono">${hTag}</span>` +
               `<span class="res-comp sm ${p.driver.compound}">${compLetter}</span>` +
               `<span class="mp-slot-ping mono">${p.pingMs}ms</span>` +
@@ -634,8 +651,8 @@ export class MultiplayerOverlay {
       startBtn.classList.toggle('all-ready', allReady);
       startBtn.textContent =
         room.players.length === 1 && cfg.aiFill
-          ? '🚦 START NOW (1 HUMAN + 9 AI)'
-          : `🚦 START GRAND PRIX (${readyCount}/${room.players.length} READY)`;
+          ? 'START NOW (1 HUMAN + 9 AI)'
+          : `START GRAND PRIX (${readyCount}/${room.players.length} READY)`;
     }
 
     this._renderChatOnly();
