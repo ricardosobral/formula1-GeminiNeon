@@ -218,6 +218,9 @@ export class MainMenu {
     this.root.dataset.view = view;
     if (view !== 'home') this.setControlsOpen(false);
     this.board?.setVisible(view === 'home');
+    if (view === 'setup' || view === 'home') {
+      requestAnimationFrame(() => this.app._syncQuickStrips?.(true));
+    }
   }
 
   /** Called from the app when the overlay switches between main menu and in-session pause menu. */

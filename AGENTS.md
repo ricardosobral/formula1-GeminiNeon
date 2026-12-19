@@ -45,7 +45,8 @@ Most recent work, newest first:
    and a dedicated Helmet tab; Design Studio restyled to match Home/Garage with top-left Back + save/ignore prompt,
    flat top-level camera view buttons, larger auto-growing Team Designer textbox, and a 12-slot named design library;
    rear crash structure inside-out triangle winding and bezel gap fixed; Garage darkens/pauses the previous screen and
-   maximises to fill the browser viewport.
+   maximises to fill the browser viewport; Home & Race Setup Team/Helmet quick-select rows now show all saved custom
+   liveries and independent custom helmets (`custom:<id>`) inside horizontal swatch strips with back/forward arrows.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;

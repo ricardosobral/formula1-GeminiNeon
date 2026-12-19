@@ -117,11 +117,11 @@ import { F1Physics, COMPOUNDS, bodyPitchForAccel, bodyRollForAccel } from './phy
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
 import { buildInterlagosWorld, disposeWorld, worldSteps } from './scene/interlagosWorld.js';
-import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS, setCustomDesign } from './car/carModel.js';
+import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS, setCustomDesign, setCustomHelmetDesign } from './car/carModel.js';
 import { initTabSounds, playTabClick, setUiSoundVolume } from './ui/uiSound.js';
 import { initFullscreen } from './ui/fullscreen.js';
 import {
-  decodeDesign, encodeDesign, optimiseDesign, designSwatch, nearestLivery,
+  decodeDesign, encodeDesign, optimiseDesign, designSwatch, nearestLivery, helmetFromDesign,
   normalizeDesignLibrary, packDesignLibrary, loadLocalDesignLibrary, saveLocalDesignLibrary, newDesignId,
 } from './car/customDesign.js';
 import { MultiplayerClient } from './net/mpClient.js';
@@ -2897,6 +2897,11 @@ class InterlagosSim {
           val = 'silver'; // (no design made on this device yet)
         }
       }
+      // If the player explicitly chose a specific saved custom helmet, preserve it when switching car liveries
+      if (this._currentHelmet === 'custom' && this._activeCustomHelmetId) {
+        const hEntry = this._customDesigns?.find((e) => e.id === this._activeCustomHelmetId);
+        if (hEntry) setCustomHelmetDesign(hEntry.design);
+      }
       this._currentLivery = val;
       if (val === 'custom') {
         if (this.carModel.liveryKey === 'custom') this.carModel.refreshCustomDesign();
@@ -2905,17 +2910,20 @@ class InterlagosSim {
         this.carModel.setLivery(val);
       }
       this._dressTeamMate();
-      this._syncPillGroup('start-livery', val);
       const setupVal = val === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : val;
+      this._syncPillGroup('start-livery', setupVal);
       this._syncPillGroup('setup-livery', setupVal);
-      this._syncPillGroup('menu-livery', val);
-      const named = document.querySelector('#menu-livery .active');
+      this._syncPillGroup('menu-livery', setupVal);
+      const named = document.querySelector('#menu-livery .active') || document.querySelector('#start-livery .active');
+      const label = named?.title || (val === 'custom' ? (this._customDesign?.name || 'My Design') : (LIVERIES[val]?.name || val));
       const nameEl = document.getElementById('menu-livery-name');
-      if (named && nameEl) nameEl.textContent = named.title;
+      if (nameEl) nameEl.textContent = label;
       const startName = document.getElementById('start-livery-name');
-      if (named && startName) startName.textContent = named.title;
+      if (startName) startName.textContent = label;
       updateLiveryStageMeta(setupVal);
       this._liveryCarousel?.syncToValue(setupVal);
+      this._startLiveryStrip?.syncToValue(setupVal);
+      this._menuLiveryStrip?.syncToValue(setupVal);
       if (this._currentHelmet === 'team') this._syncHelmetStageMeta?.('team');
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
@@ -2943,17 +2951,16 @@ class InterlagosSim {
       ? `linear-gradient(160deg, ${d.base} 0 44%, ${d.a} 44% 62%, ${d.b} 62% 76%, ${d.base} 76%)`
       : 'linear-gradient(135deg, #cbd5e1 0 50%, #334155 50%)');
     const patternLabel = (d) => (!d ? 'MATCHES LIVERY' : d.pattern === 'stripe' ? 'CROWN STRIPE' : d.pattern === 'cap' ? 'TOP CAP' : 'CLASSIC BANDS');
-    for (const id of ['start-helmet', 'setup-helmet']) {
+    for (const id of ['menu-helmet', 'start-helmet', 'setup-helmet']) {
       const row = document.getElementById(id);
       if (!row) continue;
-      const opts = [['team', 'Team', null], ...Object.entries(HELMET_DESIGNS).map(([k, d]) => [k, d.name, d])];
+      const opts = [['team', 'Team', null], ...Object.entries(HELMET_DESIGNS).filter(([k]) => k !== 'custom').map(([k, d]) => [k, d.name, d])];
       for (const [val, label, d] of opts) {
         const b = document.createElement('button');
         b.type = 'button';
         b.dataset.val = val;
-        if (id === 'start-helmet') { // race setup: colour chips only, the name is written beside the row
-          b.className = 'pill gs-swatch gs-helmet';
-          if (val === 'custom' && !this._customDesign) b.classList.add('hidden');
+        if (id === 'start-helmet' || id === 'menu-helmet') {
+          b.className = id === 'menu-helmet' ? 'pill gm-yc-swatch gm-yc-helmet' : 'pill gs-swatch gs-helmet';
           b.title = label;
           b.setAttribute('aria-label', label);
           b.style.background = helmetSwatchBg(d);
@@ -2962,12 +2969,8 @@ class InterlagosSim {
         }
         // Garage Helmet tab: horizontal showroom carousel cards
         b.className = 'pill g-hlm-slide';
-        if (val === 'custom') {
-          b.id = 'setup-helmet-custom';
-          if (!this._customDesign) b.classList.add('hidden');
-        }
         b.dataset.name = val === 'team' ? 'Team Helmet' : label;
-        b.dataset.sub = val === 'custom' ? 'YOUR OWN DESIGN' : patternLabel(d);
+        b.dataset.sub = patternLabel(d);
         const sw = document.createElement('div');
         sw.className = 'g-hlm-swatch';
         sw.style.background = helmetSwatchBg(d);
@@ -2981,16 +2984,25 @@ class InterlagosSim {
         strong.textContent = val === 'team' ? 'Team Match' : label;
         const sub = document.createElement('span');
         sub.className = 'mono';
-        sub.textContent = val === 'custom' ? 'YOUR DESIGN' : patternLabel(d);
+        sub.textContent = patternLabel(d);
         foot.append(strong, sub);
         b.append(sw, foot);
         row.appendChild(b);
       }
     }
+    // Inject all saved custom design helmets into #menu-helmet, #start-helmet, and #setup-helmet now that they exist
+    this._syncCustomDesignChrome();
 
-    const syncHelmetStageMeta = (key) => {
+    const syncHelmetStageMeta = (keyOrVal) => {
+      const isCustomSlot = typeof keyOrVal === 'string' && keyOrVal.startsWith('custom:');
+      const customId = isCustomSlot ? keyOrVal.slice(7) : (keyOrVal === 'custom' ? this._activeCustomHelmetId : null);
+      const customEntry = customId ? this._customDesigns?.find((e) => e.id === customId) : null;
+      const key = isCustomSlot ? 'custom' : keyOrVal;
       const effectiveKey = key === 'team' ? (this.carModel.helmetKey || 'classic') : key;
-      const d = HELMET_DESIGNS[effectiveKey] || HELMET_DESIGNS.classic;
+      const d = (key === 'custom' && customEntry)
+        ? helmetFromDesign(customEntry.design)
+        : (HELMET_DESIGNS[effectiveKey] || HELMET_DESIGNS.classic);
+      const dispName = key === 'custom' && customEntry ? customEntry.design.name : d.name;
       const tagEl = document.getElementById('g-hlm-active-tag');
       const nameEl = document.getElementById('g-hlm-active-name');
       const subEl = document.getElementById('g-hlm-active-sub');
@@ -3000,12 +3012,12 @@ class InterlagosSim {
       const cntEl = document.getElementById('g-hlm-counter');
 
       if (tagEl) tagEl.textContent = key === 'team' ? 'AUTO' : key === 'custom' ? 'CUSTOM' : patternLabel(d).split(' ')[0];
-      if (nameEl) nameEl.textContent = key === 'team' ? `Team (${d.name})` : d.name;
-      if (subEl) subEl.textContent = key === 'team' ? 'FOLLOWS CHOSEN LIVERY' : patternLabel(d);
-      if (pTitle) pTitle.textContent = key === 'team' ? 'Team Match' : d.name;
+      if (nameEl) nameEl.textContent = key === 'team' ? `Team (${dispName})` : dispName;
+      if (subEl) subEl.textContent = key === 'team' ? 'FOLLOWS CHOSEN LIVERY' : key === 'custom' ? 'YOUR OWN DESIGN' : patternLabel(d);
+      if (pTitle) pTitle.textContent = key === 'team' ? 'Team Match' : dispName;
       if (pDesc) {
         pDesc.textContent = key === 'team'
-          ? `Automatically wears the signature ${d.name} helmet for your selected team livery. Pick any fixed helmet below or design your own.`
+          ? `Automatically wears the signature ${dispName} helmet for your selected team livery. Pick any fixed helmet below or design your own.`
           : `${patternLabel(d)} paint scheme worn across every team livery. Drag the 3D helmet to inspect all angles, or build a custom helmet in the Design Studio.`;
       }
       if (palEl && d) {
@@ -3026,27 +3038,94 @@ class InterlagosSim {
       }
       const trackEl = document.getElementById('setup-helmet');
       const items = trackEl ? Array.from(trackEl.querySelectorAll('.pill:not(.hidden)')) : [];
-      const idx = items.findIndex((b) => b.dataset.val === key);
+      const matchVal = key === 'custom' && customEntry ? `custom:${customEntry.id}` : key;
+      const idx = items.findIndex((b) => b.dataset.val === matchVal);
       if (cntEl && items.length) cntEl.textContent = `${Math.max(1, idx + 1)} / ${items.length}`;
     };
     this._syncHelmetStageMeta = syncHelmetStageMeta;
 
     const setHelmet = (val) => {
-      if (val === 'custom' && !this._customDesign) val = 'team';
+      let chosenCustomId = null;
+      if (typeof val === 'string' && val.startsWith('custom:')) {
+        chosenCustomId = val.slice(7);
+        val = 'custom';
+      }
+      let customEntry = null;
+      if (val === 'custom') {
+        customEntry = (chosenCustomId && this._customDesigns?.find((e) => e.id === chosenCustomId))
+          || (this._activeCustomHelmetId && this._customDesigns?.find((e) => e.id === this._activeCustomHelmetId))
+          || (this._activeCustomId && this._customDesigns?.find((e) => e.id === this._activeCustomId))
+          || this._customDesigns?.[0]
+          || null;
+        if (customEntry) {
+          this._activeCustomHelmetId = customEntry.id;
+          setCustomHelmetDesign(customEntry.design);
+        } else if (!this._customDesign) {
+          val = 'team';
+          this._activeCustomHelmetId = null;
+        }
+      } else {
+        this._activeCustomHelmetId = null;
+        // Switching back to Team helmet on a custom livery restores that livery's own matching helmet
+        if (val === 'team' && this._currentLivery === 'custom' && this._customDesign) {
+          setCustomHelmetDesign(this._customDesign);
+        }
+      }
       const key = HELMET_DESIGNS[val] ? val : 'team';
       this._currentHelmet = key;
-      this.carModel.setHelmet(key === 'team' ? null : key);
-      this._syncPillGroup('start-helmet', key);
-      this._syncPillGroup('setup-helmet', key);
+      if (key === 'custom') {
+        if (this.carModel.helmetKey === 'custom') this.carModel.refreshCustomHelmet();
+        else this.carModel.setHelmet('custom');
+      } else {
+        this.carModel.setHelmet(key === 'team' ? null : key);
+      }
+      const syncVal = key === 'custom' && customEntry ? `custom:${customEntry.id}` : key;
+      this._syncPillGroup('menu-helmet', syncVal);
+      this._syncPillGroup('start-helmet', syncVal);
+      this._syncPillGroup('setup-helmet', syncVal);
+      const dispName = key === 'team' ? 'Team' : (customEntry ? customEntry.design.name : HELMET_DESIGNS[key].name);
       const helmetName = document.getElementById('start-helmet-name');
-      if (helmetName) helmetName.textContent = key === 'team' ? 'Team' : HELMET_DESIGNS[key].name;
-      syncHelmetStageMeta(key);
-      this._helmetCarousel?.syncToValue(key);
-      try { localStorage.setItem('f1_gn_helmet_v1', key); } catch {}
+      if (helmetName) helmetName.textContent = dispName;
+      const menuHelmetName = document.getElementById('menu-helmet-name');
+      if (menuHelmetName) menuHelmetName.textContent = dispName;
+      syncHelmetStageMeta(syncVal);
+      this._helmetCarousel?.syncToValue(syncVal);
+      this._startHelmetStrip?.syncToValue(syncVal);
+      this._menuHelmetStrip?.syncToValue(syncVal);
+      try { localStorage.setItem('f1_gn_helmet_v1', syncVal); } catch {}
     };
     this._setHelmetUI = setHelmet;
+    this._bindPillGroup('menu-helmet', setHelmet);
     this._bindPillGroup('start-helmet', setHelmet);
     this._bindPillGroup('setup-helmet', setHelmet);
+
+    const bindQuickStrip = (trackId, onSelect) => {
+      const wrap = document.querySelector(`.swatch-strip[data-strip="${trackId}"]`);
+      const track = document.getElementById(trackId);
+      if (!wrap || !track) return { syncToValue: () => {}, step: () => {} };
+      const prev = wrap.querySelector('.strip-arrow[data-dir="-1"]');
+      const next = wrap.querySelector('.strip-arrow[data-dir="1"]');
+      track.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && track.scrollWidth > track.clientWidth) {
+          e.preventDefault();
+          track.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+      return bindGarageCarousel({ track, prevBtns: [prev], nextBtns: [next], onSelect });
+    };
+
+    this._startLiveryStrip = bindQuickStrip('start-livery', setLivery);
+    this._menuLiveryStrip = bindQuickStrip('menu-livery', setLivery);
+    this._startHelmetStrip = bindQuickStrip('start-helmet', setHelmet);
+    this._menuHelmetStrip = bindQuickStrip('menu-helmet', setHelmet);
+    this._syncQuickStrips = (instant = false) => {
+      const livVal = this._currentLivery === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : (this._currentLivery || 'silver');
+      const hlmVal = this._currentHelmet === 'custom' && this._activeCustomHelmetId ? `custom:${this._activeCustomHelmetId}` : (this._currentHelmet || 'team');
+      this._startLiveryStrip?.syncToValue(livVal, instant);
+      this._menuLiveryStrip?.syncToValue(livVal, instant);
+      this._startHelmetStrip?.syncToValue(hlmVal, instant);
+      this._menuHelmetStrip?.syncToValue(hlmVal, instant);
+    };
 
     this._liveryCarousel = bindGarageCarousel({
       track: document.getElementById('setup-livery'),
@@ -3062,7 +3141,8 @@ class InterlagosSim {
       statusEl: document.getElementById('g-hlm-status'),
       onSelect: setHelmet,
     });
-    updateLiveryStageMeta(this._currentLivery || 'silver');
+    updateLiveryStageMeta(this._currentLivery === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : (this._currentLivery || 'silver'));
+    this._syncQuickStrips(true);
 
     let savedHelmet = 'team';
     try { savedHelmet = localStorage.getItem('f1_gn_helmet_v1') || 'team'; } catch {}
@@ -5275,8 +5355,11 @@ class InterlagosSim {
         this._updateLiveryStageMeta?.(livVal);
         this._liveryCarousel?.syncToValue(livVal, true);
       } else {
-        this._syncHelmetStageMeta?.(this._currentHelmet || 'team');
-        this._helmetCarousel?.syncToValue(this._currentHelmet || 'team', true);
+        const hlmVal = (this._currentHelmet === 'custom' && this._activeCustomHelmetId)
+          ? `custom:${this._activeCustomHelmetId}`
+          : (this._currentHelmet || 'team');
+        this._syncHelmetStageMeta?.(hlmVal);
+        this._helmetCarousel?.syncToValue(hlmVal, true);
       }
       if (this._shadersReady) this.garagePreview?.render(0);
     } else {
@@ -5661,10 +5744,13 @@ class InterlagosSim {
     const active = list.find((e) => e.id === this._activeCustomId) || list[0] || null;
     const d = active?.design || this._customDesign || null;
 
-    // Render one carousel card per saved custom design at the front of #setup-livery
+    // Hide legacy single-slot placeholders (all saved designs now render as individual custom:<id> slots)
+    for (const phId of ['setup-livery-custom', 'start-livery-custom', 'menu-livery-custom']) {
+      document.getElementById(phId)?.classList.add('hidden');
+    }
+
+    // Render one card/swatch per saved custom design at the front of #setup-livery, #start-livery, and #menu-livery
     const track = document.getElementById('setup-livery');
-    const placeholder = document.getElementById('setup-livery-custom');
-    if (placeholder) placeholder.classList.add('hidden');
     if (track) {
       track.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
       const anchor = track.firstElementChild;
@@ -5696,6 +5782,27 @@ class InterlagosSim {
       }
     }
 
+    for (const [rowId, cls] of [['start-livery', 'pill gs-swatch is-custom-slot'], ['menu-livery', 'pill gm-yc-swatch is-custom-slot']]) {
+      const row = document.getElementById(rowId);
+      if (!row) continue;
+      row.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const anchor = row.firstElementChild;
+      for (const entry of list) {
+        const ed = entry.design;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = cls;
+        btn.dataset.val = `custom:${entry.id}`;
+        btn.title = ed.name;
+        btn.setAttribute('aria-label', ed.name);
+        btn.style.background = designSwatch(ed);
+        row.insertBefore(btn, anchor);
+      }
+      if (this._currentLivery === 'custom' && active) {
+        this._syncPillGroup(rowId, `custom:${active.id}`);
+      }
+    }
+
     const savedRow = document.getElementById('g-studio-saved-row');
     const studioBtn = document.getElementById('btn-design-studio');
     const newBtn = document.getElementById('btn-design-studio-new');
@@ -5710,39 +5817,72 @@ class InterlagosSim {
       }
       if (studioBtn) studioBtn.textContent = 'EDIT IN DESIGN STUDIO →';
       if (newBtn) newBtn.classList.remove('hidden');
-      for (const p of [document.getElementById('menu-livery-custom'), document.getElementById('start-livery-custom')]) {
-        if (p) { p.classList.remove('hidden'); p.style.background = swatch; p.title = d.name; }
-      }
     } else {
       savedRow?.classList.add('hidden');
       if (studioBtn) studioBtn.textContent = 'OPEN DESIGN STUDIO →';
       newBtn?.classList.add('hidden');
-      for (const p of [document.getElementById('menu-livery-custom'), document.getElementById('start-livery-custom')]) {
-        p?.classList.add('hidden');
-      }
     }
 
-    const hlmCustom = document.getElementById('setup-helmet-custom');
-    const startHlmCustom = document.querySelector('#start-helmet [data-val="custom"]');
-    const hd = HELMET_DESIGNS.custom;
-    if (d && hd) {
-      const hBg = `linear-gradient(160deg, ${hd.base} 0 44%, ${hd.a} 44% 62%, ${hd.b} 62% 76%, ${hd.base} 76%)`;
-      if (hlmCustom) {
-        hlmCustom.classList.remove('hidden');
-        hlmCustom.dataset.name = d.name;
-        const sw = hlmCustom.querySelector('.g-hlm-swatch');
-        if (sw) sw.style.background = hBg;
-        const strong = hlmCustom.querySelector('strong');
-        if (strong) strong.textContent = d.name;
+    // Render one helmet option per saved custom design right after "Team" in #menu-helmet, #start-helmet, and #setup-helmet
+    const hlmBgOf = (hd) => `linear-gradient(160deg, ${hd.base} 0 44%, ${hd.a} 44% 62%, ${hd.b} 62% 76%, ${hd.base} 76%)`;
+    const activeHlmVal = this._currentHelmet === 'custom' && this._activeCustomHelmetId
+      ? `custom:${this._activeCustomHelmetId}`
+      : (this._currentHelmet || 'team');
+
+    for (const [rowId, cls] of [['menu-helmet', 'pill gm-yc-swatch gm-yc-helmet is-custom-slot'], ['start-helmet', 'pill gs-swatch gs-helmet is-custom-slot']]) {
+      const row = document.getElementById(rowId);
+      if (!row) continue;
+      row.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const teamBtn = row.querySelector('[data-val="team"]');
+      const anchor = teamBtn ? teamBtn.nextSibling : row.firstElementChild;
+      for (const entry of list) {
+        const hd = helmetFromDesign(entry.design);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = cls;
+        btn.dataset.val = `custom:${entry.id}`;
+        btn.title = entry.design.name;
+        btn.setAttribute('aria-label', entry.design.name);
+        btn.style.background = hlmBgOf(hd);
+        row.insertBefore(btn, anchor);
       }
-      if (startHlmCustom) {
-        startHlmCustom.classList.remove('hidden');
-        startHlmCustom.style.background = hBg;
-      }
-    } else {
-      hlmCustom?.classList.add('hidden');
-      startHlmCustom?.classList.add('hidden');
+      this._syncPillGroup(rowId, activeHlmVal);
     }
+
+    const setupHlmTrack = document.getElementById('setup-helmet');
+    if (setupHlmTrack) {
+      setupHlmTrack.querySelectorAll('.is-custom-slot').forEach((n) => n.remove());
+      const teamBtn = setupHlmTrack.querySelector('[data-val="team"]');
+      const anchor = teamBtn ? teamBtn.nextSibling : setupHlmTrack.firstElementChild;
+      for (const entry of list) {
+        const hd = helmetFromDesign(entry.design);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill g-hlm-slide is-custom-slot';
+        btn.dataset.val = `custom:${entry.id}`;
+        btn.dataset.name = entry.design.name;
+        btn.dataset.sub = 'YOUR OWN DESIGN';
+        const sw = document.createElement('div');
+        sw.className = 'g-hlm-swatch';
+        sw.style.background = hlmBgOf(hd);
+        const visor = document.createElement('span');
+        visor.className = 'g-hlm-visor';
+        visor.setAttribute('aria-hidden', 'true');
+        sw.appendChild(visor);
+        const foot = document.createElement('div');
+        foot.className = 'g-slide-foot';
+        const strong = document.createElement('strong');
+        strong.textContent = entry.design.name;
+        const sub = document.createElement('span');
+        sub.className = 'mono';
+        sub.textContent = 'YOUR DESIGN';
+        foot.append(strong, sub);
+        btn.append(sw, foot);
+        setupHlmTrack.insertBefore(btn, anchor);
+      }
+      this._syncPillGroup('setup-helmet', activeHlmVal);
+    }
+    this._syncQuickStrips?.(true);
   }
 
   /** Applies a full saved design library (from studio, localStorage, or cloud) and activates one entry. */
@@ -5770,8 +5910,14 @@ class InterlagosSim {
       const curVal = this._currentLivery === 'custom' && this._activeCustomId ? `custom:${this._activeCustomId}` : (this._currentLivery || 'silver');
       this._updateLiveryStageMeta?.(curVal);
     }
-    if (this._currentHelmet === 'custom' || this._currentHelmet === 'team') {
-      this._syncHelmetStageMeta?.(this._currentHelmet);
+    if (this._currentHelmet === 'custom') {
+      if (this._activeCustomHelmetId && !clean.some((e) => e.id === this._activeCustomHelmetId)) {
+        this._setHelmetUI?.(picked ? `custom:${picked.id}` : 'team');
+      } else if (this._activeCustomHelmetId) {
+        this._setHelmetUI?.(`custom:${this._activeCustomHelmetId}`);
+      }
+    } else if (this._currentHelmet === 'team') {
+      this._syncHelmetStageMeta?.('team');
     }
     if (save) this._scheduleCloudSettings();
   }

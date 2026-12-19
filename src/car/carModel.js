@@ -540,6 +540,16 @@ export function setCustomDesign(design) {
   return d;
 }
 
+/** Sets only the 'custom' helmet entry (so any saved design's helmet can be worn on any team livery). */
+export function setCustomHelmetDesign(design) {
+  const d = sanitizeDesign(design);
+  HELMET_DESIGNS.custom = helmetFromDesign(d);
+  for (const [key, tex] of _helmetTexCache) {
+    if (key === 'custom' || key.startsWith('custom|') || key.startsWith('custom_')) { tex.dispose?.(); _helmetTexCache.delete(key); }
+  }
+  return HELMET_DESIGNS.custom;
+}
+
 let _designPreview = null;
 /** Car studio only: show every team livery in one chosen layout (null = each livery's own). */
 export function setLiveryDesignPreview(design) {
@@ -4914,6 +4924,13 @@ export class F1CarModel {
     if (this.isGhost || this.liveryKey !== 'custom') return;
     this.helmetKey = null; // (the helmet's key is still 'custom', but its picture is new)
     this.setLivery('custom');
+  }
+
+  /** After setCustomHelmetDesign(): repaint the helmet even when its key was already 'custom'. */
+  refreshCustomHelmet() {
+    if (this.isGhost || !this.helmetMat) return;
+    this.helmetKey = null;
+    this.setHelmet(this._helmetChosen || 'custom');
   }
 
   setLivery(key) {

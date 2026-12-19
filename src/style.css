@@ -5263,7 +5263,7 @@ kbd {
 .gm-board-tab:hover,
 .gm-board-mode:hover { color: #fff; }
 /* as tall as five drivers, less on a short screen, where it scrolls instead of covering the circuit name */
-.gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 488px)); padding: 5px 0; overflow-y: auto; scrollbar-width: none; }
+.gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 512px)); padding: 5px 0; overflow-y: auto; scrollbar-width: none; }
 .gm-board-list.is-all .gm-board-row { grid-template-columns: 20px 96px minmax(0, 1fr) 66px; }
 .gm-board-list.no-exp .gm-board-row { grid-template-columns: 20px minmax(0, 1fr) 66px; }
 .gm-board-list.no-exp .gm-board-exp { display: none; }
@@ -5372,19 +5372,71 @@ kbd {
 #btn-menu-setup.active { background: #ffdb6b; border-color: #ffdb6b; color: #14171d; }
 
 /* ---- your car: small text choices just above the garage ---- */
-.gm-yc { position: absolute; left: 40px; bottom: 74px; width: 400px; z-index: 3; }
-.gm-yc-row { display: flex; align-items: center; height: 23px; }
+.gm-yc { position: absolute; left: 40px; bottom: 74px; width: 430px; z-index: 3; }
+.gm-yc-row { display: flex; align-items: center; height: 25px; }
 .gm-yc-label { flex: 0 0 58px; font-size: 11.5px; color: var(--gm-dim); }
 .gm-yc-opts { display: flex; gap: 14px; }
-.gm-yc-team { margin-left: 14px; font-size: 11.5px; font-weight: 700; color: #fff; }
+.gm-yc-team { margin-left: 10px; font-size: 11.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .gm-yc-team.hidden { display: none; }
 .gm .gm-yc .pill { flex: none; min-width: 0; height: 23px; padding: 0; border: 0; background: none; color: var(--gm-dim); font-size: 11.5px; white-space: nowrap; }
 .gm .gm-yc .pill:hover { color: #fff; }
 .gm .gm-yc .pill.active:not(.gm-yc-swatch) { background: none; color: #fff; font-weight: 700; text-decoration: underline; text-decoration-color: var(--gm-accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
-#menu-livery { gap: 7px; }
+#menu-livery, #menu-helmet { gap: 7px; }
 .gm .gm-yc .gm-yc-swatch { width: 20px; height: 14px; border-radius: 2px; opacity: 0.75; }
+.gm .gm-yc .gm-yc-swatch.gm-yc-helmet { width: 15px; height: 15px; border-radius: 50%; }
 .gm .gm-yc .gm-yc-swatch:hover { opacity: 1; }
 .gm .gm-yc .gm-yc-swatch.active { opacity: 1; box-shadow: 0 0 0 2px #0b0e14, 0 0 0 3.5px #fff; }
+
+/* Horizontal quick-select swatch strips with back/forward arrows (Home & Race Setup) */
+.swatch-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+.strip-track {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  padding: 4px 5px;
+}
+.strip-track::-webkit-scrollbar { display: none; }
+.strip-track:focus-visible { outline: 1px solid #ffc928; outline-offset: 1px; border-radius: 2px; }
+.strip-track > .pill { flex: 0 0 auto; scroll-snap-align: center; }
+.strip-arrow {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+  background: rgba(11, 14, 20, 0.55);
+  color: #93a0b2;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.strip-arrow:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+}
+.strip-arrow:focus-visible { outline: 2px solid #ffc928; outline-offset: 1px; }
+.yc-strip .strip-track { width: 196px; }
+.yc-strip .strip-arrow { width: 17px; height: 20px; font-size: 13px; }
+.gs-strip .strip-track { width: 214px; }
 .gm-keyhint {
   position: absolute;
   right: 40px;
@@ -5463,13 +5515,14 @@ kbd {
 .gm .gm-setup-grid .pill-stack { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
 .gm .gm-setup-grid .pill-stack .pill-sub { font-size: 10.5px; color: var(--gm-dim); text-decoration: none; display: inline-block; }
 /* colour chips for teams and helmets */
-.gm-setup-grid .gs-swatches { gap: 11px; }
+.gm-setup-grid .gs-swatches { gap: 10px; }
+.gm-setup-grid .gs-strip .strip-track { flex: 0 0 214px; width: 214px; padding: 4px 5px; }
 .gm .gm-setup-grid .gs-swatch { width: 26px; height: 17px; border-radius: 2px; opacity: 0.72; }
 .gm .gm-setup-grid .gs-swatch.gs-helmet { width: 19px; height: 19px; border-radius: 50%; }
 .gm .gm-setup-grid .gs-swatch.hidden { display: none; }
 .gm .gm-setup-grid .gs-swatch:hover { opacity: 1; }
 .gm .gm-setup-grid .gs-swatch.active { opacity: 1; box-shadow: 0 0 0 2px #0b0e14, 0 0 0 3.5px #fff; margin: 0; }
-.gs-name { margin-left: 16px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gs-name { margin-left: 12px; flex: 1 1 0; min-width: 0; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* weather keeps its small drawn scenes */
 .gm-setup-grid .gs-wx { margin: 6px 0 2px; align-items: flex-start; }
 .gm-setup-grid .gs-wx > label { padding-top: 6px; }
@@ -5706,7 +5759,9 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 /* fingers need taller rows */
 .touch-mode .gm-yc-row, .touch-mode .gm .gm-yc .pill:not(.gm-yc-swatch) { height: 27px; }
 .touch-mode .gm .gm-yc .gm-yc-swatch { width: 24px; height: 20px; }
-.touch-mode .gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 504px)); }
+.touch-mode .gm .gm-yc .gm-yc-swatch.gm-yc-helmet { width: 20px; height: 20px; }
+.touch-mode .strip-arrow { width: 22px; height: 24px; font-size: 15px; }
+.touch-mode .gm-board-list { height: min(176px, calc(var(--stage-h, 100dvh) / var(--ui-scale) - 532px)); }
 
 /* ==================== RACE WEEKEND: QUALIFYING ==================== */
 .quali-countdown {
@@ -6307,6 +6362,7 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .g-nav-btn:hover { border-color: #ffc928; color: #fff; background: rgba(255, 201, 40, 0.12); }
 
 .g-carousel-track {
+  position: relative;
   display: flex;
   gap: 10px;
   overflow-x: auto;
