@@ -16,11 +16,11 @@
 import * as THREE from 'three';
 import {
   DEFAULT_DESIGN, FINISHES, AREAS, LAYER_TYPES, HELMET_PATTERNS, MAX_LAYERS, MAX_SAVED_DESIGNS,
-  SPONSORS, SPONSOR_PLACES, SPONSOR_INKS, MARK_STYLES, MARK_EMBLEMS, cleanMark,
+  SPONSORS, SPONSOR_PLACES, DECAL_PLACES, SPONSOR_INKS, MARK_STYLES, MARK_EMBLEMS, cleanMark, cleanDecal, decalsOf,
   sanitizeDesign, optimiseDesign, encodeDesign, designSwatch,
   newDesignId, normalizeDesignLibrary, loadLocalDesignLibrary, saveLocalDesignLibrary,
 } from './customDesign.js';
-import { DECAL_SLOTS } from './teamDecals.js';
+import { DECAL_SLOTS, preloadDesignDecals } from './teamDecals.js';
 import { setCustomDesign } from './carModel.js';
 import { initTabSounds } from '../ui/uiSound.js';
 
@@ -313,6 +313,149 @@ button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
   color: var(--ds-dim);
   font-size: 11.5px;
   text-align: center;
+}
+/* ---- Nano Banana generation step card inside chat ---- */
+.ds-nb-step {
+  align-self: stretch;
+  max-width: 100%;
+  background: rgba(255, 201, 40, 0.05);
+  border: 1px solid rgba(255, 201, 40, 0.24);
+  border-left: 3px solid var(--ds-yellow);
+  border-radius: 3px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.ds-nb-step.done {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.14);
+  border-left-color: #22c55e;
+}
+.ds-nb-step.err {
+  background: rgba(255, 30, 45, 0.06);
+  border-color: rgba(255, 30, 45, 0.28);
+  border-left-color: var(--ds-red);
+}
+.ds-nb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ds-nb-badge {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--ds-yellow);
+  color: #0b0f17;
+}
+.ds-nb-panel {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+.ds-nb-status {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ds-yellow);
+  letter-spacing: 0.04em;
+}
+.ds-nb-step.done .ds-nb-status { color: #4ade80; }
+.ds-nb-step.err .ds-nb-status { color: #f87171; }
+@keyframes dsNbPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.ds-nb-step.working .ds-nb-status { animation: dsNbPulse 1.1s ease-in-out infinite; }
+.ds-nb-detail {
+  color: #cbd5e1;
+  font-size: 11.8px;
+  line-height: 1.4;
+}
+.ds-nb-preview {
+  position: relative;
+  height: 76px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  overflow: hidden;
+}
+.ds-nb-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.ds-nb-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ds-dim);
+}
+.ds-nb-btns {
+  display: flex;
+  gap: 5px;
+}
+#ds-panel .ds-nb-btns button {
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.ds-shop-art {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+}
+.ds-shop-art img {
+  height: 20px;
+  max-width: 48px;
+  object-fit: contain;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 3px;
+}
+.ds-pop-art {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 8px;
+  border-radius: 3px;
+  background: rgba(255, 201, 40, 0.06);
+  border: 1px solid rgba(255, 201, 40, 0.24);
+}
+.ds-pop-art-row {
+  display: flex;
+  gap: 6px;
+}
+.ds-pop-art-row input { flex: 1; min-width: 0; }
+.ds-pop-art-preview {
+  height: 54px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+}
+.ds-pop-art-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
 }
 .ds-msg img {
   display: inline-block;
@@ -811,6 +954,155 @@ async function shrinkPicture(file) {
 }
 
 /**
+ * Clean & compress a Nano Banana decal image so it sticks seamlessly onto the 3D car:
+ * - Preserves native alpha transparency (Nano Banana 3).
+ * - When a fallback model returns an opaque chroma/solid backdrop, runs an edge-connected flood-fill
+ *   cutout with anti-aliased fringe feathering so interior logo colours are never punched out.
+ * - Tightly trims empty margin and encodes compact WebP (with PNG fallback).
+ */
+async function prepareDecalImage(dataUrl, chromaHint = null) {
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = dataUrl;
+  });
+  const maxW = 512, maxH = 384;
+  const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const w = Math.max(16, Math.round(img.naturalWidth * scale));
+  const h = Math.max(16, Math.round(img.naturalHeight * scale));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const id = ctx.getImageData(0, 0, w, h);
+  const d = id.data;
+
+  // Sample border pixels to detect whether native transparency is already present
+  let borderAlphaSum = 0, borderCount = 0;
+  const borderR = [], borderG = [], borderB = [];
+  const samplePx = (x, y) => {
+    const o = (y * w + x) * 4;
+    borderAlphaSum += d[o + 3];
+    borderCount++;
+    if (d[o + 3] > 200) { borderR.push(d[o]); borderG.push(d[o + 1]); borderB.push(d[o + 2]); }
+  };
+  const stepX = Math.max(1, Math.floor(w / 24)), stepY = Math.max(1, Math.floor(h / 24));
+  for (let x = 0; x < w; x += stepX) { samplePx(x, 0); samplePx(x, h - 1); }
+  for (let y = 0; y < h; y += stepY) { samplePx(0, y); samplePx(w - 1, y); }
+
+  const hasNativeAlpha = (borderAlphaSum / Math.max(1, borderCount)) < 220;
+  if (!hasNativeAlpha && borderR.length >= 6) {
+    const med = (arr) => { const s = arr.slice().sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+    let bgR = med(borderR), bgG = med(borderG), bgB = med(borderB);
+    const hasChromaKey = Boolean(chromaHint && /^#[0-9a-f]{6}$/i.test(chromaHint));
+    let chromaMatched = false;
+    if (hasChromaKey) {
+      const hr = parseInt(chromaHint.slice(1, 3), 16), hg = parseInt(chromaHint.slice(3, 5), 16), hb = parseInt(chromaHint.slice(5, 7), 16);
+      if (Math.hypot(bgR - hr, bgG - hg, bgB - hb) < 75) { bgR = hr; bgG = hg; bgB = hb; chromaMatched = true; }
+    }
+    const tol = 58, feather = 30;
+    const total = w * h;
+    const removed = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0, tail = 0;
+    const distAt = (idx) => {
+      const o = idx * 4;
+      return Math.hypot(d[o] - bgR, d[o + 1] - bgG, d[o + 2] - bgB);
+    };
+    const pushIfBg = (x, y) => {
+      const idx = y * w + x;
+      if (removed[idx]) return;
+      if (distAt(idx) <= tol) { removed[idx] = 1; queue[tail++] = idx; }
+    };
+    for (let x = 0; x < w; x++) { pushIfBg(x, 0); pushIfBg(x, h - 1); }
+    for (let y = 1; y < h - 1; y++) { pushIfBg(0, y); pushIfBg(w - 1, y); }
+    while (head < tail) {
+      const idx = queue[head++];
+      d[idx * 4 + 3] = 0;
+      const x = idx % w, y = (idx - x) / w;
+      if (x > 0) pushIfBg(x - 1, y);
+      if (x + 1 < w) pushIfBg(x + 1, y);
+      if (y > 0) pushIfBg(x, y - 1);
+      if (y + 1 < h) pushIfBg(x, y + 1);
+    }
+    // When Nano Banana used an explicit chroma key (#00FF00 / #FF00FF), also remove enclosed letter holes (O, A, R, etc.)
+    if (chromaMatched) {
+      for (let idx = 0; idx < total; idx++) {
+        if (!removed[idx] && distAt(idx) <= tol) {
+          removed[idx] = 1;
+          d[idx * 4 + 3] = 0;
+        }
+      }
+    }
+    // Softly feather & de-spill 1px fringe touching removed background so zero green/magenta halo remains
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y * w + x;
+        if (removed[idx]) continue;
+        if (removed[idx - 1] || removed[idx + 1] || removed[idx - w] || removed[idx + w]) {
+          const dist = distAt(idx);
+          const o = idx * 4;
+          if (dist < tol + feather) {
+            const frac = Math.max(0, Math.min(1, (dist - tol) / feather));
+            d[o + 3] = Math.round(d[o + 3] * frac);
+          }
+          if (chromaMatched) {
+            // Clamp chroma-channel spill (green or magenta) on edge anti-aliasing pixels
+            if (bgG > 200 && bgR < 50 && bgB < 50 && d[o + 1] > Math.max(d[o], d[o + 2])) {
+              d[o + 1] = Math.max(d[o], d[o + 2]);
+            } else if (bgR > 200 && bgB > 200 && bgG < 50) {
+              const avg = Math.min(d[o], d[o + 2]);
+              if (avg > d[o + 1] + 40) { d[o] = Math.min(d[o], d[o + 1] + 40); d[o + 2] = Math.min(d[o + 2], d[o + 1] + 40); }
+            }
+          }
+        }
+      }
+    }
+    ctx.putImageData(id, 0, 0);
+  }
+
+  // Tightly crop transparent padding (keeping ~4% clean margin)
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] > 14) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  let out = c;
+  if (maxX > minX + 4 && maxY > minY + 4) {
+    const pad = Math.max(4, Math.round(Math.max(maxX - minX, maxY - minY) * 0.04));
+    const sx = Math.max(0, minX - pad), sy = Math.max(0, minY - pad);
+    const sw = Math.min(w - sx, maxX - minX + 1 + pad * 2);
+    const sh = Math.min(h - sy, maxY - minY + 1 + pad * 2);
+    out = document.createElement('canvas');
+    out.width = sw; out.height = sh;
+    out.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, sw, sh);
+  }
+
+  // Prefer compact transparent WebP; fall back to PNG if browser lacks WebP encode or exceeds budget
+  const webp = out.toDataURL('image/webp', 0.86);
+  if (webp.startsWith('data:image/webp') && webp.length <= 115_000) return webp;
+  const png = out.toDataURL('image/png');
+  if (png.length <= 115_000) return png;
+  // Last-resort downscale for very dense illustrations so it always fits cleanly inside MAX_DECAL_BYTES
+  const sm = document.createElement('canvas');
+  sm.width = Math.max(16, Math.round(out.width * 0.72));
+  sm.height = Math.max(16, Math.round(out.height * 0.72));
+  sm.getContext('2d').drawImage(out, 0, 0, sm.width, sm.height);
+  const webpSm = sm.toDataURL('image/webp', 0.80);
+  return webpSm.startsWith('data:image/webp') ? webpSm : sm.toDataURL('image/png');
+}
+
+/**
  * @param api what the studio page offers: { car, setView, setDriver, renderNow, camera, dom }
  */
 export function startDesigner(api) {
@@ -842,12 +1134,24 @@ export function startDesigner(api) {
 
   // ---- the car follows the design -------------------------------------------------------------------------
   let paintTimer = 0;
-  const paint = () => {
+  let paintSeq = 0;
+  const applyPaintNow = () => {
     setCustomDesign(design);
     if (api.car.liveryKey !== 'custom') api.car.setLivery('custom');
     else api.car.refreshCustomDesign();
     api.car.setHelmet(null);
     api.renderNow();
+  };
+  const paint = () => {
+    const seq = ++paintSeq;
+    const hasDecals = Object.keys(decalsOf(design)).length > 0;
+    if (!hasDecals) {
+      applyPaintNow();
+      return;
+    }
+    preloadDesignDecals(design).then(() => {
+      if (seq === paintSeq) applyPaintNow();
+    });
   };
   const syncNameField = () => {
     if (document.activeElement !== nameInput) nameInput.value = design.name;
@@ -871,8 +1175,9 @@ export function startDesigner(api) {
   const backBtn = el('button', { id: 'ds-back', type: 'button', onclick: () => requestBack() }, '← Back');
   const viewBar = el('div', { id: 'ds-views', role: 'group', 'aria-label': 'Camera angles' });
   const showView = (name) => {
-    api.setView(name);
+    api.setView(name, { silent: true });
     frameCar();
+    api.renderNow();
     for (const b of viewBar.children) {
       const on = b.dataset.v === name;
       b.classList.toggle('active', on);
@@ -901,7 +1206,8 @@ export function startDesigner(api) {
     }
     cam.updateProjectionMatrix();
   }
-  window.addEventListener('resize', () => setTimeout(frameCar, 0));
+  if (api.onResize) api.onResize(() => { frameCar(); api.renderNow(); });
+  else window.addEventListener('resize', () => { frameCar(); api.renderNow(); });
 
   // ---- right-hand studio panel ----------------------------------------------------------------------------
   const dirtyPill = el('span', { class: 'ds-dirty-pill' }, 'Unsaved');
@@ -1059,6 +1365,107 @@ export function startDesigner(api) {
       .catch(() => ({ status: 0, json: { message: 'The designer cannot be reached.' } }));
   };
 
+  const lightDesignSummary = () => ({
+    ...design,
+    decals: Object.fromEntries(Object.entries(design.decals || {}).map(([p, d]) => [p, { label: d.label }])),
+  });
+
+  async function runNanoBananaStep(artReq, { carPreview = null, userPrompt = '' } = {}) {
+    const panelName = DECAL_PLACES[artReq.place] || artReq.place;
+    const statusEl = el('span', { class: 'ds-nb-status' }, 'Generating…');
+    const detailEl = el('div', { class: 'ds-nb-detail' },
+      `Calling Nano Banana to create "${artReq.label}" (${artReq.kind})${carPreview ? ' with live car preview' : ''}…`);
+    const bodySlot = el('div', {});
+    const card = el('div', { class: 'ds-nb-step working' },
+      el('div', { class: 'ds-nb-head' },
+        el('span', { class: 'ds-nb-badge' }, 'Nano Banana'),
+        el('span', { class: 'ds-nb-panel' }, panelName),
+        statusEl,
+      ),
+      detailEl,
+      bodySlot,
+    );
+    log.append(card);
+    log.scrollTop = log.scrollHeight;
+
+    const { status: artCode, json: artJson } = await ask({
+      mode: 'art',
+      request: artReq,
+      carPreview,
+      design: lightDesignSummary(),
+      userPrompt,
+    });
+
+    if (artCode === 200 && artJson?.image) {
+      try {
+        const cleanedUrl = await prepareDecalImage(artJson.image, artJson.chromaHint);
+        const decalObj = cleanDecal({
+          label: artJson.label || artReq.label,
+          img: cleanedUrl,
+          flipRight: Boolean(artJson.flipRight ?? artReq.flipRight),
+        });
+        if (!decalObj) throw new Error('Generated decal exceeded size limit.');
+        design.decals ||= {};
+        design.decals[artReq.place] = decalObj;
+        if (design.marks) delete design.marks[artReq.place];
+        if (design.sponsors) delete design.sponsors[artReq.place];
+        await preloadDesignDecals(design);
+        applyPaintNow();
+        setDirty(encodeDesign(design) !== cleanSnapshot);
+        drawShop();
+
+        card.className = 'ds-nb-step done';
+        statusEl.textContent = 'Applied to car';
+        detailEl.textContent = `"${decalObj.label}" applied to ${panelName.toLowerCase()}.`;
+        const previewBox = el('div', { class: 'ds-nb-preview', style: `background:${artReq.bgHex || design.base}` },
+          el('img', { src: decalObj.img, alt: decalObj.label }),
+        );
+        const foot = el('div', { class: 'ds-nb-foot' },
+          el('span', {}, artJson.modelLabel || 'Nano Banana'),
+          el('div', { class: 'ds-nb-btns' },
+            el('button', { type: 'button', onclick: () => {
+              if (busy) return;
+              busy = true; chatAllowed();
+              const shot = api.captureCarShot?.(768, 432) || null;
+              runNanoBananaStep(artReq, { carPreview: shot, userPrompt }).finally(() => { busy = false; chatAllowed(); });
+            } }, 'Retry'),
+            el('button', { type: 'button', onclick: () => {
+              if (design.decals) delete design.decals[artReq.place];
+              changed(true);
+              statusEl.textContent = 'Removed';
+              card.className = 'ds-nb-step';
+            } }, 'Remove'),
+          ),
+        );
+        bodySlot.replaceChildren(previewBox, foot);
+        log.scrollTop = log.scrollHeight;
+        return true;
+      } catch (err) {
+        card.className = 'ds-nb-step err';
+        statusEl.textContent = 'Error';
+        detailEl.textContent = `Could not apply "${artReq.label}": ${err?.message || 'image processing error'}.`;
+        return false;
+      }
+    }
+
+    card.className = 'ds-nb-step err';
+    statusEl.textContent = artCode === 422 ? 'Declined' : 'Skipped';
+    detailEl.textContent = artJson?.message || `Nano Banana could not generate "${artReq.label}". Kept the fallback design.`;
+    bodySlot.replaceChildren(el('div', { class: 'ds-nb-foot' },
+      el('span', {}, 'Fallback paint & marks kept'),
+      el('div', { class: 'ds-nb-btns' },
+        el('button', { type: 'button', onclick: () => {
+          if (busy) return;
+          busy = true; chatAllowed();
+          const shot = api.captureCarShot?.(768, 432) || null;
+          runNanoBananaStep(artReq, { carPreview: shot, userPrompt }).finally(() => { busy = false; chatAllowed(); });
+        } }, 'Retry'),
+      ),
+    ));
+    log.scrollTop = log.scrollHeight;
+    return false;
+  }
+
   async function sendChat() {
     const words = text.value.trim();
     if (!canChat || busy || (!words && !pictures.length)) return;
@@ -1072,20 +1479,38 @@ export function startDesigner(api) {
     talk.push({ role: 'user', text: mine });
     busy = true;
     chatAllowed();
-    const waiting = say('note', 'The designer is sketching…');
-    const { status: code, json } = await ask({ messages: talk.slice(-12), design, images: pics });
+    const waiting = say('note', 'Team Designer is sketching the livery…');
+    const prevDecals = { ...decalsOf(design) };
+    const { status: code, json } = await ask({ messages: talk.slice(-12), design: lightDesignSummary(), images: pics });
     waiting.remove();
-    busy = false;
     if (code === 200 && json?.design) {
-      design = sanitizeDesign(json.design);
+      const next = sanitizeDesign(json.design);
+      // Preserve existing Nano Banana decals unless explicitly cleared or replaced by Step 2
+      next.decals = { ...prevDecals };
+      for (const p of Array.isArray(json.clearDecals) ? json.clearDecals : []) delete next.decals[p];
+      design = next;
       talk.push({ role: 'assistant', text: json.reply || '' });
       say('ai', json.reply || 'Here is a new take.');
-      changed();
+      syncNameField();
+      setDirty(encodeDesign(design) !== cleanSnapshot);
+      await preloadDesignDecals(design);
+      applyPaintNow();
+      drawShop();
+
+      // Step 2: Visible Nano Banana generation step(s) using the freshly painted car screenshot
+      const artList = Array.isArray(json.artRequests) ? json.artRequests : [];
+      if (artList.length) {
+        const carPreview = api.captureCarShot?.(768, 432) || null;
+        for (const artReq of artList) {
+          await runNanoBananaStep(artReq, { carPreview, userPrompt: mine });
+        }
+      }
     } else {
       talk.pop();
       say('note', json?.message || 'The designer could not answer. Please try again.');
       if (code === 401 || code === 503) { canChat = false; chatWhy = json?.message || ''; }
     }
+    busy = false;
     chatAllowed();
   }
 
@@ -1159,48 +1584,98 @@ export function startDesigner(api) {
   }
 
   let herePlace = null;
-  const sponsorHere = () => (herePlace ? [el('button', { type: 'button', class: 'ds-wide', onclick: () => popSponsor(herePlace, lastX, lastY) }, `+ Sponsor on the ${SPONSOR_PLACES[herePlace].toLowerCase()}`)] : []);
+  const sponsorHere = () => (herePlace ? [el('button', { type: 'button', class: 'ds-wide', onclick: () => popSponsor(herePlace, lastX, lastY) }, `+ Logo / artwork on the ${DECAL_PLACES[herePlace].toLowerCase()}`)] : []);
   let lastX = 0, lastY = 0;
-  const sponsorNameAt = (place) => design.marks?.[place]?.text || SPONSORS[design.sponsors?.[place]] || '';
+  const sponsorNameAt = (place) => design.decals?.[place]?.label || design.marks?.[place]?.text || SPONSORS[design.sponsors?.[place]] || '';
   function popSponsor(place, x, y) {
     const d = design;
-    d.sponsors ||= {}; d.marks ||= {};
+    d.sponsors ||= {}; d.marks ||= {}; d.decals ||= {};
+    const decal = d.decals[place];
     const mark = d.marks[place];
+    const hasClassicSponsors = Boolean(SPONSOR_PLACES[place]);
     const again = () => { changed(true); popSponsor(place, x, y); };
     const set = (k) => {
       if (k === 'own') return;
       delete d.marks[place];
+      delete d.decals[place];
       if (k === 'none') delete d.sponsors[place]; else d.sponsors[place] = k;
       again();
     };
-    const name = el('input', { type: 'text', maxlength: '16', placeholder: 'Type a name', value: mark?.text || '', onchange: (e) => {
-      const made = cleanMark({ ...(mark || { style: 'block', emblem: 'none' }), text: e.target.value });
-      if (made) { d.marks[place] = made; delete d.sponsors[place]; } else delete d.marks[place];
-      again();
-    } });
+    const artPromptInput = el('input', { type: 'text', maxlength: '180', placeholder: 'Describe a custom logo, mascot, or emblem…' });
+    const triggerPanelArt = () => {
+      const brief = artPromptInput.value.trim();
+      if (!brief || !canChat || busy) return;
+      closePop();
+      tab('chat');
+      busy = true;
+      chatAllowed();
+      const carPreview = api.captureCarShot?.(768, 432) || null;
+      const artReq = {
+        place,
+        label: brief.slice(0, 26),
+        kind: place === 'cover' || place === 'nose' ? 'emblem' : 'logo',
+        prompt: brief,
+        bgHex: design.base,
+        flipRight: false,
+      };
+      runNanoBananaStep(artReq, { carPreview, userPrompt: brief }).finally(() => {
+        busy = false;
+        chatAllowed();
+      });
+    };
+    artPromptInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerPanelArt(); } });
+
     const kids = [
-      el('div', { class: 'ds-pop-title' }, `Sponsor: ${SPONSOR_PLACES[place].toLowerCase()}`),
-      chips({ none: 'None', ...(mark ? { own: mark.text } : {}), ...SPONSORS }, mark ? 'own' : d.sponsors[place] || 'none', set),
-      el('div', { class: 'ds-pop-sub' }, 'Your own sponsor'),
-      name,
+      el('div', { class: 'ds-pop-title' }, `${DECAL_PLACES[place]}: Logo & Artwork`),
     ];
-    if (mark) {
+    if (decal) {
+      kids.push(el('div', { class: 'ds-pop-art' },
+        el('div', { class: 'ds-pop-art-preview', style: `background:${d.base}` }, el('img', { src: decal.img, alt: decal.label })),
+        el('div', { class: 'ds-nb-foot' },
+          el('span', {}, `Nano Banana · ${decal.label}`),
+          el('button', { type: 'button', onclick: () => { delete d.decals[place]; again(); } }, 'Remove'),
+        ),
+      ));
+    }
+    if (canChat) {
+      kids.push(el('div', { class: 'ds-pop-art' },
+        el('div', { class: 'ds-pop-sub', style: 'margin:0' }, 'Generate with Nano Banana'),
+        el('div', { class: 'ds-pop-art-row' },
+          artPromptInput,
+          el('button', { type: 'button', class: 'ds-btn-primary', onclick: triggerPanelArt }, 'Create'),
+        ),
+      ));
+    }
+    if (hasClassicSponsors) {
+      const name = el('input', { type: 'text', maxlength: '16', placeholder: 'Type a name', value: mark?.text || '', onchange: (e) => {
+        const made = cleanMark({ ...(mark || { style: 'block', emblem: 'none' }), text: e.target.value });
+        if (made) { d.marks[place] = made; delete d.sponsors[place]; delete d.decals[place]; } else delete d.marks[place];
+        again();
+      } });
       kids.push(
-        el('input', { type: 'text', maxlength: '22', placeholder: 'Small second line (optional)', value: mark.sub, onchange: (e) => { d.marks[place] = cleanMark({ ...mark, sub: e.target.value }); again(); } }),
-        chips(MARK_STYLES, mark.style, (v) => { mark.style = v; again(); }),
-        el('div', { class: 'ds-pop-sub' }, 'Emblem'),
-        chips(MARK_EMBLEMS, mark.emblem, (v) => { mark.emblem = v; again(); }),
-        el('div', { class: 'ds-pop-sub' }, 'Colours'),
-        el('div', { class: 'ds-chips' }, ...[['Lettering', 'color'], ['Emblem', 'emblemColor'], ['Plate', 'plate']].map(([lbl, key]) => el('button', { type: 'button', class: 'ds-chip', onclick: () => openPalette({
-          beside: onCar, x, y, title: `${mark.text}: ${lbl.toLowerCase()}`, get: () => mark[key], set: (v) => { mark[key] = v; changed(true); },
-          bottom: [
-            ...(key === 'plate' ? [el('button', { type: 'button', class: 'ds-wide', onclick: () => { mark.plate = ''; again(); } }, 'No plate')] : []),
-            el('button', { type: 'button', class: 'ds-wide', onclick: () => popSponsor(place, x, y) }, 'Back to the sponsor'),
-          ],
-        }) }, el('i', { class: 'ds-sw', style: `background:${mark[key] || 'transparent'}` }), lbl))),
+        el('div', { class: 'ds-pop-sub' }, 'Built-in sponsors'),
+        chips({ none: 'None', ...(mark ? { own: mark.text } : {}), ...SPONSORS }, !decal && mark ? 'own' : !decal && d.sponsors[place] || 'none', set),
+        el('div', { class: 'ds-pop-sub' }, 'Simple text mark'),
+        name,
       );
-    } else {
-      kids.push(el('div', { class: 'ds-pop-sub' }, 'Lettering'), chips(SPONSOR_INKS, d.sponsorInk, (v) => { d.sponsorInk = v; again(); }));
+      if (mark && !decal) {
+        kids.push(
+          el('input', { type: 'text', maxlength: '22', placeholder: 'Small second line (optional)', value: mark.sub, onchange: (e) => { d.marks[place] = cleanMark({ ...mark, sub: e.target.value }); again(); } }),
+          chips(MARK_STYLES, mark.style, (v) => { mark.style = v; again(); }),
+          el('div', { class: 'ds-pop-sub' }, 'Emblem'),
+          chips(MARK_EMBLEMS, mark.emblem, (v) => { mark.emblem = v; again(); }),
+          el('div', { class: 'ds-pop-sub' }, 'Colours'),
+          el('div', { class: 'ds-chips' }, ...[['Lettering', 'color'], ['Emblem', 'emblemColor'], ['Plate', 'plate']].map(([lbl, key]) => el('button', { type: 'button', class: 'ds-chip', onclick: () => openPalette({
+            beside: onCar, x, y, title: `${mark.text}: ${lbl.toLowerCase()}`, get: () => mark[key], set: (v) => { mark[key] = v; changed(true); },
+            bottom: [
+              ...(key === 'plate' ? [el('button', { type: 'button', class: 'ds-wide', onclick: () => { mark.plate = ''; again(); } }, 'No plate')] : []),
+              el('button', { type: 'button', class: 'ds-wide', onclick: () => popSponsor(place, x, y) }, 'Back to the sponsor'),
+            ],
+          }) }, el('i', { class: 'ds-sw', style: `background:${mark[key] || 'transparent'}` }), lbl))),
+        );
+      } else if (!decal) {
+        kids.push(el('div', { class: 'ds-pop-sub' }, 'Lettering'), chips(SPONSOR_INKS, d.sponsorInk, (v) => { d.sponsorInk = v; again(); }));
+      }
     }
     showCard(kids, x, y, onCar);
   }
@@ -1209,6 +1684,10 @@ export function startDesigner(api) {
       const [z, yy, len, high] = DECAL_SLOTS[place].at;
       if (Math.abs(local.z - z) < len / 2 && Math.abs(local.y - yy) < high / 2) return place;
     }
+    const [cz, cy, clen, chigh] = DECAL_SLOTS.coverL.at;
+    if (Math.abs(local.z - cz) < clen / 2 && Math.abs(local.y - cy) < chigh / 2) return 'cover';
+    const ns = DECAL_SLOTS.nose;
+    if (local.z >= ns.zRear && local.z <= ns.zFront && Math.abs(local.x) <= ns.half * 1.35) return 'nose';
     return null;
   }
   function popWings(x, y) {
@@ -1358,9 +1837,15 @@ export function startDesigner(api) {
       kids.push(box);
     });
     kids.push(el('button', { type: 'button', class: 'ds-wide', disabled: d.layers.length >= MAX_LAYERS, onclick: () => { d.layers.push({ type: 'band', color: '#f4f6f8', size: 0.4, line: 'low' }); openLayer = d.layers.length - 1; changed(true); } }, '+ Add a shape'));
-    kids.push(el('div', { class: 'ds-h' }, 'SPONSORS'));
-    for (const [place, name] of Object.entries(SPONSOR_PLACES)) {
-      const b = el('button', { type: 'button', class: `ds-chip${sponsorNameAt(place) ? ' on' : ''}`, onclick: () => { const r = b.getBoundingClientRect(); onCar = false; popSponsor(place, r.left + r.width / 2, r.bottom + 6); } }, sponsorNameAt(place) || 'None');
+    kids.push(el('div', { class: 'ds-h' }, 'LOGOS & ARTWORK'));
+    for (const [place, name] of Object.entries(DECAL_PLACES)) {
+      const decal = d.decals?.[place];
+      const lbl = sponsorNameAt(place);
+      const b = el('button', { type: 'button', class: `ds-chip${lbl ? ' on' : ''}`, onclick: () => { const r = b.getBoundingClientRect(); onCar = false; popSponsor(place, r.left + r.width / 2, r.bottom + 6); } },
+        decal
+          ? el('span', { class: 'ds-shop-art' }, el('img', { src: decal.img, alt: '' }), decal.label)
+          : (lbl || 'None'),
+      );
       kids.push(row(name, b));
     }
     kids.push(
@@ -1536,7 +2021,7 @@ export function startDesigner(api) {
         ? 'Adjusted slightly so your car reads crisply at speed:'
         : 'Ready for the track — your car and team mate use the same surfaces with zero frame-rate cost.'),
       notesEl,
-      el('p', { class: 'ds-dlg-note' }, `Recipe size: ${bytes} bytes · ${savedList.length} of ${MAX_SAVED_DESIGNS} slots used.`),
+      el('p', { class: 'ds-dlg-note' }, `Design size: ${bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} bytes`} · ${savedList.length} of ${MAX_SAVED_DESIGNS} slots used.`),
       el('div', { class: 'ds-dlg-btns' },
         el('button', { type: 'button', onclick: () => saveDlg.close() }, 'Cancel'),
         ...(canBranch ? [el('button', { type: 'button', onclick: () => { saveDlg.close(); commitSave({ asNew: true, nameOverride: dlgName.value, closeAfter: false }); } }, 'Save as New')] : []),
@@ -1615,6 +2100,7 @@ export function startDesigner(api) {
       paint();
       drawShop();
       if (activeTab === 'saved') drawSaved();
+      document.documentElement.classList.add('designer-ready');
     } else if (m.type === 'f1-designer-chat-reply') {
       pending.get(m.id)?.({ status: m.status, json: m.json });
       pending.delete(m.id);
@@ -1622,12 +2108,18 @@ export function startDesigner(api) {
   });
 
   api.setDriver(true);
-  say('ai', 'Hi, I am your Team designer. Tell me the car you have in mind: colours, a mood, a country, an animal, anything. You can also drop in pictures for inspiration.');
-  say('note', 'No chrome or mirror paint. Ask for sponsors and I will create custom marks for your car, or pick from the game\'s own list.');
+  say('ai', 'Hi, I am your Team designer. Tell me the car you have in mind: colours, a mood, logos, sponsors, mascots, or a theme. You can also drop in pictures for inspiration.');
+  say('note', 'No chrome or mirror paint. Ask for custom logos, emblems, or graphics and Nano Banana will generate transparent decals and apply them onto your car.');
   chatAllowed();
   paint();
   showView(api.part === 'helmet' ? 'cockpit_34' : 'front_right_34');
-  if (inGame) post('f1-designer-ready');
+  if (inGame) {
+    post('f1-designer-ready');
+    // Safety fallback if parent message is delayed
+    setTimeout(() => document.documentElement.classList.add('designer-ready'), 500);
+  } else {
+    document.documentElement.classList.add('designer-ready');
+  }
 
   window.__DESIGNER__ = {
     get design() { return design; },

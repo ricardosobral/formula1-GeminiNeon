@@ -178,7 +178,7 @@ const DEFAULT_SETTINGS = {
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
   engineSound: 'deep',
 };
-const DAMAGE_ROWS = ['setup-damage', 'menu-damage'];
+const DAMAGE_ROWS = ['menu-damage'];
 
 const CUT_GAIN_LIMIT = 2.0; // seconds gained by leaving the road that cost 5 seconds on the spot
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
@@ -807,14 +807,6 @@ class InterlagosSim {
     const isPausedMenu = Boolean(this.started && this.menuOpen);
     this._setMenuPausedChrome(isPausedMenu);
     this._syncPillGroup('start-track', tr.id);
-    this._syncPillGroup('setup-track', tr.id);
-
-    const gEye = document.getElementById('garage-circuit-eyebrow');
-    if (gEye) gEye.textContent = `ACTIVE CIRCUIT • ${tr.gpName}`;
-    const gName = document.getElementById('garage-circuit-name');
-    if (gName) gName.textContent = tr.name;
-    const gMeta = document.getElementById('garage-circuit-meta');
-    if (gMeta) gMeta.textContent = `${km} KM • ${tr.turns} TURNS • ${dirWord.toUpperCase()} • ${tr.elevationDeltaM}M ELEVATION DROP`;
 
     const hudCircuit = document.getElementById('hud-circuit-name');
     if (hudCircuit) hudCircuit.textContent = tr.gpName;
@@ -829,7 +821,6 @@ class InterlagosSim {
     const sunLbl = tr.theme?.weatherLabels?.afternoon || 'Afternoon Sun';
     const startSun = document.querySelector('#start-weather .pill[data-val="afternoon"]');
     setWeatherPillName(startSun, sunLbl);
-    setWeatherPillName(document.querySelector('#setup-weather .pill[data-val="afternoon"]'), sunLbl);
 
     // Update AI difficulty lap-time chip labels dynamically from real physics speed tables
     for (const key of Object.keys(AI_DIFFICULTY)) {
@@ -839,8 +830,6 @@ class InterlagosSim {
       const chipTxt = tr.theme?.aiLabels?.[key] || `~${m}:${String(s).padStart(2, '0')}`;
       const b1 = document.querySelector(`#start-ai .pill[data-val="${key}"] .pill-sub`);
       if (b1) b1.textContent = chipTxt;
-      const b2 = document.querySelector(`#setup-ai .pill[data-val="${key}"] .pill-sub`);
-      if (b2) b2.textContent = chipTxt.replace(/^~/, '');
     }
     this._setAiDifficultyUI?.(this.ai.difficulty, false);
   }
@@ -2739,7 +2728,7 @@ class InterlagosSim {
           const next = order[(order.indexOf(this.racingLineMode) + 1) % order.length];
           this._applyRacingLineMode(next, true);
         }
-        if (kb.matches('nameTags', e.code) && this._mpActive && this.started) {
+        if (kb.matches('nameTags', e.code) && this.started) {
           this.nameTags.on = !this.nameTags.on;
           this.hud.showToast(this.nameTags.on ? 'DRIVER NAMES: ON' : 'DRIVER NAMES: OFF', 1.2);
         }
@@ -2775,6 +2764,9 @@ class InterlagosSim {
     window.addEventListener('blur', () => {
       this.keys.clear();
     });
+    const clearEscKey = () => this.keys.delete('Escape');
+    document.addEventListener('fullscreenchange', clearEscKey);
+    document.addEventListener('webkitfullscreenchange', clearEscKey);
   }
 
   _bindPillGroup(containerId, onSelect) {
@@ -2821,7 +2813,6 @@ class InterlagosSim {
     this._setHandlingUI = setHandling;
 
     this._syncPillGroup('start-weather', this._currentWeather);
-    this._syncPillGroup('setup-weather', this._currentWeather);
     const setWeather = (val) => {
       rememberWeather(this.trackId, val);
       const soft = !this.started && !this._switchingTrack && this._drewFirstFrame && val !== this._currentWeather;
@@ -2902,9 +2893,8 @@ class InterlagosSim {
 
     this._bindPillGroup('start-handling', setHandling);
     this._bindPillGroup('setup-handling', setHandling);
-    decorateWeatherPills(['start-weather', 'setup-weather', 'mp-weather-pills']);
+    decorateWeatherPills(['start-weather', 'mp-weather-pills']);
     this._bindPillGroup('start-weather', setWeather);
-    this._bindPillGroup('setup-weather', setWeather);
     this._bindPillGroup('setup-livery', setLivery);
     this._bindPillGroup('menu-livery', setLivery);
 
@@ -3120,29 +3110,16 @@ class InterlagosSim {
       const laps = Math.max(1, Math.min(71, Number(val) || 5));
       this.race.totalLaps = laps;
       this._syncPillGroup('start-laps', laps);
-      this._syncPillGroup('setup-laps', laps);
       this._scheduleCloudSettings();
     };
     this._setRaceLapsUI = setRaceLaps;
     this._bindPillGroup('start-track', (val) => {
       if (val) this.selectTrack(val);
     });
-    this._bindPillGroup('setup-track', (val) => {
-      if (val) this.selectTrack(val);
-    });
     this._bindPillGroup('start-laps', setRaceLaps);
-    this._bindPillGroup('setup-laps', (val) => {
-      setRaceLaps(val);
-      this.hud.showToast(`RACE DISTANCE: ${this.race.totalLaps} LAPS`, 1.4);
-    });
     this._bindPillGroup('start-grid', (val) => {
       this.race.gridSlot = Math.max(0, Math.min(9, Number(val) || 0));
       this._scheduleCloudSettings();
-    });
-    document.getElementById('btn-restart-race')?.addEventListener('click', () => {
-      this.sessionMode = 'race';
-      this._syncPillGroup('start-session', 'race');
-      this.startDrive({ restart: true });
     });
     document.getElementById('btn-res-paddock')?.addEventListener('click', () => {
       this._returnToMultiplayerLobby(true);
@@ -3313,7 +3290,6 @@ class InterlagosSim {
       const key = AI_DIFFICULTY[val] ? val : 'club';
       this.ai.setDifficulty(key);
       this._syncPillGroup('start-ai', key);
-      this._syncPillGroup('setup-ai', key);
       try { localStorage.setItem('interlagos_ai_level_v1', key); } catch {}
       this._scheduleCloudSettings();
       const cfg = AI_DIFFICULTY[key];
@@ -3322,15 +3298,12 @@ class InterlagosSim {
       const s = (est - m * 60).toFixed(1).padStart(4, '0');
       const startDesc = document.getElementById('start-ai-desc');
       if (startDesc) startDesc.textContent = `${cfg.desc} • ~${m}:${s}`;
-      const setupDesc = document.getElementById('setup-ai-desc');
-      if (setupDesc) setupDesc.textContent = `~${m}:${s}`;
       if (announce) {
         this.hud.showToast(`OTHER DRIVERS: ${cfg.name.toUpperCase()} (~${m}:${s})`, 1.8);
       }
     };
     this._setAiDifficultyUI = setAiDifficulty;
     this._bindPillGroup('start-ai', (val) => setAiDifficulty(val, false));
-    this._bindPillGroup('setup-ai', (val) => setAiDifficulty(val, true));
     let savedAi = 'club';
     try {
       const stored = localStorage.getItem('interlagos_ai_level_v1');
@@ -3807,7 +3780,6 @@ class InterlagosSim {
     this._currentWeather = val;
     this.sky.applyWeather(val);
     this._syncPillGroup('start-weather', val);
-    this._syncPillGroup('setup-weather', val);
     if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
   }
 
@@ -4776,9 +4748,6 @@ class InterlagosSim {
     r.raceClock += dt;
     const prevLap = r.displayLap;
     r.displayLap = Math.max(1, Math.min(r.totalLaps, Math.floor(Math.max(0, r.playerRaceDist) / total) + 1));
-    if (prevLap < 2 && r.displayLap >= 2) {
-      this.hud.showToast('⚡ OVERTAKE MODE ENABLED — HOLD W WHEN <1.0s BEHIND', 2.4);
-    }
     if (r.displayLap !== prevLap && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
       const uniqComp = new Set(r.stints && r.stints.length ? r.stints : [p.setup.compound || 'soft']).size;
       const ruleMet = (this.pit.stops || 0) >= 1 && uniqComp >= 2;
@@ -5324,7 +5293,7 @@ class InterlagosSim {
   }
 
   _initGarageHub() {
-    const order = ['car', 'assists', 'race', 'livery', 'helmet', 'audio'];
+    const order = ['car', 'assists', 'livery', 'helmet', 'audio'];
     this.garagePreview?.attachCanvas('livery', document.getElementById('garage-livery-canvas'), document.getElementById('g-liv-views'));
     this.garagePreview?.attachCanvas('helmet', document.getElementById('garage-helmet-canvas'), document.getElementById('g-hlm-views'));
 
@@ -5378,11 +5347,11 @@ class InterlagosSim {
       }
     });
 
-    // Number keys 1-6 quickly switch Garage Setup Hub tabs while open
+    // Number keys 1-5 quickly switch Garage Setup Hub tabs while open
     window.addEventListener('keydown', (ev) => {
       if (!overlay || overlay.classList.contains('hidden')) return;
       if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
-      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(ev.code);
+      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
       if (idx >= 0) {
         ev.preventDefault();
         switchTab(order[idx]);
@@ -5626,7 +5595,7 @@ class InterlagosSim {
       weather: this._currentWeather || 'golden',
       livery: this._currentLivery || 'brasil',
       ...(this._customDesign ? { customDesign: encodeDesign(this._customDesign) } : {}),
-      ...(this._customDesigns?.length ? { customDesigns: packDesignLibrary(this._customDesigns), activeDesignId: this._activeCustomId || '' } : {}),
+      ...(this._customDesigns?.length ? { customDesigns: packDesignLibrary(this._customDesigns, { maxBytes: 420_000, activeId: this._activeCustomId }), activeDesignId: this._activeCustomId || '' } : {}),
       compound: s.compound || 'soft',
       racingLineMode: this.racingLineMode || 'off',
       tireWearRate: s.tireWearRate ?? 1,
@@ -6248,7 +6217,7 @@ class InterlagosSim {
     const gSync = document.getElementById('garage-sync-pill');
     if (gSync && syncEl) {
       gSync.className = syncEl.className;
-      gSync.textContent = `${syncEl.textContent} • KEYS 1–6 SWITCH TABS`;
+      gSync.textContent = `${syncEl.textContent} • KEYS 1–5 SWITCH TABS`;
       gSync.title = syncEl.title;
     }
 
@@ -9034,7 +9003,7 @@ class InterlagosSim {
     }
     if (this.started) this.modeFx.update(this.paused ? 0 : rawDt, this.physics);
     this._updateCamera(this.paused && this.started ? 0 : rawDt);
-    this.nameTags.update(this.ai.cars, this.camera, this._mpActive && this.started && this.ai.visible);
+    this.nameTags.update(this.ai.cars, this.camera, this.started && this.ai.visible);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;
 

@@ -62,6 +62,16 @@ export const SPONSORS = {
   revolut: 'Revolut', castrol: 'Castrol', ibm: 'IBM', pirelli: 'Pirelli', visa: 'Visa', att: 'AT&T',
 };
 export const SPONSOR_PLACES = { pod: 'Sidepod', rear: 'Lower engine cover', cockpit: 'Cockpit side', shoulder: 'Shoulder', fin: 'Engine cover fin' };
+/** Places where Nano Banana custom artwork decals can be applied (includes engine cover & nose cone). */
+export const DECAL_PLACES = {
+  pod: 'Sidepod',
+  cover: 'Engine cover',
+  rear: 'Lower engine cover',
+  cockpit: 'Cockpit side',
+  shoulder: 'Shoulder',
+  fin: 'Engine cover fin',
+  nose: 'Nose cone',
+};
 export const SPONSOR_INKS = { auto: 'Auto', light: 'White', dark: 'Black' };
 /** The places of a design that carry a sponsor: { place: sponsor }. */
 export const sponsorsOf = (design) => Object.fromEntries(Object.entries(design?.sponsors || {}).filter(([p, k]) => SPONSOR_PLACES[p] && SPONSORS[k]));
@@ -94,6 +104,33 @@ export function marksOf(design) {
   for (const [place, m] of list) {
     const mark = SPONSOR_PLACES[place] && !out[place] ? cleanMark(m) : null;
     if (mark) out[place] = mark;
+  }
+  return out;
+}
+
+// Custom Nano Banana generated artwork decals: compressed transparent PNG/WebP data URLs per panel.
+export const MAX_DECALS = 5;
+export const MAX_DECAL_BYTES = 120_000;
+const DATA_IMG_RE = /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/;
+export function cleanDecal(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const img = typeof d.img === 'string' && d.img.length <= MAX_DECAL_BYTES && DATA_IMG_RE.test(d.img) ? d.img : '';
+  if (!img) return null;
+  const label = cleanWords(d.label || 'Custom Art', 28) || 'Custom Art';
+  return {
+    label,
+    img,
+    ...(d.flipRight ? { flipRight: true } : {}),
+  };
+}
+export function decalsOf(design) {
+  const raw = design?.decals, out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  let count = 0;
+  for (const [place, val] of Object.entries(raw)) {
+    if (!DECAL_PLACES[place] || count >= MAX_DECALS) continue;
+    const cleaned = cleanDecal(val);
+    if (cleaned) { out[place] = cleaned; count++; }
   }
   return out;
 }
@@ -176,6 +213,7 @@ export function sanitizeDesign(raw) {
     helmet: null,
     sponsors: sponsorsOf(d),
     marks: marksOf(d),
+    decals: decalsOf(d),
     sponsorInk: SPONSOR_INKS[d.sponsorInk] ? d.sponsorInk : 'auto',
   };
   for (const l of Array.isArray(d.layers) ? d.layers : []) {
@@ -261,7 +299,7 @@ export function encodeDesign(design) {
   return JSON.stringify(sanitizeDesign(design));
 }
 export function decodeDesign(text) {
-  if (typeof text !== 'string' || text.length > 4000) return null;
+  if (typeof text !== 'string' || text.length > 650_000) return null;
   try { return sanitizeDesign(JSON.parse(text)); } catch { return null; }
 }
 
@@ -298,13 +336,27 @@ export function normalizeDesignLibrary(rawList, legacySingle = null) {
   return out;
 }
 
-/** Compact cloud/localStorage representation of a saved design library. */
-export function packDesignLibrary(list) {
-  return normalizeDesignLibrary(list).map((e) => ({
+/** Compact cloud/localStorage representation of a saved design library. Optionally trims oldest decals to stay under maxBytes. */
+export function packDesignLibrary(list, { maxBytes = Infinity, activeId = null } = {}) {
+  const clean = normalizeDesignLibrary(list);
+  const packed = clean.map((e) => ({
     id: e.id,
     d: encodeDesign(e.design),
     updatedAt: e.updatedAt,
   }));
+  if (!Number.isFinite(maxBytes)) return packed;
+  const totalBytes = () => packed.reduce((sum, e) => sum + e.d.length + 48, 0);
+  if (totalBytes() <= maxBytes) return packed;
+  // Keep decals on the active & newest designs first; strip decals from oldest designs if over budget (e.g. Firestore 1 MB cap)
+  const order = clean
+    .map((e, idx) => ({ idx, active: e.id === activeId, ts: e.updatedAt || 0 }))
+    .sort((a, b) => (a.active ? 1 : 0) - (b.active ? 1 : 0) || a.ts - b.ts);
+  for (const item of order) {
+    if (totalBytes() <= maxBytes) break;
+    const stripped = { ...clean[item.idx].design, decals: {} };
+    packed[item.idx].d = encodeDesign(stripped);
+  }
+  return packed;
 }
 
 export function loadLocalDesignLibrary(legacyKey = 'f1_gn_custom_design_v1') {
@@ -317,12 +369,21 @@ export function loadLocalDesignLibrary(legacyKey = 'f1_gn_custom_design_v1') {
 
 export function saveLocalDesignLibrary(list, activeId = null, legacyKey = 'f1_gn_custom_design_v1') {
   const clean = normalizeDesignLibrary(list);
-  try { localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(packDesignLibrary(clean))); } catch {}
+  try {
+    localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(packDesignLibrary(clean)));
+  } catch {
+    // Fallback if localStorage quota is tight: keep decals on newest/active designs
+    try { localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(packDesignLibrary(clean, { maxBytes: 1_500_000, activeId }))); } catch {}
+  }
   const active = clean.find((e) => e.id === activeId) || clean[0] || null;
   try {
     if (active) localStorage.setItem(legacyKey, encodeDesign(active.design));
     else localStorage.removeItem(legacyKey);
-  } catch {}
+  } catch {
+    if (active) {
+      try { localStorage.setItem(legacyKey, encodeDesign({ ...active.design, decals: {} })); } catch {}
+    }
+  }
   return clean;
 }
 

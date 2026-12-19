@@ -27,7 +27,7 @@ export const ACTION_DEFS = [
   { id: 'standings',  label: 'Standings Tower',      short: 'Standings',      group: 'race',   hold: false },
   { id: 'racingLine', label: 'Racing Line',          short: 'Racing Line',    group: 'race',   hold: false },
   { id: 'ghost',      label: 'Best-Lap Ghost',       short: 'Ghost',          group: 'race',   hold: false },
-  { id: 'nameTags',   label: 'Driver Names (Online)',short: 'Names',          group: 'race',   hold: false },
+  { id: 'nameTags',   label: 'Driver Names',         short: 'Names',          group: 'race',   hold: false },
   { id: 'tireView',   label: 'Tire Display',         short: 'Tires',          group: 'system', hold: false },
   { id: 'hudMode',    label: 'HUD Mode',             short: 'HUD Mode',       group: 'system', hold: false },
   { id: 'setup',      label: 'Garage Setup Hub',     short: 'Car Setup',      group: 'system', hold: false },

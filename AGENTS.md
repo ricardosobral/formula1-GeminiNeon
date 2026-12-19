@@ -52,12 +52,16 @@ Most recent work, newest first:
    (Arrows right-hand with R-Shift boost & / aero, WASD left-hand) and a live interactive QWERTY + Arrow keyboard map;
    Online Multiplayer overlay (`#mp-overlay`) redesigned in the flat near-black / red-line / yellow-CTA Home & Garage
    language, mounted on `document.body`, with compact 2-column race setup and restyled waiting room.
-   Local working tree (built & verified locally, not yet pushed to `main` as of this doc update): floating 3-letter
-   driver name tags enabled for AI cars as well as online players (`src/net/nameTags.js`); redundant Garage "Race &
-   Track" tab removed (Garage is now 5 tabs `1–5`; solo Penalties moved to Assists & Keys); synchronous `<head>`
-   stage/`--ui-scale` pre-computation in `index.html` and deferred framed reveal in `car-studio.html` / `carStudio.js`
-   / `designStudio.js` eliminating startup & studio resize jumps; Lap 2 "Overtake Mode Enabled" toast removed;
-   Fullscreen `Esc` locked via `navigator.keyboard.lock(['Escape'])` in `src/ui/fullscreen.js` (Chrome/Edge/Brave).
+   Then (2026-12-19): floating 3-letter driver name tags enabled for AI cars as well as online players
+   (`src/net/nameTags.js`); redundant Garage "Race & Track" tab removed (Garage is now 5 tabs `1–5`; solo Penalties
+   moved to Assists & Keys); synchronous `<head>` stage/`--ui-scale` pre-computation in `index.html` and deferred
+   framed reveal in `car-studio.html` / `carStudio.js` / `designStudio.js` eliminating startup & studio resize jumps;
+   Lap 2 "Overtake Mode Enabled" toast removed; Fullscreen `Esc` locked via `navigator.keyboard.lock(['Escape'])` in
+   `src/ui/fullscreen.js` (Chrome/Edge/Brave); two-stage **Team Designer → Nano Banana** custom decal artwork pipeline
+   (`api/designer.js` `mode: 'art'`, `gemini-nano-banana-3` with automatic fallbacks) sending an expanded panel brief
+   + live 3D car screenshot (`captureCarShot`), visible Nano Banana step cards in chat with previews & Retry/Remove,
+   client-side transparent/chroma-key cutout & WebP compression (`prepareDecalImage`), and rendering onto the existing
+   decal sheet across 7 panels (`DECAL_PLACES` including engine cover & nose cone) with zero extra draw calls.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
 3. Bridge and gantry legs moved behind the barriers on every circuit; leaning on a barrier no longer brakes the car hard;
@@ -75,15 +79,16 @@ Most recent work, newest first:
 
 ### Open items
 
-- **Design studio:** the Team designer was run live by the owner with `GEMINI_API_KEY` (answered cleanly and generated a
-  themed livery + emblems, declining real brand logos/character art per its recipe & prompt rules). The owner wants to
-  explore letting the Team designer draw custom logos/graphics itself (three options discussed: AI-generated sanitized
-  SVG/`Path2D` vector decals, AI image generation, or direct local PNG/SVG decal upload; no choice made yet). Still not
-  tested: on a phone, picture upload end-to-end, live window resize inside the studio, the team mate seen on track
-  (only its state was checked), and the number on the engine cover against a dark tail (it can be dark on dark).
-- **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` (in local working tree) could not be tested in
-  headless windows (they reject fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore
-  Keyboard Lock (an automatic `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
+- **Design studio:** the Team designer was run live by the owner with `GEMINI_API_KEY` (answered cleanly), and the new
+  two-stage **Nano Banana** decal pipeline (`gemini-nano-banana-3` → `gemini-3.1-flash-image-preview` →
+  `gemini-3-pro-image-preview` → `gemini-2.5-flash-image`) was verified visually with mocked responses in WebKit, but
+  has **not yet been run live against Google's Nano Banana API** with the real `GEMINI_API_KEY` or driven on track
+  after saving. Still not tested: on a phone, picture upload end-to-end, live window resize inside the studio, the team
+  mate seen on track (only its state was checked), and the number on the engine cover against a dark tail (it can be
+  dark on dark).
+- **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` could not be tested in headless windows (they reject
+  fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore Keyboard Lock (an automatic
+  `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
 - **Multiplayer redesign:** live Cloud Run connection (`GCP CLOUD RUN LIVE`) and waiting-room/setup layout were verified
   visually, but a full 2-player online race with the new `#mp-overlay` has not been driven end-to-end.
 - **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
@@ -279,13 +284,22 @@ body, where the paint under the click is read from the body's own picture and ma
 for this instead of dropdowns ("feels very corporate, this is a game"): no `<select>` in the studio.
 The studio is the car studio page in a frame over the game (the game stops drawing meanwhile); they talk by
 `postMessage` (list at the top of `designStudio.js`). The Team designer (`api/designer.js`, a Vercel function; in
-development Vite serves the same code) asks Gemini (the owner's choice; plain HTTPS to `generateContent`, no library, model `gemini-3.8-flash` unless
-`DESIGNER_MODEL` says otherwise) for a recipe as JSON and checks it with the same code. If Gemini refuses the
-strict request as malformed (400) it asks once more without the answer shape and thinking setting;
-it needs sign-in (checked with Firebase) and `GEMINI_API_KEY`, and allows 30 messages a player a day, counted
-in the function's memory only. Without a key or sign-in the Paint shop tab still works. Alone, rival number 3
-(`TEAM_MATE`) wears the design too. Online, others see the nearest team livery (`_sharedLivery`): designs are
-not sent to other players yet, and the multiplayer server only knows team liveries.
+development Vite serves the same code) runs a two-stage pipeline using `GEMINI_API_KEY` (plain HTTPS to `generateContent`,
+no library, sign-in checked with Firebase):
+1. Stage 1 (`gemini-3.8-flash` unless `DESIGNER_MODEL` says otherwise; 30 chat turns/day in memory) returns the paint
+   recipe JSON (`optimiseDesign`), plus optional `artRequests` (0–3 items) and `clearDecals`.
+2. Stage 2 (`mode: 'art'`; `gemini-nano-banana-3` with automatic fallback to `gemini-3.1-flash-image-preview`,
+   `gemini-3-pro-image-preview`, `gemini-2.5-flash-image`; overridable via `DESIGNER_IMAGE_MODEL`; 90 decals/day in
+   memory) receives a live 3/4 car screenshot (`captureCarShot` in `carStudio.js`) plus an expanded panel-aware brief
+   (target panel size/aspect, underlying paint hex, theme, die-cut rules). Shown as live **NANO BANANA** step cards in
+   the chat with preview thumbnails and Retry/Remove buttons. Client-side `prepareDecalImage` preserves native alpha or
+   performs edge + enclosed-hole chroma-key cutout & spill cleanup, trims padding, compresses to compact WebP/PNG
+   (`design.decals` in `customDesign.js`, up to 5 panels across `DECAL_PLACES`: `pod`, `cover`, `rear`, `cockpit`,
+   `shoulder`, `fin`, `nose`), and paints straight onto the existing `2048×896` decal sheet in `teamDecals.js` (zero
+   extra draw calls; `packDesignLibrary` keeps Firestore sync under 420 KB while `localStorage` keeps full decals).
+Without a key or sign-in the Paint shop tab still works. Alone, rival number 3 (`TEAM_MATE`) wears the design too.
+Online, others see the nearest team livery (`_sharedLivery`): designs are not sent to other players yet, and the
+multiplayer server only knows team liveries.
 
 **Team artwork** (`SHEETS` in `src/car/teamDecals.js`). A livery with a whole sheet has lettering on every panel
 (`teamSheetOf`). A partial one, such as the papaya car (`mcl`: only the Gemini mark on the engine cover, which is silver for

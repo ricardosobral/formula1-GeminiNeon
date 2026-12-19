@@ -376,20 +376,20 @@ const GRID10_KEYS = [
   'rear_34', 'front_hi', 'top', 'front_right_34', 'side_hi',
 ];
 
-function setView(name) {
+function setView(name, { silent = false } = {}) {
   currentView = name;
   document.querySelectorAll('#hud button[data-view]').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === name);
   });
   if (name === 'grid6' || name === 'grid10' || name === 'sheet1' || name === 'sheet2' || name === 'sheet3') {
     labelEl.textContent = name.toUpperCase();
-    renderNow();
+    if (!silent) renderNow();
     return;
   }
   const p = VIEW_PRESETS[name] || VIEW_PRESETS.side;
   activeCam = configureCamForPreset(p, window.innerWidth / window.innerHeight);
   labelEl.textContent = p.label;
-  renderNow();
+  if (!silent) renderNow();
 }
 
 function renderMultiGrid(keys, cols, rows, overrideW = null, overrideH = null) {
@@ -541,9 +541,15 @@ if (btnSaveOne) {
   });
 }
 
+let _onDesignerResize = null;
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
-  setView(currentView);
+  if (_onDesignerResize) {
+    setView(currentView, { silent: true });
+    _onDesignerResize();
+  } else {
+    setView(currentView);
+  }
 });
 
 // Expose programmatic API for automated multi-angle capture & verification!
@@ -600,21 +606,6 @@ window.__CAR_STUDIO__ = {
 };
 
 if (params.get('nohelmet') === '1' && car.helmetGrp) car.helmetGrp.visible = false;
-setView(initView);
-
-// The Garage's design studio: this page with a panel for designing your own car (see designStudio.js)
-if (params.get('designer') === '1') {
-  import('./designStudio.js').then((m) => m.startDesigner({
-    car,
-    setView,
-    renderNow,
-    setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); },
-    camera: () => activeCam,
-    dom: renderer.domElement,
-    part: params.get('part') === 'helmet' ? 'helmet' : 'car',
-    preview: (view, w, h) => window.__CAR_STUDIO__.capturePreview(view, w, h),
-  }));
-}
 
 function animate() {
   requestAnimationFrame(animate);
@@ -623,4 +614,51 @@ function animate() {
     renderer.render(scene, activeCam);
   }
 }
-animate();
+
+// Non-destructive 3/4 car reference screenshot for Nano Banana (never alters the user's active camera or view offset)
+function captureCarShot(w = 768, h = 432) {
+  try {
+    const preset = VIEW_PRESETS.front_right_34;
+    const shotCam = new THREE.PerspectiveCamera(preset.fov || 30, w / h, 0.05, 100);
+    shotCam.position.set(...preset.pos);
+    shotCam.lookAt(...preset.target);
+    shotCam.updateProjectionMatrix();
+    const prevPR = renderer.getPixelRatio();
+    const prevW = window.innerWidth, prevH = window.innerHeight;
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    renderer.render(scene, shotCam);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(renderer.domElement, 0, 0, w, h);
+    const url = c.toDataURL('image/jpeg', 0.82);
+    renderer.setPixelRatio(prevPR);
+    renderer.setSize(prevW, prevH, false);
+    renderNow();
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+// The Garage's design studio: defer the first visible render until designStudio.js mounts & frames the car beside the panel
+if (_isDesigner) {
+  import('./designStudio.js').then((m) => {
+    m.startDesigner({
+      car,
+      setView,
+      renderNow,
+      setDriver: (v) => { showDriver = Boolean(v); applyDriverVisibility(); },
+      camera: () => activeCam,
+      dom: renderer.domElement,
+      part: params.get('part') === 'helmet' ? 'helmet' : 'car',
+      onResize: (fn) => { _onDesignerResize = fn; },
+      captureCarShot,
+      preview: (view, w, h) => window.__CAR_STUDIO__.capturePreview(view, w, h),
+    });
+    animate();
+  });
+} else {
+  setView(initView);
+  animate();
+}

@@ -2056,6 +2056,7 @@ function getDecalSheetTexture(liveryKey, liv) {
   if (_decalSheetCache.has(key)) return _decalSheetCache.get(key);
   // Teams with lettering all over get a sharp sheet; the others only carry their number, which needs far less
   const scale = (hasArtwork(design) || hasSponsors(liv) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
+  let tex = null;
   const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint) => {
     if (liveryKey === 'fia2026') {
       drawGlobeRoundel(ctx, h * 0.39, '#f4f6fa');
@@ -2069,8 +2070,8 @@ function getDecalSheetTexture(liveryKey, liv) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(liv.number, 0, h * 0.025);
-  });
-  const tex = new THREE.CanvasTexture(c);
+  }, () => { if (tex) tex.needsUpdate = true; });
+  tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   _decalSheetCache.set(key, tex);

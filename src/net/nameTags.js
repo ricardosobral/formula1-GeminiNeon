@@ -1,5 +1,5 @@
-// Short driver names floating over the cars of the people you race online, so you can tell who is in front.
-// They fade out with distance, and there is one only for a car somebody is driving.
+// Short driver names floating over rival cars (both AI and online players), so you can tell who is in front.
+// They fade out with distance and can be toggled on or off with the Driver Names key (default J).
 import * as THREE from 'three';
 
 const FULL = 70; // m: up to here a name is fully visible
@@ -58,7 +58,7 @@ export class NameTags {
     for (const { sprite } of this._tags.values()) sprite.visible = false;
     if (!show || !this.on) return;
     for (const c of cars) {
-      if (!c.isRemote || c.hidden) continue;
+      if (c.hidden || c.model?.root?.visible === false) continue;
       const d = Math.hypot(c.worldX - camera.position.x, c.worldZ - camera.position.z);
       if (d > GONE) continue;
       const sprite = this._tagFor(c);

@@ -7,7 +7,7 @@
  * All lettering and emblems are drawn here in code. Nothing is copied from a model, a photograph or a logo file.
  */
 import * as THREE from 'three';
-import { sponsorsOf, marksOf } from './customDesign.js';
+import { sponsorsOf, marksOf, decalsOf } from './customDesign.js';
 
 export const SHEET_W = 2048;
 export const SHEET_H = 896;
@@ -492,8 +492,68 @@ function drawMark(ctx, m, w, h, ink) {
   if (m.sub) word(ctx, m.sub, tx, h * 0.76, subSize, { weight: 700, color, wide: 1.15, maxW: tw });
 }
 
-/** Does this livery (a player's own design) carry sponsors? Then its sheet has to be sharp. */
-export const hasSponsors = (liv) => Object.keys(sponsorsOf(liv?.recipe)).length + Object.keys(marksOf(liv?.recipe)).length > 0;
+// Decoded image cache for Nano Banana custom decals (dataUrl -> HTMLImageElement).
+const _decalImgCache = new Map();
+function getDecalImage(dataUrl) {
+  if (typeof Image === 'undefined' || !dataUrl) return null;
+  let img = _decalImgCache.get(dataUrl);
+  if (!img) {
+    if (_decalImgCache.size >= 64) {
+      const oldest = _decalImgCache.keys().next().value;
+      if (oldest) _decalImgCache.delete(oldest);
+    }
+    img = new Image();
+    img.decoding = 'async';
+    img.src = dataUrl;
+    _decalImgCache.set(dataUrl, img);
+  }
+  return img;
+}
+
+/** Pre-decode all custom decal images on a design recipe so the next paintDecalSheet draws them synchronously. */
+export async function preloadDesignDecals(recipe) {
+  const decals = decalsOf(recipe);
+  const waits = [];
+  for (const d of Object.values(decals)) {
+    const img = getDecalImage(d.img);
+    if (!img || (img.complete && img.naturalWidth > 0)) continue;
+    waits.push(new Promise((resolve) => {
+      img.addEventListener('load', resolve, { once: true });
+      img.addEventListener('error', resolve, { once: true });
+    }));
+  }
+  if (waits.length) await Promise.all(waits);
+}
+
+/** Fit a generated transparent decal artwork cleanly inside a panel (preserving aspect ratio). */
+function drawDecalImage(ctx, img, w, h, { flip = false, nose = false } = {}) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  let boxX = 0, boxY = 0, boxW = w * 0.94, boxH = h * 0.90;
+  let cx = w * 0.5, cy = h * 0.5;
+  if (nose) {
+    // Nose frame is upright (176 wide × 1008 tall, foot = nose tip): place crest prominently near the front-mid nose
+    boxW = w * 0.92;
+    boxH = w * 1.15;
+    cx = w * 0.5;
+    cy = h * 0.72;
+  }
+  const k = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
+  const dw = img.naturalWidth * k;
+  const dh = img.naturalHeight * k;
+  ctx.translate(cx, cy);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(img, -dw / 2 + boxX, -dh / 2 + boxY, dw, dh);
+  ctx.restore();
+}
+
+/** Does this livery (a player's own design) carry sponsors or custom Nano Banana decals? Then its sheet has to be sharp. */
+export const hasSponsors = (liv) =>
+  Object.keys(sponsorsOf(liv?.recipe)).length
+  + Object.keys(marksOf(liv?.recipe)).length
+  + Object.keys(decalsOf(liv?.recipe)).length > 0;
 
 /** The team's own sheet, if its livery has a whole one (lettering all over the car). */
 export const teamSheetOf = (design) => (SHEETS[design]?.frontPlate ? SHEETS[design] : null);
@@ -503,18 +563,20 @@ export const hasArtwork = (design) => Boolean(SHEETS[design]);
 /**
  * Draws a car's whole sheet. `plain(ctx, w, h, paint)` draws the race number (or roundel) about the middle of a
  * panel, for liveries without a sheet of their own: w and h are its size in the same pixels, paint the colour under it.
+ * Optional `onAsyncDraw()` fires when any Nano Banana decal finishes decoding asynchronously and paints onto the canvas.
  */
-export function paintDecalSheet(design, liv, scale, plain) {
+export function paintDecalSheet(design, liv, scale, plain, onAsyncDraw = null) {
   const c = document.createElement('canvas');
   c.width = Math.round(SHEET_W * scale);
   c.height = Math.round(SHEET_H * scale);
   const ctx = c.getContext('2d');
   ctx.scale(c.width / SHEET_W, c.height / SHEET_H);
   const team = SHEETS[design];
-  const at = (name, fn) => {
+  const at = (name, fn, clearFirst = false) => {
     const [x, y, w, h] = DECAL_SLOTS[name].rect;
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    if (clearFirst) ctx.clearRect(x, y, w, h);
     if (name === 'nose') { ctx.translate(x, y + h); ctx.rotate(-Math.PI / 2); fn(ctx, h, w, liv); }
     else { ctx.translate(x, y); fn(ctx, w, h, liv); }
     ctx.restore();
@@ -522,19 +584,44 @@ export function paintDecalSheet(design, liv, scale, plain) {
   if (team) {
     for (const name of Object.keys(DECAL_SLOTS)) if (team[name]) at(name, team[name]);
   }
-  // a player's own design: its sponsors, on the panels the race number does not use
+  // a player's own design: custom Nano Banana decals take priority, then made-up marks, then preset sponsors
   const pale = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6; };
   const how = liv.recipe?.sponsorInk;
   const ink = how === 'light' ? '#ffffff' : how === 'dark' ? '#12151b' : pale(liv.hexPrimary || '#000000') ? '#12151b' : '#ffffff';
+  const decals = decalsOf(liv.recipe);
   const marks = marksOf(liv.recipe);
-  for (const [place, m] of Object.entries(marks)) at(place, (g, w, h) => drawMark(g, m, w, h, ink));
+  for (const [place, m] of Object.entries(marks)) {
+    if (!decals[place]) at(place, (g, w, h) => drawMark(g, m, w, h, ink));
+  }
   for (const [place, key] of Object.entries(sponsorsOf(liv.recipe))) {
-    if (!marks[place]) at(place, (g, w, h) => SPONSOR_ART[key](g, w, h, ink));
+    if (!decals[place] && !marks[place]) at(place, (g, w, h) => SPONSOR_ART[key](g, w, h, ink));
+  }
+  for (const [place, d] of Object.entries(decals)) {
+    const img = getDecalImage(d.img);
+    if (!img) continue;
+    const targets = place === 'cover'
+      ? [['coverL', false], ['coverR', Boolean(d.flipRight)]]
+      : [[place, false]];
+    const drawAll = (clearFirst) => {
+      for (const [slotName, flip] of targets) {
+        if (!DECAL_SLOTS[slotName]) continue;
+        at(slotName, (g, w, h) => drawDecalImage(g, img, w, h, { flip, nose: slotName === 'nose' }), clearFirst);
+      }
+    };
+    if (img.complete && img.naturalWidth > 0) {
+      drawAll(false);
+    } else {
+      img.addEventListener('load', () => {
+        drawAll(true);
+        onAsyncDraw?.();
+      }, { once: true });
+    }
   }
   if (!team || !team.frontPlate) {
     // [panel, centre across and down, size]: the same places and sizes as before the sheet existed
     for (const [name, fx, fy, pw, ph] of [['coverL', 0.384, 0.453, 316, 179], ['coverR', 0.616, 0.453, 316, 179], ['frontPlate', 0.52, 0.235, 307, 180], ['rearPlate', 0.49, 0.5, 186, 116]]) {
       if (team?.[name]) continue;
+      if (decals.cover && (name === 'coverL' || name === 'coverR')) continue;
       at(name, (g, w, h) => { g.translate(w * fx, h * Math.max(fy, ph / 2 / h)); plain(g, pw, ph, name.startsWith('cover') ? liv.hexPrimary : liv.hexWing || liv.hexPrimary); });
     }
   }
