@@ -1449,10 +1449,13 @@ export function startDesigner(api) {
     }
 
     card.className = 'ds-nb-step err';
-    statusEl.textContent = artCode === 422 ? 'Declined' : 'Skipped';
+    statusEl.textContent = artCode === 422 ? 'Declined' : artCode === 504 ? 'Timed out' : artCode === 429 ? 'Busy' : 'Failed';
     detailEl.textContent = artJson?.message || `Nano Banana could not generate "${artReq.label}". Kept the fallback design.`;
+    const diag = Array.isArray(artJson?.tried) && artJson.tried.length
+      ? artJson.tried.slice(0, 3).join(' · ')
+      : (artJson?.reason ? `Reason: ${artJson.reason}` : 'Fallback paint & marks kept');
     bodySlot.replaceChildren(el('div', { class: 'ds-nb-foot' },
-      el('span', {}, 'Fallback paint & marks kept'),
+      el('span', {}, diag),
       el('div', { class: 'ds-nb-btns' },
         el('button', { type: 'button', onclick: () => {
           if (busy) return;

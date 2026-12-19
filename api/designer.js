@@ -130,7 +130,7 @@ How to use Nano Banana ("artRequests"):
   - "nose" (1:1 front nose crest): symmetrical badge or icon on top of the nose.
   - "rear", "cockpit", "shoulder", "fin": secondary logos or tail crests.
 - Write a vivid, specific visual "prompt" (1 to 3 sentences) for Nano Banana: specify exact typography/wording if any, shapes, mascot/character pose and style, exact hex colours, and contrasting outlines so it pops cleanly over "bgHex" (the paint colour behind that panel).
-- For famous copyrighted brands or characters (like Disney, Mickey Mouse, superheroes, real consumer brands): be honest in one brief phrase if Nano Banana will craft an original inspired tribute rather than an exact trademarked copy, and write joyful, richly detailed original-inspired art prompts (e.g., whimsical fairy-tale castle & sparkling stars, cheerful retro cartoon racing mascot, cursive enchanted script) so Nano Banana generates stunning artwork instead of refusing.
+- For famous copyrighted brands or characters (like Disney, Mickey Mouse, superheroes, cartoons, or real consumer brands): be honest in one brief phrase that Nano Banana will craft an original inspired tribute rather than an exact trademarked copy. CRITICAL: NEVER put copyrighted character or brand names (such as "Disney", "Mickey Mouse", "Donald Duck", "Batman", "Mario", "Pikachu", etc.) inside artRequests[].label or artRequests[].prompt, because image-generation copyright filters will block those names! Instead, write a joyful, purely visual original description (e.g. label "Retro Mouse Racer", prompt "Cheerful vintage 1930s rubber-hose cartoon mouse racing mascot with big round ears, bright red shorts, oversized white racing gloves, and sparkling golden stars, bold flat vector motorsport decal with crisp white outline").
 - When the player only asks to adjust paint colours, finish, stripes, or helmet without asking for new logos or graphics, leave "artRequests" as an empty array [].
 - If the player asks to remove an existing custom decal from a panel, list that panel in "clearDecals".
 - Also provide clean fallback "marks" on sponsor places (when appropriate) in case image generation is unavailable.
@@ -258,7 +258,7 @@ function pickChromaKey(bgHex, promptText) {
   return { hex: '#00FF00', name: 'PURE CHROMA GREEN' };
 }
 
-function buildNanoBananaPrompt({ req, designSummary, userPrompt, hasCarShot, transparentMode, chroma }) {
+function buildNanoBananaPrompt({ req, designSummary, hasCarShot, transparentMode, chroma }) {
   const spec = PANEL_SPECS[req.place] || PANEL_SPECS.pod;
   const baseHex = designSummary?.base || '#12306b';
   const finish = designSummary?.finish || 'gloss';
@@ -280,7 +280,6 @@ function buildNanoBananaPrompt({ req, designSummary, userPrompt, hasCarShot, tra
     `TARGET PANEL ON THE CAR: ${spec.name} (${spec.size}, ${spec.shape}).`,
     `PANEL LAYOUT GOAL: ${spec.layout}`,
     `PAINT COLOUR DIRECTLY UNDER THIS DECAL: ${req.bgHex}. Design high-contrast colours (and crisp clean outlines/strokes where helpful) so the decal pops boldly against ${req.bgHex} even at 300 km/h.`,
-    userPrompt ? `PLAYER'S OVERALL THEME REQUEST: "${userPrompt}"` : '',
     `SPECIFIC ARTWORK BRIEF ("${req.label}", ${req.kind}): ${req.prompt}`,
     'STRICT OUTPUT RULES:',
     '1. Output ONLY the flat 2D decal graphic itself — NEVER draw a race car, wheels, helmet, track, 3D perspective, studio floor, reflections, or rectangular sticker frame.',
@@ -288,6 +287,51 @@ function buildNanoBananaPrompt({ req, designSummary, userPrompt, hasCarShot, tra
     '3. Use bold, clean, professional motorsport graphic design / crisp vector-like illustration with sharp edges and bold readable shapes/lettering (no tiny unreadable fine print, no watermarks).',
     `4. ${bgRule}`,
   ].filter(Boolean).join('\n\n');
+}
+
+const BLOCK_FINISH_REASONS = new Set([
+  'SAFETY',
+  'IMAGE_SAFETY',
+  'PROHIBITED_CONTENT',
+  'IMAGE_PROHIBITED_CONTENT',
+  'RECITATION',
+  'IMAGE_RECITATION',
+  'BLOCKLIST',
+  'SPII',
+]);
+
+function explainNoImage(data, modelId, label) {
+  const mLabel = imageModelLabel(modelId);
+  const blockReason = data?.promptFeedback?.blockReason || '';
+  const blockMsg = data?.promptFeedback?.blockReasonMessage || '';
+  const cand = data?.candidates?.[0] || {};
+  const finishReason = cand.finishReason || '';
+  const finishMsg = cand.finishMessage || '';
+  const textNote = extractText(data);
+
+  if (blockReason) {
+    return {
+      blocked: true,
+      code: blockReason,
+      message: blockMsg || textNote || `Declined by Google's content/copyright filter (${blockReason}) — try describing an original character or logo without trademarked names.`,
+    };
+  }
+  if (BLOCK_FINISH_REASONS.has(finishReason)) {
+    const isCopyright = /PROHIBITED|RECITATION/i.test(finishReason);
+    return {
+      blocked: true,
+      code: finishReason,
+      message: finishMsg || textNote || (isCopyright
+        ? `Declined by Google's copyright/content filter (${finishReason}) — try describing an original cartoon style without trademarked character names.`
+        : `Declined by Google's safety filter (${finishReason}) — try rephrasing the artwork description.`),
+    };
+  }
+  const code = finishReason || 'NO_IMAGE';
+  return {
+    blocked: false,
+    code,
+    message: textNote || finishMsg || `${mLabel} did not return an image for "${label}" (${code}).`,
+  };
 }
 
 function extractInlineImage(data) {
@@ -326,7 +370,6 @@ export async function generateDecalArt(body, { uid = null, devOpen = false } = {
     return { status: 400, json: { error: 'bad_request', message: 'Missing decal panel or artwork description.' } };
   }
   const spec = PANEL_SPECS[req.place] || PANEL_SPECS.pod;
-  const userPrompt = typeof body?.userPrompt === 'string' ? body.userPrompt.trim().slice(0, MAX_TEXT) : '';
   const carShot = cleanImages(body?.carPreview ? [body.carPreview] : [], 1);
   const chroma = pickChromaKey(req.bgHex, `${req.label} ${req.prompt}`);
   const designSummary = body?.design && typeof body.design === 'object'
@@ -339,12 +382,11 @@ export async function generateDecalArt(body, { uid = null, devOpen = false } = {
       }
     : null;
 
-  const callNanoBanana = async (modelId, attempt) => {
+  const callNanoBanana = async (modelId, attempt, timeoutMs) => {
     const transparentMode = attempt === 'transparent';
     const promptText = buildNanoBananaPrompt({
       req,
       designSummary,
-      userPrompt,
       hasCarShot: carShot.length > 0,
       transparentMode,
       chroma,
@@ -362,46 +404,87 @@ export async function generateDecalArt(body, { uid = null, devOpen = false } = {
         contents: [{ role: 'user', parts: [...carShot, { text: promptText }] }],
         generationConfig,
       }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return { r, transparentMode };
   };
 
+  // Stay cleanly inside Vercel's 60s maxDuration so we always return a clear JSON reason instead of a 504 crash
+  const deadline = Date.now() + 50_000;
   let lastNote = '';
+  let lastReason = '';
   let lastStatus = 502;
+  let blockCount = 0;
+  const tried = [];
+
   for (const modelId of IMAGE_MODELS) {
+    const remMs = deadline - Date.now();
+    if (remMs < 6_000) {
+      return {
+        status: 504,
+        json: {
+          error: 'timeout',
+          place: req.place,
+          label: req.label,
+          reason: 'TIMEOUT',
+          tried,
+          message: lastNote || `Nano Banana timed out before finishing "${req.label}". Tap Retry to try again.`,
+        },
+      };
+    }
     // Nano Banana 3 supports native transparent alpha; fallback models use chroma key + client-side flood-fill cutout
     const attempts = modelId.includes('nano-banana-3')
       ? ['transparent', 'aspect', 'plain']
       : ['aspect', 'plain'];
+    const mLabel = imageModelLabel(modelId);
+
     for (const attempt of attempts) {
+      const stepRem = deadline - Date.now();
+      if (stepRem < 5_000) break;
       let r, transparentMode;
       try {
-        ({ r, transparentMode } = await callNanoBanana(modelId, attempt));
+        ({ r, transparentMode } = await callNanoBanana(modelId, attempt, Math.min(26_000, stepRem)));
       } catch (err) {
-        console.error('nano-banana:', modelId, attempt, 'network error:', err?.name || err);
-        lastStatus = 502;
-        continue;
+        const ename = err?.name || 'NetworkError';
+        console.error('nano-banana:', modelId, attempt, 'network error:', ename);
+        tried.push(`${mLabel}: ${ename}`);
+        lastReason = ename;
+        lastNote = ename === 'TimeoutError'
+          ? `${mLabel} took too long to respond for "${req.label}".`
+          : `Could not reach ${mLabel} (${ename}).`;
+        lastStatus = ename === 'TimeoutError' ? 504 : 502;
+        break;
       }
       if (r.status === 401 || r.status === 403) {
         return { status: 503, json: { error: 'no_key', message: 'The Gemini API key was refused.' } };
       }
       if (r.status === 429) {
         lastStatus = 429;
-        lastNote = 'Nano Banana is busy right now — try again in a moment.';
-        break; // try next model in fallback chain in case only one model is throttled
+        lastReason = 'RATE_LIMIT';
+        lastNote = `${mLabel} is busy (rate limit) — try again in a moment.`;
+        tried.push(`${mLabel}: 429`);
+        break;
       }
       if (r.status === 404) {
         console.error('nano-banana: model not available:', modelId);
-        break; // skip straight to next model in fallback chain
+        tried.push(`${mLabel}: 404`);
+        break;
       }
       if (r.status === 400) {
         const errTxt = (await r.text()).slice(0, 260);
         console.error('nano-banana:', modelId, attempt, '400:', errTxt);
-        continue; // retry simpler config on same model, then next model
+        if (attempt === attempts[attempts.length - 1]) {
+          tried.push(`${mLabel}: 400`);
+          lastReason = 'HTTP_400';
+          lastNote = `${mLabel} rejected the request parameters (HTTP 400).`;
+        }
+        continue; // retry simpler config on same model
       }
       if (!r.ok) {
         console.error('nano-banana:', modelId, attempt, r.status, (await r.text()).slice(0, 260));
+        tried.push(`${mLabel}: HTTP ${r.status}`);
+        lastReason = `HTTP_${r.status}`;
+        lastNote = `${mLabel} returned a server error (HTTP ${r.status}).`;
         lastStatus = r.status;
         break;
       }
@@ -416,34 +499,44 @@ export async function generateDecalArt(body, { uid = null, devOpen = false } = {
             flipRight: req.flipRight,
             image: `data:${img.mime};base64,${img.data}`,
             model: modelId,
-            modelLabel: imageModelLabel(modelId),
+            modelLabel: mLabel,
             chromaHint: transparentMode ? null : chroma.hex,
           },
         };
       }
-      const note = extractText(data);
-      if (note) lastNote = note.slice(0, 220);
-      if (data?.promptFeedback?.blockReason) {
-        return {
-          status: 422,
-          json: {
-            error: 'blocked',
-            place: req.place,
-            label: req.label,
-            message: lastNote || `Nano Banana declined "${req.label}" due to content or trademark guidelines.`,
-          },
-        };
+      const info = explainNoImage(data, modelId, req.label);
+      tried.push(`${mLabel}: ${info.code}`);
+      lastReason = info.code;
+      lastNote = info.message.slice(0, 260);
+      if (info.blocked) {
+        blockCount++;
+        // Try at most one fallback model in case one model was overly conservative, then return a clear 422 refusal
+        if (blockCount >= 2) {
+          return {
+            status: 422,
+            json: {
+              error: 'blocked',
+              place: req.place,
+              label: req.label,
+              reason: info.code,
+              tried,
+              message: lastNote,
+            },
+          };
+        }
       }
-      break; // model responded cleanly without an image; try next model or surface note
+      break; // move on to next model
     }
   }
 
   return {
-    status: lastStatus === 429 ? 429 : 502,
+    status: blockCount > 0 ? 422 : lastStatus === 429 ? 429 : lastStatus === 504 ? 504 : 502,
     json: {
-      error: 'art_failed',
+      error: blockCount > 0 ? 'blocked' : 'art_failed',
       place: req.place,
       label: req.label,
+      reason: lastReason || 'UNKNOWN',
+      tried,
       message: lastNote || `Nano Banana could not generate "${req.label}". Kept the fallback design.`,
     },
   };
