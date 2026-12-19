@@ -2,15 +2,16 @@
  * The Team designer: turns a conversation (and pictures) into a car design.
  *
  * Runs on the server (a Vercel function; in development, Vite calls the same code: see vite.config.js), so the
- * API key never reaches a player's browser. Set ANTHROPIC_API_KEY in the hosting settings.
+ * API key never reaches a player's browser. Set GEMINI_API_KEY in the hosting settings.
+ * It talks to the Gemini API directly over HTTPS (no library).
  *
  * What comes back is never a picture or free text on the car: it is a design recipe (customDesign.js), checked
  * here with the same code the game uses. Whatever is asked, the worst possible answer is an ugly colour scheme.
  */
-import Anthropic from '@anthropic-ai/sdk';
 import { optimiseDesign, sanitizeDesign, designSchema, layerGuide, FINISHES, AREAS, MAX_LAYERS } from '../src/car/customDesign.js';
 
-const MODEL = process.env.DESIGNER_MODEL || 'claude-opus-5-5';
+const MODEL = process.env.DESIGNER_MODEL || 'gemini-3.8-flash';
+const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DAILY_LIMIT = Number(process.env.DESIGNER_DAILY_LIMIT) || 30; // messages per player per day
 const MAX_TURNS = 12; // how much of the conversation is sent along
 const MAX_TEXT = 600; // characters per message
@@ -96,7 +97,7 @@ function cleanImages(raw) {
   for (const im of Array.isArray(raw) ? raw.slice(0, MAX_IMAGES) : []) {
     const m = typeof im === 'string' ? /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(im) : null;
     if (!m || m[2].length * 0.75 > MAX_IMAGE_BYTES) continue;
-    out.push({ type: 'image', source: { type: 'base64', media_type: `image/${m[1]}`, data: m[2] } });
+    out.push({ inlineData: { mimeType: `image/${m[1]}`, data: m[2] } });
   }
   return out;
 }
@@ -106,7 +107,8 @@ function cleanImages(raw) {
  * Returns { status, json }.
  */
 export async function designerReply(body, { uid = null, devOpen = false } = {}) {
-  if (!process.env.ANTHROPIC_API_KEY) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
     return { status: 503, json: { error: 'no_key', message: 'The Team designer is not switched on yet.' } };
   }
   if (!uid && !devOpen) return { status: 401, json: { error: 'sign_in', message: 'Sign in to talk to the Team designer.' } };
@@ -126,53 +128,70 @@ export async function designerReply(body, { uid = null, devOpen = false } = {}) 
   const current = sanitizeDesign(body?.design);
   const images = cleanImages(body?.images);
 
-  const messages = turns.map((m, i) => {
-    if (i < turns.length - 1) return { role: m.role, content: m.text };
+  const schema = answerSchema();
+  const contents = turns.map((m, i) => {
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    if (i < turns.length - 1) return { role, parts: [{ text: m.text }] };
     return {
       role: 'user',
-      content: [
+      parts: [
         ...images,
-        { type: 'text', text: `The current design:\n${JSON.stringify(current)}\n\nThe player says:\n${m.text}` },
+        { text: `The current design:\n${JSON.stringify(current)}\n\nThe player says:\n${m.text}\n\nAnswer with one JSON object and nothing else, of this shape:\n${JSON.stringify(schema)}` },
       ],
     };
   });
 
-  const client = new Anthropic();
-  const request = {
-    model: MODEL,
-    max_tokens: 4000,
-    system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: answerSchema() } },
-    messages,
-  };
+  // Asked first with the strict answer shape and light thinking. If the service turns that request down as
+  // malformed (the shape or the thinking setting not accepted by this model), asked once more plainly: the
+  // shape is also written in the message, and the answer is checked here either way.
+  const ask = (strict) => fetch(`${API}/${encodeURIComponent(MODEL)}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents,
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 4000,
+        ...(strict ? { responseJsonSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+      },
+    }),
+    signal: AbortSignal.timeout(50_000),
+  });
+  const sorry = { status: 502, json: { error: 'api', message: 'The designer could not answer. Please try again.' } };
+  const onlyDesign = { status: 200, json: { reply: 'I can only help with colours, shapes and patterns for your car. Tell me the look you are after.', design: current, notes: [] } };
   try {
-    const response = await client.messages.create(request);
-    if (response.stop_reason === 'refusal') {
-      return { status: 200, json: { reply: 'I can only help with colours, shapes and patterns for your car. Tell me the look you are after.', design: current, notes: [] } };
+    let r = await ask(true);
+    if (r.status === 400) {
+      console.error('designer: strict request refused,', (await r.text()).slice(0, 300));
+      r = await ask(false);
     }
-    const text = response.content.find((b) => b.type === 'text')?.text || '';
+    if (r.status === 429) return { status: 429, json: { error: 'busy', message: 'The designer is busy. Try again in a moment.' } };
+    if (r.status === 401 || r.status === 403) {
+      console.error('designer: the API key was refused', r.status);
+      return { status: 503, json: { error: 'no_key', message: 'The Team designer is not switched on yet.' } };
+    }
+    if (!r.ok) {
+      console.error('designer: API error', r.status, (await r.text()).slice(0, 300));
+      return sorry;
+    }
+    const data = await r.json();
+    const candidate = data?.candidates?.[0];
+    if (data?.promptFeedback?.blockReason || !candidate) return onlyDesign; // (the request was turned away)
+    const text = (candidate.content?.parts || []).filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('');
+    if (!text && candidate.finishReason && candidate.finishReason !== 'STOP' && candidate.finishReason !== 'MAX_TOKENS') return onlyDesign;
     let answer;
-    try { answer = JSON.parse(text); } catch { answer = null; }
-    if (!answer || typeof answer !== 'object') {
+    try { answer = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')); } catch { answer = null; }
+    if (!answer || typeof answer !== 'object' || !answer.design) {
+      console.error('designer: unreadable answer,', candidate.finishReason);
       return { status: 502, json: { error: 'answer', message: 'The designer lost the thread. Please try again.' } };
     }
     const { design, notes } = optimiseDesign(answer.design);
     const reply = typeof answer.reply === 'string' ? answer.reply.trim().slice(0, 500) : '';
     return { status: 200, json: { reply: reply || 'Here is a new take.', design, notes } };
   } catch (error) {
-    if (error instanceof Anthropic.RateLimitError) {
-      return { status: 429, json: { error: 'busy', message: 'The designer is busy. Try again in a moment.' } };
-    }
-    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-      console.error('designer: the API key was refused');
-      return { status: 503, json: { error: 'no_key', message: 'The Team designer is not switched on yet.' } };
-    }
-    if (error instanceof Anthropic.APIError) {
-      console.error('designer: API error', error.status, error.message);
-      return { status: 502, json: { error: 'api', message: 'The designer could not answer. Please try again.' } };
-    }
-    console.error('designer: failed', error?.message);
-    return { status: 502, json: { error: 'api', message: 'The designer could not answer. Please try again.' } };
+    console.error('designer: failed', error?.name, error?.message);
+    return sorry;
   }
 }
 

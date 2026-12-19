@@ -39,7 +39,7 @@ Most recent work, newest first:
    (brasil, aston, alpine, williams, haas) and the silver car's smeared stars fixed; race setup panel rebuilt as a
    short table that fits without scrolling; Garage restyled like the home screen; a click when changing tabs.
    Published with it: the bright hairline under the cockpit's edge removed, and the design studio (own car
-   design, click the car to paint it, Team designer chat). The Team designer needs `ANTHROPIC_API_KEY` set in Vercel by the
+   design, click the car to paint it, Team designer chat). The Team designer needs `GEMINI_API_KEY` set in Vercel by the
    owner; it has never been run against the real API.
 2. The cockpit's black edge made level, the T camera lowered and tilted down so the
    helmet shows, drawn pictures on the weather buttons.
@@ -204,8 +204,10 @@ body, where the paint under the click is read from the body's own picture and ma
 for this instead of dropdowns ("feels very corporate, this is a game"): no `<select>` in the studio.
 The studio is the car studio page in a frame over the game (the game stops drawing meanwhile); they talk by
 `postMessage` (list at the top of `designStudio.js`). The Team designer (`api/designer.js`, a Vercel function; in
-development Vite serves the same code) asks Claude for a recipe as strict JSON and checks it with the same code;
-it needs sign-in (checked with Firebase) and `ANTHROPIC_API_KEY`, and allows 30 messages a player a day, counted
+development Vite serves the same code) asks Gemini (the owner's choice; plain HTTPS to `generateContent`, no library, model `gemini-3.8-flash` unless
+`DESIGNER_MODEL` says otherwise) for a recipe as JSON and checks it with the same code. If Gemini refuses the
+strict request as malformed (400) it asks once more without the answer shape and thinking setting;
+it needs sign-in (checked with Firebase) and `GEMINI_API_KEY`, and allows 30 messages a player a day, counted
 in the function's memory only. Without a key or sign-in the Paint shop tab still works. Alone, rival number 3
 (`TEAM_MATE`) wears the design too. Online, others see the nearest team livery (`_sharedLivery`): designs are
 not sent to other players yet, and the multiplayer server only knows team liveries.

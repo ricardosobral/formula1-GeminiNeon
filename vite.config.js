@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 
 /**
  * Development only: answers /api/designer with the same code the hosted function runs (api/designer.js), so the
- * Team designer can be tried on this machine. It needs ANTHROPIC_API_KEY in the environment the dev server was
+ * Team designer can be tried on this machine. It needs GEMINI_API_KEY in the environment the dev server was
  * started from; without one it says the designer is not switched on. No sign-in is asked for on this machine.
  */
 function designerDevApi() {
