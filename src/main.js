@@ -7104,6 +7104,7 @@ class InterlagosSim {
     const damageSum = dParts ? ((dParts.wingL || 0) + (dParts.wingR || 0) + (dParts.floor || 0) + (dParts.rear || 0)) : 0;
     const spinning = Math.abs(p.yawRate || 0) > 1.8 || (p.speedKmh > 25 && (p.offWheelCount || 0) >= 4);
     this.radio.update(dt, {
+      trackName: this.track?.name || this.trackId || '',
       started: this.started,
       paused: this.paused,
       replay: Boolean(this.replay?.active),

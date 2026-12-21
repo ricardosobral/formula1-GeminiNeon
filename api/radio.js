@@ -9,6 +9,8 @@
  */
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const WRITER_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const WRITER_MODEL = process.env.RADIO_WRITER_MODEL || 'gemini-3.5-flash-lite';
 const MODELS = [
   ...(process.env.RADIO_TTS_MODEL ? [process.env.RADIO_TTS_MODEL] : []),
   'gemini-3.8-flash-tts',
@@ -97,6 +99,53 @@ function extractAudio(data) {
   return found;
 }
 
+/**
+ * Quickly rewrite a routine/conversational callout into a fresh, natural pit-wall sentence grounded in live telemetry,
+ * avoiding openings/phrases from the driver's last few messages. Tight 2.4 s timeout; falls back to `draft` on any issue.
+ */
+async function craftFreshLine(apiKey, draft, mood, context, recent) {
+  if (!context || typeof context !== 'string' || !context.trim()) return draft;
+  const recentList = Array.isArray(recent)
+    ? recent.filter((s) => typeof s === 'string' && s.trim()).slice(-6).map((s) => `- ${s.trim().slice(0, 120)}`).join('\n')
+    : '';
+  const prompt = [
+    'You are a real British Formula 1 race engineer speaking over team radio from the pit wall.',
+    `Mood: ${mood}.`,
+    `Live telemetry: ${context.trim().slice(0, 360)}`,
+    `Suggested intent (do NOT copy verbatim): ${draft}`,
+    recentList ? `Recent lines you already said (do NOT repeat their opening, wording, or structure):\n${recentList}` : '',
+    'Write ONE short, natural, human F1 radio line (7 to 18 words).',
+    'Rules: stay strictly faithful to the exact numbers and facts in telemetry (never invent gaps, laps, tyres, or rivals). Never say "mega" or "quick update". Vary your phrasing and angle (e.g. gap trend, pace, battery, tyre management, reassurance). Output ONLY the plain spoken sentence, no quotes, no speaker label, no stage directions.',
+  ].filter(Boolean).join('\n');
+  try {
+    const r = await fetch(`${WRITER_URL}/${encodeURIComponent(WRITER_MODEL)}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.92,
+          maxOutputTokens: 56,
+        },
+      }),
+      signal: AbortSignal.timeout(2400),
+    });
+    if (!r.ok) return draft;
+    const data = await r.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const out = parts.filter((p) => typeof p?.text === 'string' && !p.thought).map((p) => p.text).join(' ')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .replace(/^(race engineer|engineer|radio)\s*:\s*/i, '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_TEXT);
+    return out.length >= 12 ? out : draft;
+  } catch {
+    return draft;
+  }
+}
+
 export async function radioReply(body, { uid = null, ip = 'guest', devOpen = false } = {}) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -107,24 +156,36 @@ export async function radioReply(body, { uid = null, ip = 'guest', devOpen = fal
   }
 
   const rawText = typeof body?.text === 'string' ? body.text : '';
-  const text = rawText.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
-  if (!text || text.length < 2) {
+  const draft = rawText.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+  if (!draft || draft.length < 2) {
     return { status: 400, json: { error: 'empty', message: 'Missing radio message text.' } };
   }
   const mood = MOOD_STYLES[body?.mood] ? body.mood : 'calm';
   const style = MOOD_STYLES[mood];
   const voice = DEFAULT_VOICE;
 
-  const cacheKey = `${voice}|${mood}|${text.toLowerCase()}`;
-  const cached = cacheGet(cacheKey);
-  if (cached) {
-    return { status: 200, json: { ...cached, cached: true } };
+  const wantRewrite = Boolean(body?.rewrite && body?.context);
+  if (!wantRewrite) {
+    const cacheKey = `${voice}|${mood}|${draft.toLowerCase()}`;
+    const cached = cacheGet(cacheKey);
+    if (cached) {
+      return { status: 200, json: { ...cached, cached: true } };
+    }
   }
 
   const who = uid ? `u:${uid}` : `ip:${String(ip || 'guest').slice(0, 64)}`;
   const limit = uid || devOpen ? LIMIT_SIGNED_IN : LIMIT_GUEST;
   if (!takeLine(who, limit)) {
     return { status: 429, json: { error: 'limit', message: 'Daily radio voice limit reached; showing subtitles.' } };
+  }
+
+  const text = wantRewrite
+    ? await craftFreshLine(apiKey, draft, mood, body.context, body.recent)
+    : draft;
+  const cacheKey = `${voice}|${mood}|${text.toLowerCase()}`;
+  const cachedAfter = cacheGet(cacheKey);
+  if (cachedAfter) {
+    return { status: 200, json: { ...cachedAfter, text, cached: true } };
   }
 
   const deadline = Date.now() + 20_000;
@@ -176,7 +237,7 @@ export async function radioReply(body, { uid = null, ip = 'guest', devOpen = fal
       const data = await r.json();
       const audio = extractAudio(data);
       if (audio) {
-        const payload = { audio: audio.data, mimeType: audio.mimeType, model, voice };
+        const payload = { audio: audio.data, mimeType: audio.mimeType, model, voice, text };
         cacheSet(cacheKey, payload);
         return { status: 200, json: { ...payload, cached: false } };
       }

@@ -50,6 +50,45 @@ const SECTOR_LINES = [
   (n, s) => `Purple in sector ${n}, ${s}. Really strong through there.`,
 ];
 
+const CHASE_LINES = [
+  (name, gap) => `You're ${gap} off ${name}. Overtake mode's armed — push on the straight!`,
+  (name, gap) => `Right on ${name}'s tail, ${gap} back. Use the battery down the straight.`,
+  (name, gap) => `${gap} to ${name} now — good exit here and you can have them.`,
+];
+
+const ERS_LINES = [
+  'Battery is topped up — feel free to lean on boost down the next straight.',
+  'Plenty of energy left in the pack, use some boost to build a cushion.',
+  'Full charge on the battery — deploy a bit on the exit when you have clean air.',
+];
+
+function buildContextSummary(s, situation, aheadDelta, behindDelta) {
+  if (!s) return '';
+  const parts = [];
+  if (s.trackName) parts.push(`circuit=${s.trackName}`);
+  if (s.isRace && s.totalLaps) parts.push(`lap=${s.displayLap}/${s.totalLaps}`);
+  if (s.isRace && s.pos) parts.push(`position=P${s.pos}`);
+  if (s.ahead) {
+    const trend = aheadDelta !== null && Math.abs(aheadDelta) >= 0.25
+      ? (aheadDelta < 0 ? `, closing by ${Math.abs(aheadDelta).toFixed(1)}s` : `, falling back ${aheadDelta.toFixed(1)}s`)
+      : '';
+    parts.push(`ahead=${spokenDriver(s.ahead.code)} ${fmtGap(s.ahead.gap)}${trend}`);
+  } else if (s.isRace && s.pos === 1) {
+    parts.push('ahead=none (leading)');
+  }
+  if (s.behind) {
+    const trend = behindDelta !== null && Math.abs(behindDelta) >= 0.25
+      ? (behindDelta > 0 ? `, pulling away +${behindDelta.toFixed(1)}s` : `, they closed ${Math.abs(behindDelta).toFixed(1)}s`)
+      : '';
+    parts.push(`behind=${spokenDriver(s.behind.code)} ${fmtGap(s.behind.gap)}${trend}`);
+  }
+  const life = Math.max(0, Math.round((1 - (s.maxTireWear || 0)) * 100));
+  parts.push(`tyres=${COMPOUND_NAMES[s.compound] || 'tyres'} ${life}% life`);
+  parts.push(`battery=${Math.round((s.ersEnergy ?? 0) * 100)}%`);
+  if (situation) parts.push(`situation=${situation}`);
+  return parts.join(', ');
+}
+
 function spokenDriver(code) {
   const key = String(code || '').toUpperCase().slice(0, 3);
   return DRIVER_NAMES[key] || key || 'the car ahead';
@@ -112,6 +151,10 @@ export class TeamRadio {
     this._pressureIdx = 0;
     this._overtakeIdx = 0;
     this._sectorIdx = 0;
+    this._chaseIdx = 0;
+    this._ersIdx = 0;
+    this._checkinIdx = 0;
+    this._recentLines = [];
     this._cache = new Map(); // key -> AudioBuffer
     this._noiseBuf = null;
     this._chain = null;
@@ -160,6 +203,10 @@ export class TeamRadio {
     this._wasInPit = false;
     this._raceElapsed = 0;
     this._fullErsTime = 0;
+    this._lastCheckinAhead = null;
+    this._lastCheckinBehind = null;
+    this._lastCheckinAt = -999;
+    this._lastCheckinPos = null;
   }
 
   onPitExit(compound = 'soft') {
@@ -389,30 +436,36 @@ export class TeamRadio {
     }
   }
 
-  async _fetchVoiceBuffer(ctx, text, mood, signal) {
+  async _fetchVoiceBuffer(ctx, text, mood, signal, { rewrite = false, context = '' } = {}) {
     const cacheKey = `${mood}|${text.toLowerCase()}`;
-    const cached = this._cacheGet(cacheKey);
-    if (cached) return { buffer: cached, source: 'cache' };
+    if (!rewrite) {
+      const cached = this._cacheGet(cacheKey);
+      if (cached) return { buffer: cached, text, source: 'cache' };
+    }
 
     const token = await this._getIdToken?.().catch(() => '');
+    const payload = rewrite && context
+      ? { text, mood, rewrite: true, context, recent: this._recentLines.slice(-6) }
+      : { text, mood };
     const r = await fetch('/api/radio', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ text, mood }),
+      body: JSON.stringify(payload),
       signal,
     });
     const json = await r.json().catch(() => ({}));
     if (!r.ok || !json.audio) {
       const msg = json.message || `HTTP ${r.status}`;
-      return { buffer: null, error: json.error || 'failed', message: msg };
+      return { buffer: null, text, error: json.error || 'failed', message: msg };
     }
+    const spokenText = (typeof json.text === 'string' && json.text.trim()) ? json.text.trim() : text;
     const ab = base64ToArrayBuffer(json.audio);
     const decoded = await ctx.decodeAudioData(ab.slice(0));
-    this._cacheSet(cacheKey, decoded);
-    return { buffer: decoded, source: json.cached ? 'server-cache' : 'gemini', model: json.model };
+    this._cacheSet(`${mood}|${spokenText.toLowerCase()}`, decoded);
+    return { buffer: decoded, text: spokenText, source: json.cached ? 'server-cache' : 'gemini', model: json.model };
   }
 
   _playBufferThroughRadio(ctx, buffer) {
@@ -465,7 +518,7 @@ export class TeamRadio {
     this._scheduleHide(Math.ceil((dur + 1.4) * 1000), true);
   }
 
-  async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm', isStillValid = null, maxAgeMs = 5000 } = {}) {
+  async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm', isStillValid = null, maxAgeMs = 5500, rewrite = false, context = '' } = {}) {
     if (!text || this.mode === 'off') return { ok: false, statusText: 'Team radio is off' };
     if (!force && this.chatter === 'none') return { ok: false };
     if (!force && this.chatter === 'min' && !MIN_TOPICS.has(topic)) return { ok: false };
@@ -485,10 +538,14 @@ export class TeamRadio {
     this._activeAbort = null;
     this._stopAudio();
 
-    const commitCooldown = () => {
+    const commitCooldown = (spoken = text) => {
       const tNow = performance.now() / 1000;
       this._lastSpokeAt = tNow;
       this._lastByTopic.set(topic, tNow);
+      if (spoken && topic !== 'test') {
+        this._recentLines.push(spoken);
+        if (this._recentLines.length > 8) this._recentLines.shift();
+      }
     };
 
     const stillTrueNow = () => {
@@ -520,7 +577,7 @@ export class TeamRadio {
     this._activeAbort = ac;
     this._speaking = true;
     try {
-      const res = await this._fetchVoiceBuffer(ctx, text, mood, ac.signal);
+      const res = await this._fetchVoiceBuffer(ctx, text, mood, ac.signal, { rewrite, context });
       if (seq !== this._reqSeq || this.mode === 'off' || this.muted) {
         this._speaking = false;
         return { ok: false };
@@ -531,12 +588,13 @@ export class TeamRadio {
         this._speaking = false;
         return { ok: false, stale: true };
       }
+      const finalText = res.text || text;
       if (res.buffer) {
-        commitCooldown();
-        this._showCard(text, tag);
+        commitCooldown(finalText);
+        this._showCard(finalText, tag);
         this._playBufferThroughRadio(ctx, res.buffer);
         const via = res.source === 'cache' || res.source === 'server-cache' ? 'cached' : 'Gemini 3.8 TTS';
-        return { ok: true, statusText: `Playing (${via}) — “${text}”` };
+        return { ok: true, statusText: `Playing (${via}) — “${finalText}”` };
       }
       if (!this._warnedUnavailable) {
         this._warnedUnavailable = true;
@@ -670,6 +728,7 @@ export class TeamRadio {
               const tail = s.ahead ? `Gap to ${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)}.` : 'You lead the Grand Prix!';
               this.say(`${opener} That's P${targetPos}. ${tail}`, {
                 topic: 'pos', cooldown: 16, mood: 'excited',
+                rewrite: true, context: buildContextSummary(s, `just overtook into P${targetPos}`, null, null),
                 isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos <= targetPos && cur.speedKmh > 60 && !cur.spinning && (cur.damageSum || 0) <= dmgNow + 0.1,
               });
               return;
@@ -677,6 +736,7 @@ export class TeamRadio {
               const tail = s.ahead ? `${spokenDriver(s.ahead.code)}'s ${fmtGap(s.ahead.gap)} ahead.` : 'Keep your head down.';
               this.say(`Dropped to P${targetPos}, mate. Stay calm — ${tail}`, {
                 topic: 'pos', cooldown: 18, mood: 'pressure',
+                rewrite: true, context: buildContextSummary(s, `just lost a place to P${targetPos}`, null, null),
                 isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos >= targetPos,
               });
               return;
@@ -692,7 +752,7 @@ export class TeamRadio {
       }
     }
 
-    const holdSec = this.chatter === 'high' ? 2.0 : 3.5;
+    const holdSec = this.chatter === 'high' ? 2.2 : 3.5;
     if (this._raceElapsed > 10.0 && s.behind && s.behind.gap < 0.65 && s.speedKmh > 60) {
       this._pressureTime += dt;
       if (this._pressureTime >= holdSec) {
@@ -700,7 +760,8 @@ export class TeamRadio {
         const code = s.behind.code;
         const fn = PRESSURE_LINES[this._pressureIdx++ % PRESSURE_LINES.length];
         this.say(fn(spokenDriver(code), fmtGap(s.behind.gap)), {
-          topic: 'pressure', cooldown: 28, mood: 'pressure',
+          topic: 'pressure', cooldown: 34, mood: 'pressure',
+          rewrite: true, context: buildContextSummary(s, `defending hard from ${spokenDriver(code)} right behind`, null, null),
           isStillValid: (cur) => cur && cur.phase === 'racing' && cur.behind?.code === code && cur.behind.gap < 1.0 && cur.speedKmh > 55 && !cur.spinning,
         });
         return;
@@ -714,8 +775,10 @@ export class TeamRadio {
       if (this._chaseTime >= holdSec) {
         this._chaseTime = 0;
         const code = s.ahead.code;
-        this.say(`You're ${fmtGap(s.ahead.gap)} off ${spokenDriver(code)}. Overtake mode's armed — push on the straight!`, {
-          topic: 'chase', cooldown: 30, mood: 'excited',
+        const fn = CHASE_LINES[this._chaseIdx++ % CHASE_LINES.length];
+        this.say(fn(spokenDriver(code), fmtGap(s.ahead.gap)), {
+          topic: 'chase', cooldown: 38, mood: 'excited',
+          rewrite: true, context: buildContextSummary(s, `chasing ${spokenDriver(code)} within overtake range`, null, null),
           isStillValid: (cur) => cur && cur.phase === 'racing' && cur.ahead?.code === code && cur.ahead.gap < 1.3 && cur.overtakeAvailable && cur.speedKmh > 65 && !cur.spinning,
         });
         return;
@@ -731,6 +794,7 @@ export class TeamRadio {
         const snapPos = s.pos;
         this.say(`Two laps to go mate, currently P${snapPos}. Keep your rhythm.`, {
           topic: 'lapcount', cooldown: 40, mood: 'calm',
+          rewrite: true, context: buildContextSummary(s, 'two laps remaining', null, null),
           isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && !cur.spinning,
         });
         return;
@@ -740,16 +804,19 @@ export class TeamRadio {
         const snapPos = s.pos;
         this.say(`Halfway home, P${snapPos}. Looking steady out there.`, {
           topic: 'halfway', cooldown: 60, mood: 'calm',
+          rewrite: true, context: buildContextSummary(s, 'halfway distance of the race', null, null),
           isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && !cur.spinning,
         });
         return;
       }
       if ((s.ersEnergy ?? 0) >= 0.92 && s.speedKmh > 120 && !s.spinning) {
         this._fullErsTime += dt;
-        if (this._fullErsTime >= 4.0) {
+        if (this._fullErsTime >= 5.0) {
           this._fullErsTime = 0;
-          this.say('Battery is nearly full mate — feel free to use some boost on the next straight.', {
-            topic: 'ers', cooldown: 38, mood: 'calm',
+          const line = ERS_LINES[this._ersIdx++ % ERS_LINES.length];
+          this.say(line, {
+            topic: 'ers', cooldown: 75, mood: 'calm',
+            rewrite: true, context: buildContextSummary(s, 'battery nearly full, remind driver to deploy boost', null, null),
             isStillValid: (cur) => cur && cur.phase === 'racing' && (cur.ersEnergy ?? 0) >= 0.78 && !cur.spinning,
           });
           return;
@@ -757,15 +824,55 @@ export class TeamRadio {
       } else {
         this._fullErsTime = Math.max(0, this._fullErsTime - dt * 1.5);
       }
-      // Periodic gap & pace check-in when racing cleanly
-      if (this._raceElapsed > 18.0 && s.speedKmh > 80 && !s.spinning) {
-        const snapPos = s.pos;
-        const aheadStr = s.ahead ? `${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)} ahead` : 'you are leading';
-        const behindStr = s.behind ? `, ${spokenDriver(s.behind.code)} ${fmtGap(s.behind.gap)} behind` : '';
-        this.say(`Quick update: P${snapPos}, ${aheadStr}${behindStr}. Keep it clean.`, {
-          topic: 'checkin', cooldown: 40, mood: 'calm',
-          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && cur.speedKmh > 65 && !cur.spinning,
-        });
+      // Smart, non-repetitive check-in: only fire when gaps/trends actually shifted OR after 55 s of quiet.
+      const nowSec = performance.now() / 1000;
+      const sinceCheck = nowSec - this._lastCheckinAt;
+      if (this._raceElapsed > 20.0 && sinceCheck >= 32 && s.speedKmh > 80 && !s.spinning) {
+        const curAhead = s.ahead ? s.ahead.gap : null;
+        const curBehind = s.behind ? s.behind.gap : null;
+        const aheadDelta = curAhead !== null && this._lastCheckinAhead !== null ? curAhead - this._lastCheckinAhead : null;
+        const behindDelta = curBehind !== null && this._lastCheckinBehind !== null ? curBehind - this._lastCheckinBehind : null;
+        const shifted = (aheadDelta !== null && Math.abs(aheadDelta) >= 0.6)
+          || (behindDelta !== null && Math.abs(behindDelta) >= 0.6)
+          || (this._lastCheckinPos !== null && this._lastCheckinPos !== s.pos);
+        if (shifted || sinceCheck >= 55) {
+          this._lastCheckinAt = nowSec;
+          this._lastCheckinAhead = curAhead;
+          this._lastCheckinBehind = curBehind;
+          this._lastCheckinPos = s.pos;
+          const snapPos = s.pos;
+          let situation = 'steady race pace check-in';
+          let draft;
+          const lifePct = Math.max(0, Math.round((1 - (s.maxTireWear || 0)) * 100));
+          const modePick = this._checkinIdx++ % 4;
+          if (aheadDelta !== null && aheadDelta <= -0.6 && s.ahead) {
+            situation = `catching ${spokenDriver(s.ahead.code)} ahead`;
+            draft = `You're reeling ${spokenDriver(s.ahead.code)} in — down to ${fmtGap(s.ahead.gap)} now.`;
+          } else if (behindDelta !== null && behindDelta >= 0.6 && s.behind && s.pos === 1) {
+            situation = `pulling away in the lead from ${spokenDriver(s.behind.code)}`;
+            draft = `Gap back to ${spokenDriver(s.behind.code)} is out to ${fmtGap(s.behind.gap)}. Great control up front.`;
+          } else if (s.pos === 1 && s.behind) {
+            situation = 'leading the race, give calm encouragement';
+            draft = modePick % 2 === 0
+              ? `P1, ${fmtGap(s.behind.gap)} clear of ${spokenDriver(s.behind.code)}. Just manage the tyres.`
+              : `Still leading by ${fmtGap(s.behind.gap)} over ${spokenDriver(s.behind.code)}. Nice and smooth.`;
+          } else if (s.ahead && s.ahead.gap > 5 && (!s.behind || s.behind.gap > 5)) {
+            situation = 'running in clean air with big gaps both ways';
+            draft = `Clean air in P${snapPos}, ${lifePct}% left on the ${COMPOUND_NAMES[s.compound] || 'tyres'}. Focus on consistency.`;
+          } else if (s.ahead) {
+            situation = 'midfield pacing update';
+            draft = modePick % 2 === 0
+              ? `Holding P${snapPos}, ${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)} up the road.`
+              : `${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)} ahead in P${snapPos - 1}. Keep chipping away.`;
+          } else {
+            draft = `Holding P${snapPos}, ${lifePct}% tyre life left. Keep hitting your marks.`;
+          }
+          this.say(draft, {
+            topic: 'checkin', cooldown: 65, mood: 'calm',
+            rewrite: true, context: buildContextSummary(s, situation, aheadDelta, behindDelta),
+            isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && cur.speedKmh > 65 && !cur.spinning,
+          });
+        }
       }
     }
   }

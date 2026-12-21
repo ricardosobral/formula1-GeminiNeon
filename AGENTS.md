@@ -34,7 +34,9 @@ Most recent work, newest first:
       Garage Audio toggle `Voice & Text / Subtitles Only / Off`, chatter frequency `No Talk / Bare Minimum / Medium / Very Talkative`
       synced via `settings.radioChatter`, + `Test Radio` button, synced via `settings.teamRadio`):
       uses **Gemini 3.8 Flash TTS** (`gemini-3.8-flash-tts`, fallback `gemini-3.8-flash-lite-tts`, voice `Alnilam`, acting
-      directions via `speech_metadata.style` on `/v1beta/interactions`) routed through a WebAudio pit-wall radio DSP chain
+      directions via `speech_metadata.style` on `/v1beta/interactions`) with optional fast **Gemini 3.5 Flash-Lite** line
+      rewriting (`rewrite: true`, last 6 spoken lines + live telemetry & gap trends passed in, 2.4 s timeout with fallback)
+      for conversational callouts so regular updates never sound repetitive. Audio is routed through a WebAudio pit-wall radio DSP chain
       (330–3050 Hz bandpass, 1650 Hz peak, soft-clip overdrive, compressor, gated VHF static bed, dual-tone squelch chirps,
       and smooth engine ducking via `F1Audio.setRadioDucking`). Falls back to beep + subtitle if offline or unconfigured
       (no robotic browser `speechSynthesis`). Cached on server (64 clips) and client (48 decoded `AudioBuffer`s).
