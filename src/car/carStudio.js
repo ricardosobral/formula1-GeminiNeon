@@ -259,8 +259,8 @@ scene.background = new THREE.Color(BG_HEX);
 
 // Crisp automotive studio lighting matching FIA 2026 press renders (controlled envMap so curved flanks stay rich navy!)
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.045).texture;
-scene.environmentIntensity = 0.62;
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.040).texture;
+scene.environmentIntensity = 0.82;
 
 const hemi = new THREE.HemisphereLight(0xdbeafe, 0x041236, 0.88);
 scene.add(hemi);

@@ -46,6 +46,12 @@ export default defineConfig({
     rollupOptions: {
       // (the car studio is also the Garage's design studio, so it ships with the game)
       input: { main: 'index.html', studio: 'car-studio.html' },
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) return 'vendor-firebase';
+        },
+      },
     },
   },
 });

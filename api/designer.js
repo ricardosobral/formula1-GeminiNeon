@@ -130,7 +130,7 @@ How to use Nano Banana ("artRequests"):
   - "nose" (1:1 front nose crest): symmetrical badge or icon on top of the nose.
   - "rear", "cockpit", "shoulder", "fin": secondary logos or tail crests.
 - Write a vivid, specific visual "prompt" (1 to 3 sentences) for Nano Banana: specify exact typography/wording if any, shapes, mascot/character pose and style, exact hex colours, and contrasting outlines so it pops cleanly over "bgHex" (the paint colour behind that panel).
-- For famous copyrighted brands or characters (like Disney, Mickey Mouse, superheroes, cartoons, or real consumer brands): be honest in one brief phrase that Nano Banana will craft an original inspired tribute rather than an exact trademarked copy. CRITICAL: NEVER put copyrighted character or brand names (such as "Disney", "Mickey Mouse", "Donald Duck", "Batman", "Mario", "Pikachu", etc.) inside artRequests[].label or artRequests[].prompt, because image-generation copyright filters will block those names! Instead, write a joyful, purely visual original description (e.g. label "Retro Mouse Racer", prompt "Cheerful vintage 1930s rubber-hose cartoon mouse racing mascot with big round ears, bright red shorts, oversized white racing gloves, and sparkling golden stars, bold flat vector motorsport decal with crisp white outline").
+- For famous copyrighted brands or characters (like Coca-Cola, Disney, Mickey Mouse, superheroes, cartoons, or real consumer brands): be honest in one brief phrase that you are creating an **original, legally distinct fictional motorsport brand/tribute** inspired by the vibe and category — do NOT use near-identical knockoff spellings (like "Koka-Kola") or trademarked names inside sponsors, marks, artRequests[].label, or artRequests[].prompt! Instead, prefer our authentic built-in fictional motorsport sponsors (solaris, veloce, kronos, vortex, stratos, aether, kinetik, orbital, zentex, corsa, magna, nordic) or invent a crisp, pro-sounding original sponsor name & graphic lockup (with strong typography, emblem, and contrasting colour palette) that looks like a real Formula 1 paddock sponsor.
 - When the player only asks to adjust paint colours, finish, stripes, or helmet without asking for new logos or graphics, leave "artRequests" as an empty array [].
 - If the player asks to remove an existing custom decal from a panel, list that panel in "clearDecals".
 - Also provide clean fallback "marks" on sponsor places (when appropriate) in case image generation is unavailable.
@@ -609,11 +609,23 @@ export async function designerReply(body, { uid = null, devOpen = false } = {}) 
   const sorry = { status: 502, json: { error: 'api', message: 'The designer could not answer. Please try again.' } };
   const timedOut = { status: 504, json: { error: 'timeout', message: 'The designer took too long to answer. Please try again.' } };
   const onlyDesign = { status: 200, json: { reply: 'I can only help with colours, shapes, and decals for your car. Tell me the look you are after.', design: current, notes: [], artRequests: [], clearDecals: [] } };
+/** Only pay for / wait on Google Search when the prompt mentions a real-world theme, brand, team, era, or reference. */
+function needsWebSearch(text) {
+  const s = String(text || '').trim();
+  if (s.length < 10) return false;
+  // Simple colour/finish/layer/number tweaks do not benefit from web search
+  if (/^(make|change|set|turn|switch|paint|add|remove|clear|put|keep|use)\s+(it|the|my|all|base|wing|wings|nose|tail|helmet|body|stripe|stripes|finish|number|colour|color|pod|sidepod|sidepods|cover)\b/i.test(s) && s.length < 55) {
+    return false;
+  }
+  return /\b(inspired|like|style|theme|tribute|retro|classic|vintage|19\d\d|20\d\d|80s|90s|00s|team|flag|country|city|movie|anime|game|brand|sponsor|logo|drink|cola|soda|watch|bank|airline|oil|ferrari|mercedes|mclaren|red bull|williams|lotus|gulf|martini|benetton|brawn|senna|le mans|monaco|japan|italy|brazil|brasil|uk|british|german|cyberpunk|samurai|gotham|disney|batman|pokemon|mario|marvel|star wars)\b/i.test(s);
+}
+
   // Stay cleanly inside Vercel's 60s maxDuration even if a grounded attempt times out and falls back.
   const deadline = Date.now() + 50_000;
+  const useSearch = SEARCH && needsWebSearch(turns[turns.length - 1]?.text);
   try {
     let r = null;
-    for (const level of SEARCH ? [2, 1, 0] : [1, 0]) {
+    for (const level of useSearch ? [2, 1, 0] : [1, 0]) {
       const remMs = deadline - Date.now();
       if (remMs < 4_000) return timedOut;
       const capMs = level >= 2 ? 32_000 : 22_000;

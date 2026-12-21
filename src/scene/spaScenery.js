@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Pieces, spot } from './silverstoneScenery.js';
 import { barrierOffsets } from '../track/barrierLine.js';
+import { IS_PHONE } from '../phone.js';
 
 const WHITE = 0xf1f3f5;
 const GREY = 0x8d949c;
@@ -216,51 +217,59 @@ function* addForest(world, track, open) {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  // Rows behind the barriers, both sides
-  for (const [gap, step, clear] of [[13, 6, 27], [23, 7, 33], [35, 9, 40]]) {
+  // Rows behind the barriers, both sides (slightly sparser on phones to keep triangle count & memory comfortable)
+  const rows = IS_PHONE ? [[13, 8, 27], [24, 11, 33], [36, 14, 40]] : [[13, 6, 27], [23, 7, 33], [35, 9, 40]];
+  for (const [gap, step, clear] of rows) {
     for (let s = 0; s < L; s += step) {
       const b = barrierOffsets(track, s);
       for (const side of [-1, 1]) {
         const off = (side < 0 ? b.left : b.right) + gap + rnd() * 5;
         const a = spot(track, s + rnd() * 4, side * off);
         if (blocked(a.pos.x, a.pos.z, clear)) continue;
-        trees.push([a.pos.x, a.pos.z, 0.78 + rnd() * 0.5]);
+        trees.push([a.pos.x, a.pos.z, 0.72 + rnd() * 0.62]);
       }
     }
     yield;
   }
   // More behind them: most within 250 m of the road, where they are seen from the car, the rest far and wide
-  for (let i = 0; i < 5200 && trees.length < 5600; i++) {
+  const midCap = IS_PHONE ? 2700 : 5600;
+  const maxCap = IS_PHONE ? 3200 : 6600;
+  for (let i = 0; i < 5200 && trees.length < midCap; i++) {
     if (i % 1300 === 1299) yield;
     const a = spot(track, rnd() * L, (rnd() < 0.5 ? -1 : 1) * (55 + rnd() * rnd() * 220));
     if (blocked(a.pos.x, a.pos.z, 46)) continue;
-    trees.push([a.pos.x, a.pos.z, 0.85 + rnd() * 0.6]);
+    trees.push([a.pos.x, a.pos.z, 0.78 + rnd() * 0.70]);
   }
   const b = track.bounds;
-  for (let i = 0; i < 4000 && trees.length < 6600; i++) {
+  for (let i = 0; i < 4000 && trees.length < maxCap; i++) {
     if (i % 1300 === 1299) yield;
     const x = b.minX - 420 + rnd() * (b.maxX - b.minX + 840);
     const z = b.minZ - 420 + rnd() * (b.maxZ - b.minZ + 840);
     if (blocked(x, z, 60)) continue;
-    trees.push([x, z, 0.95 + rnd() * 0.7]);
+    trees.push([x, z, 0.88 + rnd() * 0.78]);
   }
   yield;
 
   const mesh = new THREE.InstancedMesh(
     spruceGeometry(),
     // a little light of its own: the cones are open, and their far sides would otherwise go black against the sky
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x101c12 }),
+    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 }),
     trees.length
   );
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  const greens = [0x3f6e46, 0x4a7a4c, 0x386340, 0x558652, 0x447450, 0x5c8a5e];
+  const greens = [0x355c3c, 0x3f6e46, 0x4a7a4c, 0x2f5337, 0x558652, 0x447450, 0x5c8a5e, 0x3b6640, 0x4d7343, 0x628b59];
   for (let i = 0; i < trees.length; i++) {
     if (i % 900 === 899) yield;
     const [x, z, k] = trees[i];
     dummy.position.set(x, track.sampleTerrainElevation(x, z) - 0.4, z);
-    dummy.rotation.set(0, i * 2.4, 0);
-    dummy.scale.set(k * (0.9 + (i % 5) * 0.05), k, k * (0.9 + (i % 3) * 0.06));
+    // Subtle organic lean & yaw variation so hills look natural from aerial/replay cameras
+    const leanX = (((i * 17) % 11) - 5) * 0.008;
+    const leanZ = (((i * 29) % 11) - 5) * 0.008;
+    dummy.rotation.set(leanX, i * 2.4, leanZ);
+    const wScale = 0.84 + ((i * 7) % 9) * 0.04;
+    const hScale = 0.90 + ((i * 13) % 7) * 0.04;
+    dummy.scale.set(k * wScale, k * hScale, k * (wScale * (0.94 + (i % 3) * 0.06)));
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
     mesh.setColorAt(i, col.setHex(greens[i % greens.length]));

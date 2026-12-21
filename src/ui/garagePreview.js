@@ -40,6 +40,44 @@ function makeShadowDiscTex() {
   return new THREE.CanvasTexture(c);
 }
 
+/** Build a crisp one-shot PMREM studio softbox environment so clearcoat paint shows real F1 launch-shoot reflections (0 extra draw calls). */
+function buildStudioEnv(renderer) {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0c111b);
+
+    const addPanel = (color, intensity, w, h, pos, rot = [0, 0, 0]) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide })
+      );
+      m.position.set(...pos);
+      m.rotation.set(...rot);
+      envScene.add(m);
+    };
+    // Overhead primary automotive softbox strips
+    addPanel(0xffffff, 3.6, 2.2, 16, [0, 7.5, 0], [Math.PI * 0.5, 0, 0]);
+    addPanel(0xeef6ff, 2.8, 1.4, 15, [-4.2, 6.4, 0], [Math.PI * 0.5, 0.35, 0]);
+    addPanel(0xfff5e8, 2.6, 1.4, 15, [4.2, 6.4, 0], [Math.PI * 0.5, -0.35, 0]);
+    // Low horizon rim strips (sculpt sidepod & nose contours)
+    addPanel(0xc8e0ff, 1.8, 16, 0.9, [0, 1.8, -8.5], [0, 0, 0]);
+    addPanel(0xffffff, 1.5, 16, 0.7, [0, 2.2, 8.5], [0, Math.PI, 0]);
+    addPanel(0xdbeafe, 1.2, 14, 0.65, [-8.5, 2.0, 0], [0, Math.PI * 0.5, 0]);
+    addPanel(0xfef3c7, 1.0, 14, 0.65, [8.5, 2.0, 0], [0, -Math.PI * 0.5, 0]);
+    // Dark studio floor card for crisp lower-flank contrast
+    addPanel(0x07090e, 0.4, 24, 24, [0, -2.5, 0], [-Math.PI * 0.5, 0, 0]);
+
+    const rt = pmrem.fromScene(envScene, 0.035);
+    envScene.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    pmrem.dispose();
+    return rt.texture;
+  } catch {
+    return null;
+  }
+}
+
 export class GarageStudioPreview {
   constructor(renderer, mainScene, carModel) {
     this.renderer = renderer;
@@ -49,6 +87,7 @@ export class GarageStudioPreview {
     this._savedCar = null;
     this._savedHelmet = null;
     this._scene = null;
+    this._studioEnv = null;
     this._cam = new THREE.PerspectiveCamera(26, 16 / 9, 0.05, 50);
     this._canvases = {};
     this._view = { livery: 'hero', helmet: 'hero' };
@@ -189,8 +228,9 @@ export class GarageStudioPreview {
     this._restoreSubject();
 
     this.mode = mode;
-    this._scene.environment = this.mainScene.environment;
-    this._scene.environmentIntensity = mode === 'helmet' ? 1.05 : 0.85;
+    if (!this._studioEnv) this._studioEnv = buildStudioEnv(this.renderer);
+    this._scene.environment = this._studioEnv || this.mainScene.environment;
+    this._scene.environmentIntensity = mode === 'helmet' ? 1.15 : 1.02;
 
     const cm = this.carModel;
     if (mode === 'livery') {
@@ -350,8 +390,8 @@ export class GarageStudioPreview {
     );
     cam.lookAt(o.target);
 
-    // Keep environment synced if sky/weather changed
-    if (this._scene.environment !== this.mainScene.environment) {
+    // Fallback to main scene environment only if the dedicated studio softbox env could not be built
+    if (!this._studioEnv && this._scene.environment !== this.mainScene.environment) {
       this._scene.environment = this.mainScene.environment;
     }
 

@@ -2,26 +2,29 @@
 // They fade out with distance and can be toggled on or off with the Driver Names key (default J).
 import * as THREE from 'three';
 
-const FULL = 70; // m: up to here a name is fully visible
-const GONE = 170; // m: from here on it is not drawn
-const SIZE = 0.052; // of the height of the picture, whatever the distance
+const FULL = 65; // m: up to here a name is fully visible
+const GONE = 165; // m: from here on it is not drawn
+const SIZE = 0.029; // base fraction of viewport height (compact broadcast tag)
 
 function drawTag(text, color) {
   const c = document.createElement('canvas');
-  c.width = 192;
-  c.height = 72;
+  c.width = 160;
+  c.height = 56;
   const g = c.getContext('2d');
-  g.fillStyle = 'rgba(8, 11, 17, 0.78)';
+  g.fillStyle = 'rgba(7, 10, 16, 0.80)';
   g.beginPath();
-  g.roundRect(4, 4, 184, 64, 8);
+  g.roundRect(2, 2, 156, 52, 4);
   g.fill();
+  g.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  g.lineWidth = 2;
+  g.stroke();
   g.fillStyle = color;
-  g.fillRect(4, 4, 12, 64);
-  g.fillStyle = '#ffffff';
-  g.font = '800 44px "Avenir Next", "Segoe UI", Roboto, sans-serif';
+  g.fillRect(2, 2, 10, 52);
+  g.fillStyle = '#f8fafc';
+  g.font = '800 32px "Avenir Next", "Segoe UI", Roboto, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(text, 102, 38);
+  g.fillText(text, 86, 29);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -40,7 +43,7 @@ export class NameTags {
     if (tag?.key === key) return tag.sprite;
     if (!tag) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false, toneMapped: false, sizeAttenuation: false }));
-      sprite.scale.set(SIZE * (192 / 72), SIZE, 1);
+      sprite.scale.set(SIZE * (160 / 56), SIZE, 1);
       sprite.center.set(0.5, 0);
       sprite.renderOrder = 20;
       this.scene.add(sprite);
@@ -62,8 +65,11 @@ export class NameTags {
       const d = Math.hypot(c.worldX - camera.position.x, c.worldZ - camera.position.z);
       if (d > GONE) continue;
       const sprite = this._tagFor(c);
+      const shrink = 1 - 0.18 * Math.max(0, Math.min(1, (d - 18) / (GONE - 18)));
+      const h = SIZE * shrink;
+      sprite.scale.set(h * (160 / 56), h, 1);
       sprite.material.opacity = Math.min(1, (GONE - d) / (GONE - FULL));
-      sprite.position.set(c.worldX, (c.worldY ?? 0) + 1.35, c.worldZ);
+      sprite.position.set(c.worldX, (c.worldY ?? 0) + 1.16, c.worldZ);
       sprite.visible = true;
     }
   }

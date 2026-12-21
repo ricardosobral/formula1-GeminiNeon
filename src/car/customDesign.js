@@ -17,9 +17,9 @@ export const DESIGN_LIBRARY_KEY = 'f1_gn_custom_designs_v1';
 
 /** Paint finishes. No metallic or mirror finish: they are hard to read on track (the owner's rule). */
 export const FINISHES = {
-  gloss: { name: 'Gloss', metalness: 0.0, roughness: 0.22, envMapIntensity: 0.55, flake: 0.012, clearcoat: 0.6, specular: 0.6 },
-  satin: { name: 'Satin', metalness: 0.0, roughness: 0.42, envMapIntensity: 0.35, flake: 0.01, clearcoat: 0.25, specular: 0.45 },
-  matte: { name: 'Matte', metalness: 0.0, roughness: 0.68, envMapIntensity: 0.18, flake: 0.008, clearcoat: 0.0, specular: 0.3 },
+  gloss: { name: 'Gloss', metalness: 0.0, roughness: 0.19, envMapIntensity: 0.72, flake: 0.012, clearcoat: 0.85, specular: 0.72 },
+  satin: { name: 'Satin', metalness: 0.0, roughness: 0.38, envMapIntensity: 0.46, flake: 0.01, clearcoat: 0.30, specular: 0.50 },
+  matte: { name: 'Matte', metalness: 0.0, roughness: 0.68, envMapIntensity: 0.20, flake: 0.008, clearcoat: 0.0, specular: 0.30 },
 };
 
 /** Where a pattern or a colour fade goes. */
@@ -55,9 +55,12 @@ export const LAYER_TYPES = {
 };
 const LINES = ['low', 'high', 'belt'];
 
-// Sponsors: a fixed list of marks the game draws itself (teamDecals.js), on fixed places of the car. A design
-// can never carry free words or pictures, so a sponsor is a name from this list or nothing.
+// Sponsors: a fixed list of marks the game draws itself (teamDecals.js), on fixed places of the car.
+// Original fictional motorsport brands appear first so custom cars look like authentic F1 machines without trademark issues.
 export const SPONSORS = {
+  solaris: 'Solaris Cola', veloce: 'Veloce Oil', kronos: 'Kronos', vortex: 'Vortex Energy',
+  stratos: 'Stratos Air', aether: 'Aether Tech', kinetik: 'Kinetik', orbital: 'Orbital Pay',
+  zentex: 'Zentex', corsa: 'CorsaZero', magna: 'MagnaBank', nordic: 'Nordic Tel',
   gemini: 'Gemini', oracle: 'Oracle', shell: 'Shell', hp: 'HP', mobil: 'Mobil 1', ford: 'Ford',
   revolut: 'Revolut', castrol: 'Castrol', ibm: 'IBM', pirelli: 'Pirelli', visa: 'Visa', att: 'AT&T',
 };
@@ -78,8 +81,8 @@ export const sponsorsOf = (design) => Object.fromEntries(Object.entries(design?.
 
 // A made-up sponsor ("mark"): a name in one of a few lettering styles, with an emblem from a fixed list of plain
 // shapes. Lettering only: letters, digits and a few signs. A place carries a mark OR a sponsor from the list.
-export const MARK_STYLES = { block: 'Block', italic: 'Italic', serif: 'Serif', stencil: 'Stencil', rounded: 'Rounded', wide: 'Wide' };
-export const MARK_EMBLEMS = { none: 'None', shield: 'Shield', badge: 'Badge', star: 'Star', ring: 'Ring', diamond: 'Diamond', wings: 'Wings', bolt: 'Bolt', crown: 'Crown', tower: 'Skyline' };
+export const MARK_STYLES = { block: 'Block', italic: 'Italic', serif: 'Serif', script: 'Script', stencil: 'Stencil', rounded: 'Rounded', wide: 'Wide' };
+export const MARK_EMBLEMS = { none: 'None', shield: 'Shield', badge: 'Badge', star: 'Star', ring: 'Ring', diamond: 'Diamond', wings: 'Wings', bolt: 'Bolt', crown: 'Crown', tower: 'Skyline', hex: 'Hexagon', wave: 'Wave', flame: 'Flame' };
 const cleanWords = (raw, max) => (typeof raw === 'string' ? raw.replace(/[^A-Za-z0-9 &.'\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
 /** One mark, checked. null when it has no name. */
 export function cleanMark(raw) {

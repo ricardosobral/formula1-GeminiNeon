@@ -1083,6 +1083,80 @@ kbd {
   border-radius: 2px;
 }
 
+/* ==================== TEAM RADIO BROADCAST CARD ==================== */
+.hud-radio {
+  position: absolute;
+  top: calc(268px * var(--ui-scale));
+  right: calc(14px * var(--ui-scale));
+  width: 248px;
+  transform: scale(var(--ui-scale));
+  transform-origin: top right;
+  background: rgba(7, 10, 16, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 2px solid #e10600;
+  border-radius: 2px;
+  padding: 8px 10px;
+  pointer-events: none;
+  z-index: 16;
+}
+.hud-radio .hr-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.hud-radio .hr-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e10600;
+  flex-shrink: 0;
+}
+.hud-radio .hr-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #e2e8f0;
+  text-transform: uppercase;
+}
+.hud-radio .hr-bars {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 11px;
+}
+.hud-radio .hr-bars i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  background: #ffc928;
+  transform-origin: center;
+  animation: radioWave 0.65s ease-in-out infinite;
+}
+.hud-radio .hr-bars i:nth-child(2) { animation-delay: 0.12s; }
+.hud-radio .hr-bars i:nth-child(3) { animation-delay: 0.24s; }
+.hud-radio .hr-bars i:nth-child(4) { animation-delay: 0.36s; }
+.hud-radio .hr-bars i:nth-child(5) { animation-delay: 0.48s; }
+@keyframes radioWave {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+.hud-radio .hr-text {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #f8fafc;
+  font-style: italic;
+}
+.touch-mode .hud-radio {
+  top: 52px;
+  right: auto;
+  left: 50%;
+  width: 276px;
+  transform: translateX(-50%) scale(var(--ui-scale));
+  transform-origin: top center;
+}
+
 .quick-btns {
   display: flex;
   align-items: center;
@@ -7194,11 +7268,16 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 }
 
 @media (max-height: 760px) {
-  .mp-header { padding: 11px 20px; }
-  .mp-browser-grid, .mp-room-view { padding: 12px 20px 14px; gap: 14px; }
-  .mp-col-list, .mp-col-create, .mp-grid-panel, .mp-subcard { padding: 12px 15px; gap: 8px; }
-  .mp-form-grid { gap: 7px 12px; }
-  .mp-overlay .pill { padding: 6px 8px; }
+  .mp-header { padding: 9px 18px; }
+  .mp-browser-grid, .mp-room-view { padding: 10px 18px 12px; gap: 12px; }
+  .mp-col-list, .mp-col-create, .mp-grid-panel, .mp-subcard { padding: 10px 14px; gap: 6px; }
+  .mp-empty { padding: 14px 14px; gap: 6px; }
+  .mp-form-grid { gap: 5px 10px; }
+  .mp-field label { margin-bottom: 2px; font-size: 9.5px; }
+  .mp-overlay .pill { padding: 5px 7px; font-size: 11px; }
+  .mp-overlay .pill.wx-pill { padding: 3px 4px; gap: 2px; }
+  .mp-overlay .pill.wx-pill .wx-art { height: 18px; }
+  .mp-overlay .mp-create-btn { padding: 8px 14px; margin-top: 2px; }
 }
 @media (max-width: 960px) {
   .mp-header { flex-wrap: wrap; padding: 12px 16px; }

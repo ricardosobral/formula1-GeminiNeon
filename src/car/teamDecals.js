@@ -429,6 +429,139 @@ const SHEETS = {
 // Sponsors a player can put on an own design (the list is SPONSORS in customDesign.js). Each is drawn about the
 // middle of a panel w wide and h high; `ink` is the lettering colour for marks that have none of their own.
 const SPONSOR_ART = {
+  // Original fictional motorsport sponsor lockups (distinct, realistic-looking F1 paddock brands drawn purely in code)
+  solaris: (ctx, w, h, ink) => {
+    const c = ink === '#12151b' ? '#b91c1c' : '#ffffff';
+    ctx.save();
+    word(ctx, 'Solaris', w * 0.50, h * 0.44, h * 0.68, { font: '"Snell Roundhand", "Brush Script MT", "Segoe Script", Georgia, serif', weight: 700, style: 'italic', color: c, maxW: w * 0.78 });
+    ctx.strokeStyle = c;
+    ctx.lineWidth = Math.max(3, h * 0.036);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.16, h * 0.73);
+    ctx.bezierCurveTo(w * 0.36, h * 0.60, w * 0.62, h * 0.86, w * 0.84, h * 0.66);
+    ctx.stroke();
+    ctx.restore();
+  },
+  veloce: (ctx, w, h) => {
+    ctx.save();
+    const bw = Math.min(w * 0.86, h * 3.1), bh = h * 0.68, bx = (w - bw) * 0.5, by = (h - bh) * 0.5;
+    ctx.fillStyle = '#e11d24';
+    ctx.beginPath();
+    ctx.moveTo(bx + bh * 0.24, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw - bh * 0.24, by + bh); ctx.lineTo(bx, by + bh);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(bx + bh * 0.14, by + bh - h * 0.09, bw - bh * 0.36, h * 0.055);
+    word(ctx, 'VELOCE', w * 0.50, h * 0.47, h * 0.46, { weight: 900, style: 'italic', color: '#ffffff', wide: 1.08, maxW: bw * 0.78 });
+    ctx.restore();
+  },
+  kronos: (ctx, w, h, ink) => {
+    ctx.save();
+    const sc = h * 0.0024;
+    ctx.translate(w * 0.50, h * 0.25); ctx.scale(sc, sc);
+    ctx.fillStyle = '#eab308';
+    ctx.beginPath();
+    ctx.moveTo(-48, 28); ctx.lineTo(-56, -24); ctx.lineTo(-26, 4); ctx.lineTo(0, -40); ctx.lineTo(26, 4); ctx.lineTo(56, -24); ctx.lineTo(48, 28);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    word(ctx, 'KRONOS', w * 0.50, h * 0.66, h * 0.44, { font: 'Georgia, "Times New Roman", serif', weight: 700, color: ink, wide: 1.28, maxW: w * 0.80 });
+  },
+  vortex: (ctx, w, h, ink) => {
+    ctx.save();
+    const r = h * 0.26, cx = w * 0.20, cy = h * 0.50;
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.7, cy - r * 0.9); ctx.lineTo(cx + r * 0.15, cy - r * 0.9); ctx.lineTo(cx + r * 0.85, cy);
+    ctx.lineTo(cx + r * 0.15, cy + r * 0.9); ctx.lineTo(cx - r * 0.7, cy + r * 0.9); ctx.lineTo(cx, cy);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.15, cy - r * 0.9); ctx.lineTo(cx + r * 0.65, cy - r * 0.9); ctx.lineTo(cx + r * 1.25, cy);
+    ctx.lineTo(cx + r * 0.65, cy + r * 0.9); ctx.lineTo(cx + r * 0.15, cy + r * 0.9); ctx.lineTo(cx + r * 0.78, cy);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    word(ctx, 'VORTEX', w * 0.58, h * 0.43, h * 0.48, { weight: 900, style: 'italic', color: ink, wide: 1.06, maxW: w * 0.62 });
+    word(ctx, 'ENERGY DRINK', w * 0.58, h * 0.74, h * 0.15, { weight: 700, color: '#f97316', wide: 1.32, maxW: w * 0.56 });
+  },
+  stratos: (ctx, w, h, ink) => {
+    ctx.save();
+    ctx.fillStyle = '#0ea5e9';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.14, h * 0.64); ctx.lineTo(w * 0.28, h * 0.24); ctx.lineTo(w * 0.34, h * 0.24); ctx.lineTo(w * 0.24, h * 0.64);
+    ctx.closePath(); ctx.fill();
+    ctx.fillRect(w * 0.13, h * 0.68, w * 0.74, Math.max(2, h * 0.032));
+    ctx.restore();
+    word(ctx, 'STRATOS', w * 0.57, h * 0.47, h * 0.42, { weight: 700, color: ink, wide: 1.24, maxW: w * 0.58 });
+  },
+  aether: (ctx, w, h, ink) => {
+    ctx.save();
+    const r = h * 0.27, cx = w * 0.21, cy = h * 0.50;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = Math.max(3, h * 0.055);
+    ctx.beginPath(); ctx.ellipse(cx, cy, r * 1.15, r * 0.52, -0.45, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    word(ctx, 'aether', w * 0.58, h * 0.50, h * 0.54, { weight: 800, font: ROUND, color: ink, maxW: w * 0.58 });
+  },
+  kinetik: (ctx, w, h, ink) => {
+    ctx.save();
+    const c = ink === '#12151b' ? '#12151b' : '#ffffff';
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(w * 0.12, h * 0.28, Math.max(6, w * 0.035), h * 0.44);
+    word(ctx, 'KINETIK', w * 0.53, h * 0.50, h * 0.54, { font: 'Impact, "Arial Narrow", sans-serif', weight: 900, style: 'italic', color: c, wide: 1.16, maxW: w * 0.70 });
+    ctx.restore();
+  },
+  orbital: (ctx, w, h, ink) => {
+    ctx.save();
+    const r = h * 0.22, cx = w * 0.20, cy = h * 0.50;
+    ctx.fillStyle = '#6366f1'; ctx.beginPath(); ctx.arc(cx - r * 0.45, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#06b6d4'; ctx.globalAlpha = 0.88; ctx.beginPath(); ctx.arc(cx + r * 0.45, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    word(ctx, 'Orbital', w * 0.58, h * 0.50, h * 0.54, { weight: 800, color: ink, maxW: w * 0.58 });
+  },
+  zentex: (ctx, w, h, ink) => {
+    ctx.save();
+    const r = h * 0.28, cx = w * 0.20, cy = h * 0.50;
+    ctx.strokeStyle = ink; ctx.lineWidth = Math.max(3, h * 0.06);
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2 - Math.PI / 6; ctx[k ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+    ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(cx - r * 0.34, cy - r * 0.14, r * 0.68, r * 0.28);
+    ctx.restore();
+    word(ctx, 'ZENTEX', w * 0.58, h * 0.50, h * 0.50, { weight: 900, color: ink, wide: 1.14, maxW: w * 0.58 });
+  },
+  corsa: (ctx, w, h) => {
+    ctx.save();
+    const bw = Math.min(w * 0.88, h * 3.3), bh = h * 0.62, bx = (w - bw) * 0.5, by = (h - bh) * 0.5;
+    ctx.fillStyle = '#0057b8'; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#16a34a'; ctx.fillRect(bx + bw * 0.68, by, bw * 0.32, bh);
+    word(ctx, 'CORSA', bx + bw * 0.34, h * 0.51, h * 0.40, { weight: 900, style: 'italic', color: '#ffffff', maxW: bw * 0.60 });
+    word(ctx, '0.0', bx + bw * 0.84, h * 0.51, h * 0.36, { weight: 900, color: '#ffffff', maxW: bw * 0.26 });
+    ctx.restore();
+  },
+  magna: (ctx, w, h, ink) => {
+    ctx.save();
+    const bx = w * 0.13, by = h * 0.30, bh = h * 0.40, bw = Math.max(5, h * 0.08);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(bx, by + bh * 0.42, bw, bh * 0.58);
+    ctx.fillRect(bx + bw * 1.45, by + bh * 0.20, bw, bh * 0.80);
+    ctx.fillRect(bx + bw * 2.90, by, bw, bh);
+    ctx.restore();
+    word(ctx, 'MAGNA', w * 0.56, h * 0.46, h * 0.48, { weight: 900, color: ink, wide: 1.12, maxW: w * 0.62 });
+    word(ctx, 'GLOBAL BANK', w * 0.56, h * 0.75, h * 0.13, { weight: 700, color: ink, wide: 1.38, maxW: w * 0.56 });
+  },
+  nordic: (ctx, w, h, ink) => {
+    ctx.save();
+    const cx = w * 0.20, cy = h * 0.62;
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = Math.max(2.5, h * 0.05); ctx.lineCap = 'round';
+    for (const r of [h * 0.14, h * 0.26, h * 0.38]) {
+      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI * 0.82, -Math.PI * 0.18); ctx.stroke();
+    }
+    ctx.restore();
+    word(ctx, 'NORDIC', w * 0.58, h * 0.50, h * 0.46, { weight: 700, color: ink, wide: 1.24, maxW: w * 0.58 });
+  },
+  // Existing built-in marks kept for backward compatibility with saved designs
   gemini: (ctx, w, h, ink) => gemini(ctx, w * 0.50, h * 0.50, Math.min(h * 0.60, w * 0.15), ink),
   oracle: (ctx, w, h, ink) => strokedWord(ctx, 'ORACLE', w * 0.50, h * 0.50, Math.min(h * 0.40, w * 0.086), ink),
   shell: (ctx, w, h) => shell(ctx, w * 0.50, h * 0.50, h * 0.36),
@@ -458,9 +591,13 @@ const EMBLEMS = {
   bolt: (g) => { g.fill(new Path2D('M12 -50 L-30 6 H-4 L-14 50 L30 -10 H4 Z')); },
   crown: (g) => { g.fill(new Path2D('M-46 34 L-50 -24 L-24 4 L0 -36 L24 4 L50 -24 L46 34 Z')); },
   tower: (g) => { for (const [x, w, top] of [[-48, 18, -4], [-27, 16, -30], [-8, 18, -50], [13, 15, -22], [31, 17, -38]]) g.fillRect(x, top, w, 50 - top); },
+  hex: (g) => { g.beginPath(); for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2 - Math.PI / 6; g[k ? 'lineTo' : 'moveTo'](Math.cos(a) * 48, Math.sin(a) * 48); } g.closePath(); g.fill(); },
+  wave: (g) => { g.beginPath(); g.moveTo(-56, 8); g.bezierCurveTo(-24, -44, 24, 52, 56, -8); g.lineWidth = 18; g.lineCap = 'round'; g.stroke(); },
+  flame: (g) => { g.fill(new Path2D('M0 -50 C28 -20 42 4 36 26 C30 42 16 50 0 50 C-18 50 -36 38 -36 18 C-36 -2 -20 -18 -14 -32 C-8 -18 -6 -10 0 -50 Z')); },
 };
 const MARK_FONT = {
   block: { weight: 900 }, italic: { weight: 800, style: 'italic' }, serif: { weight: 700, font: 'Georgia, "Times New Roman", serif' },
+  script: { weight: 700, style: 'italic', font: '"Snell Roundhand", "Brush Script MT", "Segoe Script", Georgia, serif' },
   stencil: { weight: 900, font: 'Impact, "Arial Narrow", "Helvetica Neue", sans-serif', wide: 1.08 }, rounded: { weight: 900, font: ROUND }, wide: { weight: 700, wide: 1.4 },
 };
 /** A made-up sponsor (see cleanMark in customDesign.js) about the middle of a panel w wide and h high. */

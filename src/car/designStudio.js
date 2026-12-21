@@ -1264,7 +1264,6 @@ export function startDesigner(api) {
       el('div', { class: 'ds-head-top' },
         el('span', { class: 'ds-head-eyebrow' }, 'Design Studio'),
         dirtyPill,
-        el('button', { id: 'ds-close-x', type: 'button', title: 'Back to Garage', 'aria-label': 'Back to Garage', onclick: () => requestBack() }, '✕'),
       ),
       el('div', { class: 'ds-name-wrap' }, nameInput),
     ),

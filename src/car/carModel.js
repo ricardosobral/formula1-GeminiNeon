@@ -2012,12 +2012,46 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
     }
   }
 
-  // Subtle metallic highlight spine shading & authentic crisp F1 panel seam lines
-  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-  ctx.lineWidth = 2.0;
+  // Subtle metallic highlight spine shading & authentic crisp F1 panel seam lines + baked sculptural AO (0 extra draw calls)
+  if (liveryKey !== 'fia2026') {
+    ctx.save();
+    // Sidepod undercut & lower-floor join ambient occlusion (both flanks, wrapped around u = 0 / 0.5)
+    const bakeBandAO = (x0, x1, y0, y1, alpha, peak) => {
+      const g = ctx.createLinearGradient(x0, 0, x1, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(peak, `rgba(0,0,0,${alpha})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    };
+    bakeBandAO(0, 108, 840, 1980, 0.28, 0.18);
+    bakeBandAO(404, 512, 840, 1980, 0.28, 0.82);
+    bakeBandAO(512, 624, 840, 1980, 0.24, 0.25);
+    bakeBandAO(912, 1024, 840, 1980, 0.24, 0.75);
+    // Waist / engine-cover shoulder crease
+    bakeBandAO(86, 154, 960, 1840, 0.13, 0.5);
+    bakeBandAO(358, 426, 960, 1840, 0.13, 0.5);
+    // Rear tail taper & nose underside shadowing
+    const tailG = ctx.createLinearGradient(0, 1860, 0, 2048);
+    tailG.addColorStop(0, 'rgba(0,0,0,0)');
+    tailG.addColorStop(1, 'rgba(0,0,0,0.28)');
+    ctx.fillStyle = tailG;
+    ctx.fillRect(0, 1860, 1024, 188);
+    const noseG = ctx.createLinearGradient(0, 0, 0, 150);
+    noseG.addColorStop(0, 'rgba(0,0,0,0.16)');
+    noseG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = noseG;
+    ctx.fillRect(0, 0, 1024, 150);
+    ctx.restore();
+  }
   // (the FIA concept car is shown without panel lines)
   for (const sy of liveryKey === 'fia2026' ? [] : [220, 440, 720, 1120, 1540]) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.24)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(1024, sy); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath(); ctx.moveTo(0, sy + 2); ctx.lineTo(1024, sy + 2); ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -2873,13 +2907,13 @@ export class F1CarModel {
       this.carbonMat = new THREE.MeshPhysicalMaterial({
         map: carbonMap,
         normalMap: this.carbonNormal,
-        normalScale: new THREE.Vector2(0.75, 0.75),
-        color: 0x0a0d13,
-        metalness: 0.16,
-        roughness: 0.50,
-        clearcoat: 0.14,
-        clearcoatRoughness: 0.40,
-        envMapIntensity: 0.30,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        color: 0x11151d,
+        metalness: 0.18,
+        roughness: 0.44,
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.58,
       });
       // Lettering under the same lacquer as the paint: it takes the light and the shade, and mirrors the sky
       this.finNumMat = new THREE.MeshStandardMaterial({
@@ -2889,8 +2923,8 @@ export class F1CarModel {
         depthWrite: false,
         side: THREE.DoubleSide,
         metalness: 0,
-        roughness: 0.10,
-        envMapIntensity: 1.0,
+        roughness: 0.16,
+        envMapIntensity: 0.78,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -2,
@@ -2927,12 +2961,12 @@ export class F1CarModel {
       ? this.paintMat
       : new THREE.MeshPhysicalMaterial({
           map: getTireTreadTexture(),
-          color: 0xffffff,
-          roughness: 0.74,
+          color: 0xe6e8ec,
+          roughness: 0.80,
           metalness: 0.02,
-          clearcoat: 0.03,
-          clearcoatRoughness: 0.72,
-          envMapIntensity: 0.32,
+          clearcoat: 0.04,
+          clearcoatRoughness: 0.65,
+          envMapIntensity: 0.26,
           side: THREE.DoubleSide,
         });
 

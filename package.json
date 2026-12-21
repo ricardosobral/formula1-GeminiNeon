@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
     "build": "vite build",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "check": "node tools/ai/stewards-test.mjs && node tools/ai/track-fingerprint.mjs > /dev/null && node --check api/designer.js && npm run build"
   },
   "dependencies": {
     "firebase": "^11.9.1",

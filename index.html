@@ -519,6 +519,16 @@
         </div>
       </div>
 
+      <!-- F1 Broadcast Team Radio subtitle card (race engineer callouts) -->
+      <div id="hud-radio" class="hud-radio hidden" role="status" aria-live="polite">
+        <div class="hr-head">
+          <span class="hr-dot" aria-hidden="true"></span>
+          <span id="hud-radio-tag" class="hr-tag">RACE ENGINEER</span>
+          <span class="hr-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div id="hud-radio-text" class="hr-text"></div>
+      </div>
+
       <!-- Bottom-Left: slim tire overlay (fill height = tread left, colour = temperature). One key cycles it: slim / full panel / off -->
       <div id="tire-mini" class="tire-mini" title="Tire temperatures">
         <div class="tm-cell" data-tm="fl"><span class="tm-temp mono">92°</span><i class="tm-tyre"><b></b></i></div>
@@ -1244,6 +1254,18 @@
                     <div class="sl-head"><span>Wind / Aero</span><strong id="val-vol-wind" class="mono">70%</strong></div>
                     <input id="sl-vol-wind" type="range" min="0" max="150" step="5" value="70" />
                   </div>
+                </div>
+              </div>
+
+              <div class="g-card">
+                <div class="g-card-head">
+                  <span class="g-card-title">TEAM RADIO (RACE ENGINEER)</span>
+                  <button id="btn-test-radio" class="tp-btn g-mini-btn" type="button">Test Radio</button>
+                </div>
+                <div class="pill-row" id="setup-radio">
+                  <button class="pill active" type="button" data-val="on">Voice &amp; Text</button>
+                  <button class="pill" type="button" data-val="sub">Subtitles Only</button>
+                  <button class="pill" type="button" data-val="off">Off</button>
                 </div>
               </div>
             </div>

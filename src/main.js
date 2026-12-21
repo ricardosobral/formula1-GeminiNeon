@@ -138,6 +138,7 @@ import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitW
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
 import { F1Audio, DEFAULT_AUDIO_MIX, ENGINE_SOUNDS } from './audio/f1Audio.js';
+import { TeamRadio } from './audio/teamRadio.js';
 import { AIRivalManager, AI_DIFFICULTY, GhostCar } from './car/aiAndGhost.js';
 import { TelemetryHUD } from './ui/hud.js';
 import { MainMenu, circuitLine } from './ui/mainMenu.js';
@@ -177,6 +178,7 @@ const DEFAULT_SETTINGS = {
   handling: 'simfun', aiLevel: 'club', racingLineMode: 'off', tireWearRate: 1, damage: 'off', penalties: DEFAULT_PENALTIES, ghostEnabled: true, radarMode: 'auto',
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
   engineSound: 'deep',
+  teamRadio: 'on',
 };
 const DAMAGE_ROWS = ['menu-damage'];
 
@@ -325,6 +327,7 @@ class InterlagosSim {
 
     this.vfx = new VFXSystem(this.scene, this.textures.smokeMap, this.textures.skidMap);
     this.audio = new F1Audio();
+    this.radio = new TeamRadio(() => this.audio?.ctx, () => this.audio?.volumes?.master ?? 0.9);
     bootMark('vfxAudio');
     this.ai = new AIRivalManager(this.scene, this.track, this.textures.carbonMap, carExtra);
     slimTextures(this.scene);
@@ -2788,9 +2791,17 @@ class InterlagosSim {
     window.addEventListener('blur', () => {
       this.keys.clear();
     });
-    const clearEscKey = () => this.keys.delete('Escape');
-    document.addEventListener('fullscreenchange', clearEscKey);
-    document.addEventListener('webkitfullscreenchange', clearEscKey);
+    const onFullscreenChange = () => {
+      this.keys.delete('Escape');
+      // Safari and Firefox ignore Keyboard Lock, so tapping Esc exits full screen directly; pause safely while driving.
+      const isFull = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      const canLockEsc = Boolean(navigator.keyboard?.lock);
+      if (!isFull && !canLockEsc && this.started && !this.paused && !this.menuOpen) {
+        this.openPauseMenu();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
   }
 
   _bindPillGroup(containerId, onSelect) {
@@ -3366,6 +3377,18 @@ class InterlagosSim {
     });
     this._bindPillGroup('setup-sound', (val) => this._setEngineSound(val));
     this._setEngineSound(this.audio.profile, false);
+    this._bindPillGroup('setup-radio', (val) => {
+      const next = this.radio.setMode(val);
+      this._syncPillGroup('setup-radio', next);
+      this._scheduleCloudSettings();
+    });
+    this._syncPillGroup('setup-radio', this.radio.mode);
+    document.getElementById('btn-test-radio')?.addEventListener('click', () => {
+      this.audio.init();
+      this.radio.setMuted(Boolean(this.audio?.muted));
+      this.radio.test();
+      this._syncPillGroup('setup-radio', this.radio.mode);
+    });
     document.getElementById('btn-engine-sound').addEventListener('click', () => this._cycleEngineSound());
 
     // Live setup sliders (auto-persisted to localStorage)
@@ -3701,6 +3724,7 @@ class InterlagosSim {
       delta: !Number.isFinite(best) ? '' : `${sec < best ? '−' : '+'}${Math.abs(sec - best).toFixed(3)}`,
       tone: !valid ? 'invalid' : !Number.isFinite(best) ? '' : isBest ? 'best' : 'slower',
     }, 4);
+    if (this.simTime > 15) this.radio?.onSector(i, sec, isBest);
   }
 
   /** Seconds added to our race time. Online, everybody is told. `car`: the one we hit, for a collision. */
@@ -3710,6 +3734,7 @@ class InterlagosSim {
     r.curLapPenalty = (r.curLapPenalty || 0) + sec;
     r.events.push({ lap: r.displayLap, kind: 'penalty', text: `🟥 +${sec}.0s ${what}` });
     this.hud.showToast(`🟥 +${sec}s PENALTY — ${what} (TOTAL +${r.penaltySec}s)`, 3.4);
+    this.radio?.onPenalty(sec, reason);
     if (reason === 'collision') { // going wide after it was not somebody else's doing
       r.recentContactGrace = 0;
       if (r.excursion) r.excursion.contact = false;
@@ -3724,6 +3749,7 @@ class InterlagosSim {
     r.collisionWarnings = (r.collisionWarnings || 0) + 1;
     r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ WARNING: COLLISION WITH ${who}` });
     this.hud.showToast(`⚠ WARNING — COLLISION WITH ${who} · THE NEXT ONE IS A TIME PENALTY`, 3.4);
+    this.radio?.onWarning(who);
     r.recentContactGrace = 0; // going wide after it was not somebody else's doing
     if (r.excursion) r.excursion.contact = false;
   }
@@ -3940,6 +3966,7 @@ class InterlagosSim {
     this.race.penaltySec = 0;
     this.stewards.setLevel(this._penaltyLevel());
     this.stewards.reset();
+    this.radio?.reset();
     for (const c of this.ai.cars) c.penaltySec = 0;
     this.race.offTrackCooldown = 0;
     this.race.offTrackTime = 0;
@@ -4793,6 +4820,7 @@ class InterlagosSim {
       r.finishTime = r.raceClock;
       this.audio.triggerStartLightTone(true);
       this._showRaceResults();
+      this.radio?.onFinish(r.finishPos || 1);
     }
   }
 
@@ -5636,6 +5664,7 @@ class InterlagosSim {
       absLevel: s.absLevel,
       gearbox: s.gearbox,
       engineSound: this.audio?.profile || 'deep',
+      teamRadio: this.radio?.mode || 'on',
       audioVolumes: this.audio ? this.audio.getVolumes() : {},
     };
   }
@@ -6040,6 +6069,10 @@ class InterlagosSim {
       if (ENGINE_SOUNDS[sound]) {
         this._setEngineSound(sound, false);
         this.audio.saveProfile();
+      }
+      if (d.teamRadio && this.radio) {
+        const nextRadio = this.radio.setMode(d.teamRadio);
+        this._syncPillGroup('setup-radio', nextRadio);
       }
       if (d.audioVolumes && typeof d.audioVolumes === 'object') {
         for (const [ch, val] of Object.entries(d.audioVolumes)) {
@@ -7018,9 +7051,68 @@ class InterlagosSim {
     this._setEngineSound(all[(all.indexOf(this.audio.profile) + 1) % all.length]);
   }
 
+  /** Feed live telemetry (position, gaps, tyre wear, damage) to the race engineer TeamRadio. */
+  _tickTeamRadio(dt) {
+    if (!this.radio || this.radio.mode === 'off') return;
+    const p = this.physics;
+    const r = this.race;
+    let pos = 1;
+    let ahead = null;
+    let behind = null;
+    if (r?.isRace && r.phase === 'racing' && this.ai?.cars?.length) {
+      const myDist = r.playerRaceDist || 0;
+      const refSpeed = Math.max(28, p.speed || 45);
+      let bestAheadM = Infinity;
+      let bestBehindM = Infinity;
+      for (const c of this.ai.cars) {
+        if (!c || c.hidden) continue;
+        const d = (c.raceDist ?? 0) - myDist;
+        if (d > 0) {
+          pos++;
+          if (d < bestAheadM) {
+            bestAheadM = d;
+            ahead = { code: c.code || 'DRV', gap: d / Math.max(28, c.speed || refSpeed) };
+          }
+        } else if (d < 0 && -d < bestBehindM) {
+          bestBehindM = -d;
+          behind = { code: c.code || 'DRV', gap: -d / refSpeed };
+        }
+      }
+    }
+    let worstWheelIdx = 0;
+    let worstWear = 0;
+    if (p.wheels) {
+      for (let i = 0; i < 4; i++) {
+        const w = p.wheels[i]?.wear || 0;
+        if (w > worstWear) { worstWear = w; worstWheelIdx = i; }
+      }
+    }
+    this.radio.update(dt, {
+      started: this.started,
+      paused: this.paused,
+      replay: Boolean(this.replay?.active),
+      isRace: Boolean(r?.isRace),
+      phase: r?.phase || 'free',
+      pos,
+      ahead,
+      behind,
+      displayLap: r?.displayLap || 1,
+      totalLaps: r?.totalLaps || 0,
+      maxTireWear: p.maxTireWear || worstWear,
+      worstWheelIdx,
+      compound: p.setup?.compound || p.compound || 'soft',
+      damageParts: p.damage?.parts || null,
+      inPit: Boolean(this.pit && this.pit.phase && this.pit.phase !== 'none') || Boolean(r?.inPitLane),
+      overtakeAvailable: Boolean(p.overtakeAvailable),
+      ersEnergy: p.ersEnergy ?? 0,
+      speedKmh: p.speedKmh || 0,
+    });
+  }
+
   _toggleAudio() {
     this.audio.init();
     const muted = this.audio.toggleMute();
+    this.radio?.setMuted(muted);
     document.getElementById('btn-sound').textContent = muted ? '🔇' : '🔊';
   }
 
@@ -9003,7 +9095,17 @@ class InterlagosSim {
             isReplay: false,
           };
         }
+        // Monaco Tunnel Louis II acoustics (smooth 25 m entry/exit ramp between s = 1545 and 1974)
+        let tun = 0;
+        if (this.trackId === 'monaco') {
+          const ts = this.physics.trackS || 0;
+          if (ts > 1520 && ts < 2000) {
+            tun = Math.min(1, (ts - 1520) / 30, (2000 - ts) / 30);
+          }
+        }
+        this.audio.tunnelFactor = Math.max(0, tun);
         this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
+        this._tickTeamRadio(rawDt);
       }
       this.ai.syncVisuals(rawDt, this.simTime);
       if (this._mpActive && this.started) {

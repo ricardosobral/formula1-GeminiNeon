@@ -19,6 +19,27 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 Most recent work, newest first:
 
+00. **Visual polish, Team Radio, fictional studio logos & medium upgrades** (2026-12-21):
+    - Smaller broadcast driver name tags (`src/net/nameTags.js`, `SIZE 0.029`, subtle distance shrink, hugs car closer).
+    - Zero-draw-call car visual realism: dedicated one-shot PMREM studio softbox environment in `src/ui/garagePreview.js`,
+      slightly brighter `RoomEnvironment` in `carStudio.js`, baked sculptural ambient occlusion & dual-tone panel seams in
+      `getLiveryBodyTexture` (`src/car/carModel.js`), richer carbon-fibre twill clearcoat & scrubbed-rubber tyre roughness,
+      and richer gloss/satin sheen in `FINISHES` (still `metalness: 0`).
+    - 12 original fictional motorsport sponsor lockups added to Design Studio (`SPONSORS` in `customDesign.js` / `SPONSOR_ART`
+      in `teamDecals.js`: Solaris Cola, Veloce Oil, Kronos, Vortex Energy, Stratos Air, Aether Tech, Kinetik, Orbital Pay,
+      Zentex, CorsaZero, MagnaBank, Nordic Tel), plus `script` style and `hex`/`wave`/`flame` emblems; `api/designer.js`
+      steers brand requests toward original fictional sponsors (no near-identical knockoff spellings) and skips Google Search
+      for simple paint/colour tweaks.
+    - Context-aware **Team Radio** race engineer (`src/audio/teamRadio.js`, `#hud-radio` broadcast card, Garage Audio toggle
+      `Voice & Text / Subtitles Only / Off` + `Test Radio` button, synced via `settings.teamRadio`): Web Speech API voice
+      paired with procedural WebAudio dual-tone radio squelch beeps for starts, overtakes, pressure behind, overtake window,
+      tyre wear milestones, damage, purple sectors, warnings/penalties, pit exit, final lap, and finish.
+    - Monaco Tunnel Louis II acoustics (`createTunnelImpulse` + `tunnelSend` in `src/audio/f1Audio.js`, ramped `s = 1520..2000`).
+    - Spa forest capped at 3,200 instances on `IS_PHONE` (down from 6,600) with wider green palette & subtle lean/scale jitter.
+    - Compacted `#mp-overlay` at `max-height: 760px`, removed redundant `#ds-close-x` in Design Studio, added Safari/Firefox
+      auto-pause fallback on unexpected fullscreen exit, split `three`/`firebase` vendor chunks in `vite.config.js`, and added
+      `npm run check`.
+
 0. **Spa-Francorchamps added** (2026-12-21): road from OpenStreetMap (7,004 m), heights of road and land from
    EU-DEM (the first circuit with surveyed ground, `terrain` in its `TRACK_DEF`), start line, corner speeds, sectors,
    kerbs and run-off after an F1 26 lap (1:43.666), its own scenery (`src/scene/spaScenery.js`: spruce forest as one
@@ -103,8 +124,8 @@ Most recent work, newest first:
   its state was checked). (Engine-cover race number ink for custom designs now samples the actual painted body canvas in
   `getLiveryBodyTexture` so dark tails on pale bases get light ink.)
 - **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` could not be tested in headless windows (they reject
-  fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore Keyboard Lock (an automatic
-  `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
+  fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore Keyboard Lock, so `src/main.js` now
+  auto-pauses on unexpected `fullscreenchange` exit while actively driving when `navigator.keyboard.lock` is unavailable.
 - **Multiplayer redesign:** live Cloud Run connection (`GCP CLOUD RUN LIVE`) and waiting-room/setup layout were verified
   visually, but a full 2-player online race with the new `#mp-overlay` has not been driven end-to-end.
 - **Firestore rules** were deployed to `formula1-gemini-neon-rs` on 2026-12-21 (enabling other drivers' lap counts on the

@@ -561,6 +561,27 @@ function createCircuitImpulse(ctx) {
   return buf;
 }
 
+/** Enclosed concrete tunnel impulse response (0.46 s tail with tight wall flutter for Monaco's Tunnel Louis II). */
+function createTunnelImpulse(ctx) {
+  const sr = ctx.sampleRate;
+  const len = Math.floor(sr * 0.46);
+  const buf = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.pow(1 - t, 1.9);
+      let tap = (Math.random() * 2 - 1) * env * 0.34;
+      if (i === Math.floor(sr * (0.011 + ch * 0.0014))) tap += 0.62;
+      if (i === Math.floor(sr * (0.023 - ch * 0.0019))) tap += 0.48;
+      if (i === Math.floor(sr * (0.041 + ch * 0.0021))) tap += 0.34;
+      if (i === Math.floor(sr * (0.068 - ch * 0.0025))) tap += 0.22;
+      d[i] = tap;
+    }
+  }
+  return buf;
+}
+
 export const DEFAULT_AUDIO_MIX = {
   master: 0.90,
   engine: 0.60,
@@ -768,6 +789,14 @@ export class F1Audio {
     this.convolver.buffer = createCircuitImpulse(ctx);
     this.reverbSend.connect(this.convolver).connect(this.master);
 
+    // Enclosed tunnel acoustic send (ramped smoothly inside Monaco's Tunnel Louis II)
+    this.tunnelSend = ctx.createGain();
+    this.tunnelSend.gain.value = 0;
+    this.tunnelConvolver = ctx.createConvolver();
+    this.tunnelConvolver.buffer = createTunnelImpulse(ctx);
+    this.tunnelSend.connect(this.tunnelConvolver).connect(this.master);
+    this.tunnelFactor = 0;
+
     // 4-Band Parallel Acoustic Formant Cavity Filter Bank (Monocoque + Airbox + Inconel Exhaust + Sizzle)
     this.engIn = ctx.createGain();
     this.engIn.gain.value = 0.92;
@@ -799,6 +828,7 @@ export class F1Audio {
     this.engIn.connect(this.fExhaust).connect(this.gExhaust);
     this.gExhaust.connect(this.busEngine);
     (this.engineCamGain || this.engineWarmLp).connect(this.reverbSend);
+    (this.engineCamGain || this.engineWarmLp).connect(this.tunnelSend);
 
     // 4) Soft Upper Tailpipe Air Presence (gently rolled back from 0.11 -> 0.045 for warm smoothness!)
     this.fSizzle = ctx.createBiquadFilter();
@@ -1400,6 +1430,10 @@ export class F1Audio {
     // Exhaust warm mid-bark & spatial ambience (external TV mics capture rich tailpipe roar + stadium reflections!)
     this.gExhaust.gain.setTargetAtTime(isTrackside ? 0.72 : isChase ? 0.58 : 0.42, t, 0.04);
     this.reverbSend.gain.setTargetAtTime(reverbWet, t, 0.05);
+    if (this.tunnelSend) {
+      const tun = Math.max(0, Math.min(1, this.tunnelFactor || 0));
+      this.tunnelSend.gain.setTargetAtTime(tun * 0.68, t, 0.09);
+    }
     this.masterCeiling.frequency.setTargetAtTime(isTrackside ? 5200 : 8800, t, 0.06);
 
     // Feed sample-accurate AudioWorklet parameters (apply real Doppler pitch shift on external trackside TV cameras!)
