@@ -32,6 +32,20 @@ const PRESSURE_LINES = [
   (name, gap) => `${name}'s closing, ${gap} in your mirrors. Don't overdrive the braking zones, you've got the pace.`,
 ];
 
+const OVERTAKE_OPENERS = [
+  'Nice move!',
+  'Great overtake!',
+  'Clean pass!',
+  'Lovely move, mate!',
+  'Brilliant pass!',
+];
+
+const SECTOR_LINES = [
+  (n, s) => `Purple sector ${n}, ${s}. Great pace, keep it hooked up.`,
+  (n, s) => `Fastest sector ${n} of anyone — ${s}. Nice and smooth.`,
+  (n, s) => `Purple in sector ${n}, ${s}. Really strong through there.`,
+];
+
 function spokenDriver(code) {
   const key = String(code || '').toUpperCase().slice(0, 3);
   return DRIVER_NAMES[key] || key || 'the car ahead';
@@ -89,10 +103,13 @@ export class TeamRadio {
     this._lastSpokeAt = -999;
     this._lastByTopic = new Map();
     this._pressureIdx = 0;
+    this._overtakeIdx = 0;
+    this._sectorIdx = 0;
     this._cache = new Map(); // key -> AudioBuffer
     this._noiseBuf = null;
     this._chain = null;
     this._warnedUnavailable = false;
+    this._latestState = null;
     this.reset();
   }
 
@@ -132,32 +149,46 @@ export class TeamRadio {
     this._warnedWing = false;
     this._warnedFloor = false;
     const c = COMPOUND_NAMES[compound] || 'fresh tyres';
-    this.say(`Clean stop, mate — fresh ${c} on. Watch the cold fronts on the out-lap.`, { topic: 'pit', cooldown: 10, urgent: true, mood: 'calm' });
+    this.say(`Clean stop, mate — fresh ${c} on. Watch the cold fronts on the out-lap.`, {
+      topic: 'pit', cooldown: 10, urgent: true, mood: 'calm',
+      isStillValid: (s) => !s || (!s.inPit && (s.maxTireWear || 0) < 0.15 && !s.paused && !s.replay),
+    });
   }
 
   onPenalty(sec, reason) {
     const why = reason === 'collision' ? 'the contact' : 'track limits';
-    this.say(`Copy, ${sec} second penalty for ${why}. Forget it, heads down — we can pull the gap.`, { topic: 'penalty', cooldown: 6, urgent: true, mood: 'urgent' });
+    this.say(`Copy, ${sec} second penalty for ${why}. Forget it, heads down — we can pull the gap.`, {
+      topic: 'penalty', cooldown: 6, urgent: true, mood: 'urgent',
+      isStillValid: (s) => !s || (s.phase !== 'finished' && !s.paused && !s.replay),
+    });
   }
 
   onWarning(who) {
     const name = who && who !== 'ANOTHER CAR' ? spokenDriver(who) : 'that car';
-    this.say(`Careful with ${name}, mate — black and white warning. Next one costs us time.`, { topic: 'warn', cooldown: 10, urgent: true, mood: 'urgent' });
+    this.say(`Careful with ${name}, mate — black and white warning. Next one costs us time.`, {
+      topic: 'warn', cooldown: 10, urgent: true, mood: 'urgent',
+      isStillValid: (s) => !s || (s.phase !== 'finished' && !s.paused && !s.replay),
+    });
   }
 
   onSector(index, sec, isBest) {
     if (!isBest || !Number.isFinite(sec) || sec <= 0) return;
-    this.say(`Purple sector ${index + 1}! ${sec.toFixed(1)} — mega pace, keep it hooked up.`, { topic: 'sector', cooldown: 34, mood: 'excited' });
+    const dmgAtQueue = this._latestState?.damageSum || 0;
+    const fn = SECTOR_LINES[this._sectorIdx++ % SECTOR_LINES.length];
+    this.say(fn(index + 1, sec.toFixed(1)), {
+      topic: 'sector', cooldown: 34, mood: 'excited',
+      isStillValid: (s) => !s || (!s.paused && !s.replay && s.speedKmh > 55 && !s.spinning && (s.damageSum || 0) <= dmgAtQueue + 0.1),
+    });
   }
 
   onFinish(pos) {
     const p = Math.max(1, Math.round(pos || 1));
     if (p === 1) {
-      this.say('GET IN THERE! P1! Absolute mega drive mate, what a race!', { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'win' });
+      this.say('GET IN THERE! P1! What a drive mate, you’ve won the Grand Prix!', { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'win', maxAgeMs: 9000 });
     } else if (p <= 3) {
-      this.say(`Yes! Podium, P${p}! Brilliant drive today, well earned!`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'excited' });
+      this.say(`Yes! Podium, P${p}! Brilliant drive today, well earned!`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'excited', maxAgeMs: 9000 });
     } else {
-      this.say(`And that's the flag, P${p}. Solid shift out there, bring it home.`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'calm' });
+      this.say(`And that's the flag, P${p}. Solid shift out there, bring it home.`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'calm', maxAgeMs: 9000 });
     }
   }
 
@@ -416,26 +447,42 @@ export class TeamRadio {
     this._scheduleHide(Math.ceil((dur + 1.4) * 1000), true);
   }
 
-  async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm' } = {}) {
+  async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm', isStillValid = null, maxAgeMs = 5000 } = {}) {
     if (!text || this.mode === 'off') return { ok: false, statusText: 'Team radio is off' };
-    const now = performance.now() / 1000;
+    const queuedAtMs = performance.now();
+    const now = queuedAtMs / 1000;
     const globalGap = urgent ? 4.0 : 14.0;
     if (!force && now - this._lastSpokeAt < globalGap) return { ok: false };
     if (!force && now - (this._lastByTopic.get(topic) ?? -999) < cooldown) return { ok: false };
     if (this._speaking && !urgent && !force) return { ok: false };
+    if (!force && isStillValid && !isStillValid(this._latestState)) return { ok: false };
 
-    this._lastSpokeAt = now;
-    this._lastByTopic.set(topic, now);
     const seq = ++this._reqSeq;
     try { this._activeAbort?.abort(); } catch { /* ignore */ }
     this._activeAbort = null;
     this._stopAudio();
+
+    const commitCooldown = () => {
+      const tNow = performance.now() / 1000;
+      this._lastSpokeAt = tNow;
+      this._lastByTopic.set(topic, tNow);
+    };
+
+    const stillTrueNow = () => {
+      if (force) return true;
+      if (performance.now() - queuedAtMs > maxAgeMs) return false;
+      if (this._latestState && (this._latestState.paused || this._latestState.replay)) return false;
+      if (isStillValid && !isStillValid(this._latestState)) return false;
+      return true;
+    };
 
     const estMs = Math.max(2800, Math.min(6500, text.length * 56 + 1100));
     const ctx = this._getAudioCtx?.();
     const wantVoice = this.mode === 'on' && !this.muted && Boolean(ctx);
 
     if (!wantVoice) {
+      if (!stillTrueNow()) return { ok: false };
+      commitCooldown();
       this._showCard(text, tag);
       this._playBeep('in');
       this._scheduleHide(estMs, true);
@@ -455,7 +502,14 @@ export class TeamRadio {
         this._speaking = false;
         return { ok: false };
       }
+      // Re-verify AFTER the async TTS fetch completes so we never celebrate a move after a crash.
+      // (Note: _fetchVoiceBuffer already cached the WAV for instant reuse later.)
+      if (!stillTrueNow()) {
+        this._speaking = false;
+        return { ok: false, stale: true };
+      }
       if (res.buffer) {
+        commitCooldown();
         this._showCard(text, tag);
         this._playBufferThroughRadio(ctx, res.buffer);
         const via = res.source === 'cache' || res.source === 'server-cache' ? 'cached' : 'Gemini 3.8 TTS';
@@ -466,6 +520,7 @@ export class TeamRadio {
         console.warn('[TeamRadio] Gemini voice unavailable, showing subtitles only:', res.message);
       }
       this._speaking = false;
+      commitCooldown();
       this._showCard(text, tag);
       this._playBeep('in');
       this._scheduleHide(estMs, true);
@@ -476,7 +531,8 @@ export class TeamRadio {
     } catch (err) {
       if (seq !== this._reqSeq) return { ok: false };
       this._speaking = false;
-      if (err?.name === 'AbortError') return { ok: false };
+      if (err?.name === 'AbortError' || !stillTrueNow()) return { ok: false };
+      commitCooldown();
       this._showCard(text, tag);
       this._playBeep('in');
       this._scheduleHide(estMs, true);
@@ -488,6 +544,7 @@ export class TeamRadio {
 
   /** Periodic tick from the main loop (throttled via strict cooldowns). */
   update(dt, s) {
+    this._latestState = s || null;
     if (this.mode === 'off' || !s?.started || s.paused || s.replay) return;
     if (s.inPit) {
       this._wasInPit = true;
@@ -499,16 +556,23 @@ export class TeamRadio {
       return;
     }
 
+    const dmgNow = s.damageSum || 0;
     const parts = s.damageParts;
     if (parts) {
       if (!this._warnedWing && ((parts.wingL || 0) >= 0.35 || (parts.wingR || 0) >= 0.35)) {
         this._warnedWing = true;
-        this.say('Front wing damage mate — expect understeer in the fast stuff. Box to swap it.', { topic: 'dmg_wing', cooldown: 20, urgent: true, mood: 'urgent' });
+        this.say('Front wing damage mate — expect understeer in the fast stuff. Box to swap it.', {
+          topic: 'dmg_wing', cooldown: 20, urgent: true, mood: 'urgent',
+          isStillValid: (cur) => !cur || (!cur.inPit && ((cur.damageParts?.wingL || 0) >= 0.35 || (cur.damageParts?.wingR || 0) >= 0.35)),
+        });
         return;
       }
       if (!this._warnedFloor && (parts.floor || 0) >= 0.42) {
         this._warnedFloor = true;
-        this.say('We’ve got floor damage. Rear grip will drop off, be gentle on the exits.', { topic: 'dmg_floor', cooldown: 20, urgent: true, mood: 'urgent' });
+        this.say('We’ve got floor damage. Rear grip will drop off, be gentle on the exits.', {
+          topic: 'dmg_floor', cooldown: 20, urgent: true, mood: 'urgent',
+          isStillValid: (cur) => !cur || (!cur.inPit && (cur.damageParts?.floor || 0) >= 0.42),
+        });
         return;
       }
     }
@@ -517,16 +581,25 @@ export class TeamRadio {
     const comp = COMPOUND_NAMES[s.compound] || 'tyres';
     if (wear >= 0.84 && this._wearStage < 3) {
       this._wearStage = 3;
-      this.say('Box, box! Box this lap — tyres are done.', { topic: 'wear', cooldown: 15, urgent: true, mood: 'urgent' });
+      this.say('Box, box! Box this lap — tyres are done.', {
+        topic: 'wear', cooldown: 15, urgent: true, mood: 'urgent',
+        isStillValid: (cur) => !cur || (!cur.inPit && (cur.maxTireWear || 0) >= 0.80 && cur.phase !== 'finished'),
+      });
       return;
     } else if (wear >= 0.68 && this._wearStage < 2) {
       this._wearStage = 2;
       const wName = WHEEL_NAMES[s.worstWheelIdx ?? 0] || 'Tyres';
-      this.say(`${wName}'s starting to drop off — about thirty percent left. Pit window's open.`, { topic: 'wear', cooldown: 20, mood: 'calm' });
+      this.say(`${wName}'s starting to drop off — about thirty percent left. Pit window's open.`, {
+        topic: 'wear', cooldown: 20, mood: 'calm',
+        isStillValid: (cur) => !cur || (!cur.inPit && (cur.maxTireWear || 0) >= 0.64 && cur.phase !== 'finished'),
+      });
       return;
     } else if (wear >= 0.45 && this._wearStage < 1) {
       this._wearStage = 1;
-      this.say(`Tyres look good, around fifty-five percent left on these ${comp}.`, { topic: 'wear', cooldown: 20, mood: 'calm' });
+      this.say(`Tyres look good, around fifty-five percent left on these ${comp}.`, {
+        topic: 'wear', cooldown: 20, mood: 'calm',
+        isStillValid: (cur) => !cur || (!cur.inPit && (cur.maxTireWear || 0) >= 0.40 && cur.phase !== 'finished'),
+      });
       return;
     }
 
@@ -536,16 +609,24 @@ export class TeamRadio {
     if (!this._warnedStart && this._raceElapsed >= 1.8) {
       this._warnedStart = true;
       this._stablePos = s.pos;
-      if (s.totalLaps >= 3) {
-        this.say(`Good launch, mate. Keep it clean into Turn 1 — you're P${s.pos}.`, { topic: 'start', cooldown: 60, mood: 'pressure' });
+      if (s.totalLaps >= 3 && s.speedKmh > 60 && !s.spinning) {
+        const startPos = s.pos;
+        this.say(`Good launch, mate. Keep it clean into Turn 1 — you're P${startPos}.`, {
+          topic: 'start', cooldown: 60, mood: 'pressure',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos <= startPos + 1 && cur.speedKmh > 65 && !cur.spinning && (cur.damageSum || 0) <= dmgNow + 0.1,
+        });
       }
       return;
     }
 
     if (!this._warnedFinalLap && s.totalLaps >= 2 && s.displayLap >= s.totalLaps) {
       this._warnedFinalLap = true;
+      const snapPos = s.pos;
       const tail = s.behind && s.behind.gap < 2.5 ? `${spokenDriver(s.behind.code)}'s ${fmtGap(s.behind.gap)} behind — ` : '';
-      this.say(`Last lap! You're P${s.pos}. ${tail}Keep it on the black stuff and bring it home!`, { topic: 'final', cooldown: 60, urgent: true, mood: 'excited' });
+      this.say(`Last lap! You're P${snapPos}. ${tail}Keep it on the black stuff and bring it home!`, {
+        topic: 'final', cooldown: 60, urgent: true, mood: 'excited',
+        isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos,
+      });
       return;
     }
 
@@ -557,16 +638,24 @@ export class TeamRadio {
           this._pendingPosTime += dt;
           if (this._pendingPosTime >= 1.5) {
             const gained = s.pos < this._stablePos;
-            this._stablePos = s.pos;
+            const targetPos = s.pos;
+            this._stablePos = targetPos;
             this._pendingPos = null;
             this._pendingPosTime = 0;
             if (gained) {
+              const opener = OVERTAKE_OPENERS[this._overtakeIdx++ % OVERTAKE_OPENERS.length];
               const tail = s.ahead ? `Gap to ${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)}.` : 'You lead the Grand Prix!';
-              this.say(`Mega move! That's P${s.pos}. ${tail}`, { topic: 'pos', cooldown: 16, mood: 'excited' });
+              this.say(`${opener} That's P${targetPos}. ${tail}`, {
+                topic: 'pos', cooldown: 16, mood: 'excited',
+                isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos <= targetPos && cur.speedKmh > 60 && !cur.spinning && (cur.damageSum || 0) <= dmgNow + 0.1,
+              });
               return;
             } else {
               const tail = s.ahead ? `${spokenDriver(s.ahead.code)}'s ${fmtGap(s.ahead.gap)} ahead.` : 'Keep your head down.';
-              this.say(`Dropped to P${s.pos}, mate. Stay calm — ${tail}`, { topic: 'pos', cooldown: 18, mood: 'pressure' });
+              this.say(`Dropped to P${targetPos}, mate. Stay calm — ${tail}`, {
+                topic: 'pos', cooldown: 18, mood: 'pressure',
+                isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos >= targetPos,
+              });
               return;
             }
           }
@@ -584,8 +673,12 @@ export class TeamRadio {
       this._pressureTime += dt;
       if (this._pressureTime >= 3.5) {
         this._pressureTime = 0;
+        const code = s.behind.code;
         const fn = PRESSURE_LINES[this._pressureIdx++ % PRESSURE_LINES.length];
-        this.say(fn(spokenDriver(s.behind.code), fmtGap(s.behind.gap)), { topic: 'pressure', cooldown: 28, mood: 'pressure' });
+        this.say(fn(spokenDriver(code), fmtGap(s.behind.gap)), {
+          topic: 'pressure', cooldown: 28, mood: 'pressure',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.behind?.code === code && cur.behind.gap < 1.0 && cur.speedKmh > 55 && !cur.spinning,
+        });
         return;
       }
     } else {
@@ -596,7 +689,11 @@ export class TeamRadio {
       this._chaseTime += dt;
       if (this._chaseTime >= 3.5) {
         this._chaseTime = 0;
-        this.say(`You're ${fmtGap(s.ahead.gap)} off ${spokenDriver(s.ahead.code)}. Overtake mode's armed — push on the straight!`, { topic: 'chase', cooldown: 30, mood: 'excited' });
+        const code = s.ahead.code;
+        this.say(`You're ${fmtGap(s.ahead.gap)} off ${spokenDriver(code)}. Overtake mode's armed — push on the straight!`, {
+          topic: 'chase', cooldown: 30, mood: 'excited',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.ahead?.code === code && cur.ahead.gap < 1.3 && cur.overtakeAvailable && cur.speedKmh > 65 && !cur.spinning,
+        });
       }
     } else {
       this._chaseTime = Math.max(0, this._chaseTime - dt * 1.5);

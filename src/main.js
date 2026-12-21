@@ -7099,6 +7099,9 @@ class InterlagosSim {
         if (w > worstWear) { worstWear = w; worstWheelIdx = i; }
       }
     }
+    const dParts = p.damage?.parts || null;
+    const damageSum = dParts ? ((dParts.wingL || 0) + (dParts.wingR || 0) + (dParts.floor || 0) + (dParts.rear || 0)) : 0;
+    const spinning = Math.abs(p.yawRate || 0) > 1.8 || (p.speedKmh > 25 && (p.offWheelCount || 0) >= 4);
     this.radio.update(dt, {
       started: this.started,
       paused: this.paused,
@@ -7113,7 +7116,9 @@ class InterlagosSim {
       maxTireWear: p.maxTireWear || worstWear,
       worstWheelIdx,
       compound: p.setup?.compound || p.compound || 'soft',
-      damageParts: p.damage?.parts || null,
+      damageParts: dParts,
+      damageSum,
+      spinning,
       inPit: Boolean(this.pit && this.pit.phase && this.pit.phase !== 'none') || Boolean(r?.inPitLane),
       overtakeAvailable: Boolean(p.overtakeAvailable),
       ersEnergy: p.ersEnergy ?? 0,
