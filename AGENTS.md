@@ -13,7 +13,7 @@ F1 GeminiNeon is a browser Formula 1 game: Three.js r172, Vite 6, plain JavaScri
 everything (cars, circuits, textures, sounds) is generated in code; the one model file is the Senna helmet.
 
 - **Live game:** https://formula1-gemini-neon.vercel.app, deployed from `main`. The owner shares this link with friends.
-- **Live multiplayer server:** Google Cloud Run, running `server/` as of `74a8a6a`.
+- **Live multiplayer server:** Google Cloud Run, running `server/` as of `abc8584`.
 - **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco, Spa-Francorchamps.
 - **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
 
@@ -158,7 +158,7 @@ npm run build
   `--project`, the machine's default may differ. `deploy-gcp.sh` failed in December 2026 on an unknown `sandboxes` field.
   What worked: `gcloud builds submit ./server --tag <image>:<commit>`, then `gcloud run services replace` with the
   service's current settings and the new image. Keep the instance limit at 1: rooms live in memory. First check `/health`
-  for people online, since a new version ends running races. The revision before the current one is `00006-bvm`.
+  for people online, since a new version ends running races. The revision before the current one is `00007-xtj` (image `74a8a6a`).
 - Deploy the server before the game when the messages between them change, and let each cope with an older other side.
 
 ## Where to find things
