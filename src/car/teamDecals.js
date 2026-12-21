@@ -622,7 +622,7 @@ export function paintDecalSheet(design, liv, scale, plain, onAsyncDraw = null) {
     for (const [name, fx, fy, pw, ph] of [['coverL', 0.384, 0.453, 316, 179], ['coverR', 0.616, 0.453, 316, 179], ['frontPlate', 0.52, 0.235, 307, 180], ['rearPlate', 0.49, 0.5, 186, 116]]) {
       if (team?.[name]) continue;
       if (decals.cover && (name === 'coverL' || name === 'coverR')) continue;
-      at(name, (g, w, h) => { g.translate(w * fx, h * Math.max(fy, ph / 2 / h)); plain(g, pw, ph, name.startsWith('cover') ? liv.hexPrimary : liv.hexWing || liv.hexPrimary); });
+      at(name, (g, w, h) => { g.translate(w * fx, h * Math.max(fy, ph / 2 / h)); plain(g, pw, ph, name.startsWith('cover') ? liv.hexPrimary : liv.hexWing || liv.hexPrimary, name); });
     }
   }
   return c;

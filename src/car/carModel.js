@@ -2021,6 +2021,22 @@ fill([[0.262, 1215], [0.262, 1690], [0.216, 1655], [0.190, 1610], [0.170, 1540],
   }
 
   const tex = new THREE.CanvasTexture(c);
+  if (design === 'custom') {
+    // Sample the actual painted engine cover under the race number so a dark tail on a light base gets white ink (and vice versa).
+    const sideMap = getBodySideMap();
+    let sum = 0;
+    let count = 0;
+    for (const [sz, sy] of [[-0.70, 0.91], [-0.81, 0.91], [-0.92, 0.91]]) {
+      const uv = sideMap(sz, sy);
+      if (!uv) continue;
+      const px = Math.min(c.width - 1, Math.max(0, Math.round((((uv.u % 1) + 1) % 1) * (c.width - 1))));
+      const py = Math.min(c.height - 1, Math.max(0, Math.round(uv.v * (c.height - 1))));
+      const p = ctx.getImageData(px, py, 1, 1).data;
+      sum += 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+      count++;
+    }
+    if (count > 0) tex.userData.coverInk = (sum / count) > 153 ? '#12151b' : '#f4f6fa';
+  }
   tex.flipY = false; // v = 0 (NOSE!) stays at canvas y = 0!
   tex.wrapS = THREE.RepeatWrapping; // the body's texture coordinate round the section runs from -0.25 to 0.75
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2056,8 +2072,11 @@ function getDecalSheetTexture(liveryKey, liv) {
   if (_decalSheetCache.has(key)) return _decalSheetCache.get(key);
   // Teams with lettering all over get a sharp sheet; the others only carry their number, which needs far less
   const scale = (hasArtwork(design) || hasSponsors(liv) ? 1 : 0.5) * (IS_PHONE ? 0.5 : 1);
+  const customCoverInk = design === 'custom'
+    ? (_liveryTexCache.get(key) || getLiveryBodyTexture(liveryKey, liv))?.userData?.coverInk
+    : null;
   let tex = null;
-  const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint) => {
+  const c = paintDecalSheet(liveryKey === 'fia2026' ? '' : design, liv, Math.max(scale, 0.375), (ctx, w, h, paint, slotName) => {
     if (liveryKey === 'fia2026') {
       drawGlobeRoundel(ctx, h * 0.39, '#f4f6fa');
       return;
@@ -2065,7 +2084,7 @@ function getDecalSheetTexture(liveryKey, liv) {
     // dark figures on pale paint, white on the rest
     const n = parseInt(paint.slice(1), 16);
     const pale = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6;
-    ctx.fillStyle = liv.finInk || (pale ? '#12151b' : '#f4f6fa');
+    ctx.fillStyle = liv.finInk || (slotName?.startsWith('cover') && customCoverInk) || (pale ? '#12151b' : '#f4f6fa');
     ctx.font = `italic 900 ${Math.round(h * 0.725)}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

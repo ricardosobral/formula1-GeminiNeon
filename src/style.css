@@ -662,6 +662,9 @@ kbd {
   align-items: center;
   justify-content: space-between;
   margin-top: 8px;
+  padding: 4px 8px;
+  background: rgba(6, 9, 15, 0.60);
+  border-radius: 2px;
 }
 
 .lap-current {
@@ -695,6 +698,9 @@ kbd {
   letter-spacing: 0.7px;
   color: #cbd5e1;
   margin-top: 4px;
+  padding: 2px 7px;
+  background: rgba(6, 9, 15, 0.50);
+  border-radius: 2px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.75);
 }
 .best-row strong {
@@ -1071,8 +1077,10 @@ kbd {
   letter-spacing: 0.9px;
   color: rgba(248, 250, 252, 0.94);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98), 0 0 8px rgba(0, 0, 0, 0.78);
-  padding: 0 8px;
-  margin-top: 1px;
+  padding: 2px 8px;
+  margin-top: 2px;
+  background: rgba(6, 9, 15, 0.62);
+  border-radius: 2px;
 }
 
 .quick-btns {
@@ -2355,8 +2363,12 @@ kbd {
 .sl-tips {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 9px;
   color: var(--text-dim);
+}
+.sl-tips span {
+  white-space: nowrap;
 }
 
 .tp-grid {
@@ -6054,6 +6066,17 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 /* between the throttle stick and the dial */
 .touch-mode .tire-mini { left: auto; right: calc(50% + 150px * var(--ui-scale)); bottom: 8px; transform-origin: bottom right; }
 .touch-mode .hud-speedo-wrap { right: auto; left: 50%; bottom: 4px; transform-origin: bottom center; transform: translateX(-50%) scale(var(--ui-scale)); }
+/* In touch mode the centered dial sits directly over the 3D steering wheel LCD; use a solid matte backing so wheel digits do not bleed through. */
+.touch-mode .hud-speedo-wrap.cockpit-minimal {
+  opacity: 1;
+  background: rgba(6, 9, 15, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 2px;
+  padding: 4px 6px;
+}
+.touch-mode .hud-speedo-wrap.cockpit-minimal .speedo-dial-box::before {
+  display: none;
+}
 #game-stage.is-turned { transform: rotate(90deg); }
 .touch-mode, .touch-mode body { overscroll-behavior: none; }
 .touch-mode .gm-setup, .touch-mode .setup-drawer, .touch-mode .glass { -webkit-overflow-scrolling: touch; }

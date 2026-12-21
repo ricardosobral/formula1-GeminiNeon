@@ -330,10 +330,23 @@ export class GarageStudioPreview {
       cam.updateProjectionMatrix();
     }
     const cp = Math.cos(o.pitch);
+    const sp = Math.abs(Math.sin(o.pitch));
+    const cy = Math.abs(Math.cos(o.yaw));
+    const sy = Math.abs(Math.sin(o.yaw));
+    const tanV = Math.tan(THREE.MathUtils.degToRad(o.fov * 0.5));
+    const tanH = tanV * Math.max(0.25, cam.aspect);
+    // Keep the whole car (or helmet) inside narrow/square showroom canvases; use a steady radius while spinning so it does not zoom in/out.
+    const [hx, hy, hz, spinR, pad] = this.mode === 'helmet'
+      ? [0.16, 0.17, 0.20, 0.21, 1.25]
+      : [1.34, 0.70, 3.00, 3.05, 1.16];
+    const projX = o.spin ? spinR : (hx * cy + hz * sy);
+    const projY = (hx * sy + hz * cy) * sp + hy * Math.abs(cp);
+    const fitDist = pad * Math.max(projX / tanH, projY / tanV);
+    const dist = Math.max(o.dist, fitDist);
     cam.position.set(
-      o.target.x + Math.sin(o.yaw) * cp * o.dist,
-      o.target.y + Math.sin(o.pitch) * o.dist,
-      o.target.z + Math.cos(o.yaw) * cp * o.dist
+      o.target.x + Math.sin(o.yaw) * cp * dist,
+      o.target.y + Math.sin(o.pitch) * dist,
+      o.target.z + Math.cos(o.yaw) * cp * dist
     );
     cam.lookAt(o.target);
 

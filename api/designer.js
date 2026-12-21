@@ -591,7 +591,7 @@ export async function designerReply(body, { uid = null, devOpen = false } = {}) 
   });
 
   // level 2: strict answer shape, light thinking, and web search; level 1: without search; level 0: plain.
-  const ask = (level) => fetch(`${API}/${encodeURIComponent(MODEL)}:generateContent`, {
+  const ask = (level, timeoutMs) => fetch(`${API}/${encodeURIComponent(MODEL)}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -604,17 +604,31 @@ export async function designerReply(body, { uid = null, devOpen = false } = {}) 
         ...(level >= 1 ? { responseJsonSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
       },
     }),
-    signal: AbortSignal.timeout(level >= 2 ? 40_000 : 25_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const sorry = { status: 502, json: { error: 'api', message: 'The designer could not answer. Please try again.' } };
+  const timedOut = { status: 504, json: { error: 'timeout', message: 'The designer took too long to answer. Please try again.' } };
   const onlyDesign = { status: 200, json: { reply: 'I can only help with colours, shapes, and decals for your car. Tell me the look you are after.', design: current, notes: [], artRequests: [], clearDecals: [] } };
+  // Stay cleanly inside Vercel's 60s maxDuration even if a grounded attempt times out and falls back.
+  const deadline = Date.now() + 50_000;
   try {
     let r = null;
     for (const level of SEARCH ? [2, 1, 0] : [1, 0]) {
-      try { r = await ask(level); } catch (error) { if (level === 0) throw error; console.error('designer: level', level, 'failed,', error?.name); continue; }
+      const remMs = deadline - Date.now();
+      if (remMs < 4_000) return timedOut;
+      const capMs = level >= 2 ? 32_000 : 22_000;
+      try { r = await ask(level, Math.min(capMs, remMs)); } catch (error) {
+        if (level === 0) {
+          if (error?.name === 'TimeoutError') return timedOut;
+          throw error;
+        }
+        console.error('designer: level', level, 'failed,', error?.name);
+        continue;
+      }
       if (r.status !== 400) break;
       console.error('designer: level', level, 'refused,', (await r.text()).slice(0, 300));
     }
+    if (!r) return timedOut;
     if (r.status === 429) return { status: 429, json: { error: 'busy', message: 'The designer is busy. Try again in a moment.' } };
     if (r.status === 401 || r.status === 403) {
       console.error('designer: the API key was refused', r.status);

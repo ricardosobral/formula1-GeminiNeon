@@ -100,14 +100,15 @@ Most recent work, newest first:
   trademarked names were blocked silently before `284f066`; the prompt-hygiene + refusal-reason diagnostics fix in
   `284f066` is deployed live and ready for re-test by the owner. Still not tested: driving a saved Nano Banana car on
   track, on a phone, picture upload end-to-end, live window resize inside the studio, the team mate seen on track (only
-  its state was checked), and the number on the engine cover against a dark tail (it can be dark on dark).
+  its state was checked). (Engine-cover race number ink for custom designs now samples the actual painted body canvas in
+  `getLiveryBodyTexture` so dark tails on pale bases get light ink.)
 - **Fullscreen `Esc` lock:** `navigator.keyboard.lock(['Escape'])` could not be tested in headless windows (they reject
   fullscreen); needs manual verification in Chrome/Edge. Safari and Firefox ignore Keyboard Lock (an automatic
   `fullscreenchange` pause fallback was discussed as Option 2 but not requested yet).
 - **Multiplayer redesign:** live Cloud Run connection (`GCP CLOUD RUN LIVE`) and waiting-room/setup layout were verified
   visually, but a full 2-player online race with the new `#mp-overlay` has not been driven end-to-end.
-- **Firestore rules are not deployed.** `firestore.rules` is newer than the live rules; other drivers' lap counts on the
-  board need it. Posting a time while signed in has not been tested.
+- **Firestore rules** were deployed to `formula1-gemini-neon-rs` on 2026-12-21 (enabling other drivers' lap counts on the
+  board). Posting a time while signed in has still not been tested.
 - **Not tried by hand:** the warning before the first penalty, the 2 s corner-cut rule, the softer barrier contact, the
   new cockpit on a phone, AI name tags across a full race, and Lap 1 → Lap 2 without the Overtake toast. Bridges were
   checked by their numbers and two pictures, not by driving every circuit.
