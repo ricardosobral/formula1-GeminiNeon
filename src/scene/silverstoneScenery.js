@@ -10,7 +10,7 @@ const DARK = 0x2a313b;
 const GLASS = 0x3d5a78;
 
 /** Collects coloured pieces and merges them at the end. */
-class Pieces {
+export class Pieces {
   constructor() {
     this.list = [];
     this.m = new THREE.Matrix4();
@@ -55,7 +55,7 @@ class Pieces {
 }
 
 /** A spot beside the road: `lat` metres to the right of the centre line (negative is left), `up` above the road. */
-function spot(track, s, lat, up = 0) {
+export function spot(track, s, lat, up = 0) {
   const L = track.totalLength;
   const sp = track.sampleSmoothAtS(((s % L) + L) % L);
   return {

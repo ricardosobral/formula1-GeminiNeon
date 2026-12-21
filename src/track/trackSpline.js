@@ -963,7 +963,19 @@ export class TrackSpline {
 
     let y = base + hills;
     const scenery = this.theme?.scenery || 'interlagos';
-    if (scenery === 'silverstone') {
+    const land = this.def.terrain;
+    if (land) {
+      // A circuit with surveyed ground (`terrain` in its TRACK_DEF: a square grid of heights): the land is the real
+      // valley, eased into the road's own height close to it.
+      const gx = Math.max(0, Math.min(land.n - 1.001, (x - land.x0) / land.step));
+      const gz = Math.max(0, Math.min(land.n - 1.001, (z - land.z0) / land.step));
+      const ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz;
+      const h = land.heights, o = iz * land.n + ix;
+      const ground = (h[o] * (1 - fx) + h[o + 1] * fx) * (1 - fz) + (h[o + land.n] * (1 - fx) + h[o + land.n + 1] * fx) * fz;
+      // outside the surveyed square the last height carries on, with the gentle made-up hills on top
+      const outside = Math.max(land.x0 - x, x - (land.x0 + (land.n - 1) * land.step), land.z0 - z, z - (land.z0 + (land.n - 1) * land.step), 0);
+      y = nearestY * (1 - blend) + ground * blend + hills * 0.5 * smooth(0, 400, outside);
+    } else if (scenery === 'silverstone') {
       // Open Northamptonshire WWII airfield plain — gentler rolling English pasture outside the perimeter
       y = base + hills * 0.42;
     } else if (scenery === 'monza') {

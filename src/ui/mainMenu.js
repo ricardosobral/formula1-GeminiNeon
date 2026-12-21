@@ -18,7 +18,7 @@ function fmtLap(sec) {
 export function circuitLine(t) {
   const dir = t.direction === 'CW' ? 'Clockwise' : 'Anticlockwise';
   // These roads are drawn from OpenStreetMap, whose licence asks for a credit where players can see it
-  const credit = t.id === 'monaco' || t.id === 'monza' || t.id === 'silverstone' ? ' • Road © OpenStreetMap contributors' : '';
+  const credit = ['monaco', 'monza', 'silverstone', 'spa'].includes(t.id) ? ' • Road © OpenStreetMap contributors' : '';
   return `${t.lengthKm} • ${t.turns} turns • ${dir} • ${t.elevationDeltaM} m elevation${credit}`;
 }
 

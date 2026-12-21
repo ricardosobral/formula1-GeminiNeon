@@ -35,9 +35,15 @@ No file, mesh or texture from them is included. All lettering and emblems are dr
 Team and sponsor names and emblems are trademarks of their owners. This is an unofficial fan project, not connected
 with or endorsed by any of them.
 
-## Monaco's, Monza's and Silverstone's roads
+## Monaco's, Monza's, Silverstone's and Spa's roads
 
-The lines of the Monaco, Monza and Silverstone roads are based on map data from OpenStreetMap: **© OpenStreetMap contributors**, available under
+The lines of the Monaco, Monza, Silverstone and Spa-Francorchamps roads are based on map data from OpenStreetMap: **© OpenStreetMap contributors**, available under
 the Open Database Licence (ODbL), https://www.openstreetmap.org/copyright . They were smoothed and resampled; the
-results are the `SAMPLES` tables in `src/track/monacoData.js`, `src/track/monzaData.js` and `src/track/silverstoneData.js`. Heights, road widths, kerbs, walls and buildings are the game's own,
-made by eye from onboard videos.
+results are the `SAMPLES` tables in `src/track/monacoData.js`, `src/track/monzaData.js`, `src/track/silverstoneData.js` and `src/track/spaData.js`. Heights, road widths, kerbs, walls and buildings are the game's own,
+made by eye from onboard videos, except Spa's heights (below).
+
+## Spa-Francorchamps' heights
+
+The heights of Spa's road and of the land around it (`TERRAIN` in `src/track/spaData.js`) come from **EU-DEM v1.1**,
+produced using Copernicus data and information funded by the European Union, read through the Open Topo Data service
+(https://www.opentopodata.org). They were smoothed, and corrected by eye where trees, buildings and underpasses showed.

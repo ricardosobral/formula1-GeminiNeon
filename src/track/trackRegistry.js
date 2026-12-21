@@ -77,6 +77,21 @@ export const TRACK_CATALOG = [
     comingSoon: false,
     load: () => import('./monacoData.js').then((m) => m.TRACK_DEF || m.default),
   },
+  {
+    id: 'spa',
+    weather: 'afternoon',
+    shortName: 'SPA',
+    name: 'Circuit de Spa-Francorchamps',
+    gpName: 'BELGIAN GP',
+    country: 'Belgium',
+    flag: '🇧🇪',
+    lengthKm: '7.004 km',
+    turns: 19,
+    direction: 'CW',
+    elevationDeltaM: 102,
+    comingSoon: false,
+    load: () => import('./spaData.js').then((m) => m.TRACK_DEF || m.default),
+  },
 ];
 
 const _loadedCache = new Map();

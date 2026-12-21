@@ -8,7 +8,7 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
 
 ## Highlights
 
-- **5 Iconic Circuits:** **Interlagos** (São Paulo), **Imola**, **Silverstone**, **Monza**, and **Monaco** — smooth Catmull-Rom splines (with Monaco, Monza, and Silverstone derived from OpenStreetMap data), elevation profiles, kerbs, painted & gravel run-offs, animated pit complexes, dynamic racing line (`Off / Corners / Full`), and per-circuit weather (`Sun / Golden / Overcast`) with baked `2048×1024` HalfFloat HDR skies.
+- **6 Iconic Circuits:** **Interlagos** (São Paulo), **Imola**, **Silverstone**, **Monza**, **Monaco**, and **Spa-Francorchamps** — smooth Catmull-Rom splines (with Monaco, Monza, Silverstone, and Spa derived from OpenStreetMap data; Spa's hills from surveyed heights), elevation profiles, kerbs, painted & gravel run-offs, animated pit complexes, dynamic racing line (`Off / Corners / Full`), and per-circuit weather (`Sun / Golden / Overcast`) with baked `2048×1024` HalfFloat HDR skies.
 - **240 Hz Physics & 2026 FIA Regulations:**
   - Combined-slip Pacejka tire model (`C5 Soft / C4 Medium / C3 Hard`) with thermal windows, asymmetric per-wheel wear & grip cliff (`Off / 1× / 2×`), progressive 4-wheel slide feel, and **`Sim-Fun`** / **`Pro Sim`** handling modes.
   - **Active Aero (`Tab` / `/`):** Dual front + rear movable wing flaps openable on designated straights regardless of gap, auto-closing on braking or zone exit.

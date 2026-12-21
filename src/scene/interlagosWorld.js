@@ -19,6 +19,7 @@ import {
 } from './monacoScenery.js';
 import { buildMonacoBarriers } from './monacoCity.js';
 import { buildSilverstoneScenery } from './silverstoneScenery.js';
+import { buildSpaScenery } from './spaScenery.js';
 import {
   createMonzaArmcoTexture,
   buildCircuitCatchFences,
@@ -312,6 +313,7 @@ export function* worldSteps(track, tex) {
       : track.id === 'monza' ? 1922
       : track.id === 'silverstone' ? 1948
       : track.id === 'imola' ? 1953
+      : track.id === 'spa' ? 1921
       : 1940
   );
   const pitCfg = resolvePitConfig(track);
@@ -2173,6 +2175,7 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
         : track.id === 'monza' ? 'ITALIAN GP'
         : track.id === 'silverstone' ? 'BRITISH GP'
         : track.id === 'imola' ? 'IMOLA GP'
+        : track.id === 'spa' ? 'BELGIAN GP'
         : 'BRASIL GP',
       128,
       292
@@ -2941,6 +2944,11 @@ function* _buildTerrainLakesAndSkyline(world, track, tex) {
   if (scenery === 'monza') {
     yield;
     yield* buildMonzaScenery(world, track, { buildTrackRibbon, tex });
+    return;
+  }
+  if (scenery === 'spa') {
+    yield;
+    yield* buildSpaScenery(world, track);
     return;
   }
   if (scenery === 'monaco') {

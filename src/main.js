@@ -1916,6 +1916,30 @@ class InterlagosSim {
       api.teleport(2420, 102, -1.2);
       this.physics.setup.tcLevel = 0;
       api.simulate(0.68, { throttle: 1.0, brake: 0, steer: -0.78, ers: true });
+    } else if (shot === 'look' || shot === 'above') {
+      // A still view anywhere on any circuit, for checking scenery against reference pictures:
+      //   ?track=spa&shot=look&s=1000&cam=COCKPIT&v=280&lat=0     from the car at lap position s
+      //   ?track=spa&shot=above&s=1100&h=160&back=260&side=0      from the air, looking at the road at s
+      const q = new URLSearchParams(window.location.search);
+      const at = Number(q.get('s')) || 0;
+      api.start();
+      api.setPaused(true);
+      api.setWeather(q.get('w') || 'afternoon');
+      this.ai.setVisible(false);
+      api.teleport(at, Number(q.get('v')) || 200, Number(q.get('lat')) || 0);
+      if (shot === 'look') {
+        api.setCameraMode(q.get('cam') || 'COCKPIT');
+        if (q.get('hud') === '0') api.setHudVisible(false);
+      } else {
+        api.setHudVisible(false);
+        const sp = this.track.sampleAtS(at);
+        const h = Number(q.get('h')) || 160, back = Number(q.get('back')) || 260, side = Number(q.get('side')) || 0;
+        api.setCustomCamera(
+          [sp.x - sp.fx * back + sp.rx * side, sp.y + h, sp.z - sp.fz * back + sp.rz * side],
+          [sp.x, sp.y, sp.z],
+          Number(q.get('fov')) || 50
+        );
+      }
     } else if (shot === 'cockpit') {
       api.start();
       api.setPaused(true);
@@ -8649,7 +8673,8 @@ class InterlagosSim {
         const n = Math.round((g.index ? g.index.count : g.attributes.position?.count || 0) / 3) * (o.isInstancedMesh ? o.count : 1);
         tris += n; calls++; verts += g.attributes.position?.count || 0;
         if (o.castShadow) { shadowTris += n; shadowCalls++; }
-        const m = o.material;
+        const m = Array.isArray(o.material) ? o.material[0] : o.material;
+        if (!m) return;
         let par = o.parent, path = '';
         for (let k = 0; k < 3 && par && par !== root; k++, par = par.parent) path = (par.name || par.type) + '/' + path;
         list.push({ tris: n, shadow: o.castShadow, mat: `${m.type.replace('Mesh', '').replace('Material', '')} #${m.color ? m.color.getHexString() : ''}${m.map ? ' map' : ''}${m.transparent ? ' transp' : ''}`, name: o.name || '', path, visibleParent: true });

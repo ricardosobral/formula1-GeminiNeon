@@ -2,7 +2,7 @@
 
 Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
 has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
-sources. Last updated **2026-12-19**.
+sources. Last updated **2026-12-21**.
 
 **Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
 other personal details in it.
@@ -14,11 +14,15 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 - **Live game:** https://formula1-gemini-neon.vercel.app, deployed from `main`. The owner shares this link with friends.
 - **Live multiplayer server:** Google Cloud Run, running `server/` as of `74a8a6a`.
-- **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco.
+- **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco, Spa-Francorchamps (alone only; not in online rooms yet).
 - **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
 
 Most recent work, newest first:
 
+0. **Spa-Francorchamps added** (2026-12-21): road from OpenStreetMap (7,004 m), heights of road and land from
+   EU-DEM (the first circuit with surveyed ground, `terrain` in its `TRACK_DEF`), start line, corner speeds, sectors,
+   kerbs and run-off after an F1 26 lap (1:43.666), its own scenery (`src/scene/spaScenery.js`: spruce forest as one
+   instanced mesh, landmarks in one mesh). See "Spa" under Open items and under Circuits in the traps.
 1. Cockpit edge redone as a thin plate on a tighter opening with hand cut-outs;
    mirror glass visible, slim mirror stays; Silverstone's kerbs raised one step; the driver's hands rebuilt as one
    glove mesh in the driver's colour.
@@ -84,6 +88,13 @@ Most recent work, newest first:
 
 ### Open items
 
+- **Spa** follows a video of the F1 26 game, not a real onboard, and was checked by still pictures and the Node test
+  driver only: nobody has driven a lap, raced the rivals, made a pit stop or watched a replay there. Rivals' lap times
+  are worked out from their speed table (Legend about 102.5 s), not measured in a race. The car is flat through
+  Raidillon and Blanchimont at over 300 km/h where the video shows 272 and about 285. Not in online rooms: `'spa'` is
+  in the server's `ALLOWED_TRACKS` in the code, but the live server is older and the room menus do not offer it; add it
+  to `index.html` (`mp-track-pills`, `mp-room-track`) and `TRACK_LABELS` in `mpOverlay.js` after the server is deployed.
+  Not tried on a phone (the forest is 6,600 instances, about 260,000 triangles in one draw call).
 - **Design studio:** the two-stage **Team Designer → Nano Banana** pipeline was run live on Vercel with the owner's
   `GEMINI_API_KEY`: **Nano Banana 3** (`gemini-nano-banana-3`) and **Nano Banana 2** (`gemini-3.1-flash-image-preview`)
   both generated and applied decals cleanly onto the car (nose cone crest & sidepod logo). Character prompts containing
@@ -118,7 +129,7 @@ Most recent work, newest first:
   Firestore rules, each separately: approval for one is not approval for another, or for next time.
 - **Never use Sketchfab files, meshes or textures, or logo files.** Reference models are looked at, then rebuilt in code.
   Lettering and emblems are drawn in code.
-- OpenStreetMap must stay credited in `CREDITS.md` and in the menu's line for Monaco, Monza and Silverstone.
+- OpenStreetMap must stay credited in `CREDITS.md` and in the menu's line for Monaco, Monza, Silverstone and Spa.
 - Explain results in plain language, and say what was not tested.
 
 Preferences the owner has expressed:
@@ -330,6 +341,8 @@ car that was struck, which then applies it. Qualifying runs on the server's cloc
 and rivals; `rivalGrip` scales only the rivals' cornering), `racingLine`, `pavedVerge`. A run-off zone in `gravel` with
 `paint: '#colour'` is painted asphalt: drawn in that colour (all of them in one mesh) and driven like asphalt.
 `track.hasGravelAt` is true for both kinds (it moves the barriers back); `track.runoffZoneAt` returns the zone.
+`terrain` (Spa only so far): a square grid of surveyed heights, `{ x0, z0, step, n, heights }`, rows running south.
+`sampleTerrainElevation` then uses it for the land, eased into the road's height within 32 to 115 m of the road.
 
 ## Testing
 
@@ -354,7 +367,8 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   **remove it before committing**. `window.__INTERLAGOS__` is always there (cameras, weather, pause, start-up times).
 - Address options: `?track=monaco`, `?phone=0` or `1`, `?touch=1`, `?profile=1` (frame times), `?mp=ws://…`, `?join=CODE`,
   `?shot=…` for still scenes such as `grid_start`, `cockpit`, `pit_box_service`, `crash_debris`, `body_rest`, `race_finish`
-  (search `shot ===` in `src/main.js`).
+  (search `shot ===` in `src/main.js`). Two work on any circuit: `?track=spa&shot=look&s=1000&cam=COCKPIT&v=280` (from
+  the car at lap position `s`; `&hud=0` hides the display) and `&shot=above&s=1100&h=150&back=340` (from the air).
 - `car-studio.html` shows a car on its own.
 - For online work, run two windows against a local server.
 
@@ -500,6 +514,21 @@ swiftc tools/ai/webview-test.swift -o /tmp/webview-test
   seconds quicker than a good player.
 - `drive-lap.mjs` assumes the standard car's grip. With a `drive` setup that changes grip it brakes too late or too
   early; in Silverstone it runs wide at Club although the game's own test driver does not.
+- Spa: how it was made. The OpenStreetMap ways were chained in lap order, splined, smoothed (4 m), set to 7,004 m
+  and cut into 1000 samples; heights came from EU-DEM along the road and on an 80 m grid, base 355 m. The survey
+  shows trees, buildings and holes as ground, so five places were corrected by eye (see the head of `spaData.js`).
+  The video's speed read every 2 s and added up gives the distance at each frame; that placed the start line
+  (about 400 m before La Source's apex) and the sector points. The real pit lane leaves round the inside of La
+  Source; the game's runs along one straight, so it rejoins before the braking for La Source.
+- A stand set beside a chicane or hairpin can reach over the road that comes back past it (Spa's chicane stand
+  did, and the owner saw it). After adding stands, measure each against EVERY part of the road, not only its own.
+- The Node test driver's lap at pace 0.9 is about 8% over the reference lap on Silverstone and Monza (94.3 s and
+  86.3 s against 87.1 s and 79.9 s). Spa's setup was chosen to give the same (111 to 112 s against 103.7 s). Above
+  pace 0.97 it crashes at Les Combes; that is the driver, not the road.
+- Rivals' lap times can be worked out without a browser: make `Object.create(AIRivalManager.prototype)`, give it
+  `track` and `lineCurv = _computeRacingLineCurvature()`, and add up `_computeRealisticSpeedProfile` (Node needs
+  stand-ins for `window`, `document` and `localStorage` to import `aiAndGhost.js`). Silverstone's Legend comes out at
+  86.1 s where races gave 84 to 91 s.
 - To match another circuit to reality, follow Monaco and Monza: road line from OpenStreetMap, speeds and gears from an
   onboard video, then kerbs, walls and scenery. Check that a video really shows the circuit it is said to.
 
