@@ -217,6 +217,8 @@ function sanitizeConfig(raw = {}, prev = null) {
       ? 'British GP — Open Race'
       : trackId === 'imola'
       ? 'Imola GP — Open Race'
+      : trackId === 'spa'
+      ? 'Belgian GP — Open Race'
       : 'São Paulo GP — Open Race';
   const name = cleanText(raw.name, 40, base.name || defaultName);
   return {

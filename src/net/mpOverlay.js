@@ -29,6 +29,7 @@ const TRACK_LABELS = {
   silverstone: 'Silverstone',
   monza: 'Monza',
   monaco: 'Monaco',
+  spa: 'Spa',
 };
 
 const PARITY_LABELS = {
@@ -244,6 +245,8 @@ export class MultiplayerOverlay {
                 ? 'British GP — Open Race'
                 : val === 'imola'
                 ? 'Imola GP — Open Race'
+                : val === 'spa'
+                ? 'Belgian GP — Open Race'
                 : 'São Paulo GP — Open Race';
             nm.value = def;
             this.createDraft.name = def;

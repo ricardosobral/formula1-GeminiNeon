@@ -14,7 +14,7 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 
 - **Live game:** https://formula1-gemini-neon.vercel.app, deployed from `main`. The owner shares this link with friends.
 - **Live multiplayer server:** Google Cloud Run, running `server/` as of `74a8a6a`.
-- **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco, Spa-Francorchamps (alone only; not in online rooms yet).
+- **Circuits:** Interlagos, Imola, Silverstone, Monza, Monaco, Spa-Francorchamps.
 - **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
 
 Most recent work, newest first:
@@ -91,9 +91,8 @@ Most recent work, newest first:
 - **Spa** follows a video of the F1 26 game, not a real onboard, and was checked by still pictures and the Node test
   driver only: nobody has driven a lap, raced the rivals, made a pit stop or watched a replay there. Rivals' lap times
   are worked out from their speed table (Legend about 102.5 s), not measured in a race. The car is flat through
-  Raidillon and Blanchimont at over 300 km/h where the video shows 272 and about 285. Not in online rooms: `'spa'` is
-  in the server's `ALLOWED_TRACKS` in the code, but the live server is older and the room menus do not offer it; add it
-  to `index.html` (`mp-track-pills`, `mp-room-track`) and `TRACK_LABELS` in `mpOverlay.js` after the server is deployed.
+  Raidillon and Blanchimont at over 300 km/h where the video shows 272 and about 285. Online: the server and the room menus offer Spa since 2026-12-21;
+  a room on Spa was opened on the server, but no online race has been driven there.
   Not tried on a phone (the forest is 6,600 instances, about 260,000 triangles in one draw call).
 - **Design studio:** the two-stage **Team Designer → Nano Banana** pipeline was run live on Vercel with the owner's
   `GEMINI_API_KEY`: **Nano Banana 3** (`gemini-nano-banana-3`) and **Nano Banana 2** (`gemini-3.1-flash-image-preview`)
