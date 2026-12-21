@@ -12,7 +12,11 @@
  */
 
 const STORAGE_KEY = 'f1_gn_team_radio_v1';
+const CHATTER_KEY = 'f1_gn_team_radio_chatter_v1';
 const VALID_MODES = new Set(['on', 'sub', 'off']);
+const VALID_CHATTER = new Set(['none', 'min', 'med', 'high']);
+// Topics allowed at the "bare minimum" chatter level (essential safety, race-control & finish calls only).
+const MIN_TOPICS = new Set(['dmg_wing', 'dmg_floor', 'wear_crit', 'penalty', 'warn', 'final', 'finish', 'test']);
 const WHEEL_NAMES = ['Front-left', 'Front-right', 'Rear-left', 'Rear-right'];
 const COMPOUND_NAMES = { soft: 'softs', medium: 'mediums', hard: 'hards' };
 const CACHE_MAX = 48;
@@ -86,9 +90,12 @@ export class TeamRadio {
     this._getIdToken = getIdToken;
     this._setDucking = setDucking;
     this.mode = 'on'; // 'on' | 'sub' | 'off'
+    this.chatter = 'med'; // 'none' | 'min' | 'med' | 'high'
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (VALID_MODES.has(saved)) this.mode = saved;
+      const savedChatter = localStorage.getItem(CHATTER_KEY);
+      if (VALID_CHATTER.has(savedChatter)) this.chatter = savedChatter;
     } catch { /* ignore */ }
     this.muted = false;
     this._el = document.getElementById('hud-radio');
@@ -121,6 +128,14 @@ export class TeamRadio {
     return next;
   }
 
+  setChatter(level) {
+    const next = VALID_CHATTER.has(level) ? level : 'med';
+    this.chatter = next;
+    try { localStorage.setItem(CHATTER_KEY, next); } catch { /* ignore */ }
+    if (next === 'none') this.cancel();
+    return next;
+  }
+
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.muted) this._stopAudio();
@@ -139,9 +154,12 @@ export class TeamRadio {
     this._warnedWing = false;
     this._warnedFloor = false;
     this._warnedFinalLap = false;
+    this._warnedTwoToGo = false;
+    this._warnedHalfway = false;
     this._warnedStart = false;
     this._wasInPit = false;
     this._raceElapsed = 0;
+    this._fullErsTime = 0;
   }
 
   onPitExit(compound = 'soft') {
@@ -449,11 +467,16 @@ export class TeamRadio {
 
   async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm', isStillValid = null, maxAgeMs = 5000 } = {}) {
     if (!text || this.mode === 'off') return { ok: false, statusText: 'Team radio is off' };
+    if (!force && this.chatter === 'none') return { ok: false };
+    if (!force && this.chatter === 'min' && !MIN_TOPICS.has(topic)) return { ok: false };
     const queuedAtMs = performance.now();
     const now = queuedAtMs / 1000;
-    const globalGap = urgent ? 4.0 : 14.0;
+    const isHigh = this.chatter === 'high';
+    const isMin = this.chatter === 'min';
+    const globalGap = urgent ? (isHigh ? 2.8 : 4.0) : (isHigh ? 7.5 : isMin ? 22.0 : 14.0);
+    const effCooldown = isHigh ? cooldown * 0.55 : isMin ? cooldown * 1.35 : cooldown;
     if (!force && now - this._lastSpokeAt < globalGap) return { ok: false };
-    if (!force && now - (this._lastByTopic.get(topic) ?? -999) < cooldown) return { ok: false };
+    if (!force && now - (this._lastByTopic.get(topic) ?? -999) < effCooldown) return { ok: false };
     if (this._speaking && !urgent && !force) return { ok: false };
     if (!force && isStillValid && !isStillValid(this._latestState)) return { ok: false };
 
@@ -545,7 +568,7 @@ export class TeamRadio {
   /** Periodic tick from the main loop (throttled via strict cooldowns). */
   update(dt, s) {
     this._latestState = s || null;
-    if (this.mode === 'off' || !s?.started || s.paused || s.replay) return;
+    if (this.mode === 'off' || this.chatter === 'none' || !s?.started || s.paused || s.replay) return;
     if (s.inPit) {
       this._wasInPit = true;
       return;
@@ -582,7 +605,7 @@ export class TeamRadio {
     if (wear >= 0.84 && this._wearStage < 3) {
       this._wearStage = 3;
       this.say('Box, box! Box this lap — tyres are done.', {
-        topic: 'wear', cooldown: 15, urgent: true, mood: 'urgent',
+        topic: 'wear_crit', cooldown: 15, urgent: true, mood: 'urgent',
         isStillValid: (cur) => !cur || (!cur.inPit && (cur.maxTireWear || 0) >= 0.80 && cur.phase !== 'finished'),
       });
       return;
@@ -669,9 +692,10 @@ export class TeamRadio {
       }
     }
 
+    const holdSec = this.chatter === 'high' ? 2.0 : 3.5;
     if (this._raceElapsed > 10.0 && s.behind && s.behind.gap < 0.65 && s.speedKmh > 60) {
       this._pressureTime += dt;
-      if (this._pressureTime >= 3.5) {
+      if (this._pressureTime >= holdSec) {
         this._pressureTime = 0;
         const code = s.behind.code;
         const fn = PRESSURE_LINES[this._pressureIdx++ % PRESSURE_LINES.length];
@@ -687,16 +711,62 @@ export class TeamRadio {
 
     if (this._raceElapsed > 12.0 && s.ahead && s.ahead.gap < 0.95 && s.overtakeAvailable && (s.ersEnergy ?? 0) > 0.25 && s.speedKmh > 80) {
       this._chaseTime += dt;
-      if (this._chaseTime >= 3.5) {
+      if (this._chaseTime >= holdSec) {
         this._chaseTime = 0;
         const code = s.ahead.code;
         this.say(`You're ${fmtGap(s.ahead.gap)} off ${spokenDriver(code)}. Overtake mode's armed — push on the straight!`, {
           topic: 'chase', cooldown: 30, mood: 'excited',
           isStillValid: (cur) => cur && cur.phase === 'racing' && cur.ahead?.code === code && cur.ahead.gap < 1.3 && cur.overtakeAvailable && cur.speedKmh > 65 && !cur.spinning,
         });
+        return;
       }
     } else {
       this._chaseTime = Math.max(0, this._chaseTime - dt * 1.5);
+    }
+
+    // Extra lively callouts when set to "Very Talkative"
+    if (this.chatter === 'high') {
+      if (!this._warnedTwoToGo && s.totalLaps >= 4 && s.displayLap === s.totalLaps - 1) {
+        this._warnedTwoToGo = true;
+        const snapPos = s.pos;
+        this.say(`Two laps to go mate, currently P${snapPos}. Keep your rhythm.`, {
+          topic: 'lapcount', cooldown: 40, mood: 'calm',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && !cur.spinning,
+        });
+        return;
+      }
+      if (!this._warnedHalfway && s.totalLaps >= 6 && s.displayLap === Math.ceil(s.totalLaps / 2)) {
+        this._warnedHalfway = true;
+        const snapPos = s.pos;
+        this.say(`Halfway home, P${snapPos}. Looking steady out there.`, {
+          topic: 'halfway', cooldown: 60, mood: 'calm',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && !cur.spinning,
+        });
+        return;
+      }
+      if ((s.ersEnergy ?? 0) >= 0.92 && s.speedKmh > 120 && !s.spinning) {
+        this._fullErsTime += dt;
+        if (this._fullErsTime >= 4.0) {
+          this._fullErsTime = 0;
+          this.say('Battery is nearly full mate — feel free to use some boost on the next straight.', {
+            topic: 'ers', cooldown: 38, mood: 'calm',
+            isStillValid: (cur) => cur && cur.phase === 'racing' && (cur.ersEnergy ?? 0) >= 0.78 && !cur.spinning,
+          });
+          return;
+        }
+      } else {
+        this._fullErsTime = Math.max(0, this._fullErsTime - dt * 1.5);
+      }
+      // Periodic gap & pace check-in when racing cleanly
+      if (this._raceElapsed > 18.0 && s.speedKmh > 80 && !s.spinning) {
+        const snapPos = s.pos;
+        const aheadStr = s.ahead ? `${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)} ahead` : 'you are leading';
+        const behindStr = s.behind ? `, ${spokenDriver(s.behind.code)} ${fmtGap(s.behind.gap)} behind` : '';
+        this.say(`Quick update: P${snapPos}, ${aheadStr}${behindStr}. Keep it clean.`, {
+          topic: 'checkin', cooldown: 40, mood: 'calm',
+          isStillValid: (cur) => cur && cur.phase === 'racing' && cur.pos === snapPos && cur.speedKmh > 65 && !cur.spinning,
+        });
+      }
     }
   }
 }

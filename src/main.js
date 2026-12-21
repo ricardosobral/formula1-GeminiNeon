@@ -179,9 +179,11 @@ const DEFAULT_SETTINGS = {
   frontWingPct: 45, brakeBiasPct: 58, arbFrontPct: 54, diffLockPct: 60, steerSensPct: 100, tcLevel: 1, absLevel: 1, gearbox: 'hybrid',
   engineSound: 'deep',
   teamRadio: 'on',
+  radioChatter: 'med',
 };
 const DAMAGE_ROWS = ['menu-damage'];
 
+const TRACK_LIMIT_GAIN_MIN = 0.10; // only count an off-track excursion when it is > 0.10 s faster than a fair legal line
 const CUT_GAIN_LIMIT = 2.0; // seconds gained by leaving the road that cost 5 seconds on the spot
 const CAMERA_MODES = ['T-CAM', 'T-CAM HI', 'COCKPIT', 'CHASE', 'NOSE', 'TRACKSIDE'];
 const REPLAY_CAMS = ['tv', 'heli', 'low', 'tcam', 'chase'];
@@ -3388,6 +3390,12 @@ class InterlagosSim {
       this._scheduleCloudSettings();
     });
     this._syncPillGroup('setup-radio', this.radio.mode);
+    this._bindPillGroup('setup-radio-chatter', (val) => {
+      const next = this.radio.setChatter(val);
+      this._syncPillGroup('setup-radio-chatter', next);
+      this._scheduleCloudSettings();
+    });
+    this._syncPillGroup('setup-radio-chatter', this.radio.chatter);
     document.getElementById('btn-test-radio')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-test-radio');
       const statusEl = document.getElementById('radio-status');
@@ -3677,10 +3685,11 @@ class InterlagosSim {
   }
 
   /** Apply a track-limits call: race = 3 warnings then +5 s each; any other session = current lap deleted. */
-  _issueTrackLimits(corner, isCornerCut) {
+  _issueTrackLimits(corner, isCornerCut, gainedSec = 0) {
     const r = this.race;
     const cName = corner?.short || (corner?.dir && corner.dir !== 'S' ? corner.id : '');
     const cTag = cName ? ` ${cName}` : '';
+    const gainTag = gainedSec > 0 ? ` (+${gainedSec.toFixed(2)}s)` : '';
     const what = isCornerCut ? 'CORNER CUT' : 'TRACK LIMITS';
     if (r.isRace && r.phase === 'racing') {
       r.trackLimitWarnings = (r.trackLimitWarnings || 0) + 1;
@@ -3688,20 +3697,20 @@ class InterlagosSim {
       // Whatever the call costs in the race, a lap with one is no fastest lap (also with penalties off)
       const gone = this._deleteLapTime() ? ' · LAP TIME DELETED' : '';
       if (r.trackLimitWarnings <= 2) {
-        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what} ${r.trackLimitWarnings}/3${cTag}` });
-        this.hud.showToast(`⚠ ${what} WARNING (${r.trackLimitWarnings}/3)${gone}`, 2.6);
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what} ${r.trackLimitWarnings}/3${cTag}${gainTag}` });
+        this.hud.showToast(`⚠ ${what} WARNING (${r.trackLimitWarnings}/3)${gainTag}${gone}`, 2.6);
       } else if (r.trackLimitWarnings === 3) {
-        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}` });
-        this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)${gone}`, 2.8);
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⬛⬜ B&W FLAG (3/3)${cTag}${gainTag}` });
+        this.hud.showToast(`⬛⬜ BLACK & WHITE FLAG — FINAL ${what} WARNING (3/3)${gainTag}${gone}`, 2.8);
       } else if (this._penaltyLevel() === 'off') {
-        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what}${cTag}` });
-        this.hud.showToast(`⚠ ${what}${cTag}${gone}`, 2.4);
+        r.events.push({ lap: r.displayLap, kind: 'warn', text: `⚠ ${what}${cTag}${gainTag}` });
+        this.hud.showToast(`⚠ ${what}${cTag}${gainTag}${gone}`, 2.4);
       } else {
-        this._givePenalty(5, 'limits', null, `${what}${cTag}`);
+        this._givePenalty(5, 'limits', null, `${what}${cTag}${gainTag}`);
       }
     } else if (!r.isRace && this._deleteLapTime()) {
       // Track Day and Time Trial: the lap no longer counts as a personal best
-      this.hud.showToast(`⚠ ${what}${cTag} — LAP TIME DELETED`, 2.4);
+      this.hud.showToast(`⚠ ${what}${cTag}${gainTag} — LAP TIME DELETED`, 2.4);
     }
   }
 
@@ -4663,11 +4672,12 @@ class InterlagosSim {
     }
     r.wasInDrsZone = inZone;
 
-    // Fair FIA Track-Limits Stewarding:
-    // - +42 cm (+0.42 m) generous tire-width & white-line margin beyond asphalt/kerb edge on BOTH sides
-    // - 0.24s sustained dwell (0.36s for outside exits) so kerb bounces never false-trigger
-    // - Forgives being forced off-track within 4.2s of car-to-car contact
-    // - Forgives running wide to the outside when braking, lifting, sliding, or losing speed (no lasting advantage!)
+    // Fair FIA Track-Limits Stewarding (lasting-advantage based):
+    // - +46 cm generous tire-width & white-line margin beyond asphalt/kerb edge on BOTH sides
+    // - Waits until rejoin and compares total time across the stretch against a fair legal reference line;
+    //   only counts when the off-track route is faster by more than TRACK_LIMIT_GAIN_MIN (0.10 s)
+    // - Blatant cuts gaining > CUT_GAIN_LIMIT (2.0 s) still receive an immediate +5 s penalty (without double-counting)
+    // - Forgives being forced off-track within 4.2 s of car-to-car contact, or spinning / losing time
     r.recentContactGrace = Math.max(0, (r.recentContactGrace || 0) - dt);
     const TRACK_LIMIT_MARGIN_M = 0.46;
     // Geometric test on ALL surfaces: paved run-off, escape roads and chevron aprons are outside track limits too
@@ -4718,43 +4728,42 @@ class InterlagosSim {
       if (ex.time > 14 || (ds > 500 && ds < totalLenTL - 60)) {
         r.excursion = null; // reset / teleport / long recovery drive -> nothing to judge
       } else if (ex.onTimer >= 0.45) {
-        // Back on track for good. Two ways to gain from leaving the track:
-        //  (a) a shorter route (inside of a bend), or
-        //  (b) a faster route (straight across a chicane without slowing for it) — judged against the time
-        //      this driver could realistically have done on the real track for the same stretch.
+        // Back on track for good: judge the WHOLE off-track stretch by whether it actually gained time
+        // (> TRACK_LIMIT_GAIN_MIN = 0.10 s) compared to a fair legal reference line over the same distance.
         r.excursion = null;
-        const inRange = ds > 15 && ds < 500 && ex.time >= 0.3 && !ex.contact;
-        const judgeable = inRange && !ex.flagged;
+        const inRange = ds > 10 && ds < 500 && ex.time >= 0.25 && !ex.contact;
         const lostIt = ex.spun || ex.minSpeed < 8;
-        // A cut that gained more than 2 seconds costs 5 seconds at once, whatever the count of warnings stands at
-        // (straight on at Monza's first chicane, or across the harbour chicane in Monaco). The gain is the time this
-        // driver would have needed on the road for the same stretch, less the time taken. For that the driver is
-        // taken to be at most 15% slower than a Pro rival, so a slow best lap cannot turn a small gain into a big one.
-        if (inRange && !lostIt && r.isRace && r.phase === 'racing' && this._penaltyLevel() !== 'off') {
-          const fairT = this._refSectionTime(ex.s0, ds, 'pro') * Math.min(1.15, this._playerPaceFactor());
-          const gained = fairT - ex.time;
-          if (fairT > 0 && gained > CUT_GAIN_LIMIT) {
-            const c = this.track.getCornerAtS(ex.s0 + ds * 0.5);
-            const where = c?.short || (c?.dir && c.dir !== 'S' ? c.id : '');
-            this._deleteLapTime();
-            this._givePenalty(5, 'limits', null, `CORNER CUT${where ? ` ${where}` : ''}, GAINED ${gained.toFixed(1)}s`);
-          }
+        const penLvl = this._penaltyLevel();
+        // Cap the pace scaling tightly (1.05 on low/off, 1.12 on high) so a slower driver's personal best
+        // cannot make a harmless, time-losing run-off look "faster" than the legal route.
+        const paceCap = penLvl === 'high' ? 1.12 : 1.05;
+        const fairT = inRange && !lostIt
+          ? this._refSectionTime(ex.s0, ds, 'pro') * Math.min(paceCap, this._playerPaceFactor())
+          : 0;
+        const gained = fairT > 0 ? fairT - ex.time : 0;
+        let instantPenalized = false;
+        // A cut that gained more than 2 seconds costs 5 seconds at once, whatever the count of warnings stands at.
+        if (inRange && !lostIt && r.isRace && r.phase === 'racing' && penLvl !== 'off' && gained > CUT_GAIN_LIMIT) {
+          const c = this.track.getCornerAtS(ex.s0 + ds * 0.5);
+          const where = c?.short || (c?.dir && c.dir !== 'S' ? c.id : '');
+          this._deleteLapTime();
+          this._givePenalty(5, 'limits', null, `CORNER CUT${where ? ` ${where}` : ''}, GAINED ${gained.toFixed(1)}s`);
+          instantPenalized = true;
+          r.offTrackCooldown = 4.2;
         }
-        if (judgeable && !lostIt) {
+        if (inRange && !ex.flagged && !instantPenalized && !lostIt) {
           const saved = ds - ex.path;
-          const shorter = saved >= Math.max(3.0, ds * 0.06);
-          const refT = this._refSectionTime(ex.s0, ds, 'pro') * this._playerPaceFactor();
-          const faster = refT > 0 && ex.time < refT * 0.97;
-          // Designated escape road (Monza T1 slalom boards): legal to use, only an offence if it was
-          // quicker than a front-running car going through the chicane properly.
+          const shorter = saved >= Math.max(2.5, ds * 0.05);
+          // Designated escape road (Monza T1 slalom boards): legal to use unless > 0.10 s quicker than a Legend lap.
           const onEscapeRoad = isInMonzaOpenChicane(this.track, ex.s0) && ex.side < 0;
-          const punish = onEscapeRoad ? ex.time < this._refSectionTime(ex.s0, ds, 'legend') : (shorter || faster);
+          const effGain = onEscapeRoad ? (this._refSectionTime(ex.s0, ds, 'legend') - ex.time) : gained;
+          const punish = effGain > TRACK_LIMIT_GAIN_MIN;
           const corner = this.track.getCornerAtS(ex.s0 + ds * 0.5);
           if (punish && r.offTrackCooldown <= 0) {
             r.offTrackCooldown = 4.2;
-            this._issueTrackLimits(corner, shorter || corner?.dir !== 'S');
-          } else if (!punish && ds > 25 && ex.time >= 0.6) {
-            // Seen by the stewards, but it cost time rather than gained it
+            this._issueTrackLimits(corner, shorter || corner?.dir !== 'S', effGain);
+          } else if (!punish && ds > 30 && ex.time >= 0.7 && r.offTrackCooldown <= 0) {
+            // Seen by the stewards, but it cost time rather than gained > 0.10 s
             this.hud.showToast('🟢 OFF TRACK — NO ADVANTAGE GAINED, NO ACTION', 1.8);
           }
         }
@@ -4767,6 +4776,8 @@ class InterlagosSim {
       }
       r.offTrackTime += dt;
 
+      // Show a reassuring toast when shoved off-track in car-to-car contact;
+      // actual track-limits warnings wait for rejoin above so we never punish a slow off-track trip.
       if (r.recentContactGrace > 0) {
         if (!r.contactGraceAnnounced && r.offTrackTime >= 0.25 && r.isRace && r.phase === 'racing') {
           r.contactGraceAnnounced = true;
@@ -4775,21 +4786,6 @@ class InterlagosSim {
           const tag = corner?.short ? ` (${corner.short})` : '';
           r.events.push({ lap: r.displayLap, kind: 'good', text: `🟢 FORCED WIDE — NO PENALTY${tag}` });
           this.hud.showToast('🟢 NO PENALTY — FORCED WIDE IN CONTACT', 2.2);
-        }
-      } else if (r.offTrackCooldown <= 0) {
-        const corner = this.track.getCornerAtS(p.trackS);
-        const isInsideCut = (corner.dir === 'L' && p.trackLat < 0) || (corner.dir === 'R' && p.trackLat > 0);
-        const isSlowing = p.speed < r.offTrackEntrySpeed - 1.5 || p.brake > 0.14;
-        const isSliding = Math.abs(p.beta) > 0.18 || Math.abs(p.yawRate) > 0.90;
-
-        const gainedOrCut = isInsideCut
-          ? (r.offTrackTime >= 0.24 && p.throttle >= 0.28 && p.brake < 0.24 && !isSliding)
-          : (r.offTrackTime >= 0.36 && !isSlowing && !isSliding && p.throttle >= 0.65 && p.speed >= r.offTrackEntrySpeed - 0.6);
-
-        if (gainedOrCut) {
-          r.offTrackCooldown = 4.2;
-          if (r.excursion) r.excursion.flagged = true; // already dealt with, no second call at rejoin
-          this._issueTrackLimits(corner, false);
         }
       }
     } else {
@@ -5677,6 +5673,7 @@ class InterlagosSim {
       gearbox: s.gearbox,
       engineSound: this.audio?.profile || 'deep',
       teamRadio: this.radio?.mode || 'on',
+      radioChatter: this.radio?.chatter || 'med',
       audioVolumes: this.audio ? this.audio.getVolumes() : {},
     };
   }
@@ -6085,6 +6082,10 @@ class InterlagosSim {
       if (d.teamRadio && this.radio) {
         const nextRadio = this.radio.setMode(d.teamRadio);
         this._syncPillGroup('setup-radio', nextRadio);
+      }
+      if (d.radioChatter && this.radio) {
+        const nextChatter = this.radio.setChatter(d.radioChatter);
+        this._syncPillGroup('setup-radio-chatter', nextChatter);
       }
       if (d.audioVolumes && typeof d.audioVolumes === 'object') {
         for (const [ch, val] of Object.entries(d.audioVolumes)) {
@@ -7065,7 +7066,7 @@ class InterlagosSim {
 
   /** Feed live telemetry (position, gaps, tyre wear, damage) to the race engineer TeamRadio. */
   _tickTeamRadio(dt) {
-    if (!this.radio || this.radio.mode === 'off') return;
+    if (!this.radio || this.radio.mode === 'off' || this.radio.chatter === 'none') return;
     const p = this.physics;
     const r = this.race;
     let pos = 1;

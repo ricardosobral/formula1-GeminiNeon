@@ -31,7 +31,8 @@ Most recent work, newest first:
       steers brand requests toward original fictional sponsors (no near-identical knockoff spellings) and skips Google Search
       for simple paint/colour tweaks.
     - Context-aware **Team Radio** race engineer (`src/audio/teamRadio.js`, `api/radio.js`, `#hud-radio` broadcast card,
-      Garage Audio toggle `Voice & Text / Subtitles Only / Off` + `Test Radio` button, synced via `settings.teamRadio`):
+      Garage Audio toggle `Voice & Text / Subtitles Only / Off`, chatter frequency `No Talk / Bare Minimum / Medium / Very Talkative`
+      synced via `settings.radioChatter`, + `Test Radio` button, synced via `settings.teamRadio`):
       uses **Gemini 3.8 Flash TTS** (`gemini-3.8-flash-tts`, fallback `gemini-3.8-flash-lite-tts`, voice `Alnilam`, acting
       directions via `speech_metadata.style` on `/v1beta/interactions`) routed through a WebAudio pit-wall radio DSP chain
       (330–3050 Hz bandpass, 1650 Hz peak, soft-clip overdrive, compressor, gated VHF static bed, dual-tone squelch chirps,
@@ -225,12 +226,15 @@ shedding 15 / 9 m/s by pushing the car ahead (using it as a brake). A speed diff
 behind, sideways movement against whoever moved across; 85% / 75% of the closing must be one driver's doing. Hitting a spinning
 or nearly stopped car, or whatever you hit within 2.5 s of being hit yourself, is excused. Off also drops the +5 s for track
 limits (the warnings stay). The first crash of a race that would cost 5 s is only a warning (`Stewards.warned`, shown by
-`_warnCollision`); a crash worth 10 s is punished at once. Leaving the road: three warnings, then +5 s each. Besides that, any
-cut that gained more than 2 s (`CUT_GAIN_LIMIT` in `src/main.js`) costs 5 s on the spot: the gain is the time a Pro rival needs
-for that stretch, times the player's pace (at most 1.15), less the time taken. Measured: 2.4 s straight on at Monza's first
-chicane at 220 km/h and across Monaco's harbour chicane; a slow pass through Monza's escape road gains nothing. Every off-track call,
-in any session, also deletes the lap time (`_deleteLapTime`): no personal best, no place on the board; a call in the last
-250 m takes the next lap too. Each player's game judges only its own driver; the server counts the seconds and tells the others.
+`_warnCollision`); a crash worth 10 s is punished at once. Leaving the road: judged on rejoin (no premature instant
+trigger) — only counts when the off-track stretch is faster than a fair legal reference line by more than
+`TRACK_LIMIT_GAIN_MIN` (`0.10 s`, pace factor capped at `1.05` on `low`/`off`, `1.12` on `high`; running wide and losing
+time gives no warning or lap deletion). Three warnings, then +5 s each. Besides that, any cut that gained more than 2 s
+(`CUT_GAIN_LIMIT` in `src/main.js`) costs 5 s on the spot (without double-counting a warning). Measured: 2.4 s straight
+on at Monza's first chicane at 220 km/h and across Monaco's harbour chicane; a slow pass through Monza's escape road
+gains nothing. Every off-track call that counts (i.e. > 0.10 s gained) also deletes the lap time (`_deleteLapTime`): no
+personal best, no place on the board; a call in the last 250 m takes the next lap too. Each player's game judges only
+its own driver; the server counts the seconds and tells the others.
 
 **Pit stop.** Everything in `pitCrewRig.js` follows one clock: below 0 the car rolls in, 0 to 2.4 s it stands, then it leaves.
 The times there and the gun sounds belong together. Carried wheels are copies made by `carModel.takeWheel`, and change places
