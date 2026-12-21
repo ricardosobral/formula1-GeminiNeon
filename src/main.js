@@ -327,7 +327,12 @@ class InterlagosSim {
 
     this.vfx = new VFXSystem(this.scene, this.textures.smokeMap, this.textures.skidMap);
     this.audio = new F1Audio();
-    this.radio = new TeamRadio(() => this.audio?.ctx, () => this.audio?.volumes?.master ?? 0.9);
+    this.radio = new TeamRadio(
+      () => this.audio?.ctx,
+      () => this.audio?.volumes?.master ?? 0.9,
+      async () => (profileStore.user?.getIdToken ? profileStore.user.getIdToken() : ''),
+      (active) => this.audio?.setRadioDucking?.(active)
+    );
     bootMark('vfxAudio');
     this.ai = new AIRivalManager(this.scene, this.track, this.textures.carbonMap, carExtra);
     slimTextures(this.scene);
@@ -3383,11 +3388,18 @@ class InterlagosSim {
       this._scheduleCloudSettings();
     });
     this._syncPillGroup('setup-radio', this.radio.mode);
-    document.getElementById('btn-test-radio')?.addEventListener('click', () => {
+    document.getElementById('btn-test-radio')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-test-radio');
+      const statusEl = document.getElementById('radio-status');
       this.audio.init();
       this.radio.setMuted(Boolean(this.audio?.muted));
-      this.radio.test();
-      this._syncPillGroup('setup-radio', this.radio.mode);
+      if (btn) btn.disabled = true;
+      try {
+        await this.radio.test((msg) => { if (statusEl) statusEl.textContent = msg; });
+        this._syncPillGroup('setup-radio', this.radio.mode);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
     document.getElementById('btn-engine-sound').addEventListener('click', () => this._cycleEngineSound());
 

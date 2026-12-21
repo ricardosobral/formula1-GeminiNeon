@@ -779,7 +779,10 @@ export class F1Audio {
     this.masterCeiling.frequency.value = 9600;
 
     this.master.connect(this.masterCeiling);
-    this.masterCeiling.connect(this.limiter);
+    this.radioDuck = ctx.createGain();
+    this.radioDuck.gain.value = 1.0;
+    this.masterCeiling.connect(this.radioDuck);
+    this.radioDuck.connect(this.limiter);
     this.limiter.connect(ctx.destination);
 
     // Stereo open-air circuit / pit-wall early reflection send
@@ -1302,6 +1305,11 @@ export class F1Audio {
     osc.connect(g).connect(this.master);
     osc.start(t);
     osc.stop(t + dur + 0.01);
+  }
+
+  setRadioDucking(active) {
+    if (!this.radioDuck || !this.ctx) return;
+    this.radioDuck.gain.setTargetAtTime(active ? 0.56 : 1.0, this.ctx.currentTime, active ? 0.08 : 0.18);
   }
 
   toggleMute() {

@@ -30,10 +30,13 @@ Most recent work, newest first:
       Zentex, CorsaZero, MagnaBank, Nordic Tel), plus `script` style and `hex`/`wave`/`flame` emblems; `api/designer.js`
       steers brand requests toward original fictional sponsors (no near-identical knockoff spellings) and skips Google Search
       for simple paint/colour tweaks.
-    - Context-aware **Team Radio** race engineer (`src/audio/teamRadio.js`, `#hud-radio` broadcast card, Garage Audio toggle
-      `Voice & Text / Subtitles Only / Off` + `Test Radio` button, synced via `settings.teamRadio`): Web Speech API voice
-      paired with procedural WebAudio dual-tone radio squelch beeps for starts, overtakes, pressure behind, overtake window,
-      tyre wear milestones, damage, purple sectors, warnings/penalties, pit exit, final lap, and finish.
+    - Context-aware **Team Radio** race engineer (`src/audio/teamRadio.js`, `api/radio.js`, `#hud-radio` broadcast card,
+      Garage Audio toggle `Voice & Text / Subtitles Only / Off` + `Test Radio` button, synced via `settings.teamRadio`):
+      uses **Gemini 3.8 Flash TTS** (`gemini-3.8-flash-tts`, fallback `gemini-3.8-flash-lite-tts`, voice `Alnilam`, acting
+      directions via `speech_metadata.style` on `/v1beta/interactions`) routed through a WebAudio pit-wall radio DSP chain
+      (330–3050 Hz bandpass, 1650 Hz peak, soft-clip overdrive, compressor, gated VHF static bed, dual-tone squelch chirps,
+      and smooth engine ducking via `F1Audio.setRadioDucking`). Falls back to beep + subtitle if offline or unconfigured
+      (no robotic browser `speechSynthesis`). Cached on server (64 clips) and client (48 decoded `AudioBuffer`s).
     - Monaco Tunnel Louis II acoustics (`createTunnelImpulse` + `tunnelSend` in `src/audio/f1Audio.js`, ramped `s = 1520..2000`).
     - Spa forest capped at 3,200 instances on `IS_PHONE` (down from 6,600) with wider green palette & subtle lean/scale jitter.
     - Compacted `#mp-overlay` at `max-height: 760px`, removed redundant `#ds-close-x` in Design Studio, added Safari/Firefox

@@ -29,6 +29,25 @@ function designerDevApi() {
           }
         });
       });
+      server.middlewares.use('/api/radio', (req, res) => {
+        const send = (status, json) => {
+          res.statusCode = status;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify(json));
+        };
+        if (req.method !== 'POST') return send(405, { error: 'method' });
+        let raw = '';
+        req.on('data', (c) => { raw += c; if (raw.length > 4096) req.destroy(); });
+        req.on('end', async () => {
+          try {
+            const { radioReply } = await server.ssrLoadModule('/api/radio.js');
+            const out = await radioReply(JSON.parse(raw || '{}'), { devOpen: true });
+            send(out.status, out.json);
+          } catch (e) {
+            send(500, { error: 'dev', message: String(e?.message || e) });
+          }
+        });
+      });
     },
   };
 }

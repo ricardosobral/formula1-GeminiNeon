@@ -1157,6 +1157,13 @@ kbd {
   transform-origin: top center;
 }
 
+.radio-status {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: #8c99ac;
+  line-height: 1.35;
+}
+
 .quick-btns {
   display: flex;
   align-items: center;

@@ -1,75 +1,98 @@
 /**
  * Context-aware F1 Race Engineer Team Radio.
  *
- * Uses the browser's Web Speech API (choosing a crisp British/English voice when available) paired with
- * procedural WebAudio F1 radio squelch beeps and an F1 TV broadcast-style subtitle card (#hud-radio).
- * Zero API calls, zero latency, and strict cooldowns so callouts stay helpful and never spam.
+ * Synthesizes expressive, acting-directed British pit-wall speech via Gemini 3.8 Flash TTS (/api/radio)
+ * and routes the decoded WAV straight through a real WebAudio F1 pit-wall radio DSP chain:
+ *   320 Hz HPF -> 3100 Hz LPF -> 1650 Hz nasal presence peak -> soft-clip transmitter overdrive ->
+ *   aggressive compressor -> continuous gated carrier static bed + dual-tone PTT squelch chirps.
+ *
+ * While the engineer is talking, the game audio gently ducks so every syllable cuts cleanly over the engine.
+ * Includes an in-memory LRU AudioBuffer cache (48 clips) and gracefully falls back to squelch beep + crisp
+ * subtitle card if offline or if GEMINI_API_KEY is not configured (never robotic browser speechSynthesis).
  */
 
 const STORAGE_KEY = 'f1_gn_team_radio_v1';
 const VALID_MODES = new Set(['on', 'sub', 'off']);
 const WHEEL_NAMES = ['Front-left', 'Front-right', 'Rear-left', 'Rear-right'];
-const COMPOUND_NAMES = { soft: 'soft', medium: 'medium', hard: 'hard' };
+const COMPOUND_NAMES = { soft: 'softs', medium: 'mediums', hard: 'hards' };
+const CACHE_MAX = 48;
+
+// Spoken surnames so the engineer sounds natural ("Leclerc") instead of spelling "L-E-C".
+const DRIVER_NAMES = {
+  VER: 'Verstappen', HAM: 'Hamilton', LEC: 'Leclerc', NOR: 'Norris', PIA: 'Piastri',
+  RUS: 'Russell', ALO: 'Alonso', SAI: 'Sainz', GAS: 'Gasly', ALB: 'Albon',
+  BOR: 'Bortoleto', ANT: 'Antonelli', TSU: 'Tsunoda', OCO: 'Ocon', HUL: 'Hulkenberg',
+  STR: 'Stroll', LAW: 'Lawson', BEA: 'Bearman', HAD: 'Hadjar', MAG: 'Magnussen',
+  COL: 'Colapinto', DOO: 'Doohan', BOT: 'Bottas', PER: 'Perez',
+};
 
 const PRESSURE_LINES = [
-  (code, gap) => `${code} is ${gap} behind in your mirrors. Stay calm, defend the inside, smooth on the throttle.`,
-  (code, gap) => `Pressure from ${code}, ${gap} back. Keep your eyes ahead and hit your apexes.`,
-  (code, gap) => `${code} closing, ${gap} behind. Don't overdrive the braking zones — you've got the pace.`,
+  (name, gap) => `Okay mate, ${name} is ${gap} back. Stay calm, cover the inside, smooth on the throttle.`,
+  (name, gap) => `Pressure from ${name}, ${gap} behind. Deep breath — eyes forward, hit your apexes.`,
+  (name, gap) => `${name}'s closing, ${gap} in your mirrors. Don't overdrive the braking zones, you've got the pace.`,
 ];
 
-function fmtGap(sec) {
-  if (!Number.isFinite(sec) || sec <= 0.05) return 'right on your gearbox';
-  if (sec < 1.0) return `${Math.max(1, Math.round(sec * 10))} tenths`;
-  return `${sec.toFixed(1)} seconds`;
+function spokenDriver(code) {
+  const key = String(code || '').toUpperCase().slice(0, 3);
+  return DRIVER_NAMES[key] || key || 'the car ahead';
 }
 
-function pickVoice() {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return null;
-  const voices = window.speechSynthesis.getVoices() || [];
-  if (!voices.length) return null;
-  const preferred = [
-    /Google UK English Male/i,
-    /\bDaniel\b.*en[-_]GB/i,
-    /\bDaniel\b/i,
-    /\bArthur\b/i,
-    /\bOliver\b/i,
-    /\bRyan\b.*en/i,
-    /en[-_]GB/i,
-    /Google US English/i,
-    /\bAlex\b|\bAaron\b|\bTom\b/i,
-    /^en/i,
-  ];
-  for (const re of preferred) {
-    const match = voices.find((v) => re.test(`${v.name} ${v.lang}`));
-    if (match) return match;
+function fmtGap(sec) {
+  if (!Number.isFinite(sec) || sec <= 0.08) return 'right on your gearbox';
+  if (sec < 1.0) {
+    const t = Math.max(1, Math.round(sec * 10));
+    return t === 1 ? 'a tenth' : `${t} tenths`;
   }
-  return voices[0];
+  const rounded = sec.toFixed(1);
+  return rounded === '1.0' ? 'one second' : `${rounded} seconds`;
+}
+
+function makeDriveCurve(amount = 3.2, samples = 1024) {
+  const curve = new Float32Array(samples);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    // Slight asymmetry mimics headset mic & VHF transmitter saturation
+    curve[i] = Math.tanh((x + 0.08) * amount) - Math.tanh(0.08 * amount);
+  }
+  return curve;
+}
+
+function base64ToArrayBuffer(b64) {
+  const bin = atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
 }
 
 export class TeamRadio {
-  constructor(getAudioCtx = null, getMasterVolume = null) {
+  constructor(getAudioCtx = null, getMasterVolume = null, getIdToken = null, setDucking = null) {
     this._getAudioCtx = getAudioCtx;
     this._getMasterVolume = getMasterVolume;
+    this._getIdToken = getIdToken;
+    this._setDucking = setDucking;
     this.mode = 'on'; // 'on' | 'sub' | 'off'
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (VALID_MODES.has(saved)) this.mode = saved;
     } catch { /* ignore */ }
     this.muted = false;
-    this._voice = null;
     this._el = document.getElementById('hud-radio');
     this._elText = document.getElementById('hud-radio-text');
     this._elTag = document.getElementById('hud-radio-tag');
     this._hideTimer = null;
+    this._activeSrc = null;
+    this._activeBed = null;
+    this._activeAbort = null;
+    this._reqSeq = 0;
     this._speaking = false;
     this._lastSpokeAt = -999;
     this._lastByTopic = new Map();
     this._pressureIdx = 0;
-
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      this._voice = pickVoice();
-      window.speechSynthesis.onvoiceschanged = () => { this._voice = pickVoice(); };
-    }
+    this._cache = new Map(); // key -> AudioBuffer
+    this._noiseBuf = null;
+    this._chain = null;
+    this._warnedUnavailable = false;
     this.reset();
   }
 
@@ -83,7 +106,7 @@ export class TeamRadio {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.muted) this._stopSpeech();
+    if (this.muted) this._stopAudio();
   }
 
   reset() {
@@ -95,7 +118,7 @@ export class TeamRadio {
     this._pendingPosTime = 0;
     this._pressureTime = 0;
     this._chaseTime = 0;
-    this._wearStage = 0; // 0 none, 1=55%, 2=32%, 3=16%
+    this._wearStage = 0;
     this._warnedWing = false;
     this._warnedFloor = false;
     this._warnedFinalLap = false;
@@ -108,91 +131,176 @@ export class TeamRadio {
     this._wearStage = 0;
     this._warnedWing = false;
     this._warnedFloor = false;
-    const c = COMPOUND_NAMES[compound] || compound || 'fresh';
-    this.say(`Clean stop, fresh ${c}s fitted. Watch the cold tyres on the out-lap.`, { topic: 'pit', cooldown: 10, urgent: true });
+    const c = COMPOUND_NAMES[compound] || 'fresh tyres';
+    this.say(`Clean stop, mate — fresh ${c} on. Watch the cold fronts on the out-lap.`, { topic: 'pit', cooldown: 10, urgent: true, mood: 'calm' });
   }
 
   onPenalty(sec, reason) {
-    const why = reason === 'collision' ? 'the collision' : 'track limits';
-    this.say(`Copy, ${sec} second penalty for ${why}. Heads down, we can pull the gap.`, { topic: 'penalty', cooldown: 6, urgent: true });
+    const why = reason === 'collision' ? 'the contact' : 'track limits';
+    this.say(`Copy, ${sec} second penalty for ${why}. Forget it, heads down — we can pull the gap.`, { topic: 'penalty', cooldown: 6, urgent: true, mood: 'urgent' });
   }
 
   onWarning(who) {
-    const name = who && who !== 'ANOTHER CAR' ? who : 'the car ahead';
-    this.say(`Careful with ${name} — that's a warning from the stewards. Next one costs time.`, { topic: 'warn', cooldown: 10, urgent: true });
+    const name = who && who !== 'ANOTHER CAR' ? spokenDriver(who) : 'that car';
+    this.say(`Careful with ${name}, mate — black and white warning. Next one costs us time.`, { topic: 'warn', cooldown: 10, urgent: true, mood: 'urgent' });
   }
 
   onSector(index, sec, isBest) {
     if (!isBest || !Number.isFinite(sec) || sec <= 0) return;
-    this.say(`Purple sector ${index + 1}, ${sec.toFixed(1)} seconds. Great pace!`, { topic: 'sector', cooldown: 32 });
+    this.say(`Purple sector ${index + 1}! ${sec.toFixed(1)} — mega pace, keep it hooked up.`, { topic: 'sector', cooldown: 34, mood: 'excited' });
   }
 
   onFinish(pos) {
     const p = Math.max(1, Math.round(pos || 1));
-    let line;
-    if (p === 1) line = 'Get in there! P1! What a drive!';
-    else if (p <= 3) line = `Podium! P${p}! Fantastic job today!`;
-    else line = `Chequered flag, P${p}. Solid race, well driven.`;
-    this.say(line, { topic: 'finish', cooldown: 2, urgent: true, force: true });
+    if (p === 1) {
+      this.say('GET IN THERE! P1! Absolute mega drive mate, what a race!', { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'win' });
+    } else if (p <= 3) {
+      this.say(`Yes! Podium, P${p}! Brilliant drive today, well earned!`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'excited' });
+    } else {
+      this.say(`And that's the flag, P${p}. Solid shift out there, bring it home.`, { topic: 'finish', cooldown: 2, urgent: true, force: true, mood: 'calm' });
+    }
   }
 
-  test() {
-    const prev = this.mode;
-    if (prev === 'off') this.setMode('on');
-    this.say('Radio check — loud and clear. P2, gap ahead is 1.2 seconds. Keep pushing!', { topic: 'test', cooldown: 0, urgent: true, force: true });
+  async test(onStatus = null) {
+    if (this.mode === 'off') this.setMode('on');
+    onStatus?.('Keying pit-wall radio…');
+    const res = await this.say(
+      'Radio check, loud and clear mate. You are P2, Verstappen is 1.2 seconds up the road. Let’s go get him.',
+      { topic: 'test', cooldown: 0, urgent: true, force: true, mood: 'excited', returnStatus: true }
+    );
+    onStatus?.(res?.statusText || 'Ready');
+    return res;
+  }
+
+  _ensureNoiseBuffer(ctx) {
+    if (this._noiseBuf && this._noiseBuf.sampleRate === ctx.sampleRate) return this._noiseBuf;
+    const len = Math.floor(ctx.sampleRate * 1.5);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    // Lightly pink-tinted noise sounds closer to VHF carrier static than harsh pure white noise
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + w * 0.029;
+      b1 = 0.985 * b1 + w * 0.032;
+      b2 = 0.950 * b2 + w * 0.048;
+      d[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + w * 0.22) * 1.6));
+    }
+    this._noiseBuf = buf;
+    return buf;
+  }
+
+  /** Lazily build the authentic F1 VHF pit-wall radio DSP chain on the shared AudioContext. */
+  _ensureRadioChain(ctx) {
+    if (this._chain && this._chain.ctx === ctx) return this._chain;
+    const input = ctx.createGain();
+    input.gain.value = 1.45;
+
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = 330;
+    hpf.Q.value = 0.85;
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 3050;
+    lpf.Q.value = 0.95;
+
+    const midPeak = ctx.createBiquadFilter();
+    midPeak.type = 'peaking';
+    midPeak.frequency.value = 1650;
+    midPeak.Q.value = 1.35;
+    midPeak.gain.value = 6.5;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeDriveCurve(2.9);
+    shaper.oversample = '2x';
+
+    // Second gentle lowpass after distortion tames harsh upper-harmonic fizz
+    const postLpf = ctx.createBiquadFilter();
+    postLpf.type = 'lowpass';
+    postLpf.frequency.value = 3400;
+    postLpf.Q.value = 0.7;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 10;
+    comp.ratio.value = 10;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.085;
+
+    const out = ctx.createGain();
+    out.gain.value = 1.0;
+
+    input.connect(hpf)
+      .connect(lpf)
+      .connect(midPeak)
+      .connect(shaper)
+      .connect(postLpf)
+      .connect(comp)
+      .connect(out)
+      .connect(ctx.destination);
+
+    this._chain = { ctx, input, out };
+    return this._chain;
   }
 
   _playBeep(kind = 'in') {
     if (this.muted || this.mode === 'off') return;
     const ctx = this._getAudioCtx?.();
     if (!ctx || ctx.state === 'suspended') return;
-    const vol = Math.min(1, Math.max(0, this._getMasterVolume?.() ?? 0.9)) * 0.11;
+    const vol = Math.min(1.2, Math.max(0, this._getMasterVolume?.() ?? 0.9)) * 0.13;
     if (vol <= 0.002) return;
     try {
       const t = ctx.currentTime;
-      const tone = (freq, start, dur, gainPeak) => {
+      const tone = (freq, start, dur, peak) => {
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, start);
         g.gain.setValueAtTime(0.0001, start);
-        g.gain.linearRampToValueAtTime(gainPeak, start + 0.006);
+        g.gain.linearRampToValueAtTime(peak, start + 0.005);
         g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
         osc.connect(g).connect(ctx.destination);
         osc.start(start);
         osc.stop(start + dur + 0.01);
       };
       if (kind === 'in') {
-        tone(1760, t, 0.045, vol);
-        tone(2340, t + 0.052, 0.055, vol * 1.05);
+        tone(1760, t, 0.044, vol);
+        tone(2340, t + 0.050, 0.052, vol * 1.08);
       } else {
-        tone(1480, t, 0.042, vol * 0.72);
+        tone(1480, t, 0.042, vol * 0.78);
       }
-      // Subtle bandpassed squelch click
-      const len = Math.floor(ctx.sampleRate * (kind === 'in' ? 0.036 : 0.024));
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      // Crisp PTT squelch burst
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = this._ensureNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1450;
-      bp.Q.value = 1.6;
+      bp.frequency.value = 1550;
+      bp.Q.value = 1.5;
       const ng = ctx.createGain();
-      ng.gain.value = vol * 0.48;
+      const dur = kind === 'in' ? 0.055 : 0.040;
+      ng.gain.setValueAtTime(vol * 0.75, t);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       src.connect(bp).connect(ng).connect(ctx.destination);
-      src.start(t);
+      src.start(t, Math.random() * 0.5, dur + 0.01);
     } catch { /* ignore */ }
   }
 
-  _stopSpeech() {
+  _stopAudio() {
     this._speaking = false;
-    try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+    try { this._activeSrc?.stop(); } catch { /* ignore */ }
+    try { this._activeBed?.stop(); } catch { /* ignore */ }
+    this._activeSrc = null;
+    this._activeBed = null;
+    this._setDucking?.(false);
   }
 
   cancel() {
-    this._stopSpeech();
+    this._reqSeq++;
+    try { this._activeAbort?.abort(); } catch { /* ignore */ }
+    this._activeAbort = null;
+    this._stopAudio();
     if (this._hideTimer) { clearTimeout(this._hideTimer); this._hideTimer = null; }
     this._el?.classList.add('hidden');
   }
@@ -209,57 +317,176 @@ export class TeamRadio {
     this._hideTimer = setTimeout(() => {
       this._hideTimer = null;
       this._speaking = false;
+      this._setDucking?.(false);
       if (withOutBeep) this._playBeep('out');
       this._el?.classList.add('hidden');
     }, ms);
   }
 
-  say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER' } = {}) {
-    if (!text || this.mode === 'off') return false;
+  _cacheGet(key) {
+    const hit = this._cache.get(key);
+    if (!hit) return null;
+    this._cache.delete(key);
+    this._cache.set(key, hit);
+    return hit;
+  }
+
+  _cacheSet(key, buf) {
+    if (this._cache.has(key)) this._cache.delete(key);
+    this._cache.set(key, buf);
+    if (this._cache.size > CACHE_MAX) {
+      const oldest = this._cache.keys().next().value;
+      this._cache.delete(oldest);
+    }
+  }
+
+  async _fetchVoiceBuffer(ctx, text, mood, signal) {
+    const cacheKey = `${mood}|${text.toLowerCase()}`;
+    const cached = this._cacheGet(cacheKey);
+    if (cached) return { buffer: cached, source: 'cache' };
+
+    const token = await this._getIdToken?.().catch(() => '');
+    const r = await fetch('/api/radio', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ text, mood }),
+      signal,
+    });
+    const json = await r.json().catch(() => ({}));
+    if (!r.ok || !json.audio) {
+      const msg = json.message || `HTTP ${r.status}`;
+      return { buffer: null, error: json.error || 'failed', message: msg };
+    }
+    const ab = base64ToArrayBuffer(json.audio);
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    this._cacheSet(cacheKey, decoded);
+    return { buffer: decoded, source: json.cached ? 'server-cache' : 'gemini', model: json.model };
+  }
+
+  _playBufferThroughRadio(ctx, buffer) {
+    const chain = this._ensureRadioChain(ctx);
+    const master = Math.min(1.4, Math.max(0.15, this._getMasterVolume?.() ?? 0.9));
+    chain.out.gain.setValueAtTime(master * 1.15, ctx.currentTime);
+
+    this._setDucking?.(true);
+    this._playBeep('in');
+
+    const startAt = ctx.currentTime + 0.09; // let the open-PTT chirp breathe first
+    const dur = buffer.duration;
+
+    // 1. Voice through F1 bandpass + overdrive + compressor chain
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(chain.input);
+    this._activeSrc = src;
+
+    // 2. Subtle continuous pit-wall VHF carrier hiss while mic is keyed open
+    const bed = ctx.createBufferSource();
+    bed.buffer = this._ensureNoiseBuffer(ctx);
+    bed.loop = true;
+    const bedFilter = ctx.createBiquadFilter();
+    bedFilter.type = 'bandpass';
+    bedFilter.frequency.value = 1350;
+    bedFilter.Q.value = 0.9;
+    const bedGain = ctx.createGain();
+    bedGain.gain.setValueAtTime(0.0001, startAt);
+    bedGain.gain.linearRampToValueAtTime(master * 0.028, startAt + 0.04);
+    bedGain.gain.setValueAtTime(master * 0.028, startAt + Math.max(0.05, dur - 0.03));
+    bedGain.gain.exponentialRampToValueAtTime(0.0001, startAt + dur + 0.06);
+    bed.connect(bedFilter).connect(bedGain).connect(ctx.destination);
+    this._activeBed = bed;
+
+    this._speaking = true;
+    src.onended = () => {
+      if (this._activeSrc !== src) return;
+      this._activeSrc = null;
+      try { bed.stop(); } catch { /* ignore */ }
+      this._activeBed = null;
+      this._speaking = false;
+      this._setDucking?.(false);
+      this._playBeep('out');
+      this._scheduleHide(750, false);
+    };
+
+    bed.start(startAt);
+    src.start(startAt);
+    this._scheduleHide(Math.ceil((dur + 1.4) * 1000), true);
+  }
+
+  async say(text, { topic = 'general', cooldown = 18, urgent = false, force = false, tag = 'RACE ENGINEER', mood = 'calm' } = {}) {
+    if (!text || this.mode === 'off') return { ok: false, statusText: 'Team radio is off' };
     const now = performance.now() / 1000;
-    const globalGap = urgent ? 3.5 : 13.0;
-    if (!force && now - this._lastSpokeAt < globalGap) return false;
-    if (!force && now - (this._lastByTopic.get(topic) ?? -999) < cooldown) return false;
-    if (this._speaking && !urgent && !force) return false;
+    const globalGap = urgent ? 4.0 : 14.0;
+    if (!force && now - this._lastSpokeAt < globalGap) return { ok: false };
+    if (!force && now - (this._lastByTopic.get(topic) ?? -999) < cooldown) return { ok: false };
+    if (this._speaking && !urgent && !force) return { ok: false };
 
     this._lastSpokeAt = now;
     this._lastByTopic.set(topic, now);
-    this._stopSpeech();
-    this._showCard(text, tag);
-    this._playBeep('in');
+    const seq = ++this._reqSeq;
+    try { this._activeAbort?.abort(); } catch { /* ignore */ }
+    this._activeAbort = null;
+    this._stopAudio();
 
     const estMs = Math.max(2800, Math.min(6500, text.length * 56 + 1100));
-    const canSpeak = this.mode === 'on' && !this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
-    if (canSpeak) {
-      try {
-        const u = new SpeechSynthesisUtterance(text);
-        const voice = this._voice || pickVoice();
-        if (voice) { this._voice = voice; u.voice = voice; u.lang = voice.lang; }
-        else { u.lang = 'en-GB'; }
-        u.rate = 1.06;
-        u.pitch = 0.90;
-        u.volume = Math.min(1, Math.max(0.15, (this._getMasterVolume?.() ?? 0.9) * 0.92));
-        this._speaking = true;
-        u.onend = () => {
-          this._speaking = false;
-          this._playBeep('out');
-          this._scheduleHide(850, false);
-        };
-        u.onerror = () => {
-          this._speaking = false;
-          this._scheduleHide(1800, false);
-        };
-        // Safety fallback in case a browser skips onend
-        this._scheduleHide(estMs + 1800, true);
-        window.speechSynthesis.speak(u);
-        return true;
-      } catch { /* fall through to subtitle-only timer */ }
+    const ctx = this._getAudioCtx?.();
+    const wantVoice = this.mode === 'on' && !this.muted && Boolean(ctx);
+
+    if (!wantVoice) {
+      this._showCard(text, tag);
+      this._playBeep('in');
+      this._scheduleHide(estMs, true);
+      return { ok: true, statusText: this.muted ? 'Audio muted (subtitle shown)' : 'Subtitles only' };
     }
-    this._scheduleHide(estMs, true);
-    return true;
+
+    if (ctx.state === 'suspended') {
+      try { await ctx.resume(); } catch { /* ignore */ }
+    }
+
+    const ac = new AbortController();
+    this._activeAbort = ac;
+    this._speaking = true;
+    try {
+      const res = await this._fetchVoiceBuffer(ctx, text, mood, ac.signal);
+      if (seq !== this._reqSeq || this.mode === 'off' || this.muted) {
+        this._speaking = false;
+        return { ok: false };
+      }
+      if (res.buffer) {
+        this._showCard(text, tag);
+        this._playBufferThroughRadio(ctx, res.buffer);
+        const via = res.source === 'cache' || res.source === 'server-cache' ? 'cached' : 'Gemini 3.8 TTS';
+        return { ok: true, statusText: `Playing (${via}) — “${text}”` };
+      }
+      if (!this._warnedUnavailable) {
+        this._warnedUnavailable = true;
+        console.warn('[TeamRadio] Gemini voice unavailable, showing subtitles only:', res.message);
+      }
+      this._speaking = false;
+      this._showCard(text, tag);
+      this._playBeep('in');
+      this._scheduleHide(estMs, true);
+      const hint = res.error === 'no_key'
+        ? 'No GEMINI_API_KEY locally — subtitles shown (works live on Vercel).'
+        : `Voice unavailable (${res.message}) — subtitles shown.`;
+      return { ok: false, statusText: hint };
+    } catch (err) {
+      if (seq !== this._reqSeq) return { ok: false };
+      this._speaking = false;
+      if (err?.name === 'AbortError') return { ok: false };
+      this._showCard(text, tag);
+      this._playBeep('in');
+      this._scheduleHide(estMs, true);
+      return { ok: false, statusText: 'Radio offline — subtitles shown.' };
+    } finally {
+      if (this._activeAbort === ac) this._activeAbort = null;
+    }
   }
 
-  /** Periodic tick from the main loop (safe to call every frame; throttled internally). */
+  /** Periodic tick from the main loop (throttled via strict cooldowns). */
   update(dt, s) {
     if (this.mode === 'off' || !s?.started || s.paused || s.replay) return;
     if (s.inPit) {
@@ -272,61 +499,56 @@ export class TeamRadio {
       return;
     }
 
-    // Track damage warnings in any active driving mode
     const parts = s.damageParts;
     if (parts) {
       if (!this._warnedWing && ((parts.wingL || 0) >= 0.35 || (parts.wingR || 0) >= 0.35)) {
         this._warnedWing = true;
-        this.say('Front wing damage — watch for understeer in the fast corners. Box to repair.', { topic: 'dmg_wing', cooldown: 20, urgent: true });
+        this.say('Front wing damage mate — expect understeer in the fast stuff. Box to swap it.', { topic: 'dmg_wing', cooldown: 20, urgent: true, mood: 'urgent' });
         return;
       }
       if (!this._warnedFloor && (parts.floor || 0) >= 0.42) {
         this._warnedFloor = true;
-        this.say('Floor damage detected. Rear grip will be lower, manage the exits.', { topic: 'dmg_floor', cooldown: 20, urgent: true });
+        this.say('We’ve got floor damage. Rear grip will drop off, be gentle on the exits.', { topic: 'dmg_floor', cooldown: 20, urgent: true, mood: 'urgent' });
         return;
       }
     }
 
-    // Tyre wear milestones
     const wear = s.maxTireWear || 0;
-    const comp = COMPOUND_NAMES[s.compound] || s.compound || 'tyre';
+    const comp = COMPOUND_NAMES[s.compound] || 'tyres';
     if (wear >= 0.84 && this._wearStage < 3) {
       this._wearStage = 3;
-      this.say('Box this lap, box this lap. Tyres are nearly done.', { topic: 'wear', cooldown: 15, urgent: true });
+      this.say('Box, box! Box this lap — tyres are done.', { topic: 'wear', cooldown: 15, urgent: true, mood: 'urgent' });
       return;
     } else if (wear >= 0.68 && this._wearStage < 2) {
       this._wearStage = 2;
       const wName = WHEEL_NAMES[s.worstWheelIdx ?? 0] || 'Tyres';
-      this.say(`${wName} is starting to wear — around thirty percent left. Box window is opening.`, { topic: 'wear', cooldown: 20 });
+      this.say(`${wName}'s starting to drop off — about thirty percent left. Pit window's open.`, { topic: 'wear', cooldown: 20, mood: 'calm' });
       return;
     } else if (wear >= 0.45 && this._wearStage < 1) {
       this._wearStage = 1;
-      this.say(`Tyres looking solid, about fifty-five percent life on these ${comp}s.`, { topic: 'wear', cooldown: 20 });
+      this.say(`Tyres look good, around fifty-five percent left on these ${comp}.`, { topic: 'wear', cooldown: 20, mood: 'calm' });
       return;
     }
 
     if (!s.isRace || s.phase !== 'racing') return;
     this._raceElapsed += dt;
 
-    // Brief lights-out encouragement
-    if (!this._warnedStart && this._raceElapsed >= 1.6) {
+    if (!this._warnedStart && this._raceElapsed >= 1.8) {
       this._warnedStart = true;
       this._stablePos = s.pos;
       if (s.totalLaps >= 3) {
-        this.say(`Clean start. Keep it tidy into Turn 1 — you're P${s.pos}.`, { topic: 'start', cooldown: 60 });
+        this.say(`Good launch, mate. Keep it clean into Turn 1 — you're P${s.pos}.`, { topic: 'start', cooldown: 60, mood: 'pressure' });
       }
       return;
     }
 
-    // Final lap
     if (!this._warnedFinalLap && s.totalLaps >= 2 && s.displayLap >= s.totalLaps) {
       this._warnedFinalLap = true;
-      const tail = s.behind && s.behind.gap < 2.5 ? `${s.behind.code} is ${fmtGap(s.behind.gap)} behind — ` : '';
-      this.say(`Final lap! You're P${s.pos}. ${tail}Keep it clean and bring it home!`, { topic: 'final', cooldown: 60, urgent: true });
+      const tail = s.behind && s.behind.gap < 2.5 ? `${spokenDriver(s.behind.code)}'s ${fmtGap(s.behind.gap)} behind — ` : '';
+      this.say(`Last lap! You're P${s.pos}. ${tail}Keep it on the black stuff and bring it home!`, { topic: 'final', cooldown: 60, urgent: true, mood: 'excited' });
       return;
     }
 
-    // Position change (debounced 1.5s so side-by-side flicker doesn't spam)
     if (this._raceElapsed > 5.0 && Number.isFinite(s.pos)) {
       if (this._stablePos == null) {
         this._stablePos = s.pos;
@@ -339,12 +561,12 @@ export class TeamRadio {
             this._pendingPos = null;
             this._pendingPosTime = 0;
             if (gained) {
-              const tail = s.ahead ? `Gap to ${s.ahead.code} ahead is ${fmtGap(s.ahead.gap)}.` : 'You lead the race!';
-              this.say(`Great move! That's P${s.pos}. ${tail}`, { topic: 'pos', cooldown: 15 });
+              const tail = s.ahead ? `Gap to ${spokenDriver(s.ahead.code)} is ${fmtGap(s.ahead.gap)}.` : 'You lead the Grand Prix!';
+              this.say(`Mega move! That's P${s.pos}. ${tail}`, { topic: 'pos', cooldown: 16, mood: 'excited' });
               return;
             } else {
-              const tail = s.ahead ? `${s.ahead.code} is ${fmtGap(s.ahead.gap)} ahead.` : 'Keep pushing.';
-              this.say(`Lost a place, now P${s.pos}. Stay calm — ${tail}`, { topic: 'pos', cooldown: 18 });
+              const tail = s.ahead ? `${spokenDriver(s.ahead.code)}'s ${fmtGap(s.ahead.gap)} ahead.` : 'Keep your head down.';
+              this.say(`Dropped to P${s.pos}, mate. Stay calm — ${tail}`, { topic: 'pos', cooldown: 18, mood: 'pressure' });
               return;
             }
           }
@@ -358,25 +580,23 @@ export class TeamRadio {
       }
     }
 
-    // Under pressure from rival behind
     if (this._raceElapsed > 10.0 && s.behind && s.behind.gap < 0.65 && s.speedKmh > 60) {
       this._pressureTime += dt;
       if (this._pressureTime >= 3.5) {
         this._pressureTime = 0;
         const fn = PRESSURE_LINES[this._pressureIdx++ % PRESSURE_LINES.length];
-        this.say(fn(s.behind.code, fmtGap(s.behind.gap)), { topic: 'pressure', cooldown: 28 });
+        this.say(fn(spokenDriver(s.behind.code), fmtGap(s.behind.gap)), { topic: 'pressure', cooldown: 28, mood: 'pressure' });
         return;
       }
     } else {
       this._pressureTime = Math.max(0, this._pressureTime - dt * 1.5);
     }
 
-    // Chasing rival in overtake range
     if (this._raceElapsed > 12.0 && s.ahead && s.ahead.gap < 0.95 && s.overtakeAvailable && (s.ersEnergy ?? 0) > 0.25 && s.speedKmh > 80) {
       this._chaseTime += dt;
       if (this._chaseTime >= 3.5) {
         this._chaseTime = 0;
-        this.say(`You're ${fmtGap(s.ahead.gap)} behind ${s.ahead.code}. Overtake mode is ready on the straight — push now.`, { topic: 'chase', cooldown: 30 });
+        this.say(`You're ${fmtGap(s.ahead.gap)} off ${spokenDriver(s.ahead.code)}. Overtake mode's armed — push on the straight!`, { topic: 'chase', cooldown: 30, mood: 'excited' });
       }
     } else {
       this._chaseTime = Math.max(0, this._chaseTime - dt * 1.5);
