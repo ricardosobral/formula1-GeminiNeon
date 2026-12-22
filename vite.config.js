@@ -67,6 +67,7 @@ export default defineConfig({
       input: { main: 'index.html', studio: 'car-studio.html' },
       output: {
         manualChunks(id) {
+          if (/node_modules\/three\/(build\/three\.(webgpu|tsl)|examples\/jsm\/tsl\/)/.test(id)) return 'vendor-webgpu';
           if (id.includes('node_modules/three')) return 'vendor-three';
           if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) return 'vendor-firebase';
         },

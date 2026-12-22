@@ -1,3 +1,4 @@
+import { renderChoice } from './rendererChoice.js';
 // Device-local: a phone and a desktop sharing an account should not share a resolution.
 const KEY = 'gn_graphics_v1';
 const presets = ['auto', 'performance', 'quality'];
@@ -86,16 +87,33 @@ export class Graphics {
       if (o.name === 'spa-forest-1') o.layers.set(1);
     });
   }
+  syncDetail(game) {
+    if (!game.gpu) return;
+    const quality = this.preset === 'quality';
+    game.gradePass.uniforms.uQuality.value = Number(quality);
+    if (quality) {
+      game.camera.layers.enable(4);
+      if (game.world && !game.world.userData.grassBuilt) {
+        game.gpu.addGpuGrass(game);
+        game.world.userData.grassBuilt = true;
+      }
+    } else {
+      game.camera.layers.disable(4);
+    }
+  }
   apply(game) {
+    this.syncDetail(game);
     const fast = this.preset === 'performance';
     const ratio = game.renderer.getPixelRatio() * this.scale;
+    // Keep the WebGPU shadow attachment stable across live preset switches.
+    // r172 retains bindings to it in the already-compiled material pipelines.
     // Only the offscreen scene changes size. Text, menu and final output stay native.
     game.composer.setPixelRatio(ratio);
     game.bloomPass.setSize(Math.max(1, Math.floor(game.viewportW / 2)), Math.max(1, Math.floor(game.viewportH / 2)));
     if (game.replay?.active) game.replay.prevBloomEnabled = !fast;
     else game.bloomPass.enabled = !fast;
     game.gradePass.uniforms.uBloomOn.value = game.bloomPass.enabled ? 1 : 0;
-    game.gradePass.uniforms.uFast.value = fast;
+    game.gradePass.uniforms.uFast.value = game.gpu ? Number(fast) : fast;
     game.mirrorCam.layers.set(0);
     if (this.preset === 'quality') {
       game.mirrorCam.layers.enable(1);
@@ -111,6 +129,10 @@ export class Graphics {
     this.sync(game);
   }
   sync(game) {
+    renderChoice(game);
+    document.getElementById('quality-note').textContent = game.gpu
+      ? 'Soft paint highlights, contact shading and trackside grass.'
+      : 'Full render scale, detailed mirrors and all lighting effects.';
     for (const [id, value] of [['graphics-mode', this.preset], ['graphics-target', this.target]]) {
       game._syncPillGroup(id, value);
       for (const button of document.querySelectorAll(`#${id} button`)) {

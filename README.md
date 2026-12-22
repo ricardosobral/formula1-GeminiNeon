@@ -28,6 +28,10 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
   - **One-Hand Friendly** keyboard presets (`Arrows` right-hand with `R-Shift` boost & `/` aero; `WASD` left-hand), classic `Q/A + O/P` and `Q/A + ,/.`, fully custom remapping, and a live interactive visual keyboard layout in the Controls modal.
   - **Gamepad** auto-detection and **Phone / Tablet Touch Controls** (left thumb throttle/brake, right thumb steering, double-tap boost/aero).
 
+## Experimental WebGPU renderer
+
+From Home, open **Garage → Graphics → Try WebGPU**, or open `http://127.0.0.1:5173/?track=spa&renderer=webgpu`. Use HTTPS or localhost in a WebGPU-capable browser. Switching reloads the game. Press **F** while driving to confirm the actual renderer and compare frame times. Use **Use WebGL** from Home or remove the `renderer` parameter to return. WebGL remains the default and startup fallback. The separate Design Studio uses WebGL in both modes. WebGPU Quality adds near-road grass where appropriate and contact shading. Paint uses soft, weather-based reflections. Both renderers include live wheel speed, gear, brake bias, energy and shift lights.
+
 ## Default Controls
 
 Multiple presets are available in **Controls** (including one-hand `Arrows` and `WASD` layouts). Default bindings:

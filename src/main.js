@@ -139,6 +139,7 @@ import { Qualifying } from './race/qualifying.js';
 import { Stewards, PENALTY_LEVELS, DEFAULT_PENALTIES } from './race/stewards.js';
 import { Crossfade } from './ui/crossfade.js';
 import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitWeather.js';
+import { chooseRenderer, rendererUrl } from './ui/rendererChoice.js';
 import { Graphics } from './ui/graphics.js';
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
@@ -198,7 +199,9 @@ const REPLAY_MAX_FRAMES = 60 * 60 * REPLAY_HZ; // up to 60 full minutes (covers 
 const REPLAY_AI_STRIDE = 14; // x,y,z,yaw,pitch,roll,spin,steer,drs,speed,s,gear,rpm,flags
 
 class InterlagosSim {
-  constructor(initialTrackDef) {
+  constructor(initialTrackDef, {gpu, fallback}) {
+    this.gpu = gpu;
+    this.gpuFallback = fallback;
     // How long each part of starting up takes, in milliseconds (shown by ?profile=1 and __INTERLAGOS__.bootTimes())
     this.bootMs = {};
     let bootPrev = performance.now();
@@ -210,7 +213,7 @@ class InterlagosSim {
     this.canvas = document.getElementById('sim-canvas');
     this.stageEl = document.getElementById('game-stage');
     const initStage = this._computeStageSize();
-    this.renderer = new THREE.WebGLRenderer({
+    this.renderer = gpu?.renderer ?? new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: !IS_PHONE, // the scene is drawn into the finishing chain's buffer, so this only costs memory on a phone
       powerPreference: 'high-performance',
@@ -233,38 +236,43 @@ class InterlagosSim {
     this.camera.layers.enable(3);
     this.graphics = new Graphics();
 
-    // Half-resolution HDR Bloom Post-Processing (high 1.45 threshold -> glows ONLY emissives like brake rotors & sparks, never metallic paint!)
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
-      0.14,
-      0.26,
-      1.45
-    );
-    // The finishing chain used to copy the whole full-resolution picture four times per frame (clean-up, bloom
-    // overlay, tone mapping, grade). On a large or Retina screen those copies cost as much as drawing the whole
-    // scene. They are now ONE pass: the grade reads the raw picture and does the clean-up, the bloom overlay and
-    // the tone mapping itself, with the same maths as before.
-    //  - bloom: its bright-pass does the clean-up for its own input, and its last step (laying the glow over the
-    //    full-size picture) is switched off; the grade adds the glow instead.
-    const hp = this.bloomPass.materialHighPassFilter;
-    hp.fragmentShader = hp.fragmentShader.replace(
-      'vec4 texel = texture2D( tDiffuse, vUv );',
-      `vec4 texel = texture2D( tDiffuse, vUv );
-       if ( isnan( texel.r ) || isnan( texel.g ) || isnan( texel.b ) ) texel = vec4( 0.0 );
-       texel = vec4( clamp( texel.rgb, 0.0, 48.0 ), 1.0 );`
-    );
-    hp.needsUpdate = true;
-    this.bloomPass.blendMaterial.visible = false;
-    this.composer.addPass(this.bloomPass);
-    this.gradePass = new ShaderPass(BroadcastGradeShader);
-    this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
-    this.composer.addPass(this.gradePass);
+    if (gpu) {
+      Object.assign(this, gpu.createGpuComposer(this.renderer, this.scene, this.camera));
+    } else {
+      // Half-resolution HDR Bloom Post-Processing (high 1.45 threshold -> glows ONLY emissives like brake rotors & sparks, never metallic paint!)
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
+        0.14,
+        0.26,
+        1.45
+      );
+      // The finishing chain used to copy the whole full-resolution picture four times per frame (clean-up, bloom
+      // overlay, tone mapping, grade). On a large or Retina screen those copies cost as much as drawing the whole
+      // scene. They are now ONE pass: the grade reads the raw picture and does the clean-up, the bloom overlay and
+      // the tone mapping itself, with the same maths as before.
+      //  - bloom: its bright-pass does the clean-up for its own input, and its last step (laying the glow over the
+      //    full-size picture) is switched off; the grade adds the glow instead.
+      const hp = this.bloomPass.materialHighPassFilter;
+      hp.fragmentShader = hp.fragmentShader.replace(
+        'vec4 texel = texture2D( tDiffuse, vUv );',
+        `vec4 texel = texture2D( tDiffuse, vUv );
+         if ( isnan( texel.r ) || isnan( texel.g ) || isnan( texel.b ) ) texel = vec4( 0.0 );
+         texel = vec4( clamp( texel.rgb, 0.0, 48.0 ), 1.0 );`
+      );
+      hp.needsUpdate = true;
+      this.bloomPass.blendMaterial.visible = false;
+      this.composer.addPass(this.bloomPass);
+      this.gradePass = new ShaderPass(BroadcastGradeShader);
+      this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+      this.composer.addPass(this.gradePass);
+    }
 
     // Live linear HDR rear-facing render target for player F1 wing mirrors (160x80 = ~2x supersampled on screen, refreshed every 3rd frame!)
-    this.mirrorRT = new THREE.WebGLRenderTarget(160, 80, {
+    const MirrorTarget = gpu?.RenderTarget ?? THREE.WebGLRenderTarget;
+    this.mirrorRT = new MirrorTarget(160, 80, {
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -292,7 +300,7 @@ class InterlagosSim {
     this.trackId = this.track.id;
     this.tvCameras = this.track.tvCameras || [];
     this._switchingTrack = false;
-    const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(16, gpu ? this.renderer.getMaxAnisotropy() : this.renderer.capabilities.getMaxAnisotropy());
     bootMark('track');
     this.textures = createTrackTextures(maxAniso);
     bootMark('textures');
@@ -300,6 +308,7 @@ class InterlagosSim {
     this.crossfade = new Crossfade(this.canvas);
     this._currentWeather = circuitWeather(this.trackId);
     this.sky = new SkyAndLighting(this.scene, this.renderer, this._currentWeather);
+    this.shadowUpdates = gpu ? this.sky.sunLight.shadow : this.renderer.shadowMap;
     bootMark('sky');
     const built = buildInterlagosWorld(this.scene, this.track, this.textures);
     slimTextures(this.scene);
@@ -332,7 +341,7 @@ class InterlagosSim {
       ...carExtra,
     });
     this.scene.add(this.carModel.root);
-    this.garagePreview = new GarageStudioPreview(this.renderer, this.scene, this.carModel);
+    this.garagePreview = new GarageStudioPreview(this.renderer, this.scene, this.carModel, gpu?.PMREMGenerator);
     this.modeFx = new ModeFx(this.carModel.root);
     this._reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     slimTextures(this.scene);
@@ -554,7 +563,7 @@ class InterlagosSim {
     // ?profile=1[&pcam=CHASE][&shot=...]: start a session, measure where the frame time goes and print it on the page
     {
       const q = new URLSearchParams(window.location.search);
-      if (q.get('profile') === '1') {
+      if (q.get('profile') === '1' && !gpu) {
         setTimeout(() => {
           const api = window.__INTERLAGOS__;
           if (!q.get('shot')) api.start();
@@ -602,6 +611,15 @@ class InterlagosSim {
     // page wait for the graphics driver in turn: half a second or more of frozen page on top of the loading above.
     // Here they are all handed over at once, the page stays responsive while the driver works through them, and
     // drawing starts as soon as they are ready. (Nothing is simulated meanwhile, so a session cannot start unseen.)
+    if (gpu) {
+      // Compile with the actual coordinate system and world transforms, not
+      // an identity camera at the circuit origin. Prime rival pipelines too.
+      this.camera.coordinateSystem = this.renderer.coordinateSystem;
+      this.camera.updateProjectionMatrix();
+      this._updateCamera(0.016);
+      this.camera.updateMatrixWorld();
+      this.scene.updateMatrixWorld(true);
+    }
     this._shadersReady = false;
     this._drewFirstFrame = false;
     const bootStart = bootPrev - Object.values(this.bootMs).reduce((a, b) => a + b, 0);
@@ -613,7 +631,8 @@ class InterlagosSim {
     try {
       // the scene is drawn into the finishing chain's own buffer, not straight to the screen: build the shaders for that
       this.renderer.setRenderTarget(this.composer.renderTarget1);
-      this.renderer.compileAsync(this.scene, this.camera).then(startDrawing, startDrawing);
+      const prepared = this.renderer.compileAsync(this.scene, this.camera);
+      prepared.then(startDrawing, gpu ? err => this._gpuError(err) : startDrawing);
       this.renderer.setRenderTarget(null);
       setTimeout(startDrawing, 5000); // never leave a black picture if the driver does not report back
     } catch (_e) {
@@ -623,7 +642,11 @@ class InterlagosSim {
     bootMark('shaderSetup');
     this.bootMs.frozen = +Object.values(this.bootMs).reduce((a, b) => a + b, 0).toFixed(1); // one unbroken freeze
     this._bootStart = bootStart;
-    this._loop(performance.now());
+    this._nextRender = gpu ? (t) => {
+      if (this._gpuFailed) return;
+      try { this._loop(t); } catch (err) { this._gpuError(err); }
+    } : (t) => this._loop(t);
+    this._nextRender(performance.now());
   }
 
   /**
@@ -752,6 +775,7 @@ class InterlagosSim {
     this.tvCameras = track.tvCameras || [];
     this.scene.add(built.world);
     this.world = built.world;
+    this.graphics.syncDetail(this);
     this.graphics.tagWorld(this.world, this.textures);
     this.graphics.stats.reset();
     this.startLightMats = built.startLightMats;
@@ -797,7 +821,7 @@ class InterlagosSim {
       { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
     );
     this._updateCamera(0.016);
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowUpdates.needsUpdate = true;
     if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
     this._renderAccountUI(profileStore.getSnapshot());
   }
@@ -1950,6 +1974,8 @@ class InterlagosSim {
       this.ai.setVisible(false);
       api.teleport(at, Number(q.get('v')) || 200, Number(q.get('lat')) || 0);
       if (shot === 'look') {
+        this.hud.elToast.classList.remove('show');
+        this.hud.toastTimer = 0;
         api.setCameraMode(q.get('cam') || 'COCKPIT');
         if (q.get('hud') === '0') api.setHudVisible(false);
       } else {
@@ -2272,7 +2298,7 @@ class InterlagosSim {
         { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
       );
       this._updateCamera(0.016);
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
     } else if (shot === 'tcam_high') {
       api.start();
       api.setWeather('golden');
@@ -2291,7 +2317,7 @@ class InterlagosSim {
         { fx: Math.sin(this.physics.yaw), fz: Math.cos(this.physics.yaw) }
       );
       this._updateCamera(0.016);
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
@@ -3230,7 +3256,7 @@ class InterlagosSim {
       const dur = this._getReplayDuration();
       if (dur <= 0) return;
       this.replay.cursorSec = (Number(ev.target.value) / 10000) * dur;
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
       this._applyReplayAtCursor(this.replay.cursorSec, 0.016, true);
     });
     document.querySelectorAll('#rp-speeds .rp-pill').forEach((btn) => {
@@ -8021,7 +8047,7 @@ class InterlagosSim {
     rp.smoothLookInit = false;
     this._syncReplayDriverUI();
     if (rp.active) {
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
       this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
     }
   }
@@ -8096,11 +8122,11 @@ class InterlagosSim {
     rp.smoothLookInit = false;
     rp.uiAccum = 1; // force immediate HUD readout refresh on entry
     rp.prevBloomEnabled = this.bloomPass ? this.bloomPass.enabled : true;
-    rp.prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+    rp.prevShadowAuto = this.shadowUpdates.autoUpdate;
     // Bypass expensive 7-pass UnrealBloomPass during replay; shadows are redrawn only while it plays
     if (this.bloomPass) this.bloomPass.enabled = false;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowUpdates.autoUpdate = false;
+    this.shadowUpdates.needsUpdate = true;
     this.keys.clear();
 
     if (rp.fromPause) {
@@ -8146,8 +8172,8 @@ class InterlagosSim {
     if (!rp || !rp.active) return;
     rp.active = false;
     if (this.bloomPass) this.bloomPass.enabled = rp.prevBloomEnabled ?? true;
-    this.renderer.shadowMap.autoUpdate = rp.prevShadowAuto ?? true;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowUpdates.autoUpdate = rp.prevShadowAuto ?? true;
+    this.shadowUpdates.needsUpdate = true;
     document.getElementById('replay-overlay')?.classList.add('hidden');
     if (this.carModel.tCamPod) {
       const curCam = CAMERA_MODES[this.camIndex];
@@ -8224,7 +8250,7 @@ class InterlagosSim {
     rp.cursorSec = Math.max(0, Math.min(dur, targetSec));
     rp.towerHoldSec = 99;
     rp.smoothLookInit = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.shadowUpdates.needsUpdate = true;
     this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
   }
 
@@ -8242,7 +8268,7 @@ class InterlagosSim {
     rp.smoothLookInit = false;
     this._syncReplayDockUI();
     if (rp.active) {
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
       this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
     }
   }
@@ -8275,7 +8301,7 @@ class InterlagosSim {
         rp.smoothLookInit = false;
       }
       // Every frame: at speed the cars move about a metre between frames, so a shadow one frame old sits beside its wheel
-      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdates.needsUpdate = true;
     }
     this._applyReplayAtCursor(rp.cursorSec, Math.min(0.08, realDt), false);
     if (rp.playing) {
@@ -8698,6 +8724,7 @@ class InterlagosSim {
    * nothing in the game calls it. It blocks the page for roughly ten seconds.
    */
   _profileRender(frames = 40) {
+    if (this.gpu) return {view: 'WebGPU', message: 'Use F for live frame timings. Synchronous readback is WebGL only.'};
     const r = this.renderer;
     const shadowAuto = r.shadowMap.autoUpdate;
     const aiRoots = (this.ai?.cars || []).map((c) => c.model.root);
@@ -8911,7 +8938,7 @@ class InterlagosSim {
         this.camSmoothYaw = this.physics.yaw;
         this.camSmoothPitch = this.physics.roadPitch || 0;
         this._syncTimingAfterJump(this.physics.trackS);
-        this.carModel._lastSwTick = -1; // a paused inspection may teleport in the same 15 Hz LCD tick
+        this.carModel.refreshWheelDisplay = true; // the inspection camera may teleport within a single LCD tick
         this.carModel.syncFromPhysics(this.physics, this.simTime);
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
@@ -8943,6 +8970,7 @@ class InterlagosSim {
         this.hud.update(0.016, this.simTime, this.physics, this.timing, this.ai, CAMERA_MODES[this.camIndex], false, this.fps);
       },
       getState: () => ({
+        renderer: this.gpu ? 'webgpu' : 'webgl',
         s: Math.round(this.physics.trackS),
         lat: Number(this.physics.trackLat.toFixed(2)),
         speedKmh: Math.round(this.physics.speedKmh),
@@ -8965,8 +8993,24 @@ class InterlagosSim {
     };
   }
 
+  _gpuError(err) {
+    if (this._gpuFailed) return;
+    this._gpuFailed = true;
+    console.error('WebGPU rendering failed:', err);
+    const fallback = rendererUrl(location.href, false, true);
+    if (!this._drewFirstFrame || !this.started) {
+      location.replace(fallback);
+      return;
+    }
+    // Never silently reload an active race on device loss.
+    this.audio?.setPaused(true);
+    showProblem('WebGPU stopped. Reload in WebGL to continue.');
+    const btn = document.querySelector('#phone-problem button');
+    if (btn) btn.onclick = () => location.replace(fallback);
+  }
+
   _loop(nowMs) {
-    requestAnimationFrame((t) => this._loop(t));
+    requestAnimationFrame(this._nextRender);
     if (this.docHidden || this._studioFrame) return; // (the design studio covers the game: one 3D picture at a time)
     const driving = Boolean(this.touch?.active && this.started && !this.paused && !this.menuOpen && !this.replay?.active);
     if (driving !== this._touchShown) {
@@ -9029,7 +9073,7 @@ class InterlagosSim {
       this.renderer.info.reset();
       // Fast direct WebGL render (with native ACESFilmicToneMapping + sRGB!) skips full EffectComposer + 7-pass bloom overhead on wide trackside shots!
       this.renderer.render(this.scene, this.camera);
-      this.lastCalls = this.renderer.info.render.calls;
+      this.lastCalls = (this.renderer.info.render.drawCalls ?? this.renderer.info.render.calls);
       this.lastTriangles = this.renderer.info.render.triangles;
       return;
     }
@@ -9236,16 +9280,16 @@ class InterlagosSim {
       this.mirrorCam.position.copy(this._tmpMirrorPos);
       this.mirrorCam.lookAt(this._tmpMirrorLook);
 
-      const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
-      this.renderer.shadowMap.autoUpdate = false;
+      const prevShadowAuto = this.shadowUpdates.autoUpdate;
+      this.shadowUpdates.autoUpdate = false;
       this.carModel.root.visible = false;
       this.renderer.setRenderTarget(this.mirrorRT);
       this.renderer.render(this.scene, this.mirrorCam);
-      this.mirrorCalls = this.renderer.info.render.calls;
+      this.mirrorCalls = (this.renderer.info.render.drawCalls ?? this.renderer.info.render.calls);
       this.mirrorTriangles = this.renderer.info.render.triangles;
       this.renderer.setRenderTarget(null);
       this.carModel.root.visible = true;
-      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
+      this.shadowUpdates.autoUpdate = prevShadowAuto;
     }
 
     // Drive speed-coupled radial motion blur & solar broadcast lens halation uniforms
@@ -9277,11 +9321,12 @@ class InterlagosSim {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
-    this.lastCalls = this.renderer.info.render.calls;
+    this.lastCalls = (this.renderer.info.render.drawCalls ?? this.renderer.info.render.calls);
     this.lastTriangles = this.renderer.info.render.triangles;
     if (!this._drewFirstFrame) {
       // the first picture: every model and texture is sent to the graphics card here (a second, shorter freeze)
       this._drewFirstFrame = true;
+      document.getElementById('gpu-loading')?.remove();
       const now = performance.now();
       this.bootMs.firstFrame = +(now - firstFrameT0).toFixed(1);
       this.bootMs.pictureAt = +(now - this._bootStart).toFixed(1); // from the start of loading to the first picture
@@ -9310,7 +9355,34 @@ InterlagosSim.CAR_COLLIDER_PARTS = [
   } catch {}
   const initialId = getTrackCatalogEntry(urlTrack || savedTrack).id;
   const initialDef = await loadTrackDefinition(initialId);
-  new InterlagosSim(initialDef);
+  if (new URL(location.href).searchParams.get('renderer') === 'webgpu') {
+    const notice = document.createElement('div');
+    notice.id = 'gpu-loading';
+    notice.setAttribute('role', 'status');
+    notice.textContent = 'Preparing WebGPU graphics…';
+    document.body.appendChild(notice);
+  }
+  const choice = await chooseRenderer(location.href, !!navigator.gpu, async () => {
+    const {prepareWebGPU} = await import('./gpu/renderer.js');
+    return prepareWebGPU(document.getElementById('sim-canvas'));
+  });
+  if (!choice.gpu) {
+    document.getElementById('gpu-loading')?.remove();
+    new InterlagosSim(initialDef, choice);
+    return;
+  }
+  try {
+    choice.gpu.activate();
+    let game;
+    const fail = err => game ? game._gpuError(err) : location.replace(rendererUrl(location.href, false, true));
+    choice.gpu.renderer.onDeviceLost = fail;
+    choice.gpu.renderer.backend.device.addEventListener('uncapturederror', event => fail(event.error));
+    game = new InterlagosSim(initialDef, choice);
+  } catch (err) {
+    // Once TSL materials are installed, reset all GPU-bound resources on a clean WebGL page.
+    console.error('WebGPU startup failed:', err);
+    location.replace(rendererUrl(location.href, false, true));
+  }
 })().catch((err) => {
   console.error(err);
   showProblem(String(err?.message || err));

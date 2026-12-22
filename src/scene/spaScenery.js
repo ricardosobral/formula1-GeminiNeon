@@ -7,6 +7,10 @@ import { Pieces, spot } from './silverstoneScenery.js';
 import { barrierOffsets } from '../track/barrierLine.js';
 import { IS_PHONE } from '../phone.js';
 
+// Installed only after the optional WebGPU renderer has successfully initialized.
+let gpuForest;
+export function setGpuForest(factory) { gpuForest = factory; }
+
 const WHITE = 0xf1f3f5;
 const GREY = 0x8d949c;
 const DARK = 0x2a313b;
@@ -236,7 +240,7 @@ function spruceGeometry(distant = false) {
  * The forest. Spa's trees stand right behind the fences, so most of them go in three rows along both sides of the
  * road, with more scattered behind; none where the road, a stand, a building or a campsite is.
  */
-function* addForest(world, track, open) {
+function* addForest(world, track, open, terrain) {
   const L = track.totalLength;
   const pts = track.points;
   const stands = [];
@@ -303,9 +307,11 @@ function* addForest(world, track, open) {
 
   // Only the front row needs individual branch tiers. Batch the rest as one
   // backdrop: a fixed silhouette never pops as the player turns or in replay.
-  const geometry = spruceGeometry();
-  const backdrop = spruceGeometry(true);
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 });
+  const { geometry, backdrop, material } = gpuForest ? yield* gpuForest(trees, terrain) : {
+    geometry: spruceGeometry(),
+    backdrop: spruceGeometry(true),
+    material: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 }),
+  };
   const cells = [[], []];
   trees.forEach((tree, i) => cells[tree[3] ? 0 : 1].push(i));
   const dummy = new THREE.Object3D();
@@ -338,7 +344,7 @@ function* addForest(world, track, open) {
   }
 }
 
-export function* buildSpaScenery(world, track) {
+export function* buildSpaScenery(world, track, terrain) {
   const P = new Pieces();
   const open = []; // [x, z, radius]: ground the forest must leave clear
   addPitBuilding(track, P, open);
@@ -354,5 +360,5 @@ export function* buildSpaScenery(world, track) {
   const landmarks = P.mesh();
   landmarks.name = 'spa-landmarks';
   world.add(landmarks);
-  yield* addForest(world, track, open);
+  yield* addForest(world, track, open, terrain);
 }

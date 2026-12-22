@@ -509,7 +509,7 @@
         </div>
 
         <div id="perf-panel" class="perf-panel f1-panel hidden" title="Toggle extended frame monitor (F)">
-          <div class="perf-head"><span>TELEMETRY PROFILER</span><span class="perf-key">F</span></div>
+          <div class="perf-head"><span>TELEMETRY · <b id="perf-backend">WebGL</b></span><span class="perf-key">F</span></div>
           <div class="perf-row"><span>FRAME</span><strong id="hud-framems" class="mono">16.7 ms</strong></div>
           <div class="perf-row"><span>1% LOW</span><strong id="hud-fpslow" class="mono">60 FPS</strong></div>
           <div class="perf-row"><span>CPU SIM</span><strong id="hud-simms" class="mono">0.2 ms</strong></div>
@@ -1207,11 +1207,15 @@
           <section class="g-pane hidden" id="g-pane-graphics" role="tabpanel" aria-labelledby="g-tab-graphics">
             <div class="g-audio-wrap">
               <div class="g-card">
+                <div class="g-card-head"><span class="g-card-title">Renderer</span><strong id="graphics-backend" class="mono g-card-sub">WebGL</strong></div>
+                <div class="graphics-switch-row"><button class="tp-btn g-mini-btn" id="graphics-switch" type="button">Try WebGPU</button><span id="graphics-reload"></span></div>
+              </div>
+              <div class="g-card">
                 <div class="g-card-head"><span class="g-card-title">Rendering preset</span><strong id="graphics-resolution" class="mono g-card-sub"></strong></div>
                 <div class="g-sound-grid" id="graphics-mode" role="group" aria-label="Rendering preset">
                   <button type="button" class="pill g-sound-card" data-val="auto"><strong>Auto</strong><span>Adjusts 3D resolution as the race gets busy. HUD text stays sharp.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="performance"><strong>Performance</strong><span>80% resolution, simpler mirrors, no bloom or speed blur.</span></button>
-                  <button type="button" class="pill g-sound-card" data-val="quality"><strong>Quality</strong><span>Full render scale, detailed mirrors and all lighting effects.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="quality"><strong>Quality</strong><span id="quality-note">Full render scale, detailed mirrors and all lighting effects.</span></button>
                 </div>
               </div>
               <div class="g-card">

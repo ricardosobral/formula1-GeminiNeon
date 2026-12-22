@@ -103,6 +103,9 @@ const FRAG = /* glsl */ `
   }
 `;
 
+let trailMaterialFactory;
+export function setTrailMaterialFactory(factory) { trailMaterialFactory = factory; }
+
 export class ModeFx {
   /** @param {THREE.Object3D} carRoot the car's root: +Z forward, y = 0 on the road */
   constructor(carRoot) {
@@ -112,10 +115,13 @@ export class ModeFx {
       uAeroFlow: { value: 0 }, uBoostFlow: { value: 0 },
       uAero: { value: 0 }, uBoost: { value: 0 }, uOvertake: { value: 0 }, uReplay: { value: 0 },
     };
-    this.mesh = new THREE.Mesh(buildGeometry(), new THREE.ShaderMaterial({
-      uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
+    const options = {
       toneMapped: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    }));
+    };
+    const material = trailMaterialFactory ? trailMaterialFactory(options, this.uniforms) : new THREE.ShaderMaterial({
+      ...options, uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
+    });
+    this.mesh = new THREE.Mesh(buildGeometry(), material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
     this.mesh.visible = false;

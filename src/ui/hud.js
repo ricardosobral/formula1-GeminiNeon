@@ -1109,6 +1109,10 @@ export class TelemetryHUD {
 
     // Draw live Minimap dots, Directional F1 Proximity Arrows & Expandable P1-P10 Standings Tower (5 Hz)
     this._drawMinimap(phys, aiCars, timeSec);
+    if (this.proxCanvas && this._radarCam !== camName) {
+      this.proxCanvas.classList.toggle('driver-view', camName === 'COCKPIT');
+      this._radarCam = camName;
+    }
     this._drawProximityArrows(phys, aiCars, race, timeSec);
     this._updateStandingsTower(dt, phys, timing, aiCars, race);
   }

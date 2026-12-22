@@ -34,6 +34,12 @@ import {
 import { sampleMonacoWallPoint } from '../track/monacoChicane.js';
 import { sampleMonzaWallPoint, isInMonzaOpenChicane } from '../track/monzaChicane.js';
 
+// Installed only after WebGPU initialization. The WebGL path never imports TSL.
+let gpuTrack = null;
+export function setTrackShaders(shaders) {
+  gpuTrack = shaders;
+}
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -45,12 +51,13 @@ function mulberry32(seed) {
   };
 }
 
-function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, vScale = 0.08, closed = false) {
+function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, vScale = 0.08, closed = false, roadWear = false) {
   // Duplicate the finish ring: interpolating hundreds of UV repeats back to zero
   // across the last two metres used to blur the track limits at the start line.
   const count = steps + 1;
   const positions = new Float32Array(count * 2 * 3);
   const uvs = new Float32Array(count * 2 * 2);
+  const wear = roadWear ? new Float32Array(count * 2 * 3) : null;
   const indices = [];
 
   const totalLen = track.totalLength;
@@ -72,6 +79,20 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
     const rz = sp.z + sp.rz * latR + sp.uz * yoR;
 
     const vi = i * 6;
+    if (wear) {
+      // Metres from the actual driving line, brake load, seamless lap coordinate.
+      // Compute once at each ring, not once per pixel per braking zone.
+      let braking = 0;
+      for (const zone of track.brakingZones) {
+        const ahead = wrapS(zone.turnInS - s + 45, totalLen) - 45;
+        const load = pitSmoothstep(-45, 8, ahead) * (1 - pitSmoothstep(62, 145, ahead));
+        braking = Math.max(braking, load);
+      }
+      wear[vi] = latL - sp.racingLine;
+      wear[vi + 3] = latR - sp.racingLine;
+      wear[vi + 1] = wear[vi + 4] = braking;
+      wear[vi + 2] = wear[vi + 5] = frac;
+    }
     positions[vi] = lx;
     positions[vi + 1] = ly;
     positions[vi + 2] = lz;
@@ -98,6 +119,7 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (wear) geo.setAttribute('roadWear', new THREE.BufferAttribute(wear, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   if (closed) {
@@ -376,9 +398,10 @@ export function* worldSteps(track, tex) {
     (sp) => [-sp.hw, sp.hw],
     () => [0, 0],
     0.072,
-    true
+    true,
+    !!gpuTrack
   );
-  const asphaltMat = new THREE.MeshStandardMaterial({
+  let asphaltMat = new THREE.MeshStandardMaterial({
     map: tex.asphaltMap,
     normalMap: tex.asphaltNormal,
     normalScale: new THREE.Vector2(0.38, 0.38),
@@ -390,7 +413,8 @@ export function* worldSteps(track, tex) {
     polygonOffsetUnits: -2,
   });
   // Keep the grain in the mipmapped normal map. Broad wear changes the sheen without sub-pixel glints.
-  asphaltMat.onBeforeCompile = (shader) => {
+  if (gpuTrack) asphaltMat = gpuTrack.asphalt(asphaltMat);
+  else asphaltMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosA;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosA = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -431,73 +455,76 @@ export function* worldSteps(track, tex) {
   asphaltMesh.receiveShadow = true;
   world.add(asphaltMesh);
 
-  // Heavy dark braking-zone rubber deposits approaching the circuit's hardest stops!
-  if (tex.brakingRubberMap) {
-    const bzMat = new THREE.MeshStandardMaterial({
-      map: tex.brakingRubberMap,
+  // GPU asphalt shades deposits in-place instead of drawing transparent ribbons.
+  if (!gpuTrack) {
+    // Heavy dark braking-zone rubber deposits approaching the circuit's hardest stops!
+    if (tex.brakingRubberMap) {
+      const bzMat = new THREE.MeshStandardMaterial({
+        map: tex.brakingRubberMap,
+        transparent: true,
+        opacity: 0.72,
+        roughness: 0.36,
+        metalness: 0.10,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+      const brakePairs = isInterlagos
+        ? [[155, 295], [1215, 1345], [2565, 2675], [3085, 3195]]
+        : (track.brakingZones || []).map((bz) => [wrapS(bz.turnInS - 115, track.totalLength), wrapS(bz.turnInS + 10, track.totalLength)]);
+      for (const [bStart, bEnd] of brakePairs) {
+        const bzGeo = buildTrackRibbon(
+          track, bStart, bEnd, 22,
+          (sp) => [sp.racingLine - 2.6, sp.racingLine + 2.6],
+          () => [0.019, 0.019],
+          0.008,
+          false
+        );
+        const bzm = new THREE.Mesh(bzGeo, bzMat);
+        bzm.receiveShadow = true;
+        world.add(bzm);
+      }
+    }
+
+    yield;
+    // 2. Smooth Feathered Rubbered-In Ideal Racing Line Overlay (ZERO sharp longitudinal seam!)
+    const rubberGeo = buildTrackRibbon(
+      track, 0, track.totalLength, 1400,
+      (sp) => [sp.racingLine - 3.2, sp.racingLine + 3.2],
+      () => [0.015, 0.015],
+      0.05,
+      true
+    );
+    const rubberCanvas = document.createElement('canvas');
+    rubberCanvas.width = 256;
+    rubberCanvas.height = 16;
+    const rctx = rubberCanvas.getContext('2d');
+    const rgrad = rctx.createLinearGradient(0, 0, 256, 0);
+    rgrad.addColorStop(0.0, 'rgba(10,12,16,0)');
+    rgrad.addColorStop(0.18, 'rgba(10,12,16,0.06)');
+    rgrad.addColorStop(0.36, 'rgba(10,12,16,0.28)');
+    rgrad.addColorStop(0.50, 'rgba(10,12,16,0.14)');
+    rgrad.addColorStop(0.64, 'rgba(10,12,16,0.28)');
+    rgrad.addColorStop(0.82, 'rgba(10,12,16,0.06)');
+    rgrad.addColorStop(1.0, 'rgba(10,12,16,0)');
+    rctx.fillStyle = rgrad;
+    rctx.fillRect(0, 0, 256, 16);
+    const rubberTex = new THREE.CanvasTexture(rubberCanvas);
+    rubberTex.wrapS = THREE.ClampToEdgeWrapping;
+    rubberTex.wrapT = THREE.RepeatWrapping;
+    const rubberMat = new THREE.MeshStandardMaterial({
+      map: rubberTex,
       transparent: true,
-      opacity: 0.72,
-      roughness: 0.36,
-      metalness: 0.10,
+      roughness: 0.44,
+      metalness: 0.08,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
+      polygonOffsetFactor: -2,
     });
-    const brakePairs = isInterlagos
-      ? [[155, 295], [1215, 1345], [2565, 2675], [3085, 3195]]
-      : (track.brakingZones || []).map((bz) => [wrapS(bz.turnInS - 115, track.totalLength), wrapS(bz.turnInS + 10, track.totalLength)]);
-    for (const [bStart, bEnd] of brakePairs) {
-      const bzGeo = buildTrackRibbon(
-        track, bStart, bEnd, 22,
-        (sp) => [sp.racingLine - 2.6, sp.racingLine + 2.6],
-        () => [0.019, 0.019],
-        0.008,
-        false
-      );
-      const bzm = new THREE.Mesh(bzGeo, bzMat);
-      bzm.receiveShadow = true;
-      world.add(bzm);
-    }
+    const rubberMesh = new THREE.Mesh(rubberGeo, rubberMat);
+    rubberMesh.receiveShadow = true;
+    world.add(rubberMesh);
   }
-
-  yield;
-  // 2. Smooth Feathered Rubbered-In Ideal Racing Line Overlay (ZERO sharp longitudinal seam!)
-  const rubberGeo = buildTrackRibbon(
-    track, 0, track.totalLength, 1400,
-    (sp) => [sp.racingLine - 3.2, sp.racingLine + 3.2],
-    () => [0.015, 0.015],
-    0.05,
-    true
-  );
-  const rubberCanvas = document.createElement('canvas');
-  rubberCanvas.width = 256;
-  rubberCanvas.height = 16;
-  const rctx = rubberCanvas.getContext('2d');
-  const rgrad = rctx.createLinearGradient(0, 0, 256, 0);
-  rgrad.addColorStop(0.0, 'rgba(10,12,16,0)');
-  rgrad.addColorStop(0.18, 'rgba(10,12,16,0.06)');
-  rgrad.addColorStop(0.36, 'rgba(10,12,16,0.28)');
-  rgrad.addColorStop(0.50, 'rgba(10,12,16,0.14)');
-  rgrad.addColorStop(0.64, 'rgba(10,12,16,0.28)');
-  rgrad.addColorStop(0.82, 'rgba(10,12,16,0.06)');
-  rgrad.addColorStop(1.0, 'rgba(10,12,16,0)');
-  rctx.fillStyle = rgrad;
-  rctx.fillRect(0, 0, 256, 16);
-  const rubberTex = new THREE.CanvasTexture(rubberCanvas);
-  rubberTex.wrapS = THREE.ClampToEdgeWrapping;
-  rubberTex.wrapT = THREE.RepeatWrapping;
-  const rubberMat = new THREE.MeshStandardMaterial({
-    map: rubberTex,
-    transparent: true,
-    roughness: 0.44,
-    metalness: 0.08,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const rubberMesh = new THREE.Mesh(rubberGeo, rubberMat);
-  rubberMesh.receiveShadow = true;
-  world.add(rubberMesh);
 
   yield;
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
@@ -534,7 +561,7 @@ export function* worldSteps(track, tex) {
     monzaGrassMat = new THREE.MeshStandardMaterial({
       map: gTex, roughness: 0.96, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
     });
-    _injectOrganicGrassShader(monzaGrassMat);
+    monzaGrassMat = _injectOrganicGrassShader(monzaGrassMat);
     monzaStripMat = new THREE.MeshStandardMaterial({
       color: 0x1d5a3a, normalMap: tex.asphaltNormal, normalScale: new THREE.Vector2(0.5, 0.5),
       roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -586,7 +613,7 @@ export function* worldSteps(track, tex) {
     vergeTex.repeat.set(1, 1);
     vergeTex.needsUpdate = true;
   }
-  const vergeMat = new THREE.MeshStandardMaterial({
+  let vergeMat = new THREE.MeshStandardMaterial({
     map: vergeTex,
     roughness: isMonacoScene ? 0.86 : 0.96,
     metalness: 0.0,
@@ -596,7 +623,7 @@ export function* worldSteps(track, tex) {
   });
   if (!isMonacoScene) {
     vergeMat.defines.VERGE = 1;
-    _injectOrganicGrassShader(vergeMat);
+    vergeMat = _injectOrganicGrassShader(vergeMat);
   }
 
   const clampBelowOtherTrack = (vx, vz, vy, ownerS) => {
@@ -1194,7 +1221,8 @@ export function* worldSteps(track, tex) {
       mat.metalness = 0.14;
       mat.roughness = 0.82;
     }
-    mat.onBeforeCompile = shader => {
+    if (gpuTrack) mesh.material = gpuTrack.fence(mat);
+    else mat.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
         vec4 wire = texture2D(map, vMapUv, 0.7);
         diffuseColor *= wire;
@@ -1662,7 +1690,7 @@ function _buildDynamicRacingLine(world, track) {
   geo.setIndex(indices);
 
   // Lit PBR road-paint material: receives car/tree/grandstand shadows & embeds into asphalt aggregate grain!
-  const mat = new THREE.MeshStandardMaterial({
+  let mat = new THREE.MeshStandardMaterial({
     map: chevronTex,
     vertexColors: true,
     transparent: true,
@@ -1673,7 +1701,8 @@ function _buildDynamicRacingLine(world, track) {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -4,
   });
-  mat.onBeforeCompile = (shader) => {
+  if (gpuTrack) mat = gpuTrack.racingLine(mat);
+  else mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosRL;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosRL = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -2968,12 +2997,12 @@ function* _buildTerrainLakesAndSkyline(world, track, tex) {
 
   const scenery = track.theme?.scenery || 'interlagos';
   const isMonacoTerrain = scenery === 'monaco';
-  const terrainMat = new THREE.MeshStandardMaterial({
+  let terrainMat = new THREE.MeshStandardMaterial({
     map: isMonacoTerrain ? createMonacoTerrainTexture() : tex.grassMap,
     roughness: isMonacoTerrain ? 0.92 : 0.96,
     metalness: 0.0,
   });
-  if (!isMonacoTerrain) _injectOrganicGrassShader(terrainMat);
+  if (!isMonacoTerrain) terrainMat = _injectOrganicGrassShader(terrainMat);
   if (isMonacoTerrain) { // bare paving and rock down in the town, green scrub up the mountain
     const col = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
@@ -3006,7 +3035,7 @@ function* _buildTerrainLakesAndSkyline(world, track, tex) {
   }
   if (scenery === 'spa') {
     yield;
-    yield* buildSpaScenery(world, track);
+    yield* buildSpaScenery(world, track, terrain);
     return;
   }
   if (scenery === 'monaco') {
@@ -3243,6 +3272,7 @@ function _buildImolaScenery(world, track) {
 
 /** World-space multi-octave botanical turf & Brazilian terracotta dirt variation (eliminates flat tiled green!) */
 function _injectOrganicGrassShader(mat) {
+  if (gpuTrack) return gpuTrack.grass(mat);
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -3291,6 +3321,7 @@ function _injectOrganicGrassShader(mat) {
         #endif`
       );
   };
+  return mat;
 }
 
 function _buildTrees(world, track, rng, tex) {

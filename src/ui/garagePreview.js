@@ -41,10 +41,10 @@ function makeShadowDiscTex() {
 }
 
 /** Build a crisp one-shot PMREM studio softbox environment so clearcoat paint shows real F1 launch-shoot reflections (0 extra draw calls). */
-function buildStudioEnv(renderer) {
+function buildStudioEnv(renderer, Generator) {
   try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
+    const pmrem = new Generator(renderer);
+    if (!renderer.isWebGPURenderer) pmrem.compileEquirectangularShader();
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0c111b);
 
@@ -79,7 +79,8 @@ function buildStudioEnv(renderer) {
 }
 
 export class GarageStudioPreview {
-  constructor(renderer, mainScene, carModel) {
+  constructor(renderer, mainScene, carModel, Generator = THREE.PMREMGenerator) {
+    this._Generator = Generator;
     this.renderer = renderer;
     this.mainScene = mainScene;
     this.carModel = carModel;
@@ -228,7 +229,7 @@ export class GarageStudioPreview {
     this._restoreSubject();
 
     this.mode = mode;
-    if (!this._studioEnv) this._studioEnv = buildStudioEnv(this.renderer);
+    if (!this._studioEnv) this._studioEnv = buildStudioEnv(this.renderer, this._Generator);
     this._scene.environment = this._studioEnv || this.mainScene.environment;
     this._scene.environmentIntensity = mode === 'helmet' ? 1.15 : 1.02;
 
@@ -421,7 +422,7 @@ export class GarageStudioPreview {
     r.render(this._scene, cam);
 
     // Blit the studio sub-rect into the active 2D preview canvas in the same rAF callback
-    ctx.drawImage(r.domElement, 0, glH - ph, pw, ph, 0, 0, pw, ph);
+    ctx.drawImage(r.domElement, 0, r.isWebGPURenderer ? 0 : glH - ph, pw, ph, 0, 0, pw, ph);
 
     // Clear the small rendered sub-rect back to blank so nothing peeks beneath the Garage shell
     r.setClearColor(this._clearCol, 1);

@@ -26,12 +26,13 @@ const GRIP_X = 0.144, GRIP_Y = -0.004, GRIP_Z = -0.004, GRIP_LEAN = 0.08;
 const GRIP_RX = 0.0175 * 0.95, GRIP_RZ = 0.0175 * 1.15, GRIP_HALF = 0.0475;
 const PLATE_Z = 0.0145;
 
-const FINGER_Y = [0.0275, 0.0090, -0.0095, -0.0270];    // index, middle, ring, little finger
-const FINGER_R = [0.0088, 0.0092, 0.0087, 0.0078];
+const FINGER_Y = [0.030, 0.010, -0.0095, -0.0275];    // index, middle, ring, little finger
+const FINGER_R = [0.0095, 0.0098, 0.0091, 0.0081];
 // (The fingertips rest on the FAR side of the grip, as on pictures of real drivers taken from in front of the wheel.
 // They used to go on round to 290 degrees, through the wheel and back towards the driver: no finger is that long.)
 const FINGER_END = [206, 211, 206, 198];
-const KNUCKLE = 72;                                     // where the knuckles stand: at the grip's outer side                // how far round the grip each fingertip reaches, degrees
+// A relaxed grip: little finger curls further in, index sits higher.
+const KNUCKLE = [69, 72, 76, 81];
 
 /** The opening in the wheel between the grip and the middle of the wheel, right-hand side: the fingers pass through it. */
 export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 };
@@ -93,27 +94,32 @@ function handBones() {
   };
   const fingers = [], palm = [];
   FINGER_Y.forEach((fy, i) => {
-    const y = GRIP_Y + fy, r = FINGER_R[i], end = FINGER_END[i], N = 12, list = [];
-    for (let k = 0; k < N; k++) {
-      const d0 = KNUCKLE + ((end - KNUCKLE) * k) / N, d1 = KNUCKLE + ((end - KNUCKLE) * (k + 1)) / N;
-      const r0 = r * (1 - 0.16 * (k / N)), r1 = r * (1 - 0.16 * ((k + 1) / N));
-      list.push([...round(d0, y, r), ...round(d1, y, r), r0, r1]);
-    }
-    fingers.push(list);
-    // the bone in the hand behind each finger, from the knuckle to the wrist
-    const carpal = add(add(WRIST, WIDE, (1.5 - i) * 0.0085), FOREARM, -0.004);
-    palm.push([...round(KNUCKLE, y, r + 0.0012), ...carpal, r + 0.0026, 0.0104]);
-    // the knuckle shows only as a soft rise in the back of the hand (stronger, the hand looked muscly)
-    const k = round(KNUCKLE - 4, y, r + 0.0020);
-    palm.push([...k, ...k, r + 0.0012, r + 0.0012]);
+    const y = GRIP_Y + fy, r = FINGER_R[i], start = KNUCKLE[i];
+    // Slightly flattened phalanges with a bend at each joint, not four
+    // identical arcs. The last segment tucks towards the index finger.
+    const angles = [start, 103, 132, 152, 178, FINGER_END[i]];
+    const radius = [1, 0.98, 0.96, 0.88, 0.9, 0.8];
+    const line = angles.map((angle, k) => {
+      const rise = (i - 1.5) * 0.002 * k / 5;
+      return round(angle, y + rise, r * radius[k] + (k === 2 ? 0.001 : 0));
+    });
+    fingers.push(line.slice(1).map((p, k) => [...line[k], ...p, r * radius[k], r * radius[k + 1]]));
+    // Fan out from a narrow wrist across a gently arched metacarpal pad.
+    const carpal = add(add(WRIST, WIDE, (1.5-i)*0.009), FOREARM, -0.007);
+    const arch = [0.171, 0.174, 0.173, 0.169][i];
+    const pad = [arch, y * 0.81 - 0.005, -0.042 + i * 0.0015];
+    const knuckle = round(start - 3, y, r + 0.0016);
+    palm.push([...knuckle, ...pad, r + 0.0022, 0.0124]);
+    palm.push([...pad, ...carpal, 0.0124, 0.0105]);
   });
-  // The flesh of the palm between the grip and the back of the hand: it makes the hand a fist, not a paddle
-  // (kept slim towards the wrist: fuller, the heel of the hand stuck out underneath)
-  palm.push([0.1600, GRIP_Y + 0.016, -0.0390, 0.1640, GRIP_Y - 0.016, -0.0470, 0.0140, 0.0125]);
-  // The ball of the thumb, and the thumb hooked over the driver's side of the grip, its tip on the wheel's face
-  const t0 = add(add(add(WRIST, WIDE, 0.015), BACK, -0.006), FOREARM, -0.020);
-  const t1 = [0.1530, GRIP_Y + 0.020, -0.0400], t2 = [0.1400, GRIP_Y + 0.034, -0.0350], t3 = [0.1250, GRIP_Y + 0.039, -0.0290];
-  const thumb = [[...t0, ...t1, 0.0125, 0.0112], [...t1, ...t2, 0.0112, 0.0100], [...t2, ...t3, 0.0100, 0.0088]];
+  // Web between the index finger and thumb, then the padded inner palm.
+  palm.push([0.160, 0.020, -0.026, 0.161, -0.013, -0.045, 0.013, 0.014]);
+  palm.push([0.158, -0.010, -0.053, 0.163, -0.029, -0.062, 0.013, 0.012]);
+  // A curved thumb with a broad base and rounded distal pad. The tip stays
+  // just clear of the knurled wheel and reaches the same boost plunger.
+  const t0 = [0.159, -0.012, -0.058], t1 = [0.151, 0.015, -0.044];
+  const t2 = [0.139, 0.033, -0.037], t3 = [0.123, 0.036, -0.030];
+  const thumb = [[...t0, ...t1, 0.0145, 0.0127], [...t1, ...t2, 0.0127, 0.0112], [...t2, ...t3, 0.0112, 0.0094]];
   // The wrist: a short rounded stub, oval in section, that sits inside the cuff
   const cuff = [-1, 1].map((sd) => {
     const a = add(add(WRIST, WIDE, sd * 0.0065), FOREARM, -0.010), b = add(add(WRIST, WIDE, sd * 0.0060), FOREARM, 0.006);
@@ -127,8 +133,8 @@ function makeHandDistance() {
   const B = handBones();
   return (x, y, z) => {
     let palm = 1;
-    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.011);
-    for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.009);
+    for (const c of B.palm) palm = smin(palm, bone(c, x, y, z), 0.0075);
+    for (const c of B.thumb) palm = smin(palm, bone(c, x, y, z), 0.006);
     let cuff = 1;
     for (const c of B.cuff) cuff = smin(cuff, bone(c, x, y, z), 0.008);
     let d = smin(palm, cuff, 0.007);
@@ -202,8 +208,11 @@ export function buildDriverHandGeometry(side = 1) {
   if (side < 0) for (let i = 0; i < n; i++) P[i * 3] = -P[i * 3];
   const uv = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
-    uv[i * 2] = (pos[i * 3] * 0.7 + pos[i * 3 + 2] * 0.7) * 40;
-    uv[i * 2 + 1] = pos[i * 3 + 1] * 40;
+    // Oblique projection down the back of the glove. The thumb morph moves
+    // the fabric with it, and both hands share a mirrored panel pattern.
+    const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+    uv[2*i] = (x - z*0.48 - 0.080) / 0.16;
+    uv[2*i+1] = (y + z*0.34 + 0.102) / 0.16;
   }
   const cloth = [];
   for (let t = 0; t < index.length; t += 3) {
@@ -241,29 +250,38 @@ export function buildDriverHandGeometry(side = 1) {
 }
 
 let _cloth = null;
-/** Pale woven cloth, so that the glove takes the colour its material gives it. */
+/** A single charcoal glove atlas: fireproof knit, suede thumb and stitched gussets. */
 export function getGloveClothTexture() {
   if (_cloth) return _cloth;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#e9e9e6';
-  ctx.fillRect(0, 0, 64, 64);
-  for (let y = 0; y < 64; y += 4) {
-    ctx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.10)';
-    ctx.fillRect(0, y, 64, 1);
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#26292f'; g.fillRect(0, 0, 512, 512);
+  // Coordinates in millimetres in the same projection as the mesh.
+  g.scale(3.2, -3.2); g.translate(-80, -58);
+  g.lineJoin = g.lineCap = 'round';
+  function panel(path, fill) {
+    const shape = new Path2D(path);
+    g.fillStyle = fill; g.fill(shape);
+    g.strokeStyle = '#111419'; g.lineWidth = 1.9; g.stroke(shape);
+    g.strokeStyle = '#777b81'; g.lineWidth = 0.65; g.setLineDash([1.4,1.1]); g.stroke(shape); g.setLineDash([]);
   }
-  for (let x = 0; x < 64; x += 4) {
-    ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    ctx.fillRect(x, 0, 1, 64);
+  panel('M118 35 Q143 43 155 32 Q168 23 169 10 C169 -9 179 -19 190 -29 L183 -43 Q155 -32 142 -5 Z', '#353940');
+  panel('M172 24 Q180 21 196 4 L228 -34 L217 -63 Q190 -59 180 -34 Q172 -19 177 -5 Z', '#3a3e44');
+  // Four contours in the bend of the fingers, not padded armour on top.
+  for (const y of [15,-5,-23]) {
+    g.strokeStyle = '#15181d'; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(135,y+7); g.quadraticCurveTo(163,y+5,180,y-3); g.stroke();
   }
-  // A stitched seam every so often
-  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-  ctx.setLineDash([3, 2]);
-  ctx.beginPath(); ctx.moveTo(0, 30.5); ctx.lineTo(64, 30.5); ctx.stroke();
+  g.strokeStyle = '#666b72'; g.lineWidth = 1.15;
+  g.beginPath(); g.moveTo(183,0); g.quadraticCurveTo(180,-22,204,-45); g.stroke();
+  g.strokeStyle = '#1c1e23'; g.lineWidth = 0.85;
+  for (let i=0;i<3;i++) {
+    g.beginPath(); g.moveTo(150+i*2.4,24+i*0.8); g.lineTo(154+i*2.4,17+i*0.8); g.stroke();
+  }
   const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   _cloth = t;
   return t;
 }

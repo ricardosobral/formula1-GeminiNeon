@@ -43,7 +43,7 @@ export function slimTextures(root) {
 /** Lighter renderer settings for phones. */
 export function tunePhoneRenderer(renderer) {
   if (!IS_PHONE) return;
-  renderer.capabilities.maxTextureSize = Math.min(renderer.capabilities.maxTextureSize, MAX_SIDE); // larger pictures are scaled down on upload
+  if (renderer.capabilities) renderer.capabilities.maxTextureSize = Math.min(renderer.capabilities.maxTextureSize, MAX_SIDE); // larger pictures are scaled down on upload
   renderer.shadowMap.type = THREE.PCFShadowMap;
 }
 

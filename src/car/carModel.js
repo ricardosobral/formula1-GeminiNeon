@@ -1,6 +1,7 @@
+import { buildWheelFace } from './steeringWheel.js';
 import * as THREE from 'three';
 import { buildDriverBodyGeometry, buildStrapsGeometry, bodySurfacePoint, CHEST_OUT } from './driverBody.js';
-import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST, BOOST_BUTTON } from './driverHand.js';
+import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
@@ -133,13 +134,16 @@ function buildLiteGeometry(g) {
   return lite;
 }
 
+let helmetMaterialFactory;
+export function setHelmetMaterialFactory(factory) { helmetMaterialFactory = factory; }
+
 const HELMET_PATTERN_ID = { bands: 1, stripe: 2, cap: 3 };
 /** Draws nothing in the picture; a mesh using it only casts a shadow. */
 const HELMET_SHADOW_ONLY_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 /** One material per car, so every car on the grid can wear its own design on the shared shell. */
 function makeHelmetShellMaterial(maps) {
-  const mat = new THREE.MeshPhysicalMaterial({
+  const options = {
     map: maps.map,
     color: 0xf0f0f0, // a touch under white: the bright crown stops washing out under the overhead light
     roughnessMap: maps.shine,
@@ -150,8 +154,8 @@ function makeHelmetShellMaterial(maps) {
     clearcoatMap: maps.shine,
     clearcoatRoughness: 0.04,
     envMapIntensity: 0.85,
-  });
-  const u = mat.userData.helmetUniforms = {
+  };
+  const u = {
     uHelmetMask: { value: maps.mask },
     uHelmetPattern: { value: 0 }, // 0 = the painted Classic Yellow texture; 1 bands, 2 stripe, 3 cap
     uHelmetBase: { value: new THREE.Color() },
@@ -159,7 +163,9 @@ function makeHelmetShellMaterial(maps) {
     uHelmetB: { value: new THREE.Color() },
     uHelmetPin: { value: new THREE.Color() },
   };
-  if (!maps.map || !maps.mask) return mat;
+  const mat = helmetMaterialFactory ? helmetMaterialFactory(options, u) : new THREE.MeshPhysicalMaterial(options);
+  mat.userData.helmetUniforms = u;
+  if (helmetMaterialFactory || !maps.map || !maps.mask) return mat;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
@@ -2605,19 +2611,26 @@ function getSharedGeos() {
 
   // 8. Butterfly carbon F1 steering wheel
   const swShape = new THREE.Shape();
-  swShape.moveTo(-0.142, 0.068);
-  swShape.quadraticCurveTo(0, 0.090, 0.142, 0.068);
-  swShape.quadraticCurveTo(0.158, 0.042, 0.150, 0.018);
-  swShape.quadraticCurveTo(0.128, -0.005, 0.152, -0.026);
-  swShape.quadraticCurveTo(0.156, -0.062, 0.120, -0.078);
-  swShape.lineTo(0.088, -0.065);
-  swShape.lineTo(0.068, -0.046);
-  swShape.lineTo(-0.068, -0.046);
-  swShape.lineTo(-0.088, -0.065);
-  swShape.lineTo(-0.120, -0.078);
-  swShape.quadraticCurveTo(-0.156, -0.062, -0.152, -0.026);
-  swShape.quadraticCurveTo(-0.128, -0.005, -0.150, 0.018);
-  swShape.quadraticCurveTo(-0.158, 0.042, -0.142, 0.068);
+  // One half in mm, crown to lower centre. Shared tangent directions keep the
+  // shoulders, grip heels and the sweep under the selectors free of hard corners.
+  const profile = [
+    [0, 79], [54, 79], [96, 75], [125, 71],
+    [139.5, 69], [145, 65], [149, 53],
+    [153, 41], [154, 28], [150, 18],
+    [146, 8], [141, -4], [148, -22],
+    [151.5, -31], [152, -44], [146, -55],
+    [140, -66], [131, -73], [118, -73],
+    [96, -73], [82, -59], [61, -55.5],
+    [46, -53], [23, -52], [0, -52],
+  ];
+  swShape.moveTo(0, profile[0][1] / 1000);
+  for (const side of [1, -1]) {
+    const points = side === 1 ? profile : profile.slice().reverse();
+    for (let i = 1; i < points.length; i += 3) {
+      const [a, b, c] = points.slice(i, i + 3);
+      swShape.bezierCurveTo(side*a[0]/1000, a[1]/1000, side*b[0]/1000, b[1]/1000, side*c[0]/1000, c[1]/1000);
+    }
+  }
   // An opening each side between the grip and the middle of the wheel, as on a real wheel: the fingers go through it
   for (const sd of [-1, 1]) {
     const { x0, x1, y0, y1 } = WHEEL_FINGER_HOLE, r = 0.007;
@@ -2633,7 +2646,7 @@ function getSharedGeos() {
     hole.quadraticCurveTo(sd * x0, y0, sd * (x0 + r), y0);
     swShape.holes.push(hole);
   }
-  const swPlate = new THREE.ExtrudeGeometry(swShape, { depth: 0.020, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 });
+  const swPlate = new THREE.ExtrudeGeometry(swShape, { depth: 0.020, curveSegments: 7, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 4 });
   {
     const uv = swPlate.attributes.uv;
     const p = swPlate.attributes.position;
@@ -2812,7 +2825,6 @@ export class F1CarModel {
       this.suspLinks = [];
       this.brakeDiscMats = [];
       this.sidewallBlurMat = null;
-      this.swLedMats = [];
       this.driverArms = [];
       this._buildGhostSilhouette();
       return;
@@ -2917,7 +2929,6 @@ export class F1CarModel {
         clearcoat: 0.95,
         envMapIntensity: 1.05,
       });
-      this._applyPaintCoat(liv);
       this.carbonMat = new THREE.MeshPhysicalMaterial({
         map: carbonMap,
         normalMap: this.carbonNormal,
@@ -2943,15 +2954,16 @@ export class F1CarModel {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -2,
       });
+      this._applyPaintCoat(liv);
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
         // (plain: a striped cloth picture showed on the hand as ridges)
         normalMap: fabricNorm,
         normalScale: new THREE.Vector2(0.3, 0.3),
         color: 0x23262c, // gloves are always black
-        roughness: 0.95,
+        roughness: 0.83,
         metalness: 0.0,
-        envMapIntensity: 0.25,
+        envMapIntensity: 0.42,
       });
       this.gloveAccentMat = new THREE.MeshStandardMaterial({
         color: 0x4a4f58, // grey trim
@@ -3063,9 +3075,6 @@ export class F1CarModel {
     this.driverArms = [];
     this.swTiltPivot = null;
     this.steeringWheelSpin = null;
-    this.swLedMats = [];
-    this.swScreenCtx = null;
-    this.swScreenTex = null;
 
     this._buildContactAO();
     this._buildSculptedBody();
@@ -3192,7 +3201,6 @@ export class F1CarModel {
       this.carbonMat, this.finNumMat, this.gloveMat, this.gloveAccentMat,
       this.sleeveMat, this.tireMat, this.rimMat, this.sidewallMat,
       this.sidewallBlurMat, this.rainLightMat, this.helmetMat, this.helmetVentMat, ...(this.brakeDiscMats || []),
-      ...(this.swLedMats || []),
     ].filter(Boolean));
 
     const batchContainer = (container, excludedRoots = [], cullMicroShadows = false) => {
@@ -4155,12 +4163,12 @@ export class F1CarModel {
       : new THREE.MeshPhysicalMaterial({
           color: 0x08090b,
           normalMap: this.carbonNormal,
-          normalScale: new THREE.Vector2(0.55, 0.55),
-          metalness: 0.26,
-          roughness: 0.18,
-          clearcoat: 0.96,
-          clearcoatRoughness: 0.06,
-          envMapIntensity: 1.65,
+          normalScale: new THREE.Vector2(0.13, 0.13),
+          metalness: 0.18,
+          roughness: 0.32,
+          clearcoat: 0.78,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.05,
         });
     const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, haloMat));
     haloMesh.position.set(0, 0.0145, 0.034); // sits a touch higher at the front and lower at the back
@@ -4330,32 +4338,7 @@ export class F1CarModel {
         metalness: 0.0,
         envMapIntensity: 0.15,
       });
-      const gloveDarkMat = new THREE.MeshStandardMaterial({
-        color: 0x191d24,
-        normalMap: fabricNorm,
-        normalScale: new THREE.Vector2(0.60, 0.60),
-        roughness: 0.95,
-        metalness: 0.0,
-        envMapIntensity: 0.22,
-      });
-      const gloveStitchMat = new THREE.MeshStandardMaterial({
-        color: 0x2c333f,
-        normalMap: fabricNorm,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.92,
-        metalness: 0.0,
-        envMapIntensity: 0.22,
-      });
-      const bezelDarkMat = new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.42, metalness: 0.65 });
-
-      // Flared seamless padded FIA Nomex glove gauntlet cuff overlapping continuous sleeve wrist
-      const gauntletPts = [
-        [0.0, 0.0355], [0.22, 0.0372], [0.55, 0.0360], [0.85, 0.0325], [1.0, 0.0295],
-      ].map(([t, r]) => new THREE.Vector2(r, t - 0.5));
-      const gauntletGeo = new THREE.LatheGeometry(gauntletPts, 18);
-      const cuffEndGeo = new THREE.CircleGeometry(0.0360, 18);
-      const gauntletMat = gloveDarkMat.clone();
-      gauntletMat.side = THREE.DoubleSide;
+      const bezelDarkMat = new THREE.MeshStandardMaterial({ color: 0x252833, roughness: 0.42, metalness: 0.65 });
 
       // Build ONE continuous 20-ring x 16-radial organic deforming cloth sleeve mesh per arm (ZERO segmented robot sticks!)
       const RINGS = 20;
@@ -4399,6 +4382,11 @@ export class F1CarModel {
         return geo;
       };
 
+      // The cuff uses sleeve UVs; only the hands use the cut-and-sewn panel map.
+      const handCloth = this.gloveMat.clone();
+      handCloth.color.setHex(0xffffff);
+      handCloth.map = getGloveClothTexture();
+      handCloth.normalScale.setScalar(0.14);
       for (const s of [-1, 1]) {
         // Ergonomic sculpted matte Alcantara steering grip
         const grip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0175, 0.095, 6, 12), suedeGripMat);
@@ -4424,7 +4412,7 @@ export class F1CarModel {
           this.driverGloves.push(handGrp);
 
           // The whole gloved hand is one mesh (src/car/driverHand.js): cloth, dark grip palm, team panel
-          const hand = new THREE.Mesh(buildDriverHandGeometry(s), this.gloveMat);
+          const hand = new THREE.Mesh(buildDriverHandGeometry(s), handCloth);
           if (s < 0) this.boostThumbHand = hand; // the driver's right hand (+x is the driver's left): its thumb presses boost
           handGrp.add(hand);
 
@@ -4458,86 +4446,8 @@ export class F1CarModel {
           });
         }
 
-        // Tactile realistic recessed F1 push-buttons (dark anodized shroud + subtle shaded cap — NOT giant glowing neon dots!)
-        const addWheelBtn = (bx, by, capHex) => {
-          const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.0068, 0.0074, 0.007, 12), bezelDarkMat);
-          shroud.rotation.x = Math.PI * 0.5;
-          shroud.position.set(bx, by, -0.0155);
-          swSpin.add(shroud);
-          const cap = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.0046, 0.0046, 0.0085, 10),
-            new THREE.MeshStandardMaterial({ color: capHex, roughness: 0.44, metalness: 0.12 })
-          );
-          cap.rotation.x = Math.PI * 0.5;
-          cap.position.set(bx, by, -0.0165);
-          swSpin.add(cap);
-        };
-        addWheelBtn(s * 0.098, 0.026, s > 0 ? 0xb8222a : 0x168a44);
-        addWheelBtn(s * 0.098, 0.004, s > 0 ? 0xc29a18 : 0x1d7ea8);
-        addWheelBtn(s * 0.092, -0.018, s > 0 ? 0x3b4454 : 0x7c3aed);
-        if (s < 0) {
-          // The boost button, under the driver's right thumb: it goes in and lights up while boost is held
-          const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.0074, 0.0080, 0.007, 14), bezelDarkMat);
-          shroud.rotation.x = Math.PI * 0.5;
-          shroud.position.set(s * BOOST_BUTTON[0], BOOST_BUTTON[1], -0.0155);
-          swSpin.add(shroud);
-          const cap = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.0052, 0.0052, 0.0085, 12),
-            new THREE.MeshStandardMaterial({ color: 0x6d28d9, emissive: 0xa855f7, emissiveIntensity: 0, roughness: 0.4, metalness: 0.1 })
-          );
-          cap.rotation.x = Math.PI * 0.5;
-          cap.position.set(s * BOOST_BUTTON[0], BOOST_BUTTON[1], -0.0165);
-          swSpin.add(cap);
-          this.boostBtnCap = cap;
-        }
       }
-
-      // Three realistic knurled dark anodized rotary encoders with subtle colored indicator caps
-      const dialCols = [0xc27814, 0xa82026, 0x167894];
-      for (let d = 0; d < 3; d++) {
-        const dx = (d - 1) * 0.036;
-        const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.0086, 0.0096, 0.010, 14), bezelDarkMat);
-        knob.rotation.x = Math.PI * 0.5;
-        knob.position.set(dx, -0.035, -0.016);
-        swSpin.add(knob);
-
-        const cap = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0052, 0.0052, 0.0115, 10),
-          new THREE.MeshStandardMaterial({ color: dialCols[d], roughness: 0.38, metalness: 0.25 })
-        );
-        cap.rotation.x = Math.PI * 0.5;
-        cap.position.set(dx, -0.035, -0.0165);
-        swSpin.add(cap);
-      }
-
-      if (!this.isGhost) {
-        const scBezel = new THREE.Mesh(new THREE.BoxGeometry(0.154, 0.076, 0.004), bezelDarkMat);
-        scBezel.position.set(0, 0.014, -0.0145);
-        swSpin.add(scBezel);
-
-        const sc = document.createElement('canvas');
-        sc.width = 256;
-        sc.height = 128;
-        this.swScreenCtx = sc.getContext('2d');
-        this.swScreenTex = new THREE.CanvasTexture(sc);
-        this.swScreenTex.colorSpace = THREE.SRGBColorSpace;
-        const screen = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.144, 0.066),
-          new THREE.MeshBasicMaterial({ map: this.swScreenTex })
-        );
-        screen.position.set(0, 0.014, -0.017);
-        screen.rotation.y = Math.PI;
-        swSpin.add(screen);
-
-        for (let i = 0; i < 11; i++) {
-          const m = new THREE.MeshBasicMaterial({ color: 0x1e293b });
-          const led = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.0055, 0.004), m);
-          // Facing +Z forward from cockpit/T-CAM: driver's LEFT is +X and RIGHT is -X -> sweep LEDs left-to-right!
-          led.position.set((5 - i) * 0.0145, 0.060, -0.016);
-          swSpin.add(led);
-          this.swLedMats.push(m);
-        }
-      }
+      this.wheelFace = buildWheelFace(swSpin);
     }
 
     this.chassis.add(swTiltPivot);
@@ -4949,17 +4859,26 @@ export class F1CarModel {
     return { wheel, shapes, setCompound, dispose: () => { for (const o of own) o.mat.dispose(); } };
   }
 
-  /** Lacquer strength of every painted part: a livery may tone it down (liv.clearcoat), otherwise each keeps its own. */
+  /** Use the same restrained lacquer on body, wings and trim, including after
+   * a livery swap. Keep gloss / satin / matte distinct without mirror finishes. */
   _applyPaintCoat(liv) {
-    for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
-      if (!m || m.clearcoat === undefined) continue;
-      if (m.userData.baseClearcoat === undefined) m.userData.baseClearcoat = m.clearcoat;
-      m.clearcoat = liv.clearcoat !== undefined ? Math.min(liv.clearcoat, m.userData.baseClearcoat) : m.userData.baseClearcoat;
-      // The same lacquer across mapped and solid panels. Satin paint scatters
-      // the clear-layer highlight too, rather than reflecting a pin-sharp sun.
-      m.clearcoatRoughness = THREE.MathUtils.clamp(liv.roughness * 0.58, 0.08, 0.38);
-      m.specularIntensity = liv.specular ?? 1;
+    const rough = 0.245 + 0.72 * liv.roughness;
+    const coat = (liv.clearcoat ?? 1) * 0.44;
+    const env = (liv.envMapIntensity ?? 1) * 0.64;
+    for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.secMat,
+      this.accentMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
+      if (!m) continue;
+      const trim = m === this.secMat || m === this.accentMat || m === this.rwFlapMat;
+      m.metalness = liv.metalness * (trim ? 0.34 : 0.45);
+      m.roughness = rough + (trim ? 0.035 : 0);
+      m.clearcoat = coat * (trim ? 0.8 : 1);
+      m.clearcoatRoughness = rough * 0.8;
+      m.specularIntensity = (liv.specular ?? 1) * 0.64;
+      m.envMapIntensity = env;
+      m.normalScale?.setScalar(liv.flake ?? 0.055);
     }
+    this.finNumMat.roughness = rough;
+    this.finNumMat.envMapIntensity = env;
   }
 
   _syncHelmetVisibility() {
@@ -5013,44 +4932,24 @@ export class F1CarModel {
     this.liveryKey = key;
     this.setHelmet(this._helmetChosen); // a driver without a chosen helmet wears the team's
     this.paintMat.map = getLiveryBodyTexture(key, liv);
-    this.paintMat.metalness = liv.metalness;
-    this.paintMat.roughness = liv.roughness;
-    this.paintMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
-    this.paintMat.normalScale.setScalar(liv.flake ?? 0.055);
     this.paintMat.needsUpdate = true;
 
     this.solidPaintMat.color.setHex(liv.primary);
-    this.solidPaintMat.metalness = liv.metalness;
-    this.solidPaintMat.roughness = liv.roughness;
-    this.solidPaintMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
-    this.solidPaintMat.normalScale.setScalar(liv.flake ?? 0.055);
     if (this.wingSolidMat) {
       this.wingSolidMat.color.setHex(liv.wing ?? liv.primary);
-      this.wingSolidMat.metalness = liv.metalness;
-      this.wingSolidMat.roughness = liv.roughness;
-      this.wingSolidMat.envMapIntensity = liv.envMapIntensity ?? 1.0;
-      this.wingSolidMat.normalScale.setScalar(liv.flake ?? 0.055);
     }
-
-
 
     this.secMat.color.setHex(liv.secondary);
     this.rwFlapMat.map = getRearWingFlapTexture(key, liv);
     this.rwFlapMat.needsUpdate = true;
     this.fwMainMat.map = getFrontWingMainTexture(key, liv);
-    this.fwMainMat.metalness = liv.metalness;
-    this.fwMainMat.roughness = liv.roughness;
     this.fwMainMat.needsUpdate = true;
     if (this.fwFlap2Mat) {
       this.fwFlap2Mat.map = getFrontWingFlapTexture(key, liv, 2);
-      this.fwFlap2Mat.metalness = liv.metalness;
-      this.fwFlap2Mat.roughness = liv.roughness;
       this.fwFlap2Mat.needsUpdate = true;
     }
     if (this.fwFlap3Mat) {
       this.fwFlap3Mat.map = getFrontWingFlapTexture(key, liv, 3);
-      this.fwFlap3Mat.metalness = liv.metalness;
-      this.fwFlap3Mat.roughness = liv.roughness;
       this.fwFlap3Mat.needsUpdate = true;
     }
     if (this.finNumMat) {
@@ -5058,12 +4957,6 @@ export class F1CarModel {
       this.finNumMat.needsUpdate = true;
     }
     this.accentMat.color.setHex(liv.accent);
-    // Gloves are always black (the owner's choice): charcoal cloth, so that their shape still catches the light, a
-    // darker grip palm and grey trim.
-    this.gloveMat.color.setHex(0x23262c);
-    this.gloveMat.roughness = 0.70; // a soft sheen, so the fingers and knuckles show against the black wheel
-    this.gloveMat.envMapIntensity = 0.5;
-    this.gloveAccentMat.color.setHex(0x4a4f58);
   }
 
   setCompound(key) {
@@ -5252,65 +5145,12 @@ export class F1CarModel {
         const want = (phys.ersHeld ?? phys.ersActive) ? 1 : 0;
         this._thumbPress = (this._thumbPress ?? 0) + (want - (this._thumbPress ?? 0)) * Math.min(1, swDt * (want ? 22 : 12));
         this.boostThumbHand.morphTargetInfluences[0] = this._thumbPress;
-        if (this.boostBtnCap) {
-          const down = Math.max(0, (this._thumbPress - 0.7) / 0.3);
-          this.boostBtnCap.position.z = -0.0165 + 0.0016 * down;
-          this.boostBtnCap.material.emissiveIntensity = 1.6 * down;
-        }
       }
       this._updateDriverArms();
-      if (!this.isGhost && this.swLedMats.length) {
-        const frac = Math.max(0, Math.min(1, (phys.rpm - 8000) / 4500));
-        const lit = Math.round(frac * 11);
-        const shiftFlash = phys.rpm > 12250 && Math.sin(timeSec * 36) > 0;
-        const tcFlash = (phys.tcCut || 0) > 0.08 && Math.sin(timeSec * 42) > -0.2;
-        for (let i = 0; i < 11; i++) {
-          if (tcFlash && (i === 0 || i === 1 || i === 9 || i === 10)) this.swLedMats[i].color.setHex(0xf59e0b);
-          else if (shiftFlash) this.swLedMats[i].color.setHex(0xc084fc);
-          else if (i < lit) this.swLedMats[i].color.setHex(i < 4 ? 0x22c55e : i < 8 ? 0xef4444 : 0x38bdf8);
-          else this.swLedMats[i].color.setHex(0x1e293b);
-        }
-
-        if (Math.floor(timeSec * 15) !== this._lastSwTick) {
-          this._lastSwTick = Math.floor(timeSec * 15);
-          const ctx = this.swScreenCtx;
-          ctx.fillStyle = '#060a10';
-          ctx.fillRect(0, 0, 256, 128);
-          ctx.strokeStyle = (phys.tcCut || 0) > 0.08 ? '#f59e0b' : (phys.wheelspinAmount || 0) > 0.20 ? '#ef4444' : '#1e293b';
-          ctx.lineWidth = 4;
-          ctx.strokeRect(2, 2, 252, 124);
-
-          const isTc = (phys.tcCut || 0) > 0.08;
-          const isSpin = (phys.wheelspinAmount || 0) > 0.20;
-          ctx.fillStyle = isTc ? '#f59e0b' : isSpin ? '#ef4444' : phys.drsActive ? '#00d26a' : phys.drsAvailable ? '#facc15' : '#334155';
-          ctx.fillRect(14, 12, 74, 18);
-          ctx.fillStyle = isTc || isSpin || phys.drsActive || phys.drsAvailable ? '#041008' : '#cbd5e1';
-          ctx.font = 'bold 12px monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText(isTc ? 'TC ACT' : isSpin ? 'SPIN!' : phys.drsActive ? 'SM ON' : phys.drsAvailable ? 'SM RDY' : 'AERO', 51, 25);
-
-          ctx.fillStyle = '#0ea5e9';
-          ctx.fillRect(102, 12, Math.round(140 * (phys.ersEnergy ?? 1)), 18);
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(102, 12, 140, 18);
-
-          ctx.fillStyle = '#ffd000';
-          ctx.font = 'bold 58px -apple-system, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(phys.gear === -1 ? 'R' : phys.gear === 0 ? 'N' : String(phys.gear), 54, 92);
-
-          ctx.fillStyle = '#f8fafc';
-          ctx.font = 'bold 42px monospace';
-          ctx.textAlign = 'right';
-          ctx.fillText(String(Math.round(phys.speedKmh)), 238, 78);
-
-          ctx.fillStyle = '#94a3b8';
-          ctx.font = '13px monospace';
-          ctx.fillText(`BB ${phys.setup.brakeBiasPct}% • ${Math.round(phys.rpm)}`, 238, 108);
-
-          this.swScreenTex.needsUpdate = true;
-        }
+      if (this.wheelFace) {
+        const down = Math.max(0, ((this._thumbPress ?? 0) - 0.7) / 0.3);
+        this.wheelFace.update(phys, timeSec, down, this.refreshWheelDisplay);
+        this.refreshWheelDisplay = false;
       }
     }
   }

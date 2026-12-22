@@ -186,12 +186,19 @@ export const WEATHER_PRESETS = {
   },
 };
 
+// Registered by the optional WebGPU entry point only. Keep the normal renderer
+// and its shader imports independent of three/webgpu.
+let gpuSkyFactory;
+export function registerGpuSky(factory) {
+  gpuSkyFactory = factory;
+}
+
 export class SkyAndLighting {
   constructor(scene, renderer, weather = 'golden') {
     this.scene = scene;
     this.renderer = renderer;
-    this.pmrem = new THREE.PMREMGenerator(renderer);
-    this.pmrem.compileEquirectangularShader();
+    const gpu = renderer.backend?.isWebGPUBackend;
+    if (gpu && !gpuSkyFactory) throw new Error('WebGPU sky not installed');
     this.envRT = null;
 
     this.skyUniforms = {
@@ -206,7 +213,8 @@ export class SkyAndLighting {
       uHdrBoost: { value: 1.0 },
     };
 
-    this.skyRT = new THREE.WebGLRenderTarget(2048, 1024, {
+    const Target = gpu ? THREE.RenderTarget : THREE.WebGLRenderTarget;
+    this.skyRT = new Target(2048, 1024, {
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -216,31 +224,18 @@ export class SkyAndLighting {
       stencilBuffer: false,
       generateMipmaps: false,
     });
-    const bakeFrag = SKY_FRAG
-      .replace('varying vec3 vWorldDir;', 'varying vec2 vUv;')
-      .replace(
-        'vec3 dir = normalize(vWorldDir);',
-        'float lon = (vUv.x - 0.5) * 6.283185307179586;\n    float lat = (vUv.y - 0.5) * 3.141592653589793;\n    float cl = cos(lat);\n    vec3 dir = vec3(cl * cos(lon), sin(lat), cl * sin(lon));'
-      );
+    const { pmrem, bakeMat, skyMat, envMat } = gpu
+      ? gpuSkyFactory(renderer, this.skyUniforms, this.skyRT.texture)
+      : this._createWebGLSky();
+    this.pmrem = pmrem;
+    this._bakeMat = bakeMat;
+    this._envScene = new THREE.Scene();
+    this._envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 40, 24), envMat));
     this._bakeScene = new THREE.Scene();
     this._bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    this._bakeMat = new THREE.ShaderMaterial({
-      vertexShader: SKY_BAKE_VERT,
-      fragmentShader: bakeFrag,
-      uniforms: this.skyUniforms,
-      depthTest: false,
-      depthWrite: false,
-    });
     this._bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this._bakeMat);
     this._bakeScene.add(this._bakeQuad);
 
-    const skyMat = new THREE.ShaderMaterial({
-      vertexShader: SKY_VERT,
-      fragmentShader: SKY_SAMPLE_FRAG,
-      uniforms: { uSkyTex: { value: this.skyRT.texture } },
-      side: THREE.BackSide,
-      depthWrite: false,
-    });
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 44, 26), skyMat);
     scene.add(this.skyDome);
 
@@ -251,8 +246,8 @@ export class SkyAndLighting {
     this.shadowCenter = new THREE.Vector3();
     this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.24);
     this.sunLight.castShadow = true;
-    const maxTex = renderer?.capabilities?.maxTextureSize || 2048;
-    const smSize = IS_PHONE ? 1536 : maxTex >= 4096 ? 3072 : 2048;
+    const maxTex = renderer?.capabilities?.maxTextureSize || renderer.backend?.device?.limits.maxTextureDimension2D || 2048;
+    const smSize = IS_PHONE ? 1536 : maxTex >= 4096 && !gpu ? 3072 : 2048;
     this.shadowMapRes = smSize;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
     this.sunLight.shadow.camera.near = 10;
@@ -281,6 +276,36 @@ export class SkyAndLighting {
     scene.add(this.hemiLight);
 
     this.applyWeather(weather);
+  }
+
+  _createWebGLSky() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    const bakeFrag = SKY_FRAG
+      .replace('varying vec3 vWorldDir;', 'varying vec2 vUv;')
+      .replace(
+        'vec3 dir = normalize(vWorldDir);',
+        'float lon = (vUv.x - 0.5) * 6.283185307179586;\n    float lat = (vUv.y - 0.5) * 3.141592653589793;\n    float cl = cos(lat);\n    vec3 dir = vec3(cl * cos(lon), sin(lat), cl * sin(lon));'
+      );
+    const bakeMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_BAKE_VERT,
+      fragmentShader: bakeFrag,
+      uniforms: this.skyUniforms,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const skyMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_SAMPLE_FRAG,
+      uniforms: { uSkyTex: { value: this.skyRT.texture } },
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const envMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide,
+      uniforms: { ...this.skyUniforms, uHdrBoost: { value: 1.18 } },
+    });
+    return { pmrem, bakeMat, skyMat, envMat };
   }
 
   applyWeather(presetKey) {
@@ -327,19 +352,13 @@ export class SkyAndLighting {
       this.renderer.shadowMap.autoUpdate = prevAuto;
     }
 
-    // Share the preset uniforms between bakes; only reflection gain differs.
-    if (!this._envScene) {
-      const uniforms = { ...this.skyUniforms, uHdrBoost: { value: 1.18 } };
-      this._envScene = new THREE.Scene();
-      this._envScene.add(new THREE.Mesh(
-        new THREE.SphereGeometry(50, 40, 24),
-        new THREE.ShaderMaterial({ vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, uniforms, side: THREE.BackSide })
-      ));
-    }
+    // Keep the WebGPU environment binding stable across weather changes.
     const old = this.envRT;
-    this.envRT = this.pmrem.fromScene(this._envScene, 0.015);
+    this.envRT = this.renderer.backend?.isWebGPUBackend
+      ? this.pmrem.fromScene(this._envScene, 0.015, 0.1, 100, old)
+      : this.pmrem.fromScene(this._envScene, 0.015);
     this.scene.environment = this.envRT.texture;
-    old?.dispose();
+    if (old !== this.envRT) old?.dispose();
   }
 
   update(targetPos, _timeSec, fwdDir = null) {

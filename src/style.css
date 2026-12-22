@@ -1721,6 +1721,9 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
   z-index: 16;
 }
 
+/* Keep rear proximity warnings in the strip between the halo and wheel. */
+.prox-arrows-canvas.driver-view { bottom: 31%; }
+
 /* Standing-Start Launch RPM Sweet-Spot Bar inside #race-lights */
 .rl-rpm-wrap {
   width: 100%;
@@ -7306,3 +7309,8 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 #graphics-mode .pill strong { font-weight: 850; }
 #graphics-target button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { #graphics-mode { grid-template-columns: 1fr; } }
+
+.graphics-switch-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: #bdc6d4; font-size: 12px; }
+#graphics-switch:disabled { cursor: default; opacity: .55; }
+#gpu-loading { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center;
+  background: #090d14; color: #ffc928; font: italic 800 15px system-ui; letter-spacing: .04em; }

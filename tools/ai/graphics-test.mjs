@@ -19,3 +19,19 @@ g.configure('auto',120); run(1000, 1000/60); assert.equal(g.scale,1);
 g.configure('performance',60); run(1000, 8); assert.equal(g.scale,0.8);
 g.configure('quality',90); run(1000, 25); assert.equal(g.scale,1);
 console.log('Frame percentiles, rolling expiry, pause, adaptive scale, display cadence and fixed modes passed');
+
+// A request for WebGPU isn't proof the browser gave us a WebGPU device.
+const { chooseRenderer, rendererUrl } = await import('../../src/ui/rendererChoice.js');
+const home = 'https://example.org/?track=spa&phone=1#grid';
+const request = rendererUrl(home, true);
+assert.equal(rendererUrl(request, false), home);
+let imports = 0;
+const load = async () => { imports++; return {renderer:{backend:{isWebGPUBackend:true}}}; };
+assert.equal((await chooseRenderer(home, true, load)).fallback, false);
+assert.equal((await chooseRenderer(request, false, load)).fallback, true);
+assert.equal((await chooseRenderer(rendererUrl(request, false, true), true, load)).fallback, true);
+assert.equal(imports, 0);
+assert.equal((await chooseRenderer(request, true, load)).gpu.renderer.backend.isWebGPUBackend, true);
+assert.equal(imports, 1);
+assert.equal((await chooseRenderer(request, true, async () => ({renderer:{backend:{isWebGLBackend:true}}}))).fallback, true);
+console.log('Renderer opt-in, WebGL fallback, lazy loading and URL preservation passed');

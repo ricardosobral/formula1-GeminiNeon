@@ -1,0 +1,30 @@
+// This whole module, including Three's node library, is lazy-loaded on explicit request only.
+import { WebGPURenderer, PMREMGenerator, RenderTarget } from 'three/webgpu';
+import { createGpuComposer } from './gpuComposer.js';
+import { installGpuSky } from './gpuSky.js';
+import { installGpuTrack } from './gpuTrack.js';
+import { installGpuForest } from './gpuForest.js';
+import { addGpuGrass } from './gpuGrass.js';
+import { installGpuCar } from './gpuCar.js';
+
+export async function prepareWebGPU(canvas) {
+  // Keep the real canvas unclaimed until init succeeds. Three can internally
+  // select WebGL2; in that case we want our original, tested WebGL pipeline.
+  const candidate = canvas.cloneNode(false);
+  const renderer = new WebGPURenderer({canvas: candidate, powerPreference: 'high-performance', alpha: false});
+  await renderer.init();
+  if (!renderer.backend.isWebGPUBackend) {
+    renderer.dispose();
+    throw new Error('No native WebGPU adapter');
+  }
+  return {
+    renderer, createGpuComposer, RenderTarget, PMREMGenerator, addGpuGrass,
+    activate() {
+      installGpuForest();
+      installGpuCar();
+      installGpuTrack();
+      installGpuSky();
+      canvas.replaceWith(candidate);
+    },
+  };
+}
