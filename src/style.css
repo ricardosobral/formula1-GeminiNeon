@@ -907,11 +907,11 @@ kbd {
 .lap-hist-diff { font-size: 8.8px; font-weight: 700; min-width: 48px; text-align: right; color: #fb7185; }
 .lap-hist-row.best .lap-hist-diff { color: var(--f1-purple); }
 
-/* Floating Box-Free Corner Guide Line */
+/* Keep corner notes legible against bright kerbs and horizon. */
 .corner-banner,
 .corner-banner.f1-panel {
-  padding: 2px 2px 0;
-  background: transparent !important;
+  padding: 5px 7px;
+  background: rgba(6, 9, 15, 0.68) !important;
   border: none !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
@@ -963,7 +963,11 @@ kbd {
   font-weight: 700;
   color: rgba(241, 245, 249, 0.92);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.98), 0 0 10px rgba(0, 0, 0, 0.88);
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1147,6 +1151,11 @@ kbd {
   line-height: 1.35;
   color: #f8fafc;
   font-style: italic;
+}
+/* Leave the telemetry column clear when the driver opens the profiler. */
+html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
+  right: calc(234px * var(--ui-scale));
+  top: calc(140px * var(--ui-scale));
 }
 .touch-mode .hud-radio {
   top: 52px;
@@ -7291,3 +7300,9 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
   .mp-status-bar { flex-wrap: wrap; }
   .mp-browser-grid, .mp-room-grid { grid-template-columns: 1fr; padding: 12px 16px; }
 }
+
+.graphics-note { margin: 12px 0 0; color: #bdc6d4; font-size: 13px; line-height: 1.5; }
+#graphics-mode .pill { white-space: normal; align-items: start; text-align: left; }
+#graphics-mode .pill strong { font-weight: 850; }
+#graphics-target button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 640px) { #graphics-mode { grid-template-columns: 1fr; } }

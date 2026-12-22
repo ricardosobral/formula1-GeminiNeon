@@ -46,7 +46,9 @@ function mulberry32(seed) {
 }
 
 function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, vScale = 0.08, closed = false) {
-  const count = closed ? steps : steps + 1;
+  // Duplicate the finish ring: interpolating hundreds of UV repeats back to zero
+  // across the last two metres used to blur the track limits at the start line.
+  const count = steps + 1;
   const positions = new Float32Array(count * 2 * 3);
   const uvs = new Float32Array(count * 2 * 2);
   const indices = [];
@@ -78,7 +80,7 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
     positions[vi + 5] = rz;
 
     const ti = i * 4;
-    const vCoord = frac * span * vScale;
+    const vCoord = frac * (closed ? Math.round(span * vScale) : span * vScale);
     uvs[ti] = 0;
     uvs[ti + 1] = vCoord;
     uvs[ti + 2] = 1;
@@ -98,6 +100,16 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  if (closed) {
+    const normals = geo.attributes.normal;
+    for (const i of [0, 1]) {
+      const end = steps * 2 + i;
+      const n = new THREE.Vector3().fromBufferAttribute(normals, i)
+        .add(new THREE.Vector3().fromBufferAttribute(normals, end)).normalize();
+      normals.setXYZ(i, n.x, n.y, n.z);
+      normals.setXYZ(end, n.x, n.y, n.z);
+    }
+  }
   return geo;
 }
 
@@ -223,7 +235,7 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
 
 /** Build a continuous semi-transparent vertical catch-fence ribbon above barriers */
 function buildFenceRibbon(track, steps, getOffset, baseH = 1.05, topH = 3.55) {
-  const count = steps;
+  const count = steps + 1;
   const positions = new Float32Array(count * 2 * 3);
   const uvs = new Float32Array(count * 2 * 2);
   const indices = [];
@@ -287,6 +299,7 @@ export function disposeWorld(scene, world, sharedTex = null) {
     m.dispose?.();
   };
   world.traverse((obj) => {
+    if (obj.isInstancedMesh) obj.dispose(); // release per-batch matrices and instance colours on circuit switches
     if (obj.geometry && !disposedGeos.has(obj.geometry)) {
       disposedGeos.add(obj.geometry);
       obj.geometry.dispose?.();
@@ -368,15 +381,15 @@ export function* worldSteps(track, tex) {
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: tex.asphaltMap,
     normalMap: tex.asphaltNormal,
-    normalScale: new THREE.Vector2(0.56, 0.56),
+    normalScale: new THREE.Vector2(0.38, 0.38),
     roughnessMap: tex.asphaltRough,
-    roughness: 0.88,
-    metalness: 0.06,
+    roughness: 0.95,
+    metalness: 0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
   });
-  // World-space hyper-real asphalt shader: breaks up long-range tiling, adds grazing Fresnel broadcast sheen & silica sparkle!
+  // Keep the grain in the mipmapped normal map. Broad wear changes the sheen without sub-pixel glints.
   asphaltMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosA;')
@@ -406,9 +419,7 @@ export function* worldSteps(track, tex) {
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float rMacro = noiseA(vWorldPosA.xz * 0.024);
-        float glint = smoothstep(0.92, 0.996, hashA(floor(vWorldPosA.xz * 30.0)));
-        roughnessFactor = clamp(roughnessFactor * (0.85 + rMacro * 0.26) - glint * 0.16, 0.32, 0.98);`
+        roughnessFactor = clamp(roughnessFactor + (macroA - 0.5) * 0.15, 0.46, 0.98);`
       );
   };
   if (isMonacoScene) { // ordinary city streets: paler, smoother and drier than a race track
@@ -503,10 +514,11 @@ export function* worldSteps(track, tex) {
       })
     : new THREE.MeshStandardMaterial({
         map: tex.runoffMap,
+        color: 0x226546,
         normalMap: tex.asphaltNormal,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.86,
-        metalness: 0.03,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughness: 0.9,
+        metalness: 0,
         polygonOffset: true,
         polygonOffsetFactor: 2,
         polygonOffsetUnits: 2,
@@ -571,7 +583,7 @@ export function* worldSteps(track, tex) {
   // - Explicitly clamps every vertex below any nearby non-adjacent track segment or Pit Lane corridor!
   const vergeTex = isMonacoScene ? createMonacoSidewalkTexture() : tex.grassMap.clone();
   if (!isMonacoScene) {
-    vergeTex.repeat.set(1.2, 1.0);
+    vergeTex.repeat.set(1, 1);
     vergeTex.needsUpdate = true;
   }
   const vergeMat = new THREE.MeshStandardMaterial({
@@ -582,7 +594,10 @@ export function* worldSteps(track, tex) {
     polygonOffsetFactor: 3,
     polygonOffsetUnits: 3,
   });
-  if (!isMonacoScene) _injectOrganicGrassShader(vergeMat);
+  if (!isMonacoScene) {
+    vergeMat.defines.VERGE = 1;
+    _injectOrganicGrassShader(vergeMat);
+  }
 
   const clampBelowOtherTrack = (vx, vz, vy, ownerS) => {
     let y = vy;
@@ -623,7 +638,8 @@ export function* worldSteps(track, tex) {
   // Strip 1 (hw+4.45m -> underneath barrier wall): stays FLUSH with physics ground plane (sp.y + sp.ry * lat)
   // so cars off-track NEVER float mid-air or mismatch a steeply plunging ditch!
   // Strip 2 (behind barrier wall -> bowl terrain): drops smoothly into carved Interlagos hills strictly outside walls!
-  const buildStripMesh = function* (steps, samplePair) {
+  const buildStripMesh = function* (steps, samplePair, roadSide = 0) {
+    const edgeDistances = isMonacoScene ? null : new Float32Array(steps * 2);
     const positions = new Float32Array(steps * 2 * 3);
     const uvs = new Float32Array(steps * 2 * 2);
     const indices = [];
@@ -638,9 +654,18 @@ export function* worldSteps(track, tex) {
       positions[vi] = lx; positions[vi + 1] = ly; positions[vi + 2] = lz;
       positions[vi + 3] = rx; positions[vi + 4] = ry; positions[vi + 5] = rz;
       const ti = i * 4;
-      const vCoord = frac * totalLen * 0.035;
-      uvs[ti] = 0; uvs[ti + 1] = vCoord;
-      uvs[ti + 2] = 1; uvs[ti + 3] = vCoord;
+      if (edgeDistances) {
+        // World projection keeps the same scale as the shoulder widens at corners.
+        uvs[ti] = lx / 14; uvs[ti + 1] = lz / 14;
+        uvs[ti + 2] = rx / 14; uvs[ti + 3] = rz / 14;
+        const width = Math.hypot(rx - lx, rz - lz);
+        edgeDistances[2 * i] = roadSide === 1 ? 0 : width;
+        edgeDistances[2 * i + 1] = roadSide === -1 ? 0 : width;
+      } else {
+        const vCoord = frac * totalLen * 0.035;
+        uvs[ti] = 0; uvs[ti + 1] = vCoord;
+        uvs[ti + 2] = 1; uvs[ti + 3] = vCoord;
+      }
     }
     for (let i = 0; i < steps; i++) {
       const a = i * 2, b = a + 1;
@@ -652,6 +677,7 @@ export function* worldSteps(track, tex) {
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
+    if (edgeDistances) geo.setAttribute('edgeDistance', new THREE.BufferAttribute(edgeDistances, 1));
     const mesh = new THREE.Mesh(geo, vergeMat);
     mesh.receiveShadow = true;
     world.add(mesh);
@@ -691,7 +717,7 @@ export function* worldSteps(track, tex) {
       const wz = sp.z + sp.rz * latWall;
       const wy = sp.y + sp.ry * latWall - 0.065;
       return side === -1 ? [wx, wy, wz, ix, iy, iz] : [ix, iy, iz, wx, wy, wz];
-    });
+    }, side);
 
     const gapToOtherRoad = (sp, s, dir) => {
       let gap = Infinity;
@@ -743,15 +769,15 @@ export function* worldSteps(track, tex) {
   const kerbMat = new THREE.MeshStandardMaterial({
     map: kerbTex,
     normalMap: tex.kerbNormal,
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.64,
-    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.78, 0.78),
+    roughness: 0.76,
+    metalness: 0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
   const paintedKerbMat = new THREE.MeshStandardMaterial({
-    map: isMonacoScene ? kerbTex : tex.kerbMap,
+    map: kerbTex,
     normalMap: tex.asphaltNormal,
     normalScale: new THREE.Vector2(0.18, 0.18),
     roughness: 0.78,
@@ -774,6 +800,11 @@ export function* worldSteps(track, tex) {
       isPainted ? 0.22 : 0.26,
       false
     );
+    // The drainage seam is on the outside on both sides of the road.
+    if (k.side === 1) {
+      const uv = kGeo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    }
     const km = new THREE.Mesh(kGeo, isPainted ? paintedKerbMat : kerbMat);
     km.receiveShadow = true;
     km.castShadow = !isPainted;
@@ -810,7 +841,15 @@ export function* worldSteps(track, tex) {
       const col = new THREE.Color(g.paint);
       const n = gGeo.attributes.position.count;
       const cols = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) cols.set([col.r, col.g, col.b], i * 3);
+      for (let i = 0; i < n; i++) {
+        const uv = gGeo.attributes.uv;
+        uv.setX(i, uv.getX(i) * g.width / 5);
+        const nearTrack = (i % 2 === 0) === (g.side === 1);
+        const wear = nearTrack ? 0.88 : 1.08;
+        cols[i * 3] = col.r * wear;
+        cols[i * 3 + 1] = col.g * wear;
+        cols[i * 3 + 2] = col.b * wear;
+      }
       gGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
       paintedGeos.push(gGeo);
       continue;
@@ -824,7 +863,8 @@ export function* worldSteps(track, tex) {
       mergeGeometries(paintedGeos, false),
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        normalMap: tex.gravelNormal,
+        map: tex.runoffMap,
+        normalMap: tex.asphaltNormal,
         normalScale: new THREE.Vector2(0.25, 0.25),
         roughness: 0.9,
         metalness: 0.0,
@@ -1106,6 +1146,7 @@ export function* worldSteps(track, tex) {
 
   // Visible Wire Catch-Fence Mesh & Steel Posts:
   // On Monaco, Monza & Interlagos, use dedicated FIA Grade 1 dark gunmetal two-tier angled catch-fences!
+  const fenceStart = world.children.length;
   if (isMonacoScene) {
     buildMonacoCatchFences(world, track, getLeftOff, getRightOff, 1569, 1963);
   } else if (isMonzaScene || isInterlagos) {
@@ -1114,7 +1155,7 @@ export function* worldSteps(track, tex) {
     const fenceMat = new THREE.MeshBasicMaterial({
       map: tex.fenceMap,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -1142,6 +1183,23 @@ export function* worldSteps(track, tex) {
     const postInst = new THREE.InstancedMesh(postGeo, postMat, postMatrices.length);
     postMatrices.forEach((m, i) => postInst.setMatrixAt(i, m));
     world.add(postInst);
+  }
+  // Both fence builders add open two-sided sheets, not closed transparent volumes.
+  // Draw just once and filter the wires into a soft veil at grazing angles.
+  for (const mesh of world.children.slice(fenceStart)) {
+    const mat = mesh.material;
+    if (!mat?.transparent || !mat.map) continue;
+    mat.forceSinglePass = true;
+    if (mat.isMeshStandardMaterial) {
+      mat.metalness = 0.14;
+      mat.roughness = 0.82;
+    }
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+        vec4 wire = texture2D(map, vMapUv, 0.7);
+        diffuseColor *= wire;
+        diffuseColor.a *= 1.0 - 0.56 * smoothstep(25.0, 125.0, 1.0 / gl_FragCoord.w);`);
+    };
   }
   const dummy = new THREE.Object3D();
 
@@ -2678,10 +2736,10 @@ function _buildGrandstands(world, track, tex) {
       const slopeLen = Math.hypot(gs.depth, h - 2.2);
       const slopeAng = Math.atan2(h - 2.2, gs.depth);
       const seating = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.85, buildLen - 0.2), crowdMat);
-      if (track.theme?.scenery === 'monaco') {
+      {
         // Rows of people run along the stand (the box's own mapping has them running up it)
         const q = seating.geometry.attributes.position, t = seating.geometry.attributes.uv;
-        for (let v = 8; v < 12; v++) t.setXY(v, q.getZ(v) / 48, 0.5 - (gs.side * q.getX(v)) / slopeLen);
+        for (let v = 8; v < 12; v++) t.setXY(v, (q.getZ(v) + i * segLen) / 56, 0.5 - (gs.side * q.getX(v)) / slopeLen);
       }
       seating.position.set(0, 2.2 + (h - 2.2) * 0.5, 0);
       seating.rotation.z = gs.side > 0 ? -slopeAng : slopeAng;
@@ -3187,13 +3245,25 @@ function _buildImolaScenery(world, track) {
 function _injectOrganicGrassShader(mat) {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosG;')
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWorldPosG;
+        #ifdef VERGE
+          attribute float edgeDistance;
+          varying float vEdgeDistance;
+        #endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef VERGE
+          vEdgeDistance = edgeDistance;
+        #endif`)
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosG = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vWorldPosG;
+        #ifdef VERGE
+          varying float vEdgeDistance;
+        #endif
         float hashG(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float noiseG(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p);
@@ -3211,10 +3281,14 @@ function _injectOrganicGrassShader(mat) {
         vec3 dryEarth = vec3(0.36, 0.31, 0.18);
         vec3 lushOlive = vec3(0.24, 0.36, 0.15);
         float dryMask = smoothstep(0.66, 0.90, gMacro) * 0.34;
-        float shadeMask = smoothstep(0.36, 0.12, gMacro) * 0.28;
+        float shadeMask = (1.0 - smoothstep(0.12, 0.36, gMacro)) * 0.28;
         diffuseColor.rgb = mix(diffuseColor.rgb, dryEarth, dryMask);
         diffuseColor.rgb = mix(diffuseColor.rgb, lushOlive * 0.68, shadeMask);
-        diffuseColor.rgb *= mowBand * (0.86 + gFine * 0.26);`
+        diffuseColor.rgb *= mowBand * (0.86 + gFine * 0.26);
+        #ifdef VERGE
+          float worn = 1.0 - smoothstep(0.04, 0.32 + gFine * 0.72, vEdgeDistance);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.135, 0.065), worn * 0.68);
+        #endif`
       );
   };
 }
@@ -3368,6 +3442,7 @@ function _buildTrees(world, track, rng, tex) {
     ? [0x8fae76, 0x769862, 0xa8be82, 0x678556, 0x99b37d, 0x5c784c]
     : [0xc2d8b4, 0x9ec094, 0xd8e0b0, 0x8bb084, 0xb2cc9e, 0x7ea076];
 
+  const crownRandom = mulberry32(9417);
   candidates.forEach((c, i) => {
     dummy.position.set(c.x, c.y + 1.9 * c.scale, c.z);
     dummy.rotation.set(0, c.rot, 0);
@@ -3375,9 +3450,13 @@ function _buildTrees(world, track, rng, tex) {
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
+    // Vary crown aspect and shade without changing planting positions or instance count.
+    const spread = 0.76 + crownRandom() * 0.29;
+    const height = 1.86 - spread + crownRandom() * 0.16;
+    const leaf = leafPalette[Math.floor(crownRandom() * leafPalette.length)];
     const layers = [
-      [0, 5.1, 0, 1.16, 1.06],
-      [Math.cos(c.rot) * 1.15, 3.85, Math.sin(c.rot) * 1.15, 0.92, 0.84],
+      [0, 5.1, 0, 1.16 * spread, 1.06 * height],
+      [Math.cos(c.rot) * 1.15, 3.65 + crownRandom() * 0.65, Math.sin(c.rot) * 1.15, 0.92 * spread, 0.84],
     ];
     for (let k = 0; k < 2; k++) {
       const [ox, oy, oz, sx, sy] = layers[k];
@@ -3387,7 +3466,7 @@ function _buildTrees(world, track, rng, tex) {
       dummy.updateMatrix();
       const pi = i * 2 + k;
       canopies.setMatrixAt(pi, dummy.matrix);
-      cTmp.setHex(c.isIpe ? 0xffd54a : leafPalette[(i + k) % leafPalette.length]);
+      cTmp.setHex(c.isIpe ? 0xffd54a : leaf).multiplyScalar(k ? 0.78 : 1);
       canopies.setColorAt(pi, cTmp);
     }
   });

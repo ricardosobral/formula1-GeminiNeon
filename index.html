@@ -513,7 +513,10 @@
           <div class="perf-row"><span>FRAME</span><strong id="hud-framems" class="mono">16.7 ms</strong></div>
           <div class="perf-row"><span>1% LOW</span><strong id="hud-fpslow" class="mono">60 FPS</strong></div>
           <div class="perf-row"><span>CPU SIM</span><strong id="hud-simms" class="mono">0.2 ms</strong></div>
-          <div class="perf-row"><span>GPU</span><strong id="hud-gpuinfo" class="mono">0 dc • 0kΔ</strong></div>
+          <div class="perf-row"><span>TOTAL DRAWS</span><strong id="hud-gpuinfo" class="mono">0 dc • 0kΔ</strong></div>
+          <div class="perf-row"><span>MIRROR</span><strong id="hud-mirror" class="mono">—</strong></div>
+          <div class="perf-row"><span>P50/95/99 ms</span><strong id="hud-times" class="mono">—</strong></div>
+          <div class="perf-row"><span>&gt;33ms / SCALE</span><strong id="hud-scale" class="mono">—</strong></div>
           <canvas id="fps-canvas" width="184" height="30"></canvas>
           <div class="perf-legend mono"><span>0</span><span>16.7ms</span><span>33ms</span></div>
         </div>
@@ -730,6 +733,7 @@
             <button type="button" class="g-tab" id="g-tab-livery" role="tab" aria-selected="false" data-gtab="livery">Livery</button>
             <button type="button" class="g-tab" id="g-tab-helmet" role="tab" aria-selected="false" data-gtab="helmet">Helmet</button>
             <button type="button" class="g-tab" id="g-tab-audio" role="tab" aria-selected="false" data-gtab="audio">Audio</button>
+            <button type="button" class="g-tab" id="g-tab-graphics" role="tab" aria-selected="false" data-gtab="graphics">Graphics</button>
           </nav>
 
           <button id="btn-close-setup" class="icon-btn garage-close" title="Close Garage Hub (Esc / U)">✕</button>
@@ -1200,7 +1204,29 @@
             </div>
           </section>
 
-          <!-- TAB 6: AUDIO & ENGINE -->
+          <section class="g-pane hidden" id="g-pane-graphics" role="tabpanel" aria-labelledby="g-tab-graphics">
+            <div class="g-audio-wrap">
+              <div class="g-card">
+                <div class="g-card-head"><span class="g-card-title">Rendering preset</span><strong id="graphics-resolution" class="mono g-card-sub"></strong></div>
+                <div class="g-sound-grid" id="graphics-mode" role="group" aria-label="Rendering preset">
+                  <button type="button" class="pill g-sound-card" data-val="auto"><strong>Auto</strong><span>Adjusts 3D resolution as the race gets busy. HUD text stays sharp.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="performance"><strong>Performance</strong><span>80% resolution, simpler mirrors, no bloom or speed blur.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="quality"><strong>Quality</strong><span>Full render scale, detailed mirrors and all lighting effects.</span></button>
+                </div>
+              </div>
+              <div class="g-card">
+                <div class="g-card-head"><span class="g-card-title">Auto · Target frame rate</span><span class="mono g-card-sub">THIS DEVICE</span></div>
+                <div class="pill-row" id="graphics-target" role="group" aria-label="Target frame rate">
+                  <button type="button" class="pill" data-val="60">60 FPS</button>
+                  <button type="button" class="pill" data-val="90">90 FPS</button>
+                  <button type="button" class="pill" data-val="120">120 FPS</button>
+                </div>
+                <p class="graphics-note">A target, not a speed limit. Choose 90 or 120 on a high-refresh display. Press F while driving to check frame times.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 5: AUDIO & ENGINE -->
           <section class="g-pane hidden" id="g-pane-audio">
             <div class="g-audio-wrap">
               <div class="g-card">
@@ -1282,7 +1308,7 @@
 
         <!-- Persistent Footer Action Bar -->
         <footer class="garage-footer">
-          <span id="garage-sync-pill" class="acct-sync mono">AUTO-SAVED LOCALLY • KEYS 1–5 SWITCH TABS</span>
+          <span id="garage-sync-pill" class="acct-sync mono">AUTO-SAVED LOCALLY • KEYS 1–6 SWITCH TABS</span>
           <div class="garage-footer-actions">
             <button type="button" id="btn-reset-all" class="btn-acct-ghost garage-reset" title="Put every setting back to how the game comes. Lap times, race history and your car's look stay.">↺ RESET SETTINGS</button>
             <button id="btn-garage-profile" class="btn-acct-ghost" type="button">🏆 PROFILE &amp; HISTORY</button>

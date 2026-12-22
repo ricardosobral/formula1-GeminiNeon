@@ -16,6 +16,7 @@ const BroadcastGradeShader = {
     tDiffuse: { value: null },
     tBloom: { value: null },
     uBloomOn: { value: 1.0 },
+    uFast: { value: false },
     uSpeedNorm: { value: 0.0 },
     uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVis: { value: 0.0 },
@@ -36,6 +37,7 @@ const BroadcastGradeShader = {
     uniform float uTime;
     uniform sampler2D tBloom;
     uniform float uBloomOn;
+    uniform bool uFast;
     varying vec2 vUv;
     // One finished picture sample: raw scene -> clean-up of invalid / runaway pixels -> bloom glow added ->
     // tone mapping -> screen colour. (These used to be three separate full-screen passes before the grade.)
@@ -43,7 +45,7 @@ const BroadcastGradeShader = {
       vec3 c = texture2D(tDiffuse, uv).rgb;
       if (isnan(c.r) || isnan(c.g) || isnan(c.b)) c = vec3(0.0);
       c = clamp(c, 0.0, 48.0);
-      vec4 glow = texture2D(tBloom, uv);
+      vec4 glow = uBloomOn > 0.0 ? texture2D(tBloom, uv) : vec4(0.0);
       c += glow.rgb * glow.a * uBloomOn; // the glow is weighted by its own alpha, exactly as the old overlay step blended it
       #ifdef TONE_MAPPING
         c = toneMapping(c);
@@ -61,7 +63,9 @@ const BroadcastGradeShader = {
 
       vec3 c;
       float blurMask = smoothstep(0.29, 0.74, dist) * uSpeedNorm;
-      if (blurMask > 0.002) {
+      if (uFast) {
+        c = shot(vUv);
+      } else if (blurMask > 0.002) {
         // 5-tap peripheral radial velocity blur leaving center apex, steering wheel & Halo razor sharp!
         vec2 stepDir = d * (blurMask * 0.0115);
         vec3 acc = vec3(
@@ -135,6 +139,7 @@ import { Qualifying } from './race/qualifying.js';
 import { Stewards, PENALTY_LEVELS, DEFAULT_PENALTIES } from './race/stewards.js';
 import { Crossfade } from './ui/crossfade.js';
 import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitWeather.js';
+import { Graphics } from './ui/graphics.js';
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
 import { F1Audio, DEFAULT_AUDIO_MIX, ENGINE_SOUNDS } from './audio/f1Audio.js';
@@ -223,6 +228,10 @@ class InterlagosSim {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, initStage.w / initStage.h, 0.12, 4800);
+    this.camera.layers.enable(1);
+    this.camera.layers.enable(2);
+    this.camera.layers.enable(3);
+    this.graphics = new Graphics();
 
     // Half-resolution HDR Bloom Post-Processing (high 1.45 threshold -> glows ONLY emissives like brake rotors & sparks, never metallic paint!)
     this.composer = new EffectComposer(this.renderer);
@@ -296,6 +305,8 @@ class InterlagosSim {
     slimTextures(this.scene);
     bootMark('world');
     this.world = built.world;
+    this.graphics.tagWorld(this.world, this.textures);
+    this.graphics.stats.reset();
     this.startLightMats = built.startLightMats;
     this.setRacingLineWorldMode = built.setRacingLineMode;
     this.updateRacingLineWorld = built.updateRacingLine;
@@ -465,9 +476,7 @@ class InterlagosSim {
     this.fps = 60;
     this.avgFrameMs = 16.67;
     this.simMs = 0.2;
-    this.frameRing = new Float32Array(90).fill(16.67);
-    this.frameRingIdx = 0;
-    this.frameRingFilled = 0;
+    this.mirrorCalls = this.mirrorTriangles = 0;
     this.lastCalls = 0;
     this.lastTriangles = 0;
 
@@ -743,6 +752,8 @@ class InterlagosSim {
     this.tvCameras = track.tvCameras || [];
     this.scene.add(built.world);
     this.world = built.world;
+    this.graphics.tagWorld(this.world, this.textures);
+    this.graphics.stats.reset();
     this.startLightMats = built.startLightMats;
     this.setRacingLineWorldMode = built.setRacingLineMode;
     this.updateRacingLineWorld = built.updateRacingLine;
@@ -799,6 +810,7 @@ class InterlagosSim {
     const colors = tr.theme?.flagColors || ['#00843d', '#ffd000', '#0b3b9c'];
 
     document.title = `${tr.shortName} F1 — ${tr.gpName} Driving Simulator`;
+    this.canvas.setAttribute('aria-label', document.title);
     const f1 = document.getElementById('flag-s1');
     const f2 = document.getElementById('flag-s2');
     const f3 = document.getElementById('flag-s3');
@@ -2639,6 +2651,7 @@ class InterlagosSim {
     // Efficient background processing: pause animation accumulation when tab hidden
     document.addEventListener('visibilitychange', () => {
       this.docHidden = document.hidden;
+      this.graphics.suspended = true;
       if (!document.hidden) this.lastFrameMs = performance.now();
     });
 
@@ -3986,6 +3999,7 @@ class InterlagosSim {
     this.race.trackLimitWarnings = 0;
     this.race.penaltySec = 0;
     this.stewards.setLevel(this._penaltyLevel());
+    this.graphics.stats.reset();
     this.stewards.reset();
     this.radio?.reset();
     for (const c of this.ai.cars) c.penaltySec = 0;
@@ -5353,7 +5367,8 @@ class InterlagosSim {
   }
 
   _initGarageHub() {
-    const order = ['car', 'assists', 'livery', 'helmet', 'audio'];
+    this.graphics.bind(this);
+    const order = ['car', 'assists', 'livery', 'helmet', 'audio', 'graphics'];
     this.garagePreview?.attachCanvas('livery', document.getElementById('garage-livery-canvas'), document.getElementById('g-liv-views'));
     this.garagePreview?.attachCanvas('helmet', document.getElementById('garage-helmet-canvas'), document.getElementById('g-hlm-views'));
 
@@ -5373,6 +5388,7 @@ class InterlagosSim {
         document.getElementById(`g-pane-${id}`)?.classList.toggle('hidden', id !== valid);
       }
       if (valid === 'car') this._updateGarageBlueprint();
+      if (valid === 'graphics') this.graphics.sync(this);
       this._syncGaragePreview();
     };
     this._switchGarageTab = switchTab;
@@ -5407,11 +5423,11 @@ class InterlagosSim {
       }
     });
 
-    // Number keys 1-5 quickly switch Garage Setup Hub tabs while open
+    // Number keys 1-6 quickly switch Garage Setup Hub tabs while open
     window.addEventListener('keydown', (ev) => {
       if (!overlay || overlay.classList.contains('hidden')) return;
       if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
-      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
+      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(ev.code);
       if (idx >= 0) {
         ev.preventDefault();
         switchTab(order[idx]);
@@ -5683,6 +5699,7 @@ class InterlagosSim {
     const d = { ...DEFAULT_SETTINGS, audioVolumes: { ...DEFAULT_AUDIO_MIX } };
     if (!this.started) Object.assign(d, { totalLaps: 5, gridSlot: 4, compound: 'soft' }); // not in the middle of a race
     this._applyCloudSettings(d);
+    this.graphics.select(this, 'auto', 60);
     this._setListeningKeyAction(null);
     this.keyBindings.resetDefaults();
     this._syncKeybindUI();
@@ -6287,7 +6304,7 @@ class InterlagosSim {
     const gSync = document.getElementById('garage-sync-pill');
     if (gSync && syncEl) {
       gSync.className = syncEl.className;
-      gSync.textContent = `${syncEl.textContent} • KEYS 1–5 SWITCH TABS`;
+      gSync.textContent = `${syncEl.textContent} • KEYS 1–6 SWITCH TABS`;
       gSync.title = syncEl.title;
     }
 
@@ -8894,6 +8911,7 @@ class InterlagosSim {
         this.camSmoothYaw = this.physics.yaw;
         this.camSmoothPitch = this.physics.roadPitch || 0;
         this._syncTimingAfterJump(this.physics.trackS);
+        this.carModel._lastSwTick = -1; // a paused inspection may teleport in the same 15 Hz LCD tick
         this.carModel.syncFromPhysics(this.physics, this.simTime);
     if (this.pit && this.pit.jackLiftY) {
       this.carModel.root.position.y += this.pit.jackLiftY;
@@ -8962,6 +8980,7 @@ class InterlagosSim {
     }
     // Blank-canvas Garage showroom (Livery / Helmet tabs): skip track, AI, sky & bloom completely for fast preview
     if (this.garagePreview?.isActive()) {
+      this.graphics.suspended = true;
       const elapsedMs = Math.max(0.5, nowMs - this.lastFrameMs);
       const rawDt = Math.min(0.05, elapsedMs / 1000);
       this.lastFrameMs = nowMs;
@@ -8970,6 +8989,7 @@ class InterlagosSim {
     }
     // Pause and freeze the previous screen (home orbit, race, or replay) while the Garage overlay is open
     if (this._garageOpen) {
+      this.graphics.suspended = true;
       this.lastFrameMs = nowMs;
       if (this._garageFreezeDirty) {
         this._garageFreezeDirty = false;
@@ -8986,11 +9006,11 @@ class InterlagosSim {
     const elapsedMs = Math.max(0.5, nowMs - this.lastFrameMs);
     const rawDt = Math.min(0.05, elapsedMs / 1000);
     this.lastFrameMs = nowMs;
-    this.fps += (1000 / Math.min(100, elapsedMs) - this.fps) * 0.10;
     this.avgFrameMs += (Math.min(100, elapsedMs) - this.avgFrameMs) * 0.10;
-    this.frameRing[this.frameRingIdx] = Math.min(100, elapsedMs);
-    this.frameRingIdx = (this.frameRingIdx + 1) % this.frameRing.length;
-    if (this.frameRingFilled < this.frameRing.length) this.frameRingFilled++;
+    this.fps = 1000 / this.avgFrameMs;
+    if (this.graphics.sample(elapsedMs, this.started && !this.paused && !this.replay?.active && !this.customCamera)) {
+      this.graphics.apply(this);
+    }
     // Freeze simulation clock when paused mid-session so car vibration, helmet bob & clouds stop cleanly
     // (keep ticking before start so the title-screen cinematic orbit around the P1 grid stays alive!)
     if (!this.paused || !this.started) {
@@ -9154,15 +9174,7 @@ class InterlagosSim {
     this.simMs += (stepMs - this.simMs) * 0.12;
 
     if (this.started) {
-      // Compute worst ~1% low FPS across rolling 90-frame ring (second-slowest frame rejects single outlier)
-      let worst1 = 16.67, worst2 = 16.67;
-      for (let i = 0; i < this.frameRingFilled; i++) {
-        const v = this.frameRing[i];
-        if (v >= worst1) { worst2 = worst1; worst1 = v; }
-        else if (v > worst2) { worst2 = v; }
-      }
-      const low1Fps = 1000 / Math.max(1, this.frameRingFilled > 8 ? worst2 : worst1);
-
+      const stats = this.graphics.stats;
       this.hud.update(
         rawDt,
         this.simTime,
@@ -9175,7 +9187,9 @@ class InterlagosSim {
         {
           frameMs: Math.min(100, elapsedMs),
           avgFrameMs: this.avgFrameMs,
-          low1Fps,
+          low1Fps: stats.p99 ? 1000 / stats.p99 : 0,
+          stats, scale: this.graphics.scale,
+          mirrorCalls: this.mirrorCalls, mirrorTriangles: this.mirrorTriangles,
           simMs: this.simMs,
           calls: this.lastCalls,
           triangles: this.lastTriangles,
@@ -9193,6 +9207,8 @@ class InterlagosSim {
       (this._mirrorFrame % 3 === 0);
     this._mirrorFrame++;
 
+    this.renderer.info.reset();
+    this.mirrorCalls = this.mirrorTriangles = 0;
     if (shouldRenderMirror) {
       const p = this.physics;
       const sinY = Math.sin(p.yaw);
@@ -9225,6 +9241,8 @@ class InterlagosSim {
       this.carModel.root.visible = false;
       this.renderer.setRenderTarget(this.mirrorRT);
       this.renderer.render(this.scene, this.mirrorCam);
+      this.mirrorCalls = this.renderer.info.render.calls;
+      this.mirrorTriangles = this.renderer.info.render.triangles;
       this.renderer.setRenderTarget(null);
       this.carModel.root.visible = true;
       this.renderer.shadowMap.autoUpdate = prevShadowAuto;
@@ -9253,7 +9271,7 @@ class InterlagosSim {
       }
     }
 
-    this.renderer.info.reset();
+    // Cumulative counts include the rear-view pass on mirror frames.
     if (this.composer) {
       this.composer.render();
     } else {

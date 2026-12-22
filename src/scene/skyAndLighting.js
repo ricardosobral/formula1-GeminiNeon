@@ -44,7 +44,6 @@ const SKY_FRAG = /* glsl */ `
   uniform float uCloudAmount;
   uniform float uGolden;
   uniform float uHdrBoost; // 1.0 for visible sky dome, >1.0 for crisp automotive PMREM clearcoat specular bands!
-  uniform float uTime;
   varying vec3 vWorldDir;
 
   float hash(vec2 p) {
@@ -75,20 +74,19 @@ const SKY_FRAG = /* glsl */ `
   void main() {
     vec3 dir = normalize(vWorldDir);
     float y = dir.y;
-    float sunCos = max(dot(dir, uSunDir), 0.0);
+    float sunCos = clamp(dot(dir, uSunDir), 0.0, 1.0);
+    float veil = smoothstep(0.5, 0.86, uCloudAmount);
+    vec3 horizon = mix(uHorizon, uHorizonWarm, pow(sunCos, 1.65) * (0.48 + 0.52 * uGolden));
 
     vec3 col;
     if (y >= 0.0) {
       float horizonPow = pow(1.0 - y, 2.55);
-      vec3 horizMix = mix(uHorizon, uHorizonWarm, pow(sunCos, 1.65) * (0.48 + 0.52 * uGolden));
-      col = mix(uZenith, horizMix, horizonPow);
-
-      // Luminous bright horizon band (authentic sunny Brazilian TV broadcast dynamic range!)
-      float hazeBand = exp(-y * 11.5);
-      col = mix(col, horizMix * (1.16 + 0.35 * (uHdrBoost - 1.0)), hazeBand * 0.55);
+      // Keep the haze continuous across the horizon, cooler away from the sun.
+      col = mix(uZenith, horizon, horizonPow);
+      col = mix(col, horizon, exp(-y * 13.0) * 0.54);
 
       // Multi-octave silver-lined cumulus clouds + high wispy stratospheric cirrus streaks!
-      vec2 uv = dir.xz / (y + 0.19) * 1.25 + vec2(uTime * 0.002, -uTime * 0.001);
+      vec2 uv = dir.xz / (y + 0.19) * 1.25;
       float c = fbm(uv);
       float cEdge = fbm(uv + uSunDir.xz * 0.08);
       float thresh = 0.56 - uCloudAmount * 0.24;
@@ -96,7 +94,7 @@ const SKY_FRAG = /* glsl */ `
       cMask *= smoothstep(0.025, 0.22, y) * (1.0 - smoothstep(0.75, 0.99, y) * 0.32);
 
       // High-altitude wispy cirrus streaks (authentic São Paulo bright afternoon sky!)
-      vec2 cuv = (dir.xz / (y + 0.11)) * vec2(0.55, 2.45) + vec2(uTime * 0.0008, 4.2);
+      vec2 cuv = (dir.xz / (y + 0.11)) * vec2(0.55, 2.45) + vec2(0.0, 4.2);
       float cirrus = smoothstep(0.58, 0.84, fbm(cuv)) * smoothstep(0.08, 0.36, y) * (1.0 - cMask) * 0.34;
       vec3 cirrusCol = mix(vec3(0.96, 0.98, 1.0), uSunColor * 1.08, 0.25 + 0.55 * uGolden);
       col = mix(col, cirrusCol, cirrus);
@@ -104,24 +102,25 @@ const SKY_FRAG = /* glsl */ `
       float selfShade = clamp((c - cEdge) * 4.2 + 0.60, 0.0, 1.0);
       vec3 cloudLit = mix(vec3(1.0, 1.0, 1.02), uSunColor * 1.18, 0.22 + 0.48 * uGolden) * (1.0 + 0.55 * (uHdrBoost - 1.0));
       vec3 cloudDark = mix(uZenith * 0.68 + vec3(0.16), vec3(0.28, 0.32, 0.44), 0.52);
-      vec3 cloudCol = mix(cloudDark, cloudLit, selfShade) + uSunColor * pow(sunCos, 6.0) * (1.0 - c * 0.72) * 0.72;
+      // The thickest cloud cores and a high overcast layer soften the highlights.
+      float direct = (1.0 - 0.86 * veil) * (1.0 - 0.76 * cMask);
+      vec3 cloudCol = mix(cloudDark, cloudLit, selfShade * (1.0 - 0.22 * veil));
+      cloudCol += uSunColor * pow(sunCos, 6.0) * (1.0 - c * 0.72) * 0.58 * direct;
       col = mix(col, cloudCol, cMask * (0.64 + uCloudAmount * 0.30));
 
-      // Crisp HDR solar disc & corona -> paints liquid-gloss specular ribbons without bloom blowout!
-      float clearFactor = 1.0 - cMask * 0.55;
-      col += uSunColor * pow(sunCos, 7.0) * (0.28 + 0.34 * uGolden) * clearFactor * uHdrBoost;
-      col += uSunColor * pow(sunCos, 72.0) * 0.92 * clearFactor * uHdrBoost;
-      col += vec3(1.0, 0.98, 0.94) * smoothstep(0.9974, 0.9994, sunCos) * (2.2 * uHdrBoost) * clearFactor;
+      // Broad scattered light, a tighter aureole and a small sun behind thin clouds.
+      vec3 sunlight = uSunColor * direct * uHdrBoost * smoothstep(0.0, 0.085, y);
+      col += sunlight * (pow(sunCos, 8.0) * (0.22 + 0.26 * uGolden) + pow(sunCos, 100.0) * 0.76);
+      col += mix(sunlight, vec3(1.0), 0.26) * smoothstep(0.99978, 0.99996, sunCos) * 2.6 * (1.0 - veil);
 
-      // Subtle high-contrast horizon softbox band ONLY inside baked PMREM env-map for studio-grade clearcoat definition!
+      // A diffuse sky reflection in the environment bake only.
       if (uHdrBoost > 1.1) {
-        float reflBand = exp(-pow((y - 0.16) / 0.038, 2.0)) * 0.42;
-        col += mix(vec3(0.95, 0.97, 1.0), uSunColor, uGolden) * reflBand;
+        float h = (y - 0.16) / 0.055;
+        col += mix(vec3(0.95, 0.97, 1.0), uSunColor, uGolden) * exp(-h * h) * (0.28 - 0.16 * veil);
       }
     } else {
-      // Darker ground bounce creates crisp top-vs-bottom automotive clearcoat horizon line along sidepods!
-      vec3 darkBounce = uGround * (uHdrBoost > 1.1 ? 0.42 : 1.0);
-      col = mix(uHorizon * (uHdrBoost > 1.1 ? 0.38 : 1.0), darkBounce, smoothstep(0.0, -0.22, y));
+      float bounce = uHdrBoost > 1.1 ? 0.42 : 1.0;
+      col = mix(horizon, uGround * bounce, smoothstep(0.0, 0.22 * bounce, -y));
     }
     gl_FragColor = vec4(col, 1.0);
   }
@@ -135,14 +134,14 @@ export const WEATHER_PRESETS = {
     horizonWarm: new THREE.Color(0xfff5e4),
     ground: new THREE.Color(0x283625),
     sunColor: new THREE.Color(0xfff4de),
-    sunIntensity: 4.45,                     // crisp high-contrast broadcast sunlight vs deep cool shadows!
+    sunIntensity: 4.24,                     // crisp high-contrast broadcast sunlight vs deep cool shadows!
     hemiSky: 0x7ab4f0,
     hemiGround: 0x263122,
-    hemiIntensity: 0.36,                    // deeper shaded asphalt & grounded under-car shadows!
+    hemiIntensity: 0.43,
     rimColor: 0x8ec0f5,
     rimIntensity: 0.56,
     fogColor: 0xcbe0f2,
-    fogDensity: 0.00036,
+    fogDensity: 0.00054,
     cloudAmount: 0.42,
     golden: 0.0,
     exposure: 1.02,
@@ -153,15 +152,15 @@ export const WEATHER_PRESETS = {
     horizon: new THREE.Color(0x94a9cc),
     horizonWarm: new THREE.Color(0xffb45c),
     ground: new THREE.Color(0x25221d),
-    sunColor: new THREE.Color(0xffa84c),
-    sunIntensity: 4.35,
+    sunColor: new THREE.Color(0xffb867),
+    sunIntensity: 4.10,
     hemiSky: 0x7290c6,
     hemiGround: 0x2a2319,
-    hemiIntensity: 0.32,
+    hemiIntensity: 0.41,
     rimColor: 0x7ca2e0,
     rimIntensity: 0.60,
     fogColor: 0xdca97a,
-    fogDensity: 0.00042,
+    fogDensity: 0.00063,
     cloudAmount: 0.46,
     golden: 1.0,
     exposure: 1.03,
@@ -173,14 +172,14 @@ export const WEATHER_PRESETS = {
     horizonWarm: new THREE.Color(0xd0dae4),
     ground: new THREE.Color(0x2b362d),
     sunColor: new THREE.Color(0xeaf0f6),
-    sunIntensity: 2.65,
+    sunIntensity: 2.08,
     hemiSky: 0xc2d0de,
     hemiGround: 0x323d32,
-    hemiIntensity: 0.82,
+    hemiIntensity: 1.24,
     rimColor: 0xb0c4d8,
-    rimIntensity: 0.65,
+    rimIntensity: 0.44,
     fogColor: 0xb0becd,
-    fogDensity: 0.00050,
+    fogDensity: 0.00077,
     cloudAmount: 0.86,
     golden: 0.0,
     exposure: 1.02,
@@ -205,7 +204,6 @@ export class SkyAndLighting {
       uCloudAmount: { value: 0.42 },
       uGolden: { value: 0.0 },
       uHdrBoost: { value: 1.0 },
-      uTime: { value: 0 },
     };
 
     this.skyRT = new THREE.WebGLRenderTarget(2048, 1024, {
@@ -248,7 +246,10 @@ export class SkyAndLighting {
 
     // Forward-biased ±34m texel-snapped 3072x3072 Follow-Cam Directional Sun Light (~2.2cm/texel — 1.83x sharper shadow density!)
     this.shadowHalfSize = 34;
-    this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.45);
+    this.shadowRight = new THREE.Vector3();
+    this.shadowUp = new THREE.Vector3();
+    this.shadowCenter = new THREE.Vector3();
+    this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.24);
     this.sunLight.castShadow = true;
     const maxTex = renderer?.capabilities?.maxTextureSize || 2048;
     const smSize = IS_PHONE ? 1536 : maxTex >= 4096 ? 3072 : 2048;
@@ -287,6 +288,10 @@ export class SkyAndLighting {
     this.currentPreset = presetKey;
 
     this.skyUniforms.uSunDir.value.copy(p.sunDir);
+    // Match the orthographic camera's lookAt basis, including while paused.
+    this.shadowRight.crossVectors(this.sunLight.shadow.camera.up, p.sunDir).normalize();
+    this.shadowUp.crossVectors(p.sunDir, this.shadowRight);
+    this._positionSun();
     this.skyUniforms.uZenith.value.copy(p.zenith);
     this.skyUniforms.uHorizon.value.copy(p.horizon);
     this.skyUniforms.uHorizonWarm.value.copy(p.horizonWarm);
@@ -305,7 +310,10 @@ export class SkyAndLighting {
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
 
-    this.scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
+    // Squared falloff keeps even overcast haze below 2.4% at the 200 m board.
+    this.scene.fog ??= new THREE.FogExp2(p.fogColor, p.fogDensity);
+    this.scene.fog.color.setHex(p.fogColor);
+    this.scene.fog.density = p.fogDensity;
     this.renderer.toneMappingExposure = p.exposure;
 
     // Bake full 5-octave Rayleigh + Mie + cumulus + cirrus + HDR solar disc once into 2048x1024 HalfFloat sky texture!
@@ -313,29 +321,20 @@ export class SkyAndLighting {
       const prevRT = this.renderer.getRenderTarget();
       const prevAuto = this.renderer.shadowMap.autoUpdate;
       this.renderer.shadowMap.autoUpdate = false;
-      this.skyUniforms.uHdrBoost.value = 1.0;
       this.renderer.setRenderTarget(this.skyRT);
       this.renderer.render(this._bakeScene, this._bakeCam);
       this.renderer.setRenderTarget(prevRT);
       this.renderer.shadowMap.autoUpdate = prevAuto;
     }
 
-    // Bake balanced HDR PMREM environment reflections (uHdrBoost = 1.30) for crisp clearcoat ribbons without washing out metallic paint!
+    // Share the preset uniforms between bakes; only reflection gain differs.
     if (!this._envScene) {
-      const uniforms = THREE.UniformsUtils.clone(this.skyUniforms);
-      uniforms.uHdrBoost.value = 1.30;
-      uniforms.uTime.value = 0;
-      this._envUniforms = uniforms;
+      const uniforms = { ...this.skyUniforms, uHdrBoost: { value: 1.18 } };
       this._envScene = new THREE.Scene();
       this._envScene.add(new THREE.Mesh(
         new THREE.SphereGeometry(50, 40, 24),
         new THREE.ShaderMaterial({ vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, uniforms, side: THREE.BackSide })
       ));
-    }
-    for (const [name, u] of Object.entries(this.skyUniforms)) {
-      if (name === 'uHdrBoost' || name === 'uTime') continue;
-      if (u.value?.copy) this._envUniforms[name].value.copy(u.value);
-      else this._envUniforms[name].value = u.value;
     }
     const old = this.envRT;
     this.envRT = this.pmrem.fromScene(this._envScene, 0.015);
@@ -343,19 +342,23 @@ export class SkyAndLighting {
     old?.dispose();
   }
 
-  update(targetPos, timeSec, fwdDir = null) {
-    this.skyUniforms.uTime.value = timeSec;
+  update(targetPos, _timeSec, fwdDir = null) {
     this.skyDome.position.set(targetPos.x, targetPos.y * 0.25, targetPos.z);
-    const sunDir = this.skyUniforms.uSunDir.value;
-    // Shift shadow box +15m forward along heading so the 68m frustum prioritizes rivals & corners AHEAD!
-    const leadX = fwdDir ? (fwdDir.fx || 0) * 15 : 0;
-    const leadZ = fwdDir ? (fwdDir.fz || 0) * 15 : 0;
-    const texel = (this.shadowHalfSize * 2) / (this.shadowMapRes || 2048);
-    const sx = Math.round((targetPos.x + leadX) / texel) * texel;
-    const sy = Math.round(targetPos.y / texel) * texel;
-    const sz = Math.round((targetPos.z + leadZ) / texel) * texel;
-    this.sunLight.position.set(sx + sunDir.x * 110, sy + sunDir.y * 110, sz + sunDir.z * 110);
-    this.sunLight.target.position.set(sx, sy, sz);
+    // Keep 15 m of forward bias for rivals and the next corner.
+    this.shadowCenter.set(targetPos.x + (fwdDir?.fx || 0) * 15, targetPos.y, targetPos.z + (fwdDir?.fz || 0) * 15);
+    this._positionSun();
+  }
+
+  _positionSun() {
+    // Snap across the light's image plane, not world XYZ. Depth can follow freely.
+    const { shadowRight, shadowUp, shadowCenter, sunLight } = this;
+    const texel = 2 * this.shadowHalfSize / sunLight.shadow.mapSize.x;
+    const x = shadowCenter.dot(shadowRight);
+    const y = shadowCenter.dot(shadowUp);
+    const target = sunLight.target.position.copy(shadowCenter)
+      .addScaledVector(shadowRight, Math.round(x / texel) * texel - x)
+      .addScaledVector(shadowUp, Math.round(y / texel) * texel - y);
+    sunLight.position.copy(target).addScaledVector(this.skyUniforms.uSunDir.value, 110);
     this.sunLight.target.updateMatrixWorld();
   }
 }

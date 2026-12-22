@@ -183,19 +183,19 @@ export function createTrackTextures(maxAniso = 16) {
       rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       const speck = (((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5) * 2.0; // crisp micro stone aggregate!
       rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      const brightPebble = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.94 ? 18 : 0;
+      const brightPebble = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.94 ? 12 : 0;
       rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       const darkPit = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.95 ? -16 : 0;
 
       // Rich charcoal-granite motorsport asphalt
-      let base = 54 + macro * 13 + med * 10 + speck * 11 + brightPebble + darkPit + colTar[x];
+      let base = 54 + macro * 13 + med * 10 + speck * 8 + brightPebble + darkPit + colTar[x];
 
       if (colEdge[x]) {
         rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         base += colMarble11[x] + (((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.96 ? colMarblePit[x] : 0);
       }
 
-      base -= colRubber[x];
+      base -= colRubber[x] * (0.88 + macro * 0.46 + med * 0.16);
 
       aHeight[p] = 0.5 + speck * 0.28 + med * 0.22 + (brightPebble ? 0.2 : 0) + colTarH[x];
 
@@ -215,7 +215,7 @@ export function createTrackTextures(maxAniso = 16) {
         pxC[idx + 2] = Math.max(22, Math.min(138, base + 3.5));
         pxC[idx + 3] = 255;
 
-        const rough = Math.max(115, Math.min(245, colRoughBase[x] + speck * 22 + macro * 18));
+        const rough = Math.max(115, Math.min(245, colRoughBase[x] + speck * 14 + macro * 18));
         pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = rough;
         pxR[idx + 3] = 255;
       }
@@ -253,8 +253,11 @@ export function createTrackTextures(maxAniso = 16) {
       ctx.fillRect(0, i * sH, 256, 3);
       // Diagonal tire rubber scuff marks across apex face
       for (let s = 0; s < 8; s++) {
-        ctx.fillStyle = `rgba(18, 20, 24, ${0.14 + kRng() * 0.24})`;
-        ctx.fillRect(40 + kRng() * 165, i * sH + kRng() * sH * 0.78, 35 + kRng() * 85, 4 + kRng() * 8);
+        ctx.fillStyle = `rgba(18, 20, 24, ${0.05 + kRng() * 0.15})`;
+        ctx.beginPath();
+        ctx.ellipse(68 + kRng() * 185, (i + kRng()) * sH, 3 + kRng() * 12,
+          12 + kRng() * 26, -0.42 + kRng() * 0.24, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     for (let i = 0; i < 3200; i++) {
@@ -279,17 +282,26 @@ export function createTrackTextures(maxAniso = 16) {
   }
   const kerbNormal = configureTex(heightToNormalCanvas(kHeight, 256, 512, 4.2), 1, 1, false, maxAniso);
 
-  // 3. Asphalt-Grained Painted FIA Emerald Runoff with Weathered Chevrons
+  // 3. Neutral weathered paint, tinted by each apron or run-off zone.
   const rCol = makeCanvas(512, 512);
   const rc = rCol.getContext('2d');
-  rc.fillStyle = '#145339';
+  rc.fillStyle = '#eeeeee';
   rc.fillRect(0, 0, 512, 512);
-  rc.strokeStyle = 'rgba(236, 244, 240, 0.24)';
-  rc.lineWidth = 22;
-  for (let y = -512; y < 1024; y += 96) {
+  rc.strokeStyle = 'rgba(110, 110, 110, 0.14)';
+  rc.lineWidth = 24;
+  for (let y = -512; y < 1024; y += 128) {
     rc.beginPath();
     rc.moveTo(0, y);
     rc.lineTo(512, y + 256);
+    rc.stroke();
+  }
+  // A few soft tyre sweeps, with the same tangent and value at both ends of the tile.
+  for (const x of [87, 115, 351, 385]) {
+    rc.strokeStyle = 'rgba(45, 45, 45, 0.06)';
+    rc.lineWidth = 16;
+    rc.beginPath();
+    rc.moveTo(x, 0);
+    rc.bezierCurveTo(x + 30, 160, x - 30, 352, x, 512);
     rc.stroke();
   }
   // Bleed stone aggregate & skid wear through paint!
@@ -421,7 +433,9 @@ export function createTrackTextures(maxAniso = 16) {
   crc.fillStyle = '#363e49';
   crc.fillRect(0, 0, 512, 256);
   const crowdPalette = ['#f2c300', '#009c4d', '#e2e8f0', '#d62828', '#1d4ed8', '#ea580c', '#64748b', '#16a34a', '#334155'];
-  const aisleXs = [0, 170, 340, 504];
+  const aisleXs = [85, 256, 427];
+  const fanRng = mulberry32(7502);
+  const skin = ['#dfa678', '#b67d59', '#825034', '#e2bb93'];
   for (let row = 0; row < 14; row++) {
     const ry = row * (256 / 14);
     // Concrete terrace riser shadow
@@ -432,19 +446,28 @@ export function createTrackTextures(maxAniso = 16) {
     for (let x = 4; x < 508; x += 8 + rng() * 4.5) {
       if (aisleXs.some((ax) => Math.abs(x - ax) < 12)) continue;
       if (rng() < 0.16) continue;
-      crc.fillStyle = crowdPalette[Math.floor(rng() * crowdPalette.length)];
-      crc.fillRect(x, ry + 5, 5.5, 8);
-      crc.fillStyle = rng() > 0.42 ? '#caa07a' : '#7f4f24';
+      const shirt = crowdPalette[Math.floor(rng() * crowdPalette.length)];
+      const y = ry + 3 + rng() * 2;
+      const head = x + 3 + fanRng() * 1.6 - 0.8;
+      crc.fillStyle = shirt;
+      crc.fillRect(x, y + 2, 6, 8);
+      crc.fillRect(x - 1, y + 3, 8, 3);
+      crc.fillStyle = 'rgba(8,12,20,0.42)';
+      crc.fillRect(x, y + 7, 6, 3);
+      crc.fillStyle = skin[Math.floor(fanRng() * skin.length)];
       crc.beginPath();
-      crc.arc(x + 2.8, ry + 3.4, 2.0, 0, Math.PI * 2);
+      crc.arc(head, y, 2.2, 0, Math.PI * 2);
       crc.fill();
+      if (fanRng() < 0.13) crc.fillRect(x - 1.5, y - 2, 1.6, 6);
+      crc.fillStyle = fanRng() < 0.4 ? shirt : '#30241f';
+      crc.fillRect(head - 2, y - 2, 4, 1.7);
     }
   }
   // Vertical concrete stair aisles with yellow safety step edges!
   for (const ax of aisleXs) {
     crc.fillStyle = '#7c8694';
     crc.fillRect(ax - 8, 0, 16, 256);
-    crc.fillStyle = '#eab308';
+    crc.fillStyle = '#bfaa72';
     for (let y = 0; y < 256; y += 9) crc.fillRect(ax - 7, y, 14, 1.5);
   }
   // Ambient occlusion shadow gradient under top canopy
@@ -507,7 +530,7 @@ export function createTrackTextures(maxAniso = 16) {
   const fn = makeCanvas(128, 128);
   const fnc = fn.getContext('2d');
   fnc.clearRect(0, 0, 128, 128);
-  fnc.strokeStyle = 'rgba(200, 212, 224, 0.42)';
+  fnc.strokeStyle = 'rgba(80, 94, 105, 0.46)';
   fnc.lineWidth = 1.6;
   for (let i = -128; i < 256; i += 16) {
     fnc.beginPath(); fnc.moveTo(i, 0); fnc.lineTo(i + 128, 128); fnc.stroke();

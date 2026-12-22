@@ -2,7 +2,7 @@
 
 Read this before changing anything. It holds what the code does not tell you: where the project stands, what the owner
 has decided, how to test, and which mistakes have already been made. `README.md` describes the features, `CREDITS.md` the
-sources. Last updated **2026-12-21**.
+sources. Last updated **2026-12-22**.
 
 **Keep it current:** when you finish a piece of work, correct what has changed here. Never put keys, e-mail addresses or
 other personal details in it.
@@ -18,6 +18,8 @@ everything (cars, circuits, textures, sounds) is generated in code; the one mode
 - **Sessions:** just drive around, time trial, race, full weekend (qualifying, then race), and online rooms.
 
 Most recent work, newest first:
+
+**Graphics pass (2026-12-22, local)** — Garage → Graphics (6), device-local Auto (60/90/120 FPS targets), Performance (80% 3D scale, simpler mirrors, no bloom/speed blur), Quality (full scale, full mirrors). `src/ui/graphics.js` controls composer resolution, not physics or DOM. Main camera layers 1/2/3 include fine track detail, foliage and rival fittings; the mirror filters them. F reports rolling 30 s active-driving p50/p95/p99, reciprocal p99 for 1% low, and total draws including mirror frames. `npm run check` includes `tools/ai/graphics-test.mjs`. Shared road, verge, crowd, fence and lighting changes; light-space sun snap, tyre wear sheen, T-Cam helmet LOD, two instanced spruce tiers and new Spa landmark details. All six rendered locally; repeat at fullscreen and on real mobile hardware before claiming sustained performance. No handling changes.
 
 00. **Visual polish, Team Radio, fictional studio logos & medium upgrades** (2026-12-21):
     - Smaller broadcast driver name tags (`src/net/nameTags.js`, `SIZE 0.029`, subtle distance shrink, hugs car closer).
@@ -120,7 +122,7 @@ Most recent work, newest first:
   are worked out from their speed table (Legend about 102.5 s), not measured in a race. The car is flat through
   Raidillon and Blanchimont at over 300 km/h where the video shows 272 and about 285. Online: the server and the room menus offer Spa since 2026-12-21;
   a room on Spa was opened on the server, but no online race has been driven there.
-  Not tried on a phone (the forest is 6,600 instances, about 260,000 triangles in one draw call).
+  Not tried on a phone (the forest now uses 3,200 trees on phones, 6,600 on desktop, in two batches).
 - **Design studio:** the two-stage **Team Designer → Nano Banana** pipeline was run live on Vercel with the owner's
   `GEMINI_API_KEY`: **Nano Banana 3** (`gemini-nano-banana-3`) and **Nano Banana 2** (`gemini-3.1-flash-image-preview`)
   both generated and applied decals cleanly onto the car (nose cone crest & sidepod logo). Character prompts containing
@@ -260,7 +262,7 @@ Choosing an option must not move anything: the chosen word keeps its weight and 
 and a rival level and its lap time are one word under one underline ("Club~1:15"). The owner asked for both.
 Changing tab clicks (`src/ui/uiSound.js`): any `.g-tab`, `.pm-tab`, `.gm-board-tab` or `[role="tab"]`; a new kind
 of tab needs adding to `TABS` there. It follows the master volume.
-The Garage has five tabs (`1–5`: Car & Tires, Assists & Keys, Livery, Helmet, Audio; the redundant Race & Track tab was
+The Garage has six tabs (`1–6`: Car & Tires, Assists & Keys, Livery, Helmet, Audio, Graphics; the redundant Race & Track tab was
 removed locally, moving solo Penalties into Assists & Keys). Opening Garage pauses and darkens the underlying screen
 (home orbit, race, or replay), mounts `#setup-drawer` on `document.body` so it sizes cleanly with outer padding (up to
 1440×860) and a 2×2 Car & Tires tuning grid, and skips background rendering while open. On the Livery and Helmet tabs

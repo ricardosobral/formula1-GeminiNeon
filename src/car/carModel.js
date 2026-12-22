@@ -798,28 +798,26 @@ function getWheelAoTexture() {
   ctx.translate(32, 48);
   ctx.scale(30, 44);
   const g = ctx.createRadialGradient(0, 0, 0.12, 0, 0, 1);
-  g.addColorStop(0, 'rgba(0,0,0,0.98)');
-  g.addColorStop(0.45, 'rgba(0,0,0,0.82)');
-  g.addColorStop(0.75, 'rgba(0,0,0,0.34)');
+  g.addColorStop(0, 'rgba(0,0,0,0.86)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.60)');
+  g.addColorStop(0.75, 'rgba(0,0,0,0.20)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(0, 0, 1, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  // Razor-tight pitch-black rubber contact footprint directly where tire meets asphalt!
-  ctx.save();
-  ctx.translate(32, 48);
-  ctx.scale(19, 26);
-  const gc = ctx.createRadialGradient(0, 0, 0.25, 0, 0, 1);
-  gc.addColorStop(0, 'rgba(0,0,0,1.0)');
-  gc.addColorStop(0.7, 'rgba(0,0,0,0.92)');
-  gc.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = gc;
-  ctx.beginPath();
-  ctx.arc(0, 0, 1, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  // A loaded slick touches the road across most of its width, not in a long oval.
+  // Layer a short, feathered contact patch over the softer shadow of the carcass.
+  const patch = ctx.getImageData(0, 0, c.width, c.height);
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const d = ((x - 31.5) / 18) ** 4 + ((y - 47.5) / 14) ** 4;
+      const alpha = (y * c.width + x) * 4 + 3;
+      patch.data[alpha] += (255 - patch.data[alpha]) / (1 + d * d);
+    }
+  }
+  ctx.putImageData(patch, 0, 0);
   _sharedWheelAoTex = new THREE.CanvasTexture(c);
   return _sharedWheelAoTex;
 }
@@ -1309,11 +1307,28 @@ function getTireTreadTexture() {
   g.addColorStop(1.00, 'rgba(6,8,12,0.52)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4200; i++) {
-    const v = 16 + ((i * 37) % 16);
-    ctx.fillStyle = `rgba(${v},${v + 1},${v + 2},0.22)`;
-    ctx.fillRect((i * 73) % 256, (i * 139) % 256, 2, 2);
+  // Lathe U runs around the tyre. Scrub lines follow it; the shoulders collect
+  // more loose rubber than the polished centre. Bake once for all four wheels.
+  let seed = 173;
+  const noise = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const rubber = ctx.getImageData(0, 0, c.width, c.height);
+  for (let y = 0; y < c.height; y++) {
+    const edge = Math.abs((y + 0.5) / c.height - 0.5);
+    const tread = 1 - THREE.MathUtils.smoothstep(edge, 0.14, 0.22);
+    const shoulder = THREE.MathUtils.smoothstep(edge, 0.055, 0.14);
+    const streak = (noise() - 0.5) * 5 + 1.5 * Math.sin(y * 0.65);
+    for (let x = 0; x < c.width; x++) {
+      const grain = (noise() - 0.5) * (6 + shoulder * 5);
+      const pickup = noise() < shoulder * 0.045 ? 10 : 0;
+      const value = tread * (streak + grain + pickup);
+      const i = (y * c.width + x) * 4;
+      for (let k = 0; k < 3; k++) rubber.data[i + k] += value;
+    }
   }
+  ctx.putImageData(rubber, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -2817,7 +2832,6 @@ export class F1CarModel {
         clearcoat: 1.0,
         clearcoatRoughness: 0.035,
         ior: 1.50,
-        reflectivity: 0.85,
         envMapIntensity: paintEnv,
       });
       this.solidPaintMat = new THREE.MeshPhysicalMaterial({
@@ -2962,8 +2976,8 @@ export class F1CarModel {
       : new THREE.MeshPhysicalMaterial({
           map: getTireTreadTexture(),
           color: 0xe6e8ec,
-          roughness: 0.80,
-          metalness: 0.02,
+          roughness: 0.74,
+          metalness: 0,
           clearcoat: 0.04,
           clearcoatRoughness: 0.65,
           envMapIntensity: 0.26,
@@ -4093,9 +4107,8 @@ export class F1CarModel {
             this.stlHelmetMats = [shellMat];
             stlHelmetGrp.add(new THREE.Mesh(parts.lod.geometry, shellMat));
           } else {
-            // The player's helmet shows the full 100,000-triangle shell only while it is big on screen (onboard
-            // cameras, close-ups: taller than a tenth of the picture). Further away, where the difference cannot be
-            // seen, it shows the light copy. Its shadow always comes from the light copy.
+            // Reserve the 100,000-triangle shell for close exterior views and the showroom.
+            // The small copy casts the shadow even when the detailed shell is visible.
             const fullMat = makeHelmetShellMaterial(parts.full.maps);
             const liteMat = makeHelmetShellMaterial(parts.lod.maps);
             this.stlHelmetMats = [fullMat, liteMat];
@@ -4103,6 +4116,9 @@ export class F1CarModel {
             const lite = new THREE.Mesh(parts.lod.geometry, liteMat);
             full.receiveShadow = lite.receiveShadow = true;
             lite.visible = false;
+            lite.castShadow = true;
+            const shadowOnly = new THREE.Mesh(parts.lod.geometry, HELMET_SHADOW_ONLY_MAT);
+            shadowOnly.castShadow = true;
             const detail = new THREE.LOD();
             detail.add(full, lite);
             const here = new THREE.Vector3(), eye = new THREE.Vector3();
@@ -4113,14 +4129,14 @@ export class F1CarModel {
               const viewH = camera.isOrthographicCamera
                 ? (camera.top - camera.bottom) / zoom
                 : 2 * here.distanceTo(eye) * Math.tan((camera.fov || 50) * Math.PI / 360) / zoom;
-              const share = 0.30 / Math.max(viewH, 1e-3); // helmet height as a share of the picture height
-              if (full.visible ? share < 0.085 : share > 0.10) {
-                full.visible = !full.visible;
-                lite.visible = !full.visible;
-              }
+              // T-Cam hides its own pod and only sees the crown. The garage may
+              // inherit a hidden pod, but uses a narrow portrait lens instead.
+              const onboard = this.tCamPod?.visible === false && camera.fov > 50;
+              const share = 0.30 / Math.max(viewH, 1e-3) * (camera.userData.detailScale ?? 1);
+              const showFull = !onboard && share > (full.visible ? 0.085 : 0.10);
+              full.visible = shadowOnly.visible = showFull;
+              lite.visible = !showFull;
             };
-            const shadowOnly = new THREE.Mesh(parts.lod.geometry, HELMET_SHADOW_ONLY_MAT);
-            shadowOnly.castShadow = true;
             stlHelmetGrp.add(detail, shadowOnly);
           }
           this._stlHelmetLoaded = true;
@@ -4939,6 +4955,9 @@ export class F1CarModel {
       if (!m || m.clearcoat === undefined) continue;
       if (m.userData.baseClearcoat === undefined) m.userData.baseClearcoat = m.clearcoat;
       m.clearcoat = liv.clearcoat !== undefined ? Math.min(liv.clearcoat, m.userData.baseClearcoat) : m.userData.baseClearcoat;
+      // The same lacquer across mapped and solid panels. Satin paint scatters
+      // the clear-layer highlight too, rather than reflecting a pin-sharp sun.
+      m.clearcoatRoughness = THREE.MathUtils.clamp(liv.roughness * 0.58, 0.08, 0.38);
       m.specularIntensity = liv.specular ?? 1;
     }
   }
@@ -5086,6 +5105,14 @@ export class F1CarModel {
     this.chassis.position.y = visHeaveY;
     this.chassis.rotation.x = visRotX;
     this.chassis.rotation.z = visRotZ;
+
+    // Scrubbing dulls the release sheen. Keep the last state when a replay
+    // sample omits wear; a fresh set explicitly reports zero, even on the same compound.
+    if (!this.isGhost && Number.isFinite(phys.avgTireWear)) {
+      const wear = THREE.MathUtils.clamp(phys.avgTireWear, 0, 1);
+      this.tireMat.roughness = 0.74 + 0.12 * wear;
+      this.tireMat.clearcoatRoughness = 0.65 + 0.18 * wear;
+    }
 
     // Crossfade sharp Pirelli sidewall lettering -> smooth shutter-blurred compound ring above ~36 km/h!
     if (!this.isGhost && this.sidewallBlurMat) {

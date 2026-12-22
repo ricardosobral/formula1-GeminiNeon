@@ -1,9 +1,8 @@
 // Spa-Francorchamps' own scenery, placed after an onboard lap (F1 26): the Ardennes spruce forest that walls the road
 // in, the upper floors of the pit building, the village above La Source, the old pits on the way down to Eau Rouge,
 // the white building at the top of Raidillon, campsites on the hillsides and the camera crane at the chicane.
-// Everything is drawn in code. The landmarks end up in ONE mesh and the forest in ONE instanced mesh: two draw calls.
+// Everything is drawn in code. The landmarks share one mesh; the forest uses two instanced detail tiers.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Pieces, spot } from './silverstoneScenery.js';
 import { barrierOffsets } from '../track/barrierLine.js';
 import { IS_PHONE } from '../phone.js';
@@ -24,6 +23,14 @@ function onLand(track, s, lat, up = 0) {
   return a;
 }
 
+// Local +x faces the road on the right-hand side. Keep every detail on the same foundation,
+// even where the surveyed ground slopes away sharply.
+function detail(P, anchor, x, y, z, w, h, d, colour) {
+  const { pos, yaw } = anchor;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  P.add(box(w, h, d), new THREE.Vector3(pos.x + x * c + z * s, pos.y + y, pos.z + z * c - x * s), colour, yaw);
+}
+
 /** Upper floors of the pit building: two glazed storeys with a yellow band, and a control tower at the La Source end. */
 function addPitBuilding(track, P, open) {
   const L = track.totalLength;
@@ -35,6 +42,8 @@ function addPitBuilding(track, P, open) {
     P.add(box(15, 6.4, 21.2), body.pos, GREY, body.yaw);
     const glass = spot(track, s, lat - 7.6, 10.9);
     P.add(box(0.3, 4.4, 20.4), glass.pos, GLASS, glass.yaw);
+    detail(P, glass, 0.3, 0, 0, 0.6, 0.32, 20.8, DARK);
+    for (const z of [-8, -4, 0, 4, 8]) detail(P, glass, 0.19, 0, z, 0.2, 4.4, 0.18, 0xc3cbd0);
     const band = spot(track, s, lat - 7.8, 7.7);
     P.add(box(0.35, 0.9, 21.2), band.pos, YELLOW, band.yaw);
     const roof = spot(track, s, lat - 1.5, 14.1);
@@ -46,6 +55,11 @@ function addPitBuilding(track, P, open) {
   P.add(box(11, 19, 11), tower.pos, 0xdfe3e7, tower.yaw);
   const cab = spot(track, 196, t.hw + 24, 20.3);
   P.add(box(13, 3.0, 13), cab.pos, GLASS, cab.yaw);
+  detail(P, cab, 0, -1.5, 0, 14, 0.32, 14, DARK);
+  for (const z of [-6.4, -3.2, 0, 3.2, 6.4]) detail(P, cab, 6.52, 0, z, 0.22, 3, 0.22, WHITE);
+  // A Belgian tricolour down the timing tower, plus rooftop radio masts.
+  [0x15191d, YELLOW, 0xdc2436].forEach((colour, i) => detail(P, tower, (1 - i) * 1.8, 2, -5.55, 1.8, 10, 0.12, colour));
+  for (const x of [-4, 4]) detail(P, cab, x, 4.5, 1, 0.18, 5.3, 0.18, GREY);
   const cap = spot(track, 196, t.hw + 24, 22.1);
   P.add(box(14, 0.5, 14), cap.pos, DARK, cap.yaw);
 }
@@ -53,6 +67,12 @@ function addPitBuilding(track, P, open) {
 /** A house: white walls under a dark slate roof, as in the villages round the circuit. */
 function addHouse(P, pos, yaw, w, d, h, wall = WHITE) {
   P.add(box(w, h, d), new THREE.Vector3(pos.x, pos.y + h * 0.5 - 0.6, pos.z), wall, yaw);
+  const house = { pos, yaw };
+  for (const side of [-1, 1]) {
+    for (const z of [-0.31, 0, 0.31]) detail(P, house, side * w / 2, h * 0.61, d * z, 0.16, 1.65, 1.42, DARK);
+    for (const x of [-0.28, 0.28]) detail(P, house, w * x, h * 0.61, side * d / 2, 1.65, 1.65, 0.16, GLASS);
+  }
+  detail(P, house, w * 0.26, h * 1.2, 0, 1.1, h * 0.5, 1.2, 0x965747);
   const roof = new THREE.ConeGeometry(0.72, 1, 4);
   roof.rotateY(Math.PI * 0.25);
   P.add(roof, new THREE.Vector3(pos.x, pos.y + h + h * 0.22 - 0.6, pos.z), SLATE, yaw, 0, 0, new THREE.Vector3(w * 1.06, h * 0.5, d * 1.06));
@@ -80,6 +100,8 @@ function addOldPits(track, P, open) {
     P.add(box(11, 5.6, 20.2), b.pos, 0xe9ebed, b.yaw);
     const door = spot(track, s, lat - 5.6, 1.6);
     P.add(box(0.3, 3.2, 15.5), door.pos, DARK, door.yaw);
+    for (const z of [-3.9, 0, 3.9]) detail(P, door, 0.17, 0, z, 0.28, 3.2, 0.28, GREY);
+    detail(P, door, 0.22, 2.5, 0, 0.25, 0.72, 18.4, GLASS);
     const roof = spot(track, s, lat - 0.8, 5.5);
     P.add(box(13.5, 0.4, 20.4), roof.pos, SLATE, roof.yaw);
     open.push([b.pos.x, b.pos.z, 30]);
@@ -102,10 +124,12 @@ function addRaidillonBuilding(track, P, open) {
   for (const [ds, h] of [[0, 9], [22, 9], [44, 6.5]]) {
     const b = onLand(track, 1262 + ds, a.hw + 44, h * 0.5 - 0.5);
     P.add(box(14, h, 21.5), b.pos, WHITE, b.yaw);
-    const g = onLand(track, 1262 + ds, a.hw + 36.8, h * 0.55);
-    P.add(box(0.3, h * 0.45, 20), g.pos, GLASS, g.yaw);
-    const r = onLand(track, 1262 + ds, a.hw + 44, h - 0.3);
-    P.add(box(15.5, 0.4, 22), r.pos, DARK, r.yaw);
+    detail(P, b, 7.12, h * 0.1, 0, 0.3, h * 0.45, 20, GLASS);
+    for (const z of [-9, -6, -3, 0, 3, 6, 9]) detail(P, b, 7.29, h * 0.1, z, 0.2, h * 0.45, 0.2, WHITE);
+    detail(P, b, 7.7, -h * 0.13, 0, 2, 0.3, 21, SLATE);
+    detail(P, b, 8.6, 1 - h * 0.13, 0, 0.14, 0.14, 21, WHITE);
+    for (const z of [-10, -5, 0, 5, 10]) detail(P, b, 8.6, 0.5 - h * 0.13, z, 0.12, 1, 0.12, WHITE);
+    detail(P, b, 0, h * 0.5, 0, 15.5, 0.4, 22, DARK);
     open.push([b.pos.x, b.pos.z, 26]);
   }
 }
@@ -164,31 +188,52 @@ function addCrane(track, P, open) {
   open.push([base.pos.x, base.pos.z, 24]);
 }
 
-/** One spruce: a short trunk under three stacked cones, dark at the foot and lighter at the tip (about 24 m tall). */
-function spruceGeometry() {
-  const parts = [];
-  const tint = (g, r, gr, b) => {
-    const n = g.attributes.position.count;
-    const c = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) c.set([r, gr, b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
-    return g;
+/** Overlapping whorls of drooping boughs. Each rim alternates long hanging tips with short,
+ * lifted notches. Twist successive whorls so the gaps reveal the darker foliage below. */
+function spruceGeometry(distant = false) {
+  const positions = [], colours = [], indices = [];
+  const point = (x, y, z, r, g, b) => {
+    positions.push(x, y, z);
+    colours.push(r, g, b);
+    return positions.length / 3 - 1;
   };
-  const trunk = new THREE.CylinderGeometry(0.28, 0.42, 5, 5, 1, true);
-  trunk.translate(0, 2.5, 0);
-  parts.push(tint(trunk, 0.30, 0.22, 0.16));
-  for (const [r, h, y, k] of [[4.3, 11, 8.5, 0.72], [3.1, 9, 14.5, 0.86], [1.9, 7.5, 20.2, 1.0]]) {
-    const cone = new THREE.ConeGeometry(r, h, 5, 1, true);
-    cone.translate(0, y, 0);
-    parts.push(tint(cone, k, k, k));
+  // The instance tint is green; compensate for it in the bark.
+  for (let i = 0; i < 3; i++) {
+    const angle = i * Math.PI * 2 / 3;
+    const x = Math.cos(angle), z = Math.sin(angle);
+    const v = point(x * 0.43, 0, z * 0.43, 0.94, 0.23, 0.29);
+    const next = (v + 2) % 6;
+    point(x * 0.22, 8, z * 0.22, 0.53, 0.15, 0.19);
+    indices.push(v, v + 1, next, next, v + 1, next + 1);
   }
-  const g = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
+  const count = distant ? 5 : IS_PHONE ? 6 : 8;
+  // Radius, lowest branch, branch origin. Uneven vertical intervals avoid horizontal bands.
+  const whorls = distant ? [[4.5, 2.4, 17], [3.3, 9.2, 24]] : [[4.1, 2.8, 11.4], [4.4, 5.7, 14.8], [3.6, 9.5, 17.3],
+    [3.25, 12.1, 20.4], [2.4, 15.9, 22.5], [1.45, 19, 24]];
+  whorls.forEach(([radius, base, top], tier) => {
+    const light = 0.65 + tier * (distant ? 0.38 : 0.097);
+    const centre = point(0, top, 0, light, light, light * 0.88);
+    for (let i = 0; i < count; i++) {
+      const phase = tier * 4.7 + i * 2.3;
+      const angle = tier * 0.92 + i * Math.PI * 2 / count + 0.12 * Math.sin(phase);
+      const tip = i % 2 === 0;
+      const r = radius * ((tip ? 1 : 0.56) + 0.11 * Math.cos(phase));
+      const y = base + radius * ((tip ? 0 : 0.63) + 0.19 * Math.sin(phase));
+      const k = light * ((tip ? 1.12 : 0.49) + 0.13 * Math.sin(phase));
+      point(r * Math.cos(angle), y, r * Math.sin(angle), k, k, k * 1.06);
+      indices.push(centre, centre + 1 + (i + 1) % count, centre + 1 + i);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
   return g;
 }
 
 /**
- * The forest. Spa's trees stand right behind the fences, so most of them go in two rows along both sides of the
+ * The forest. Spa's trees stand right behind the fences, so most of them go in three rows along both sides of the
  * road, with more scattered behind; none where the road, a stand, a building or a campsite is.
  */
 function* addForest(world, track, open) {
@@ -197,9 +242,15 @@ function* addForest(world, track, open) {
   const stands = [];
   for (const gs of track.grandstands || []) {
     const span = gs.end >= gs.start ? gs.end - gs.start : gs.end + L - gs.start;
-    for (let d = 0; d <= span; d += 14) {
-      const a = spot(track, gs.start + d, gs.side * (track.sampleAtS((gs.start + d) % L).hw + gs.offset + gs.depth * 0.5));
-      stands.push([a.pos.x, a.pos.z, gs.depth * 0.5 + 15]);
+    // Match the actual Spa stand modules in interlagosWorld. Sampling the offset curve
+    // at regular intervals misses whole sections on the outside of La Source.
+    const sections = Math.max(3, Math.round(span / 26));
+    const length = span / sections;
+    const radius = Math.hypot(gs.depth / 2 + (gs.roof ? 5 : 0), length / 2 + 0.2);
+    for (let i = 0; i < sections; i++) {
+      const sp = track.sampleAtS((gs.start + (i + 0.5) * length) % L);
+      const lat = gs.side * (sp.hw + gs.offset + gs.depth / 2);
+      stands.push([sp.x + sp.rx * lat, sp.z + sp.rz * lat, radius + 11]);
     }
   }
   const blocked = (x, z, clear) => {
@@ -226,7 +277,7 @@ function* addForest(world, track, open) {
         const off = (side < 0 ? b.left : b.right) + gap + rnd() * 5;
         const a = spot(track, s + rnd() * 4, side * off);
         if (blocked(a.pos.x, a.pos.z, clear)) continue;
-        trees.push([a.pos.x, a.pos.z, 0.72 + rnd() * 0.62]);
+        trees.push([a.pos.x, a.pos.z, 0.72 + rnd() * 0.62, gap === 13]);
       }
     }
     yield;
@@ -250,35 +301,41 @@ function* addForest(world, track, open) {
   }
   yield;
 
-  const mesh = new THREE.InstancedMesh(
-    spruceGeometry(),
-    // a little light of its own: the cones are open, and their far sides would otherwise go black against the sky
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 }),
-    trees.length
-  );
+  // Only the front row needs individual branch tiers. Batch the rest as one
+  // backdrop: a fixed silhouette never pops as the player turns or in replay.
+  const geometry = spruceGeometry();
+  const backdrop = spruceGeometry(true);
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 });
+  const cells = [[], []];
+  trees.forEach((tree, i) => cells[tree[3] ? 0 : 1].push(i));
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   const greens = [0x355c3c, 0x3f6e46, 0x4a7a4c, 0x2f5337, 0x558652, 0x447450, 0x5c8a5e, 0x3b6640, 0x4d7343, 0x628b59];
-  for (let i = 0; i < trees.length; i++) {
-    if (i % 900 === 899) yield;
-    const [x, z, k] = trees[i];
-    dummy.position.set(x, track.sampleTerrainElevation(x, z) - 0.4, z);
-    // Subtle organic lean & yaw variation so hills look natural from aerial/replay cameras
-    const leanX = (((i * 17) % 11) - 5) * 0.008;
-    const leanZ = (((i * 29) % 11) - 5) * 0.008;
-    dummy.rotation.set(leanX, i * 2.4, leanZ);
-    const wScale = 0.84 + ((i * 7) % 9) * 0.04;
-    const hScale = 0.90 + ((i * 13) % 7) * 0.04;
-    dummy.scale.set(k * wScale, k * hScale, k * (wScale * (0.94 + (i % 3) * 0.06)));
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    mesh.setColorAt(i, col.setHex(greens[i % greens.length]));
+  for (const [id, indices] of cells.entries()) {
+    if (!indices.length) continue;
+    const mesh = new THREE.InstancedMesh(id ? backdrop : geometry, material, indices.length);
+    mesh.name = `spa-forest-${id}`;
+    for (const [slot, i] of indices.entries()) {
+      if (slot % 900 === 899) yield;
+      const [x, z, k] = trees[i];
+      dummy.position.set(x, track.sampleTerrainElevation(x, z) - 0.4, z);
+      // Subtle organic lean & yaw variation so hills look natural from aerial/replay cameras
+      const leanX = (((i * 17) % 11) - 5) * 0.008;
+      const leanZ = (((i * 29) % 11) - 5) * 0.008;
+      dummy.rotation.set(leanX, i * 2.4, leanZ);
+      const wScale = 0.84 + ((i * 7) % 9) * 0.04;
+      const hScale = 0.90 + ((i * 13) % 7) * 0.04;
+      dummy.scale.set(k * wScale, k * hScale, k * (wScale * (0.94 + (i % 3) * 0.06)));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(slot, dummy.matrix);
+      // Related colours in local groves, rather than repeating the palette down each row.
+      const grove = Math.sin(x * 0.044) * Math.cos(z * 0.051);
+      mesh.setColorAt(slot, col.setHex(greens[Math.floor(rnd() * greens.length)]).multiplyScalar(1 + grove * 0.24));
+    }
+    mesh.computeBoundingSphere();
+    world.add(mesh);
+    yield;
   }
-  mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  mesh.name = 'spa-forest';
-  world.add(mesh);
 }
 
 export function* buildSpaScenery(world, track) {

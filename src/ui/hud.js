@@ -181,6 +181,9 @@ export class TelemetryHUD {
     this.elFrameMs = document.getElementById('hud-framems');
     this.elFpsLow = document.getElementById('hud-fpslow');
     this.elSimMs = document.getElementById('hud-simms');
+    this.elMirrorInfo = document.getElementById('hud-mirror');
+    this.elTimes = document.getElementById('hud-times');
+    this.elScale = document.getElementById('hud-scale');
     this.elGpuInfo = document.getElementById('hud-gpuinfo');
     this.fpsCanvas = document.getElementById('fps-canvas');
     this.fpsCtx = this.fpsCanvas ? this.fpsCanvas.getContext('2d') : null;
@@ -1023,11 +1026,17 @@ export class TelemetryHUD {
         }
         if (this.elFpsLow) {
           const low = Math.round(perf.low1Fps);
-          setText(this.elFpsLow, `${low} FPS`);
+          setText(this.elFpsLow, low ? `${low} FPS` : '—');
           this.elFpsLow.style.color = low >= 45 ? '#00e676' : low >= 28 ? '#ffd000' : '#ff4d5e';
         }
         if (this.elSimMs) {
           setText(this.elSimMs, `${perf.simMs.toFixed(2)} ms`);
+        }
+        if (perf.stats) {
+          const {p50, p95, p99, hitches} = perf.stats;
+          setText(this.elTimes, p99 ? `${p50.toFixed(1)} / ${p95.toFixed(1)} / ${p99.toFixed(1)}` : '—');
+          setText(this.elScale, `${hitches} / ${Math.round(perf.scale * 100)}%`);
+          setText(this.elMirrorInfo, perf.mirrorCalls ? `${perf.mirrorCalls} dc • ${Math.round(perf.mirrorTriangles / 1000)}kΔ` : '—');
         }
         if (this.elGpuInfo) {
           const kTris = (perf.triangles / 1000).toFixed(0);
