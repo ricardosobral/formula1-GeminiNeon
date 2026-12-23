@@ -1,4 +1,4 @@
-import { rainAmount, waterAt, wetRubber, shelter } from '../track/rain.js';
+import { rainAmount, waterAt, wetRubber } from '../track/rain.js';
 import { CarDamage } from '../car/damage.js';
 import { SURFACE, wrapS, seatOnWheels } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
@@ -822,12 +822,7 @@ export class F1Physics {
     const flareRate = targetFlare > (this.slideRpmFlare || 0) ? 13.0 : 8.5;
     this.slideRpmFlare = (this.slideRpmFlare || 0) + (targetFlare - (this.slideRpmFlare || 0)) * Math.min(1, dt * flareRate);
 
-    // Do not let a spinning axle walk the automatic box up through the gears.
-    // The engine still follows wheel RPM (including its limiter); shift advice
-    // only allows a small amount of overspeed above the road-speed reference.
-    const rainMap = !inReverse && this.rain ? this.rain * (1 - shelter(this.trackS, this.track.id)) : 0;
-    const shiftReference = rainMap ? Math.min(shiftOmega, Math.max(0, this.vLong) * 1.09 / WHEEL_RADIUS) : shiftOmega;
-    const baseShiftRpm = this._rpmFromWheelSpeed(shiftReference, this.gear);
+    const baseShiftRpm = this._rpmFromWheelSpeed(shiftOmega, this.gear);
     this.rpm = inReverse
       ? clamp(Math.max(this._rpmFromWheelSpeed(shiftOmega, -1), 4400 + Math.abs(this.vLong) * 260 + this.brake * 800), 4200, 10400)
       : clamp(this._rpmFromWheelSpeed(driveOmega, this.gear) + this.slideRpmFlare, 4200, 13400);
@@ -862,7 +857,7 @@ export class F1Physics {
     if (!inReverse && this.shiftCooldown <= 0) {
       if (!isManualBox) {
         // In hybrid mode, hold gear cleanly during a powerslide (use baseShiftRpm so rev flare doesn't prematurely short-shift!)
-        const hitRedline = baseShiftRpm > 12880 || (!rainMap && this.rpm > 13220);
+        const hitRedline = baseShiftRpm > 12880 || this.rpm > 13220;
         const holdingDrift = slideMag > 0.42;
         if ((((baseShiftRpm > 12350 && !holdingDrift) && this.manualHoldTimer <= 0) || hitRedline) && this.gear < 8 && this.throttle > 0.4) {
           this.gear++;
@@ -918,7 +913,7 @@ export class F1Physics {
     let tcCutNow = 0;
     if (!isPro && !this.flickSpinActive && this.setup.tcLevel > 0 && this.throttle > 0.18) {
       const maxRearSlip = Math.max(this.wheels[2].kappa, this.wheels[3].kappa);
-      const tcThresh = this.setup.tcLevel === 2 ? 0.105 - 0.025 * rainMap : 0.172 - 0.06 * rainMap;
+      const tcThresh = this.setup.tcLevel === 2 ? 0.105 : 0.172;
       if (maxRearSlip > tcThresh) {
         const maxCut = this.setup.tcLevel === 2 ? 0.80 : 0.69;
         tcCutNow = clamp((maxRearSlip - tcThresh) * (this.setup.tcLevel === 2 ? 6.4 : 4.4), 0, maxCut);
@@ -962,30 +957,6 @@ export class F1Physics {
         const bogFade = Math.min(1, this.launchQualityTimer / 0.95);
         ersPowerW *= clamp(1 + this.launchGripBonus * 1.15 * bogFade, 0.32, 1.0);
       }
-    }
-    // Wet pedal map, not a wheel-speed clamp. Request torque against a
-    // nominal flat-road rear load, never instantaneous slip or actual kerb grip.
-    // Low gears can still break traction; short shifts progressively tame it.
-    // ERS shares the envelope instead of bypassing the pedal on corner exit.
-    if (rainMap && !this.flickSpinActive && (iceTorque > 0 || ersPowerW > 0)) {
-      const v = Math.max(0, this.vLong);
-      const rearLoad = this.mass * this.g * this.a / this.wheelbase + 1.76 * this.downforceMul * v * v;
-      const gearBias = this.gear === 1 ? 1.16 : this.gear === 2 ? 1.09 : this.gear === 3 ? 1.04 : 1;
-      const pedal = effThrottle * (0.84 + 0.16 * effThrottle);
-      const mapMu = 1.43 - 0.22 * this.rain;
-      const budget = rearLoad * WHEEL_RADIUS * mapMu * gearBias * pedal * hurt.power;
-      const wheelRatio = totalGearRatio * 0.92;
-      const motorSpeed = Math.max(32, Math.abs(rearOmegaAvg));
-      // Ease back to dry delivery at a tunnel portal instead of switching maps abruptly.
-      const blend = ramp(rainMap / 0.23);
-      const headroom = Math.max(0, budget - Math.max(0, iceTorque) * wheelRatio);
-      const delivered = ersPowerW + (Math.min(ersPowerW, headroom * motorSpeed) - ersPowerW) * blend;
-      if (ersPowerW > 0) {
-        const drain = this.overtakeActive ? ERS_DRAIN.overtake : ERS_DRAIN.boost;
-        this.ersEnergy = Math.min(1, this.ersEnergy + dt * drain * (1 - delivered / ersPowerW));
-        ersPowerW = delivered;
-      }
-      iceTorque += (Math.min(iceTorque, budget / wheelRatio) - iceTorque) * blend;
     }
     this.ersDeployKw = ersPowerW * 0.001;
     const ersTorqueWheel = ersPowerW / Math.max(32, Math.abs(rearOmegaAvg));
@@ -1143,7 +1114,7 @@ export class F1Physics {
         const edge = ramp((Math.abs(surf.lat) - surf.sample.hw + 1.3) / 0.6);
         roadGrip = wetRubber(offset, water) * (1 - 0.04 * edge);
       }
-      const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 - 0.015 * wetness : 1.076 - 0.008 * wetness;
+      const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 - 0.035 * wetness : 1.076 - 0.018 * wetness;
       const wearFactor = this._tireWearGripFactor(w.wear);
       const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchMuMod !== 0 && this.speed < 52
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
@@ -1160,7 +1131,7 @@ export class F1Physics {
         const demand = Math.max(drive, w.isFront ? baseBrakeF : baseBrakeR);
         const usage = demand / Math.max(100, mu * w.fz * WHEEL_RADIUS);
         const roughness = clamp(5 * w.bumpY + 0.8 * w.rumble, 0, 1);
-        mu *= 1 - (0.46 - 0.27 * wetness) * roughness * ramp((usage - 0.14) / 0.72) * ramp(this.speed / 16);
+        mu *= 1 - 0.46 * roughness * ramp((usage - 0.14) / 0.72) * ramp(this.speed / 16);
       }
       if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
@@ -1190,11 +1161,9 @@ export class F1Physics {
           const slide = wetness * ramp((uCombined - 1) / 1.6) * (isPro ? 0.095 : 0.05);
           const trail = wetness * ramp(-uLong / 1.2) * (isPro ? 0.13 : 0.075);
           fxTire *= 1 - slide;
-          // Light steering stays precise. Washout builds as the front nears
-          // saturation. Combined slip already costs rear lateral force, so
-          // reserve the extra loss for actual breakaway, not normal drive.
-          const balance = w.isFront ? 0.076 * ramp(Math.abs(uLat) / 1.2)
-            : ramp((uLong - 0.85) / 1.45) * (isPro ? 0.09 : 0.055);
+          // The fronts wash wide first in standing water. At the driven
+          // axle rising wheelspin progressively spends the remaining reserve.
+          const balance = w.isFront ? 0.12 : ramp(uLong) * (isPro ? 0.29 : 0.24);
           fyTire *= (1 - slide) * (1 - trail) * (1 - wetness * balance);
         }
       }
