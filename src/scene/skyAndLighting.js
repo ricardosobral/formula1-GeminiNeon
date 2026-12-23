@@ -4,9 +4,9 @@ import * as THREE from 'three';
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
+    // Drop view translation: no cloud parallax on hills, in mirrors or in replay.
     vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
   }
 `;
 
@@ -85,6 +85,11 @@ const SKY_FRAG = /* glsl */ `
       col = mix(uZenith, horizon, horizonPow);
       col = mix(col, horizon, exp(-y * 13.0) * 0.54);
 
+      // Dust catches low light near the sun; the opposite twilight sky stays cool.
+      float band = (y - 0.095) / 0.105;
+      col = mix(col, vec3(0.86, 0.48, 0.43), uGolden * (1.0 - sunCos) * exp(-band * band) * smoothstep(0.0, 0.09, y) * 0.24);
+      col += uSunColor * (1.0 - veil) * (0.10 + 0.27 * uGolden) * pow(sunCos, 3.0) * exp(-y * 5.0) * smoothstep(0.0, 0.07, y);
+
       // Multi-octave silver-lined cumulus clouds + high wispy stratospheric cirrus streaks!
       vec2 uv = dir.xz / (y + 0.19) * 1.25;
       float c = fbm(uv);
@@ -109,6 +114,8 @@ const SKY_FRAG = /* glsl */ `
       float direct = (1.0 - 0.86 * veil) * (1.0 - 0.76 * cMask);
       vec3 cloudCol = mix(cloudDark, cloudLit, selfShade * (1.0 - 0.22 * veil));
       cloudCol += uSunColor * pow(sunCos, 6.0) * (1.0 - c * 0.72) * 0.58 * direct;
+      float rim = smoothstep(0.0, 0.14, c - cEdge) * (1.0 - core);
+      cloudCol += uSunColor * rim * (0.12 + 0.48 * pow(sunCos, 4.0)) * (1.0 - veil);
       cloudCol = mix(cloudCol, horizon, 0.56 * exp(-y * 6.0));
       col = mix(col, cloudCol, cMask * (0.64 + uCloudAmount * 0.30));
 
@@ -145,26 +152,26 @@ export const WEATHER_PRESETS = {
     rimColor: 0x8ec0f5,
     rimIntensity: 0.56,
     fogColor: 0xcbe0f2,
-    fogDensity: 0.00065,
+    fogDensity: 0.00073,
     cloudAmount: 0.42,
     golden: 0.0,
     exposure: 1.02,
   },
   golden: {
     sunDir: new THREE.Vector3(-0.66, 0.22, -0.71).normalize(),
-    zenith: new THREE.Color(0x163163),
-    horizon: new THREE.Color(0x94a9cc),
-    horizonWarm: new THREE.Color(0xffb45c),
+    zenith: new THREE.Color(0x224579),
+    horizon: new THREE.Color(0xb2b6ce),
+    horizonWarm: new THREE.Color(0xffb877),
     ground: new THREE.Color(0x25221d),
-    sunColor: new THREE.Color(0xffb867),
+    sunColor: new THREE.Color(0xffc184),
     sunIntensity: 4.10,
-    hemiSky: 0x7290c6,
-    hemiGround: 0x2a2319,
-    hemiIntensity: 0.41,
+    hemiSky: 0x879fd5,
+    hemiGround: 0x473224,
+    hemiIntensity: 0.49,
     rimColor: 0x7ca2e0,
     rimIntensity: 0.60,
-    fogColor: 0xdca97a,
-    fogDensity: 0.00073,
+    fogColor: 0xdcbba7,
+    fogDensity: 0.00083,
     cloudAmount: 0.46,
     golden: 1.0,
     exposure: 1.03,
@@ -183,12 +190,73 @@ export const WEATHER_PRESETS = {
     rimColor: 0xb0c4d8,
     rimIntensity: 0.44,
     fogColor: 0xb0becd,
-    fogDensity: 0.00091,
+    fogDensity: 0.00098,
     cloudAmount: 0.86,
     golden: 0.0,
     exposure: 1.02,
   },
 };
+
+// A periodic field of overlapping banks, independent of the static panorama.
+// Bake once into 16 KiB; only the world-space UV offset moves during a lap.
+function cloudCookie() {
+  const size = 128;
+  const pixels = new Uint8Array(size * size);
+  for (let j = 0; j < size; j++) {
+    const y = j * 2 * Math.PI / size;
+    for (let i = 0; i < size; i++) {
+      const x = i * 2 * Math.PI / size;
+      const bank = Math.sin(2*x + y + 0.8*Math.sin(3*y)) + 0.72*Math.cos(x - 3*y)
+        + 0.42*Math.sin(5*x - 2*y) + 0.22*Math.cos(7*y + 4*x);
+      pixels[j * size + i] = Math.round(255 * THREE.MathUtils.smoothstep(bank, -0.35, 1.5));
+    }
+  }
+  const map = new THREE.DataTexture(pixels, size, size, THREE.RedFormat);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+// r172 has no directional map on WebGL. Extend just the sun (shadow casters
+// sort first), retaining each receiver's existing asphalt/foliage shader.
+function installCloudReceivers(scene, map, drift) {
+  const seen = new WeakSet();
+  const lights = THREE.ShaderChunk.lights_fragment_begin.replace(
+    'getDirectionalLightInfo( directionalLight, directLight );',
+    `$&
+    #if defined( USE_SHADOWMAP ) && UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 0
+      directLight.color *= 1.0 - cloudDrift.z * texture2D(cloudCookie, cloudUV + cloudDrift.xy).r;
+    #endif`);
+  function patch(mat) {
+    if (!(mat?.isMeshStandardMaterial || mat?.isMeshLambertMaterial || mat?.isMeshPhongMaterial) || seen.has(mat)) return;
+    seen.add(mat);
+    const compile = mat.onBeforeCompile;
+    const key = mat.customProgramCacheKey();
+    mat.customProgramCacheKey = () => key + ':cloud';
+    mat.onBeforeCompile = function (shader, renderer) {
+      compile.call(this, shader, renderer);
+      shader.uniforms.cloudCookie = { value: map };
+      shader.uniforms.cloudDrift = { value: drift };
+      shader.vertexShader = 'varying vec2 cloudUV;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
+        #ifdef USE_SHADOWMAP
+          cloudUV = worldPosition.xz / 480.0;
+        #endif`);
+      shader.fragmentShader = `varying vec2 cloudUV;
+        uniform sampler2D cloudCookie;
+        uniform vec3 cloudDrift;
+      ` + shader.fragmentShader.replace('#include <lights_fragment_begin>', lights);
+    };
+    mat.needsUpdate = true;
+  }
+  // Both initial construction and circuit swaps attach completed groups.
+  scene.addEventListener('childadded', ({ child }) => child.traverse(obj => {
+    if (!obj.isMesh || !obj.receiveShadow) return;
+    if (Array.isArray(obj.material)) obj.material.forEach(patch);
+    else patch(obj.material);
+  }));
+}
 
 // Registered by the optional WebGPU entry point only. Keep the normal renderer
 // and its shader imports independent of three/webgpu.
@@ -228,7 +296,7 @@ export class SkyAndLighting {
       stencilBuffer: false,
       generateMipmaps: false,
     });
-    const { pmrem, bakeMat, skyMat, envMat } = gpu
+    const { pmrem, bakeMat, skyMat, envMat, installCookie } = gpu
       ? gpuSkyFactory(renderer, this.skyUniforms, this.skyRT.texture)
       : this._createWebGLSky();
     this.pmrem = pmrem;
@@ -250,6 +318,10 @@ export class SkyAndLighting {
     this.shadowCenter = new THREE.Vector3();
     this.sunLight = new THREE.DirectionalLight(0xfff4de, 4.24);
     this.sunLight.castShadow = true;
+    this.cloudDrift = new THREE.Vector3();
+    const cookie = cloudCookie();
+    if (gpu) installCookie(this.sunLight, cookie, this.cloudDrift);
+    else installCloudReceivers(scene, cookie, this.cloudDrift);
     const maxTex = renderer?.capabilities?.maxTextureSize || renderer.backend?.device?.limits.maxTextureDimension2D || 2048;
     const smSize = IS_PHONE ? 1536 : maxTex >= 4096 && !gpu ? 3072 : 2048;
     this.shadowMapRes = smSize;
@@ -329,6 +401,7 @@ export class SkyAndLighting {
     this.skyUniforms.uCloudAmount.value = p.cloudAmount;
     this.skyUniforms.uGolden.value = p.golden;
 
+    this.cloudDrift.z = p.cloudAmount > 0.8 ? 0.09 : 0.24 - 0.05 * p.golden;
     this.sunLight.color.copy(p.sunColor);
     this.sunLight.intensity = p.sunIntensity;
     this.fillLight.position.copy(p.sunDir).multiplyScalar(-120).setY(38);
@@ -339,7 +412,7 @@ export class SkyAndLighting {
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
 
-    // Squared falloff keeps even overcast haze below 3.3% at the 200 m board.
+    // Squared falloff keeps even overcast haze below 3.8% at the 200 m board.
     this.scene.fog ??= new THREE.FogExp2(p.fogColor, p.fogDensity);
     this.scene.fog.color.setHex(p.fogColor);
     this.scene.fog.density = p.fogDensity;
@@ -365,7 +438,9 @@ export class SkyAndLighting {
     if (old !== this.envRT) old?.dispose();
   }
 
-  update(targetPos, _timeSec, fwdDir = null) {
+  update(targetPos, timeSec = 0, fwdDir = null) {
+    this.cloudDrift.x = (-4.2 * timeSec / 480) % 1;
+    this.cloudDrift.y = (1.7 * timeSec / 480) % 1;
     this.skyDome.position.set(targetPos.x, targetPos.y * 0.25, targetPos.z);
     // Keep 15 m of forward bias for rivals and the next corner.
     this.shadowCenter.set(targetPos.x + (fwdDir?.fx || 0) * 15, targetPos.y, targetPos.z + (fwdDir?.fz || 0) * 15);

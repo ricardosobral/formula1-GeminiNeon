@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOOST_BUTTON } from './driverHand.js';
+import { BOOST_BUTTON, bindPaddleFinger } from './driverHand.js';
 
 // Millimetres in the driver's view: x right, y up, z towards the driver.
 const buttons = [
@@ -58,9 +58,9 @@ function bezel(w,h,r,depth) {
   return new THREE.ExtrudeGeometry(s,{depth,curveSegments:3,bevelSegments:2,bevelThickness:0.55,bevelSize:0.6});
 }
 
-// Merge the hardware once, including the grooves on the selector rims. Only
-// the boost plunger, indicator needles, LCD and the one LED strip need updates.
-export function buildWheelFace(spin) {
+// Merge the static hardware once. Paddles update independently of LCD ticks.
+export function buildWheelFace(spin, arms = []) {
+  const paddles = arms.filter(arm => arm.paddle).map(bindShiftPaddle);
   const face = new THREE.Group();
   face.name = 'Steering wheel instruments';
   face.rotation.y = Math.PI; face.scale.setScalar(0.001); spin.add(face);
@@ -119,6 +119,7 @@ export function buildWheelFace(spin) {
   const lit = [0x121923,0x16f580,0xff3737,0x578fff,0xffb10b,0xce8aff].map(hex => new THREE.Color(hex));
   let previous = -1, lastTick, lastGear;
   function update(p,time,press,force=false) {
+    for (let i = 0; i < paddles.length; i++) paddles[i](p, time);
     boost.position.z = 16.5 - 1.6*press;
     boost.material.emissiveIntensity = 1.6*press;
     const rpm = Math.round(p.rpm || 0);
@@ -142,6 +143,29 @@ export function buildWheelFace(spin) {
   }
   update({gear:0},0,0);
   return {update};
+}
+
+// Existing 44 mm blade, hinged inboard. In wheel space the driver's right
+// hand is -X. Drive from shift timers, not gear changes on reset/teleport.
+function bindShiftPaddle({ side, paddle, hand }) {
+  const curl = bindPaddleFinger(hand);
+  paddle.scale.y = 0.54;
+  let previousTime, pull = -1;
+  return (p, time) => {
+    const active = (side < 0 ? p.upshiftTimer : p.downshiftTimer) > 0;
+    const dt = time - previousTime;
+    previousTime = time;
+    const target = active ? 1 : 0;
+    if (pull === target || dt === 0) return;
+    pull = pull < 0 || !(dt >= 0 && dt < 0.2) ? target :
+      target + (pull - target) * Math.exp(-dt * (active ? 70 : 29));
+    if (Math.abs(target - pull) < 0.01) pull = target;
+    const angle = 0.015 + 0.06 * pull;
+    const dz = 0.022 * Math.sin(angle);
+    paddle.rotation.y = side * angle;
+    paddle.position.set(side * (0.0798 + 0.022 * Math.cos(angle)), 0.005, 0.0208 - dz);
+    curl(2 * (dz - 0.022 * Math.sin(0.015)));
+  };
 }
 
 // Distinct central gear, speed and energy columns stay legible on a tilted wheel.

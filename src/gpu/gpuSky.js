@@ -1,5 +1,8 @@
 import { BackSide, NodeMaterial, PMREMGenerator } from 'three/webgpu';
-import { equirectUV, float, positionLocal, reference, texture, uv, vec3, wgslFn } from 'three/tsl';
+import {
+  cameraProjectionMatrix, cameraViewMatrix, equirectUV, float, positionGeometry, positionLocal,
+  positionWorld, reference, texture, uniform, uv, vec3, vec4, wgslFn,
+} from 'three/tsl';
 import { registerGpuSky } from '../scene/skyAndLighting.js';
 
 // WGSL counterpart of SKY_FRAG. Run only when the preset changes: once for
@@ -17,6 +20,9 @@ const skyRadiance = wgslFn(/* wgsl */ `
     }
     var col = mix(zenith, haze, pow(1.0 - y, 2.55));
     col = mix(col, haze, exp(-y * 13.0) * 0.54);
+    let band = (y - 0.095) / 0.105;
+    col = mix(col, vec3f(0.86, 0.48, 0.43), golden * (1.0 - sunCos) * exp(-band * band) * smoothstep(0.0, 0.09, y) * 0.24);
+    col += sun * (1.0 - veil) * (0.10 + 0.27 * golden) * pow(sunCos, 3.0) * exp(-y * 5.0) * smoothstep(0.0, 0.07, y);
     let p = dir.xz / (y + 0.19) * 1.25;
     let c = skyFbm(p);
     let edge = skyFbm(p + sunDir.xz * 0.08);
@@ -33,6 +39,8 @@ const skyRadiance = wgslFn(/* wgsl */ `
     let direct = (1.0 - 0.86 * veil) * (1.0 - 0.76 * mask);
     var cloudCol = mix(dark, lit, shade * (1.0 - 0.22 * veil));
     cloudCol += sun * pow(sunCos, 6.0) * (1.0 - c * 0.72) * 0.58 * direct;
+    let rim = smoothstep(0.0, 0.14, c - edge) * (1.0 - core);
+    cloudCol += sun * rim * (0.12 + 0.48 * pow(sunCos, 4.0)) * (1.0 - veil);
     cloudCol = mix(cloudCol, haze, 0.56 * exp(-y * 6.0));
     col = mix(col, cloudCol, mask * (0.64 + clouds * 0.30));
     let sunlight = sun * direct * boost * smoothstep(0.0, 0.085, y);
@@ -85,12 +93,23 @@ function createGpuSky(renderer, u, panorama) {
   const skyMat = new NodeMaterial();
   skyMat.side = BackSide;
   skyMat.depthWrite = skyMat.fog = false;
-  skyMat.fragmentNode = texture(panorama, equirectUV(positionLocal.normalize()));
+  // Rotation only, including for cameras away from the tracked car.
+  const viewDir = cameraViewMatrix.mul(vec4(positionGeometry, 0)).xyz;
+  skyMat.vertexNode = cameraProjectionMatrix.mul(vec4(viewDir, 1));
+  skyMat.fragmentNode = texture(panorama, equirectUV(positionGeometry.normalize()));
 
   const envMat = new NodeMaterial();
   envMat.side = BackSide;
   envMat.fragmentNode = radiance(positionLocal.normalize(), 1.18);
-  return { pmrem: new PMREMGenerator(renderer), bakeMat, skyMat, envMat };
+  return { pmrem: new PMREMGenerator(renderer), bakeMat, skyMat, envMat, installCookie };
+}
+
+// Modulate direct sunlight before Three applies its normal tracked shadow.
+function installCookie(light, map, drift) {
+  const motion = uniform(drift);
+  const shade = texture(map, positionWorld.xz.div(480).add(motion.xy)).r.mul(motion.z);
+  light.colorNode = reference('color', 'color', light)
+    .mul(reference('intensity', 'float', light)).mul(shade.oneMinus());
 }
 
 export function installGpuSky() {

@@ -1903,3 +1903,24 @@ export function buildFia2026Helmet() {
 
   return { shell, visor, zylonStrip, visorSeal, spoiler, anchors };
 }
+
+/** Soft occlusion on the painted skin beneath the three halo feet and along the
+ * floor return. Chassis space (including the halo mounting offset), independent
+ * of UV seams, lighting and team artwork. Linear RGB, one bake per batch. */
+export function bakeBodyContacts(geometry) {
+  if (geometry.attributes.color) return;
+  const p = geometry.attributes.position;
+  // Four-byte stride is required by WebGPU; the paint remains opaque.
+  const rgba = new Uint8Array(p.count * 4);
+  for (let i = 0; i < p.count; i++) {
+    const x = Math.abs(p.getX(i)), y = p.getY(i), z = p.getZ(i);
+    const nose = (x / 0.105) ** 2 + ((z - 1.015) / 0.21) ** 2 + ((y - 0.67) / 0.16) ** 2;
+    const leg = ((x - 0.277) / 0.11) ** 2 + ((z + 0.39) / 0.22) ** 2 + ((y - 0.65) / 0.17) ** 2;
+    const foot = 1 - smoothstep(0, 1, Math.min(nose, leg));
+    const floor = (1 - smoothstep(0.09, 0.28, y)) * (1 - smoothstep(0.55, 0.94, z));
+    const shade = Math.round(255 * (1 - 0.36 * foot - 0.23 * floor));
+    rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = shade;
+    rgba[4 * i + 3] = 255;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(rgba, 4, true));
+}

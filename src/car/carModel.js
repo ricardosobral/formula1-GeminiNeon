@@ -4,9 +4,11 @@ import { buildDriverBodyGeometry, buildStrapsGeometry, bodySurfacePoint, CHEST_O
 import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, poseDriverWrist } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { TireFinish } from './tireFinish.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import {
+  bakeBodyContacts,
   buildFia2026UnifiedBody,
   buildFia2026CockpitRim,
   buildFia2026AirboxIntake,
@@ -1389,7 +1391,16 @@ function getTireTreadTexture() {
     const seam = Math.exp(-Math.pow((v - 0.5) * 160, 2)) * -4.0;
     for (let x = 0; x < c.width; x++) {
       const grain = (noise() - 0.5) * (5.5 + shoulder * 5.5);
-      const pickup = noise() < shoulder * 0.032 ? 9 : 0;
+      // Short slanted rolls of torn rubber rather than uniform white noise.
+      // The per-wheel shoulder tint brings out the flecks as rubber builds up.
+      const pickup = noise() < shoulder * 0.018 ? 12 : 0;
+      if (pickup && tread && x > 1 && y > 1) {
+        const prev = ((y - 1) * c.width + x - 1) * 4;
+        for (let k = 0; k < 3; k++) {
+          rubber.data[prev + k] += 7;
+          rubber.data[prev + k - 4] -= 4;
+        }
+      }
       const value = tread * (streak + grain + pickup + seam) + (1 - tread) * (noise() - 0.5) * 2.5;
       const i = (y * c.width + x) * 4;
       for (let k = 0; k < 3; k++) rubber.data[i + k] = Math.max(0, Math.min(255, rubber.data[i + k] + value));
@@ -3044,6 +3055,7 @@ export class F1CarModel {
   constructor(carbonMap, options = {}) {
     this.isGhost = Boolean(options.ghost);
     this.isAI = Boolean(options.isAI);
+    this.detailLevel = 1;
     this.carbonNormal = options.carbonNormal || null;
     this.flakeNormal = options.flakeNormal || null;
     this.mirrorTex = options.mirrorTex || null;
@@ -3179,13 +3191,15 @@ export class F1CarModel {
       this.carbonMat = new THREE.MeshPhysicalMaterial({
         map: carbonMap,
         normalMap: this.carbonNormal,
-        normalScale: new THREE.Vector2(0.95, 0.95),
-        color: 0x11151d,
-        metalness: 0.18,
-        roughness: 0.44,
-        clearcoat: 0.34,
-        clearcoatRoughness: 0.28,
-        envMapIntensity: 0.58,
+        // Resin over a dark weave, not polished metal. Keep the normal quiet at grazing angles.
+        normalScale: new THREE.Vector2(0.36, 0.36),
+        color: 0x171a1e,
+        metalness: 0.06,
+        roughness: 0.51,
+        clearcoat: 0.20,
+        clearcoatRoughness: 0.38,
+        specularIntensity: 0.72,
+        envMapIntensity: 0.51,
       });
       // Lettering under the same lacquer as the paint: it takes the light and the shade, and mirrors the sky
       this.finNumMat = new THREE.MeshStandardMaterial({
@@ -3365,6 +3379,12 @@ export class F1CarModel {
     // Lossless static draw-call batching: merges non-animated car meshes sharing the same material & shadow flags!
     // Ghost: 143 -> 1 draw call; AI rivals: ~170 -> ~24 each; Player: ~256 -> ~90 (zero visual change!)
     this._batchStaticSubtrees();
+    // Paint meshes are in chassis coordinates. Bake after merging so attribute
+    // differences never split the body batch or change decal projection.
+    this.paintMat.vertexColors = true;
+    for (const mesh of this.chassis.children) {
+      if (mesh.material === this.paintMat) bakeBodyContacts(mesh.geometry);
+    }
     this._buildDistanceDetail();
   }
 
@@ -3588,7 +3608,7 @@ export class F1CarModel {
         this.swTiltPivot,
         this.steeringWheelSpin,
         ...(this.suspLinks || []).map((l) => l.mesh),
-        ...(this.driverArms || []).flatMap((a) => [a.armMesh, a.wristAnchor, a.mesh].filter(Boolean)),
+        ...(this.driverArms || []).flatMap((a) => [a.armMesh, a.wristAnchor, a.mesh, a.paddle].filter(Boolean)),
       ];
       batchContainer(this.chassis, playerDynamic, false);
       this._skinWheels(mutableMats, false);
@@ -3733,6 +3753,10 @@ export class F1CarModel {
       if (parts.length > 1) for (const c of parts) c.dispose();
       merged.computeBoundingSphere();
       merged.computeBoundingBox();
+      if (!forRival && grp.mat === this.tireMat) {
+        this.tireFinish = new TireFinish(merged);
+        grp.mat.vertexColors = true;
+      }
       const skin = new THREE.SkinnedMesh(merged, grp.mat);
       skin.name = 'wheels';
       skin.castShadow = grp.cast;
@@ -4696,14 +4720,14 @@ export class F1CarModel {
             // (where the bodywork hides the upper arm anyway), and the forearm rises at about 35 degrees.
             upperLen: 0.235,
             foreLen: 0.275,
-            hand, wristAnchor,
+            hand, wristAnchor, paddle,
             armMesh,
             armGeo,
           });
         }
 
       }
-      this.wheelFace = buildWheelFace(swSpin);
+      this.wheelFace = buildWheelFace(swSpin, this.driverArms);
     }
 
     this.chassis.add(swTiltPivot);
@@ -5108,8 +5132,9 @@ export class F1CarModel {
   /** Use the same restrained lacquer on body, wings and trim, including after
    * a livery swap. Keep gloss / satin / matte distinct without mirror finishes. */
   _applyPaintCoat(liv) {
-    const rough = 0.245 + 0.72 * liv.roughness;
-    const coat = (liv.clearcoat ?? 1) * 0.44;
+    // Broad satin base with a slightly tighter dielectric highlight above the pigment.
+    const rough = 0.28 + 0.72 * liv.roughness;
+    const coat = (liv.clearcoat ?? 1) * 0.36;
     const env = (liv.envMapIntensity ?? 1) * 0.64;
     for (const m of [this.paintMat, this.solidPaintMat, this.wingSolidMat, this.secMat,
       this.accentMat, this.fwMainMat, this.fwFlap2Mat, this.fwFlap3Mat, this.rwFlapMat]) {
@@ -5118,7 +5143,7 @@ export class F1CarModel {
       m.metalness = liv.metalness * (trim ? 0.34 : 0.45);
       m.roughness = rough + (trim ? 0.035 : 0);
       m.clearcoat = coat * (trim ? 0.8 : 1);
-      m.clearcoatRoughness = rough * 0.8;
+      m.clearcoatRoughness = 0.12 + m.roughness * 0.54;
       m.specularIntensity = (liv.specular ?? 1) * 0.64;
       m.envMapIntensity = env;
       m.normalScale?.setScalar(liv.flake ?? 0.055);
@@ -5207,6 +5232,8 @@ export class F1CarModel {
 
   setCompound(key) {
     if (this.isGhost) return;
+    // Also recognize a new set when wear is disabled (always zero).
+    if (this.tireFinish) this.tireFinish.fitted = true;
     const hex = COMPOUND_HEX[key] || COMPOUND_HEX.soft;
     this.sidewallMat.map = getTireSidewallTexture(hex);
     this.sidewallMat.needsUpdate = true;
@@ -5249,7 +5276,7 @@ export class F1CarModel {
     // sample omits wear; a fresh set explicitly reports zero, even on the same compound.
     if (!this.isGhost && Number.isFinite(phys.avgTireWear)) {
       const wear = THREE.MathUtils.clamp(phys.avgTireWear, 0, 1);
-      this.tireMat.roughness = 0.74 + 0.12 * wear;
+      this.tireMat.roughness = 0.88 + 0.12 * wear;
       this.tireMat.clearcoatRoughness = 0.65 + 0.18 * wear;
     }
 
@@ -5262,6 +5289,7 @@ export class F1CarModel {
 
     const wheelDt = this._lastRoadTime == null ? 1 / 60 : Math.min(0.1, Math.abs(timeSec - this._lastRoadTime));
     this._lastRoadTime = timeSec;
+    this.tireFinish?.update(phys, wheelDt, this.detailLevel);
     for (let i = 0; i < 4; i++) {
       const w = phys.wheels[i];
       const node = this.wheelNodes[i];

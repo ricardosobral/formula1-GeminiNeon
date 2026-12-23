@@ -30,19 +30,14 @@ function noise(scale) {
 function asphalt(source) {
   const mat = asNodes(source);
   const macro = noise(0.018).mul(0.65).add(noise(0.075).mul(0.35));
-  const patch = noise(0.0055);
   const tint = vec3(0.010, 0.008, 0.004).mul(macro.sub(0.5));
-  // The shared WebGL map contains two faint, fixed centre tracks. Approximate
-  // their original profile in UV space and lift it before applying real wear.
   const u = uv().x;
-  const bakedTrack = center => {
-    const d = u.sub(center).div(0.085);
-    return d.mul(d).negate().exp();
-  };
-  const baked = bakedTrack(0.41).add(bakedTrack(0.59));
-  const road = attribute('roadWear', 'vec3');
+  const road = attribute('roadWear', 'vec4');
   const brake = road.y;
   const surface = smoothstep(0.032, 0.065, u.min(u.oneMinus()));
+
+  // Signed shoulder repair widths are baked into the shared ribbon.
+  const repair = smoothstep(0.49, 0.51, u.sub(0.5).add(road.w).abs()).mul(surface);
 
   // Sample the existing tiled normal map at two unrelated scales. One repeat
   // per lap stretches its grain into narrow scuffs; world projection breaks
@@ -58,10 +53,10 @@ function asphalt(source) {
   const density = path.mul(brake.mul(0.14).add(0.11)).add(wheels.mul(brake.mul(0.12).add(0.12)));
   const rubber = density.mul(scuff.mul(0.86).add(macro.mul(0.38)).add(0.81)).mul(surface);
 
-  const base = materialColor.rgb.mul(macro.mul(0.25).add(0.86)).mul(patch.mul(0.12).add(0.94)).add(tint);
+  const base = materialColor.rgb.mul(macro.mul(0.25).add(0.86)).mul(repair.mul(0.18).oneMinus()).add(tint);
   const aggregate = grain.mul(0.43).mul(surface).add(1);
-  mat.colorNode = base.mul(baked.mul(0.37).add(1)).mul(aggregate).mul(rubber.oneMinus());
-  mat.roughnessNode = materialRoughness.add(baked.mul(0.16)).add(macro.sub(0.5).mul(0.15))
+  mat.colorNode = base.mul(aggregate).mul(rubber.oneMinus());
+  mat.roughnessNode = materialRoughness.add(repair.mul(0.065)).add(macro.sub(0.5).mul(0.15))
     .sub(rubber.mul(0.54)).clamp(0.36, 0.98);
   return mat;
 }

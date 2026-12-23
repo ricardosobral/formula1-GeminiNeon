@@ -337,6 +337,7 @@ function* addForest(world, track, open, terrain) {
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   const shade = new THREE.Color(0x355946), fresh = new THREE.Color(0x708f4f);
+  const blueFir = new THREE.Color(0x40635b);
   for (const [id, indices] of cells.entries()) {
     if (!indices.length) continue;
     const mesh = new THREE.InstancedMesh(id ? backdrop : geometry, material, indices.length);
@@ -348,14 +349,17 @@ function* addForest(world, track, open, terrain) {
       // Stands of similar age form irregular canopy ridges. Younger trees fill
       // the gaps underneath; independent jitter breaks the old repeating rows.
       const age = 0.5 + 0.26 * Math.sin(0.032 * x + 0.018 * z) + 0.24 * Math.cos(0.056 * z - 0.014 * x);
-      const spread = k * (0.82 + rnd() * 0.35);
+      const pocket = Math.max(0, Math.sin(x * 0.018 - z * 0.027) * Math.cos(z * 0.029));
+      const spread = k * (0.82 + rnd() * 0.35) * (1 - pocket * 0.16);
       const height = k * (0.72 + 0.36 * age + rnd() * 0.19) * (rnd() < 0.14 ? 0.61 : 1);
       dummy.rotation.set((rnd() - 0.5) * 0.08, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.08);
       dummy.scale.set(spread, height, spread * (0.91 + rnd() * 0.18));
       dummy.updateMatrix();
       mesh.setMatrixAt(slot, dummy.matrix);
       const grove = 0.5 + 0.27 * Math.sin(x * 0.044 + z * 0.012) + 0.23 * Math.cos(z * 0.051);
-      col.copy(shade).lerp(fresh, grove * 0.67 + rnd() * 0.33);
+      // Cooler, narrow firs in pockets rather than independent colour noise.
+      // Reuse instance colours on both tiers; no additional forest cards.
+      col.copy(shade).lerp(fresh, grove * 0.67 + rnd() * 0.33).lerp(blueFir, pocket * 0.78);
       mesh.setColorAt(slot, col.multiplyScalar((0.7 + 0.55 * rnd()) * (0.86 + 0.24 * age)));
     }
     mesh.computeBoundingSphere();

@@ -134,18 +134,16 @@ export function createTrackTextures(maxAniso = 16) {
   const tn1 = makeTileNoise(16, 101);
   const tn2 = makeTileNoise(64, 202);
 
-  // Everything that depends only on the column (the lane tint, the tyre tracks, the dusty edges, the white lines and
-  // the sideways half of both noises) is worked out once per column, and the up-and-down half of the noises once per
-  // row, instead of a million times. The numbers, and the order the random numbers are drawn in, are unchanged.
-  const colTar = new Float64Array(S), colTarH = new Float64Array(S), colRubber = new Float64Array(S);
-  const colRoughBase = new Float64Array(S), colMarble11 = new Float64Array(S), colMarblePit = new Float64Array(S);
+  // Only paving joints and dust belong in the tile. Both backends apply tyre
+  // wear once, following the circuit spline rather than the road centre.
+  const colTar = new Float32Array(S), colTarH = new Float32Array(S);
+  const colMarble11 = new Float32Array(S), colMarblePit = new Float32Array(S);
   const colEdge = new Uint8Array(S), colWhite = new Uint8Array(S);
   for (let x = 0; x < S; x++) {
     const u = x / S;
-    // Ultra-subtle paving lane tonal variation (no sharp dark line!)
-    const tarSeam = Math.sin(u * Math.PI * 3) * 1.4;
-    colTar[x] = tarSeam;
-    colTarH[x] = tarSeam ? -0.35 : 0;
+    const joint = Math.max(0, 1 - Math.min(Math.abs(u - 0.33), Math.abs(u - 0.67)) * 310);
+    colTar[x] = Math.sin(u * Math.PI * 3) * 1.4 - joint * 6;
+    colTarH[x] = -joint * 0.09;
     // Dusty marbles near outer 7% edges
     const edgeDist = Math.min(u, 1 - u);
     if (edgeDist < 0.075) {
@@ -154,12 +152,6 @@ export function createTrackTextures(maxAniso = 16) {
       colMarble11[x] = marble * 11;
       colMarblePit[x] = -18 * marble;
     }
-    // Faint darkened dual tire tracks
-    const t1 = Math.exp(-Math.pow((u - 0.41) / 0.085, 2));
-    const t2 = Math.exp(-Math.pow((u - 0.59) / 0.085, 2));
-    const rubber = (t1 + t2) * 11.5;
-    colRubber[x] = rubber;
-    colRoughBase[x] = 206 - rubber * 4.5;
     // Crisp FIA white track-limit lines with slight tire scuffing
     colWhite[x] = (u > 0.015 && u < 0.032) || (u > 0.968 && u < 0.985) ? 1 : 0;
   }
@@ -188,25 +180,26 @@ export function createTrackTextures(maxAniso = 16) {
       const darkPit = ((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.95 ? -16 : 0;
 
       // Rich charcoal-granite motorsport asphalt
-      let base = 54 + macro * 13 + med * 10 + speck * 8 + brightPebble + darkPit + colTar[x];
+      let base = 53 + macro * 14 + med * 13 + speck * 9 + brightPebble + darkPit + colTar[x];
 
       if (colEdge[x]) {
         rs = (rs + 0x6d2b79f5) | 0; t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         base += colMarble11[x] + (((t ^ (t >>> 14)) >>> 0) / 4294967296 > 0.96 ? colMarblePit[x] : 0);
       }
 
-      base -= colRubber[x] * (0.88 + macro * 0.46 + med * 0.16);
-
-      aHeight[p] = 0.5 + speck * 0.28 + med * 0.22 + (brightPebble ? 0.2 : 0) + colTarH[x];
+      aHeight[p] = 0.5 + speck * 0.25 + med * 0.24 + (brightPebble ? 0.2 : 0) + darkPit * 0.012 + colTarH[x];
 
       if (colWhite[x]) {
-        const wv = Math.max(185, Math.min(246, 232 + speck * 10 + macro * 12));
+        // Chips reveal aggregate, especially where the roller feathered out.
+        const edge = !colWhite[x - 1] || !colWhite[x + 1];
+        const chip = (darkPit && med < 0) || (edge && speck + med < -0.48);
+        const wv = chip ? base + 22 : Math.min(246, 226 + speck * 12 + macro * 18 + med * 26);
         pxC[idx] = wv;
         pxC[idx + 1] = wv;
         pxC[idx + 2] = wv - 4;
         pxC[idx + 3] = 255;
 
-        const wr = Math.max(120, Math.min(220, 165 + speck * 18));
+        const wr = chip ? 206 : 175 + speck * 18;
         pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = wr;
         pxR[idx + 3] = 255;
       } else {
@@ -215,7 +208,7 @@ export function createTrackTextures(maxAniso = 16) {
         pxC[idx + 2] = Math.max(22, Math.min(138, base + 3.5));
         pxC[idx + 3] = 255;
 
-        const rough = Math.max(115, Math.min(245, colRoughBase[x] + speck * 14 + macro * 18));
+        const rough = Math.max(115, Math.min(245, 206 + speck * 14 + macro * 18 - darkPit));
         pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = rough;
         pxR[idx + 3] = 255;
       }
@@ -260,11 +253,28 @@ export function createTrackTextures(maxAniso = 16) {
         ctx.fill();
       }
     }
+    // Exposed cement flecks cluster at the block lips and tyre-facing edge.
+    ctx.fillStyle = 'rgba(136,128,116,0.58)';
+    for (let i = 0; i < segCount * 55; i++) {
+      const x = 28 + 228 * (1 - kRng() ** 2);
+      const y = (i % segCount) * sH + 2 + kRng() ** 3 * 10;
+      ctx.fillRect(x, y, 1 + kRng() * 5, 1 + kRng() * 2);
+    }
+    const lip = ctx.createLinearGradient(0, 0, 256, 0);
+    lip.addColorStop(0, 'rgba(20,18,16,0.42)');
+    lip.addColorStop(0.105, 'rgba(20,18,16,0.23)');
+    lip.addColorStop(0.14, 'rgba(20,18,16,0)');
+    lip.addColorStop(0.78, 'rgba(20,18,16,0)');
+    lip.addColorStop(1, 'rgba(20,18,16,0.2)');
+    ctx.fillStyle = lip;
+    ctx.fillRect(0, 0, 256, 512);
     for (let i = 0; i < 3200; i++) {
       ctx.fillStyle = kRng() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
       ctx.fillRect(kRng() * 256, kRng() * 512, 2, 2);
     }
-    const t = configureTex(c, 1, 1, true, maxAniso);
+    // Keep all block joints aligned with the eight teeth of the normal map,
+    // including the six-block tricolour tile at Imola and Monza.
+    const t = configureTex(c, 1, 8 / segCount, true, maxAniso);
     kerbTexCache.set(key, t);
     return t;
   };
@@ -287,7 +297,7 @@ export function createTrackTextures(maxAniso = 16) {
   const rc = rCol.getContext('2d');
   rc.fillStyle = '#eeeeee';
   rc.fillRect(0, 0, 512, 512);
-  rc.strokeStyle = 'rgba(110, 110, 110, 0.14)';
+  rc.strokeStyle = 'rgba(110, 110, 110, 0.07)';
   rc.lineWidth = 24;
   for (let y = -512; y < 1024; y += 128) {
     rc.beginPath();
@@ -307,7 +317,9 @@ export function createTrackTextures(maxAniso = 16) {
   // Bleed stone aggregate & skid wear through paint!
   for (let i = 0; i < 18000; i++) {
     rc.fillStyle = rng() > 0.45 ? 'rgba(20, 26, 22, 0.16)' : 'rgba(220, 235, 225, 0.08)';
-    rc.fillRect(rng() * 512, rng() * 512, 2, 2);
+    const x = rng() * 512, y = rng() * 512;
+    rc.fillRect(x, y, 2, 2);
+    if (i % 24 === 0) rc.fillRect(x + 1, y - 2, 1.5, 7);
   }
   const runoffMap = configureTex(rCol, 1, 1, true, maxAniso);
 
@@ -315,8 +327,6 @@ export function createTrackTextures(maxAniso = 16) {
   const gCol = makeCanvas(512, 512);
   const gc = gCol.getContext('2d');
   const gHeight = new Float32Array(512 * 512);
-  gc.fillStyle = '#bfb095';
-  gc.fillRect(0, 0, 512, 512);
   {
     // the rake furrows only change across the picture: one sine per column, not one per pixel
     const colFurrow = new Float64Array(512);
@@ -330,21 +340,33 @@ export function createTrackTextures(maxAniso = 16) {
     }
     rng.setState(rs);
   }
-  // Safety rake shadows + dark outer retention border
-  for (let x = 0; x < 512; x += 14) {
-    gc.fillStyle = 'rgba(72, 60, 44, 0.22)';
-    gc.fillRect(x, 0, 6, 512);
-  }
+  // Rounded stones stamped into the same height field as the rake grooves.
+  // Wrap stamps at tile boundaries and derive their shading from that relief.
+  const gravel = gc.createImageData(512, 512);
+  const pixels = gravel.data;
   for (let i = 0; i < 24000; i++) {
-    const px = rng() * 512;
-    const py = rng() * 512;
-    const s = Math.floor(148 + (rng() - 0.5) * 86);
-    gc.fillStyle = `rgb(${s + 14},${s + 5},${s - 15})`;
-    gc.fillRect(px, py, 2 + rng() * 2.5, 2 + rng() * 2.5);
+    const cx = Math.floor(rng() * 512), cy = Math.floor(rng() * 512);
+    const tone = 153 + (rng() - 0.5) * 78;
+    const rx = 1.2 + rng() * 1.6, ry = 1.2 + rng() * 1.6;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const dome = 1 - dx * dx / (rx * rx) - dy * dy / (ry * ry);
+        if (dome <= 0) continue;
+        const p = ((cy + dy) & 511) * 512 + ((cx + dx) & 511);
+        gHeight[p] += dome * 0.22;
+        pixels[p * 4] = tone + dome * 17;
+      }
+    }
   }
-  gc.fillStyle = 'rgba(42, 38, 34, 0.65)';
-  gc.fillRect(0, 0, 10, 512);
-  gc.fillRect(502, 0, 10, 512);
+  for (let p = 0; p < gHeight.length; p++) {
+    const i = p * 4;
+    const tone = (pixels[i] || 144) + (gHeight[p] - 0.58) * 39;
+    pixels[i] = tone + 16;
+    pixels[i + 1] = tone + 5;
+    pixels[i + 2] = tone - 17;
+    pixels[i + 3] = 255;
+  }
+  gc.putImageData(gravel, 0, 0);
   const gravelMap = configureTex(gCol, 1, 1, true, maxAniso);
   const gravelNormal = configureTex(heightToNormalCanvas(gHeight, 512, 512, 4.5), 1, 1, false, maxAniso);
 
@@ -552,7 +574,8 @@ export function createTrackTextures(maxAniso = 16) {
   }
   const grime = cwc.createLinearGradient(0, 85, 0, 128);
   grime.addColorStop(0, 'rgba(35,38,42,0)');
-  grime.addColorStop(1, 'rgba(35,38,42,0.52)');
+  grime.addColorStop(0.56, 'rgba(35,38,42,0.26)');
+  grime.addColorStop(1, 'rgba(26,24,21,0.72)');
   cwc.fillStyle = grime;
   cwc.fillRect(0, 85, 512, 43);
   for (let i = 0; i < 12; i++) {
@@ -560,6 +583,8 @@ export function createTrackTextures(maxAniso = 16) {
     cwc.fillRect(rng() * 480, 52 + rng() * 35, 18 + rng() * 45, 7 + rng() * 8);
   }
   const concreteWallMap = configureTex(cw, 1, 1, true, maxAniso);
+  concreteWallMap.flipY = false; // Barrier V runs from the coping down to the ground.
+  concreteWallMap.wrapT = THREE.ClampToEdgeWrapping;
 
   // 13. São Paulo Urban High-Rise Window-Grid Facade Texture!
   const bld = makeCanvas(256, 512);

@@ -317,6 +317,43 @@ export function buildDriverHandGeometry(side = 1) {
   return geo;
 }
 
+// The middle fingertip curls through the opening. Give just the position
+// stream a private copy: studio cars can share the cached glove at rest.
+// No new morph slots (r172), wrist weights, or per-frame normal rebuilds.
+export function bindPaddleFinger(hand) {
+  const source = hand.geometry;
+  const rest = source.attributes.position;
+  const position = rest.clone();
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(source.index);
+  geo.attributes = { ...source.attributes, position };
+  geo.morphAttributes = source.morphAttributes;
+  geo.morphTargetsRelative = source.morphTargetsRelative;
+  hand.geometry = geo;
+
+  const indices = [], weights = [];
+  const { smoothstep } = THREE.MathUtils;
+  for (let i = 0; i < rest.count; i++) {
+    const x = Math.abs(rest.getX(i));
+    const dy = Math.abs(rest.getY(i) - (GRIP_Y + FINGER_Y[1] - 0.001));
+    const weight = (1 - smoothstep(x, 0.124, WHEEL_FINGER_HOLE.x1)) *
+      (1 - smoothstep(dy, 0.003, 0.010)) * smoothstep(rest.getZ(i), 0.014, 0.019);
+    if (weight > 0) {
+      indices.push(i);
+      weights.push(weight);
+    }
+  }
+  return travel => {
+    for (let k = 0; k < indices.length; k++) {
+      const i = indices[k];
+      position.setZ(i, rest.getZ(i) - travel * weights[k]);
+    }
+    // Full upload only during shifts: r172 WebGPU writes partial ranges at
+    // destination offset zero, which would overwrite unrelated vertices.
+    position.needsUpdate = true;
+  };
+}
+
 let _cloth = null;
 /** A single charcoal glove atlas: fireproof knit, suede thumb and stitched gussets. */
 export function getGloveClothTexture() {

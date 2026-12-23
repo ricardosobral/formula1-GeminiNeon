@@ -51,13 +51,32 @@ function mulberry32(seed) {
   };
 }
 
+// Illustrative resurfacing on selected approaches. Metres from the start and
+// signed fraction of road width from the left (-) or right (+) shoulder.
+const REPAIRS = {
+  interlagos: [[196, 238, 0.41], [1312, 1357, 0.32], [2625, 2648, -0.48]],
+  imola: [[715, 766, 0.35], [2805, 2831, -0.43], [4150, 4209, 0.54]],
+  silverstone: [[793, 827, -0.38], [1845, 1896, 0.47], [4921, 4960, -0.34]],
+  monza: [[464, 554, -0.46], [1698, 1735, 0.34], [4674, 4740, -0.39]],
+  monaco: [[135, 167, -0.52], [1206, 1227, 0.36], [2032, 2074, 0.45], [2891, 2913, -0.32]],
+  spa: [[241, 309, -0.39], [2274, 2330, -0.48], [3728, 3760, 0.34], [6630, 6698, -0.44]],
+};
+
 function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, vScale = 0.08, closed = false, roadWear = false) {
   // Duplicate the finish ring: interpolating hundreds of UV repeats back to zero
   // across the last two metres used to blur the track limits at the start line.
   const count = steps + 1;
   const positions = new Float32Array(count * 2 * 3);
   const uvs = new Float32Array(count * 2 * 2);
-  const wear = roadWear ? new Float32Array(count * 2 * 3) : null;
+  const wear = roadWear ? new Float32Array(count * 2 * 4) : null;
+  const repairs = REPAIRS[track.id] || [];
+  // Use the published corner speeds only as an art cue: longer, darker tyre
+  // deposits into hairpins than into fast bends like Spa's Pouhon.
+  const deposits = roadWear && track.brakingZones.map(({ turnInS }) => {
+    const speed = track.getCornerAtS(turnInS + 35).speed ?? 160;
+    const severity = 1 - pitSmoothstep(90, 275, speed);
+    return { turnInS, reach: 74 + severity * 94, density: 0.46 + severity * 0.54 };
+  });
   const indices = [];
 
   const totalLen = track.totalLength;
@@ -82,16 +101,21 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
     if (wear) {
       // Metres from the actual driving line, brake load, seamless lap coordinate.
       // Compute once at each ring, not once per pixel per braking zone.
-      let braking = 0;
-      for (const zone of track.brakingZones) {
+      let load = 0.35 * pitSmoothstep(0.004, 0.027, Math.abs(sp.curvature));
+      for (const zone of deposits) {
         const ahead = wrapS(zone.turnInS - s + 45, totalLen) - 45;
-        const load = pitSmoothstep(-45, 8, ahead) * (1 - pitSmoothstep(62, 145, ahead));
-        braking = Math.max(braking, load);
+        if (ahead >= zone.reach) continue;
+        const fade = 1 - pitSmoothstep(zone.reach * 0.4, zone.reach, ahead);
+        load = Math.max(load, zone.density * pitSmoothstep(-45, 8, ahead) * fade);
       }
-      wear[vi] = latL - sp.racingLine;
-      wear[vi + 3] = latR - sp.racingLine;
-      wear[vi + 1] = wear[vi + 4] = braking;
-      wear[vi + 2] = wear[vi + 5] = frac;
+      const wi = i * 8;
+      wear[wi] = latL - sp.racingLine;
+      wear[wi + 4] = latR - sp.racingLine;
+      wear[wi + 1] = wear[wi + 5] = load;
+      wear[wi + 2] = wear[wi + 6] = frac;
+      for (const [from, to, width] of repairs) {
+        if (s >= from && s <= to) wear[wi + 3] = wear[wi + 7] = width;
+      }
     }
     positions[vi] = lx;
     positions[vi + 1] = ly;
@@ -119,7 +143,7 @@ function buildTrackRibbon(track, startS, endS, steps, getLeftRight, getYOffset, 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  if (wear) geo.setAttribute('roadWear', new THREE.BufferAttribute(wear, 3));
+  if (wear) geo.setAttribute('roadWear', new THREE.BufferAttribute(wear, 4));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   if (closed) {
@@ -251,6 +275,14 @@ function buildBarrierWall(track, startS, endS, steps, getOffset, height = 1.15, 
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  // Capture the foot before sponsor atlases remap V. Normalized bytes keep
+  // the contact gradient cheap even on the long continuous walls.
+  // WebGPU unorm8x4 needs a four-byte stride; leave alpha opaque.
+  const shade = new Uint8Array(positions.length / 3 * 4).fill(255);
+  for (let i = 0; i < positions.length / 3; i++) {
+    if (uvs[i * 2 + 1]) shade.fill(161, i * 4, i * 4 + 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(shade, 4, true));
   geo.setIndex(indices);
   return geo;
 }
@@ -418,7 +450,7 @@ export function* worldSteps(track, tex) {
   if (gpuTrack) asphaltMat = gpuTrack.asphalt(asphaltMat);
   else asphaltMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 roadWear;\nvarying vec3 vWorldPosA;\nvarying vec3 vRoadWearA;\nvarying vec2 vAsphaltUv;\nvarying float vViewDistA;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 roadWear;\nvarying vec3 vWorldPosA;\nvarying vec4 vRoadWearA;\nvarying vec2 vAsphaltUv;\nvarying float vViewDistA;')
       .replace(
         '#include <worldpos_vertex>',
         '#include <worldpos_vertex>\nvWorldPosA = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadWearA = roadWear;\nvAsphaltUv = uv;\nvViewDistA = -(modelViewMatrix * vec4(transformed, 1.0)).z;'
@@ -428,7 +460,7 @@ export function* worldSteps(track, tex) {
         '#include <common>',
         `#include <common>
         varying vec3 vWorldPosA;
-        varying vec3 vRoadWearA;
+        varying vec4 vRoadWearA;
         varying vec2 vAsphaltUv;
         varying float vViewDistA;
         float hashA(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -442,12 +474,9 @@ export function* worldSteps(track, tex) {
         '#include <color_fragment>',
         `#include <color_fragment>
         float macroA = noiseA(vWorldPosA.xz * 0.018) * 0.65 + noiseA(vWorldPosA.xz * 0.075) * 0.35;
-        float patchA = noiseA(vWorldPosA.xz * 0.0055);
         float uA = vAsphaltUv.x;
-        float dL = (uA - 0.41) / 0.085;
-        float dR = (uA - 0.59) / 0.085;
-        float bakedA = exp(-(dL * dL)) + exp(-(dR * dR));
         float surfaceA = smoothstep(0.032, 0.065, min(uA, 1.0 - uA));
+        float repairA = smoothstep(0.49, 0.51, abs(uA - 0.5 + vRoadWearA.w)) * surfaceA;
         float latA = abs(vRoadWearA.x + (macroA - 0.5) * 0.38);
         float brakeA = vRoadWearA.y;
         float pathA = 1.0 - smoothstep(0.9, 3.1, latA);
@@ -458,14 +487,14 @@ export function* worldSteps(track, tex) {
         float nearA = 1.0 - smoothstep(5.0, 24.0, vViewDistA);
         float grainA = (noiseA(vWorldPosA.xz * 3.8) - 0.5) * nearA * 0.16 * surfaceA;
         // Sunlit weathered bitumen + spline-aligned rubbered-in racing line & heavy braking zones
-        diffuseColor.rgb *= (0.86 + macroA * 0.25) * (0.94 + patchA * 0.12);
+        diffuseColor.rgb *= (0.86 + macroA * 0.25) * (1.0 - repairA * 0.18);
         diffuseColor.rgb += vec3(0.010, 0.008, 0.004) * (macroA - 0.5);
-        diffuseColor.rgb *= (1.0 + bakedA * 0.37) * (1.0 + grainA) * (1.0 - rubberA);`
+        diffuseColor.rgb *= (1.0 + grainA) * (1.0 - rubberA);`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + bakedA * 0.16 + (macroA - 0.5) * 0.15 - rubberA * 0.54, 0.36, 0.98);`
+        roughnessFactor = clamp(roughnessFactor + repairA * 0.065 + (macroA - 0.5) * 0.15 - rubberA * 0.54, 0.36, 0.98);`
       );
   };
   if (isMonacoScene) { // ordinary city streets: paler, smoother and drier than a race track
@@ -832,6 +861,9 @@ export function* worldSteps(track, tex) {
       paintedGeos.push(gGeo);
       continue;
     }
+    // Match the 0.22 repeats/metre along the road, even across wide traps.
+    const gravelUV = gGeo.attributes.uv;
+    for (let i = 1; i < gravelUV.count; i += 2) gravelUV.setX(i, g.width * 0.22);
     const gm = new THREE.Mesh(gGeo, gravelMat);
     gm.receiveShadow = true;
     world.add(gm);
@@ -1100,26 +1132,30 @@ export function* worldSteps(track, tex) {
   const monacoRightPt = isMonacoScene
     ? (_, s) => sampleMonacoWallPoint(track, s, 1)
     : (isMonzaScene ? (_, s) => sampleMonzaWallPoint(track, s, 1) : null);
-  if (isMonacoScene) world.add(...buildMonacoBarriers(track, buildBarrierWall, getLeftOff, getRightOff, monacoLeftPt, monacoRightPt, 1.18));
-  else {
-  const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true, monacoLeftPt);
-  const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true, monacoRightPt);
-  if (hasFlushBarrierAtlas) {
-    // Scale U repeat for 2048px 8-panel Armco + sponsor atlas (~48m cycle);
-    // flip U sign on right wall so sponsor lettering reads forward left-to-right on BOTH sides of the cockpit!
-    const lUv = lwGeo.attributes.uv;
-    for (let i = 0; i < lUv.count; i++) lUv.setX(i, lUv.getX(i) * 0.21);
-    lUv.needsUpdate = true;
-    const rUv = rwGeo.attributes.uv;
-    for (let i = 0; i < rUv.count; i++) rUv.setX(i, -rUv.getX(i) * 0.21);
-    rUv.needsUpdate = true;
-  }
-  const lw = new THREE.Mesh(lwGeo, wallMat);
-  const rw = new THREE.Mesh(rwGeo, wallMat);
-  // Receive real grandstand/bridge/tree shadows without thin-wall self-shadow step at the shadow-frustum edge!
-  lw.castShadow = rw.castShadow = false;
-  lw.receiveShadow = rw.receiveShadow = true;
-  world.add(lw, rw);
+  if (isMonacoScene) {
+    const walls = buildMonacoBarriers(track, buildBarrierWall, getLeftOff, getRightOff, monacoLeftPt, monacoRightPt, 1.18);
+    for (const wall of walls) wall.material.vertexColors = true;
+    world.add(...walls);
+  } else {
+    wallMat.vertexColors = true;
+    const lwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getLeftOff, 1.18, true, monacoLeftPt);
+    const rwGeo = buildBarrierWall(track, 0, track.totalLength, wallSteps, getRightOff, 1.18, true, monacoRightPt);
+    if (hasFlushBarrierAtlas) {
+      // Scale U repeat for 2048px 8-panel Armco + sponsor atlas (~48m cycle);
+      // flip U sign on right wall so sponsor lettering reads forward left-to-right on BOTH sides of the cockpit!
+      const lUv = lwGeo.attributes.uv;
+      for (let i = 0; i < lUv.count; i++) lUv.setX(i, lUv.getX(i) * 0.21);
+      lUv.needsUpdate = true;
+      const rUv = rwGeo.attributes.uv;
+      for (let i = 0; i < rUv.count; i++) rUv.setX(i, -rUv.getX(i) * 0.21);
+      rUv.needsUpdate = true;
+    }
+    const lw = new THREE.Mesh(lwGeo, wallMat);
+    const rw = new THREE.Mesh(rwGeo, wallMat);
+    // Receive real grandstand/bridge/tree shadows without thin-wall self-shadow step at the shadow-frustum edge!
+    lw.castShadow = rw.castShadow = false;
+    lw.receiveShadow = rw.receiveShadow = true;
+    world.add(lw, rw);
   }
 
   // Visible Wire Catch-Fence Mesh & Steel Posts:
@@ -2266,7 +2302,7 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
     1.22,
     false
   );
-  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, roughness: 0.72 }));
+  const pitWall = new THREE.Mesh(pitWallGeo, new THREE.MeshStandardMaterial({ map: tex.concreteWallMap, vertexColors: true, roughness: 0.72 }));
   pitWall.castShadow = pitWall.receiveShadow = true;
   world.add(pitWall);
 
@@ -3447,7 +3483,8 @@ function _buildTrees(world, track, rng, tex) {
       const [ox, oy, oz, sx, sy] = layers[k];
       dummy.position.set(c.x + ox * c.scale, c.y + oy * c.scale, c.z + oz * c.scale);
       dummy.rotation.set(0, c.rot + k * 1.55, 0);
-      dummy.scale.set(c.scale * sx, c.scale * sy, c.scale * sx);
+      // Offset the lower bough and flatten the windward axis by grove.
+      dummy.scale.set(c.scale * sx, c.scale * sy, c.scale * sx * (0.91 + stand * 0.14));
       dummy.updateMatrix();
       const pi = i * 2 + k;
       canopies.setMatrixAt(pi, dummy.matrix);

@@ -4,7 +4,25 @@ import { CrashDebris, crashAmounts, isWheelRub } from './crashDebris.js';
 
 const MAX_SKID_QUADS = 2200;
 const MAX_SMOKE = 260;
-const MAX_SPARKS = 140;
+// Split the original 140 ballistic slots; loose gravel never displaces crash sparks.
+const MAX_GRIT = 24;
+const MAX_SPARKS = 140 - MAX_GRIT;
+const STREAK_AXIS = new THREE.Vector3(0, 0, 1);
+const clamp01 = x => Math.max(0, Math.min(1, x));
+const ground = w => (w.groundY ?? w.worldY) + (w.groundY != null ? w.bumpY || 0 : 0);
+
+function particlePool(count) {
+  return Array.from({ length: count }, () => ({
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 1, life: 0, floor: 0, slope: 0,
+  }));
+}
+
+function launch(p, x, y, z, vx, vy, vz, floor, slope, life) {
+  p.x = x; p.y = y; p.z = z;
+  p.vx = vx; p.vy = vy; p.vz = vz;
+  p.floor = floor; p.slope = slope;
+  p.age = 0; p.life = life;
+}
 
 export class VFXSystem {
   constructor(scene, smokeMap, skidMap) {
@@ -14,10 +32,13 @@ export class VFXSystem {
     const pos = new Float32Array(MAX_SKID_QUADS * 6 * 3);
     const uv = new Float32Array(MAX_SKID_QUADS * 6 * 2);
     const col = new Float32Array(MAX_SKID_QUADS * 6 * 4);
+    const pattern = [0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1];
+    for (let k = 0; k < uv.length; k += 12) uv.set(pattern, k);
     this.skidGeo = new THREE.BufferGeometry();
     this.skidGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.skidGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.skidGeo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+    this.skidGeo.setDrawRange(0, 0);
     this.skidMat = new THREE.MeshBasicMaterial({
       map: skidMap || null,
       vertexColors: true,
@@ -26,13 +47,16 @@ export class VFXSystem {
       polygonOffset: true,
       polygonOffsetFactor: -4,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
     });
     this.skidMesh = new THREE.Mesh(this.skidGeo, this.skidMat);
+    this.skidMesh.visible = false;
     this.skidMesh.frustumCulled = false;
     scene.add(this.skidMesh);
 
     this.skidCursor = 0;
-    this.prevWheel = [null, null, null, null];
+    this.prevWheel = Array.from({ length: 4 }, () => ({ active: false, alpha: 0 }));
+    this.contact = {};
 
     // 2. Wispy FBM Turbulent Tire Smoke / Lockup Plumes / Gravel Dust (rotated organic sprites!)
     this.smokePool = [];
@@ -66,22 +90,29 @@ export class VFXSystem {
     // 3. Elongated Additive Titanium Floor-Plank Spark Streaks (InstancedMesh!)
     const sparkGeo = new THREE.BoxGeometry(0.032, 0.025, 0.55);
     const sparkMat = new THREE.MeshBasicMaterial({
-      color: 0xffd25a,
+      color: 0xffffff,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.sparkInst = new THREE.InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS);
-    this.sparkInst.frustumCulled = false;
+    this.gritInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.043, 0.029, 0.064),
+      new THREE.MeshBasicMaterial(), MAX_GRIT);
     this._sparkDummy = new THREE.Object3D();
-    scene.add(this.sparkInst);
-
-    this.sparks = Array.from({ length: MAX_SPARKS }, () => ({
-      x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, age: 1, life: 0.25,
-    }));
-    this.sparkCursor = 0;
-    this._hideAllSparks();
+    this._direction = new THREE.Vector3();
+    this._color = new THREE.Color();
+    for (const mesh of [this.sparkInst, this.gritInst]) {
+      mesh.frustumCulled = mesh.visible = false;
+      mesh.setColorAt(0, this._color);
+      // r172 WebGPU sizes its instance uniform buffer from count at compile time.
+      // Keep count fixed and only hide the tail when the live prefix shrinks.
+      mesh.userData.live = mesh.count;
+      scene.add(mesh);
+    }
+    this.sparks = particlePool(MAX_SPARKS);
+    this.grit = particlePool(MAX_GRIT);
+    this.sparkCursor = this.gritCursor = this.sparkAccum = 0;
 
     // 4. Pieces that fly off in a crash
     this.debris = new CrashDebris(scene);
@@ -141,6 +172,10 @@ export class VFXSystem {
   clearDebris() {
     this.debris.clear();
     this._hits.clear();
+    for (const p of this.grit) p.life = 0;
+    for (const p of this.sparks) p.life = 0;
+    for (const p of this.smokePool) p.sprite.visible = false;
+    this.gritInst.visible = this.sparkInst.visible = false;
   }
 
   _updateDebris(dt, phys, ai) {
@@ -168,16 +203,10 @@ export class VFXSystem {
     this.debris.update(dt, phys.track, boxes);
   }
 
-  _hideAllSparks() {
-    this._sparkDummy.position.set(0, -999, 0);
-    this._sparkDummy.scale.set(0.001, 0.001, 0.001);
-    this._sparkDummy.updateMatrix();
-    for (let i = 0; i < MAX_SPARKS; i++) this.sparkInst.setMatrixAt(i, this._sparkDummy.matrix);
-    this.sparkInst.instanceMatrix.needsUpdate = true;
-  }
-
   resetMarks() {
-    this.prevWheel = [null, null, null, null];
+    // Break continuity on teleport without erasing rubber laid earlier in the session.
+    for (const prev of this.prevWheel) prev.active = false;
+    this.sparkAccum = this.smokeAccum = 0;
   }
 
   /** Dramatic swirling rubber smoke plumes behind spinning, sliding, or hard-locking AI rival cars! */
@@ -234,8 +263,6 @@ export class VFXSystem {
   }
 
   _addSkidQuad(prev, cur, halfW, alpha0, alpha1, isDirt) {
-    const pos = this.skidGeo.attributes.position.array;
-    const uv = this.skidGeo.attributes.uv.array;
     const col = this.skidGeo.attributes.color.array;
     const base = this.skidCursor * 6;
 
@@ -244,19 +271,13 @@ export class VFXSystem {
     const cx = cur.x - cur.rx * halfW, cz = cur.z - cur.rz * halfW;
     const dx = cur.x + cur.rx * halfW, dz = cur.z + cur.rz * halfW;
 
-    const verts = [
-      ax, prev.y, az,
-      bx, prev.y, bz,
-      cx, cur.y, cz,
-      bx, prev.y, bz,
-      dx, cur.y, dz,
-      cx, cur.y, cz,
-    ];
-    const uvs = [0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1];
-    const alphas = [alpha0, alpha0, alpha1, alpha0, alpha1, alpha1];
-
-    for (let i = 0; i < 18; i++) pos[base * 3 + i] = verts[i];
-    for (let i = 0; i < 12; i++) uv[base * 2 + i] = uvs[i];
+    const attr = this.skidGeo.attributes.position;
+    attr.setXYZ(base, ax, prev.y, az);
+    attr.setXYZ(base + 1, bx, prev.y, bz);
+    attr.setXYZ(base + 2, cx, cur.y, cz);
+    attr.setXYZ(base + 3, bx, prev.y, bz);
+    attr.setXYZ(base + 4, dx, cur.y, dz);
+    attr.setXYZ(base + 5, cx, cur.y, cz);
 
     const r = isDirt ? 0.42 : 0.09;
     const g = isDirt ? 0.35 : 0.09;
@@ -266,23 +287,25 @@ export class VFXSystem {
       col[ci] = r;
       col[ci + 1] = g;
       col[ci + 2] = b;
-      col[ci + 3] = alphas[i];
+      col[ci + 3] = i === 2 || i >= 4 ? alpha1 : alpha0;
     }
 
     this.skidCursor = (this.skidCursor + 1) % MAX_SKID_QUADS;
     this.skidGeo.attributes.position.needsUpdate = true;
-    this.skidGeo.attributes.uv.needsUpdate = true;
+    this.skidMesh.visible = true;
+    this.skidGeo.drawRange.count = Math.max(this.skidGeo.drawRange.count, base + 6);
     this.skidGeo.attributes.color.needsUpdate = true;
   }
 
-  _spawnSmoke(x, y, z, vx, vy, vz, size0, size1, alpha, colorHex, life) {
+  _spawnSmoke(x, y, z, vx, vy, vz, size0, size1, alpha, colorHex, life, dust = false) {
     const p = this.smokePool[this.smokeCursor];
     this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE;
     p.sprite.position.set(x, y, z);
     p.sprite.material.color.setHex(colorHex);
     p.sprite.material.rotation = Math.random() * Math.PI * 2;
     p.sprite.scale.set(size0, size0, 1);
-    p.sprite.material.opacity = alpha * 0.85;
+    p.sprite.material.opacity = 0;
+    p.dust = dust;
     p.sprite.visible = true;
     p.vx = vx; p.vy = vy; p.vz = vz;
     p.curlPhase = Math.random() * Math.PI * 2;
@@ -294,13 +317,80 @@ export class VFXSystem {
     p.life = life;
   }
 
-  _spawnSpark(x, y, z, vx, vy, vz) {
-    const s = this.sparks[this.sparkCursor];
+  _spawnSpark(x, y, z, vx, vy, vz, floor = y - 0.32, slope = 0) {
+    launch(this.sparks[this.sparkCursor], x, y, z, vx, vy, vz, floor, slope, 0.16 + Math.random() * 0.26);
     this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
-    s.x = x; s.y = y; s.z = z;
-    s.vx = vx; s.vy = vy; s.vz = vz;
-    s.age = 0;
-    s.life = 0.15 + Math.random() * 0.22;
+  }
+
+  _ballistics(dt, pool, mesh, grit) {
+    const d = this._sparkDummy;
+    const drag = Math.exp(-(grit ? 1.4 : 4.2) * dt);
+    let n = 0;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (p.age >= p.life) continue;
+      p.age += dt;
+      if (p.age >= p.life) continue;
+      p.vx *= drag; p.vz *= drag;
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      // Local road plane, not a track projection per particle. vy is relative to it.
+      const rise = p.slope * dt;
+      p.floor += rise; p.slope *= drag;
+      p.y += rise + (p.vy - 4.905 * dt) * dt;
+      p.vy -= 9.81 * dt;
+      if (p.y < p.floor) {
+        p.y = p.floor;
+        p.vy *= -0.36;
+        p.vx *= 0.65; p.vz *= 0.65; p.slope *= 0.65;
+      }
+      const left = 1 - p.age / p.life;
+      d.position.set(p.x, p.y, p.z);
+      if (grit) {
+        d.rotation.set(i + p.age * 16, p.age * 11, i);
+        d.scale.setScalar(Math.min(1, left * 4));
+        this._color.setHex(p.tint);
+      } else {
+        const v = this._direction.set(p.vx, p.vy + p.slope, p.vz);
+        const length = Math.min(1.35, 0.055 + v.length() * 0.038);
+        d.quaternion.setFromUnitVectors(STREAK_AXIS, v.normalize());
+        d.scale.set(left, left, length * left);
+        this._color.setRGB(2.4 * left, 1.65 * left * left, 0.8 * left ** 4);
+      }
+      d.updateMatrix();
+      mesh.setMatrixAt(n, d.matrix);
+      mesh.setColorAt(n++, this._color);
+    }
+    mesh.visible = n > 0;
+    if (!n) return;
+    if (n < mesh.userData.live) {
+      d.matrix.makeScale(0.001, 0.001, 0.001).setPosition(0, -999, 0);
+      for (let i = n; i < mesh.userData.live; i++) mesh.setMatrixAt(i, d.matrix);
+    }
+    mesh.userData.live = n;
+    mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
+  }
+
+  _mark(w, prev, rx, rz, target, dirt, response) {
+    if (!prev.active && !target) return;
+    const cur = this.contact;
+    cur.x = w.worldX; cur.z = w.worldZ; cur.y = ground(w) + 0.022;
+    cur.rx = rx; cur.rz = rz;
+    const dist = Math.hypot(cur.x - prev.x, cur.z - prev.z);
+    if (!prev.active || prev.dirt !== dirt || dist >= 8) {
+      prev.alpha = prev.density = 0;
+    } else {
+      prev.density += (target - prev.density) * response;
+      if (!target && prev.density < 0.025) prev.density = 0;
+      if (dist < 0.24) {
+        if (!prev.density) prev.active = false;
+        return;
+      }
+      this._addSkidQuad(prev, cur, w.isFront ? 0.17 : 0.22, prev.alpha, prev.density, dirt);
+      prev.alpha = prev.density;
+    }
+    prev.active = !!(target || prev.density);
+    prev.dirt = dirt;
+    prev.x = cur.x; prev.y = cur.y; prev.z = cur.z; prev.rx = rx; prev.rz = rz;
   }
 
   update(dt, phys, weather = 'afternoon', aiCars = null) {
@@ -313,43 +403,45 @@ export class VFXSystem {
     const lockTint = weather === 'golden' ? 0xffe2be : 0xf4f7fb;
     const driftTint = weather === 'golden' ? 0xf7d6b0 : 0xe6edf5;
 
-    this.smokeAccum += dt;
-    const emitSmoke = this.smokeAccum >= 0.016;
-    if (emitSmoke) this.smokeAccum = 0;
-
+    this.smokeAccum += dt * 36;
+    const emitSmoke = this.smokeAccum >= 1;
+    if (emitSmoke) this.smokeAccum %= 1; // retain fractional time, never catch up in bursts
+    const response = 1 - Math.exp(-dt * 19);
+    const wheels = phys.wheels;
+    const rearY = (ground(wheels[2]) + ground(wheels[3])) * 0.5;
+    const grade = ((ground(wheels[0]) + ground(wheels[1])) * 0.5 - rearY) / (phys.a + phys.b || 3.6);
     for (let i = 0; i < 4; i++) {
-      const w = phys.wheels[i];
+      const w = wheels[i];
       const offRoad = w.surface === SURFACE.GRAVEL || w.surface === SURFACE.GRASS;
       const slipVal = Math.max(w.lockup, w.wheelspin, w.skidIntensity);
-      const shouldMark = slipVal > 0.10 || (offRoad && phys.speed > 5);
+      const load = clamp01((w.fz ?? 2500) / 3200);
+      const heat = clamp01(((w.temp ?? 90) - 50) / 65);
+      const rubber = clamp01((slipVal - 0.085) / 0.85) * (0.5 + 0.24 * load + 0.16 * heat);
+      const churn = clamp01((phys.speed - 5) / 32) * (0.68 + 0.32 * load);
+      this._mark(w, this.prevWheel[i], rgtX, rgtZ, offRoad ? churn * 0.36 : rubber, offRoad, response);
 
-      if (shouldMark) {
-        const curAlpha = offRoad ? 0.34 : Math.min(0.88, 0.20 + slipVal * 0.72);
-        const cur = { x: w.worldX, y: w.worldY + 0.025, z: w.worldZ, rx: rgtX, rz: rgtZ, alpha: curAlpha };
-        const prev = this.prevWheel[i];
-        if (prev) {
-          const dist = Math.hypot(cur.x - prev.x, cur.z - prev.z);
-          if (dist > 0.22 && dist < 8.0) {
-            const halfW = w.isFront ? 0.17 : 0.22;
-            this._addSkidQuad(prev, cur, halfW, prev.alpha, curAlpha, offRoad);
-            this.prevWheel[i] = cur;
-          } else if (dist >= 8.0) {
-            this.prevWheel[i] = { ...cur, alpha: 0 };
-          }
-        } else {
-          // Soft fade-in start vertex (alpha 0!) eliminates abrupt rectangular strip beginnings!
-          this.prevWheel[i] = { ...cur, alpha: 0 };
-        }
-      } else {
-        this.prevWheel[i] = null;
-      }
-
-      // Billowing smoke spawned strictly at REAR-OUTER bottom edge of each tire (NEVER clips floor/sidepod!)
       if (emitSmoke) {
         const outSign = w.lz < 0 ? -1 : 1; // -1 = left side (-rgt), +1 = right side (+rgt)
         const sx = w.worldX - fwdX * 0.34 + rgtX * (outSign * 0.22);
         const sz = w.worldZ - fwdZ * 0.34 + rgtZ * (outSign * 0.22);
-        const sy = w.worldY + 0.24;
+        const sy = ground(w) + 0.18;
+        if (offRoad) {
+          if (churn < 0.05) continue;
+          const gravel = w.surface === SURFACE.GRAVEL;
+          const out = outSign * (0.6 + Math.random() * 1.9) * churn;
+          this._spawnSmoke(sx, sy, sz, phys.vx * 0.07 + rgtX * out, 0.5 + churn * Math.random() * 1.8,
+            phys.vz * 0.07 + rgtZ * out, 0.36, 1.4 + churn * 2.2, churn * (gravel ? 0.54 : 0.31),
+            gravel ? 0xc8b89b : 0x938963, 0.55 + churn * 0.53, true);
+          if (Math.random() < churn * 0.48) {
+            const bit = this.grit[this.gritCursor];
+            this.gritCursor = (this.gritCursor + 1) % MAX_GRIT;
+            const kick = Math.random() * 6 - 4;
+            launch(bit, sx, sy - 0.1, sz, fwdX * kick + rgtX * out, 0.7 + Math.random() * 2.5 * churn,
+              fwdZ * kick + rgtZ * out, sy - 0.16, grade * kick, 0.38 + Math.random() * 0.29);
+            bit.tint = gravel ? 0x998368 : 0x586335;
+          }
+          continue;
+        }
 
         if (w.lockup > 0.18) {
           // Dramatic lockup smoke puff billowing around & past locked front wheels (clearly visible in T-CAM & exterior!)
@@ -367,7 +459,7 @@ export class VFXSystem {
               lockTint, 0.82
             );
           }
-        } else if (!w.isFront && w.wheelspin > 0.14 && !offRoad) {
+        } else if (!w.isFront && w.wheelspin > 0.14) {
           // Billowing rear launch & exit wheelspin smoke curling wide past rear endplates (clearly visible in BOTH live rearview mirrors!)
           const puffs = w.wheelspin > 0.42 ? 2 : 1;
           for (let p = 0; p < puffs; p++) {
@@ -383,7 +475,7 @@ export class VFXSystem {
               driftTint, 1.02
             );
           }
-        } else if (w.skidIntensity > 0.26 && !offRoad) {
+        } else if (w.skidIntensity > 0.26) {
           // Rich billowing drift / power-oversteer rear tire plume with warm atmospheric lighting tint!
           this._spawnSmoke(
             sx + (Math.random() - 0.5) * 0.24,
@@ -395,16 +487,6 @@ export class VFXSystem {
             0.54, 3.25, Math.min(0.68, 0.26 + slipVal * 0.44),
             driftTint, 0.94
           );
-        } else if (offRoad && phys.speed > 7) {
-          const isGravel = w.surface === SURFACE.GRAVEL;
-          this._spawnSmoke(
-            sx, sy + 0.1, sz,
-            -phys.vx * 0.12 + (Math.random() - 0.5) * 2.4,
-            1.4 + Math.random() * 1.4,
-            -phys.vz * 0.12 + (Math.random() - 0.5) * 2.4,
-            0.55, 3.4, 0.52,
-            isGravel ? 0xc8b89b : 0x5d6e44, 0.88
-          );
         }
       }
     }
@@ -413,7 +495,8 @@ export class VFXSystem {
     if (aiCars && aiCars.visible && aiCars.cars) {
       for (let ci = 0; ci < aiCars.cars.length; ci++) {
         const c = aiCars.cars[ci];
-        if (!c || c.gridHold || !c.flickSpinActive) {
+        if (!c) continue;
+        if (c.gridHold || !c.flickSpinActive) {
           c._prevSkid = null;
           continue;
         }
@@ -460,7 +543,9 @@ export class VFXSystem {
       }
     }
 
-    // Update smoke plumes with rotation & expansion
+    // Integrate drag in seconds, not frames. Warm smoke rises; mineral dust settles.
+    const drag = Math.exp(-2.4 * dt);
+    const travel = (1 - drag) / 2.4;
     for (let i = 0; i < MAX_SMOKE; i++) {
       const p = this.smokePool[i];
       if (!p.sprite.visible) continue;
@@ -470,59 +555,39 @@ export class VFXSystem {
         continue;
       }
       const t = p.age / p.life;
-      // Turbulent wake curl breaks up straight conical smoke tubes!
-      const curl = Math.sin(p.curlPhase + p.age * 5.2) * p.curlAmp * dt;
-      p.sprite.position.x += p.vx * dt + curl;
-      p.sprite.position.y += p.vy * dt + Math.cos(p.curlPhase + p.age * 4.0) * 0.45 * dt;
-      p.sprite.position.z += p.vz * dt - curl * 0.6;
-      p.vy *= 0.96;
-      p.vx *= 0.97;
-      p.vz *= 0.97;
-      p.sprite.material.rotation += p.rotSpeed * dt;
-      const sz = p.size0 + (p.size1 - p.size0) * Math.pow(t, 0.65);
-      p.sprite.scale.set(sz, sz, 1);
-      const fadeIn = Math.min(1, t * 7);
-      p.sprite.material.opacity = p.alpha0 * fadeIn * (1 - t) * (1 - t);
+      const phase = p.curlPhase + p.age * 5.2;
+      const curl = p.curlAmp * travel * (1 - t) * (p.dust ? 0.35 : 0.72);
+      const pos = p.sprite.position;
+      pos.x += p.vx * travel + Math.sin(phase) * curl;
+      pos.z += p.vz * travel + Math.cos(phase) * curl;
+      pos.y += p.vy * travel + (p.dust ? -0.38 : 0.45) * (dt - travel);
+      p.vy += ((p.dust ? -0.38 : 0.45) - p.vy) * (1 - drag);
+      p.vx *= drag; p.vz *= drag;
+      p.sprite.material.rotation += p.rotSpeed * dt * (1 - t);
+      const sz = p.size0 + (p.size1 - p.size0) * (t * (1.65 - 0.65 * t));
+      p.sprite.scale.set(sz * (1 + t * 0.28), sz * (p.dust ? 0.68 : 1), 1);
+      p.sprite.material.opacity = p.alpha0 * Math.min(1, t * 10) * (1 - t) ** 2;
     }
 
-    // Elongated additive titanium floor-plank spark streaks
+    // A shaving retains part of the car's world velocity; the car outruns it.
     if (phys.sparkIntensity > 0.08) {
-      const count = Math.ceil(phys.sparkIntensity * 5);
+      this.sparkAccum += dt * 270 * phys.sparkIntensity;
+      const count = Math.min(12, Math.floor(this.sparkAccum));
+      this.sparkAccum %= 1;
       for (let k = 0; k < count; k++) {
-        const sx = phys.x - fwdX * 1.95 + rgtX * (Math.random() - 0.5) * 0.72;
-        const sz = phys.z - fwdZ * 1.95 + rgtZ * (Math.random() - 0.5) * 0.72;
-        this._spawnSpark(
-          sx, phys.y + 0.10, sz,
-          -phys.vx * (0.42 + Math.random() * 0.35) + (Math.random() - 0.5) * 5.2,
-          1.4 + Math.random() * 3.0,
-          -phys.vz * (0.42 + Math.random() * 0.35) + (Math.random() - 0.5) * 5.2
-        );
+        const offset = (Math.random() - 0.5) * 0.72;
+        const scatter = (Math.random() - 0.5) * 8;
+        const carry = 0.09 + Math.random() * 0.36;
+        const back = Math.random() * Math.min(dt, 0.04);
+        const floor = rearY - grade * phys.speed * back;
+        this._spawnSpark(phys.x - fwdX * 1.95 + rgtX * offset - phys.vx * back, floor + 0.065,
+          phys.z - fwdZ * 1.95 + rgtZ * offset - phys.vz * back,
+          phys.vx * carry + rgtX * scatter, 0.35 + Math.random() ** 2 * 2.9,
+          phys.vz * carry + rgtZ * scatter, floor, grade * phys.speed * carry);
       }
     }
-
-    const d = this._sparkDummy;
-    for (let i = 0; i < MAX_SPARKS; i++) {
-      const s = this.sparks[i];
-      s.age += dt;
-      if (s.age >= s.life) {
-        d.position.set(0, -999, 0);
-        d.scale.set(0.001, 0.001, 0.001);
-        d.updateMatrix();
-        this.sparkInst.setMatrixAt(i, d.matrix);
-        continue;
-      }
-      s.vy -= 14 * dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.z += s.vz * dt;
-      const lifeLeft = 1 - s.age / s.life;
-      d.position.set(s.x, s.y, s.z);
-      d.lookAt(s.x + s.vx, s.y + s.vy, s.z + s.vz);
-      d.scale.set(lifeLeft, lifeLeft, 0.7 + lifeLeft * 1.4);
-      d.updateMatrix();
-      this.sparkInst.setMatrixAt(i, d.matrix);
-    }
-    this.sparkInst.instanceMatrix.needsUpdate = true;
+    this._ballistics(dt, this.sparks, this.sparkInst, false);
+    this._ballistics(dt, this.grit, this.gritInst, true);
 
     this._updateDebris(dt, phys, aiCars);
   }

@@ -1,3 +1,7 @@
+import { projectExhaust } from './scene/exhaustWake.js';
+import { updateCockpitMotion } from './car/cockpitMotion.js';
+import { setupSceneDepth, enableSceneDepth, contactShader } from './scene/contactShade.js';
+import { updateRivalDetail } from './car/mirrorCar.js';
 import { decorateWeatherPills, setWeatherPillName } from './ui/weatherArt.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -9,7 +13,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 // Each picture sample is first sanitised (one invalid pixel - NaN, or a glint that overflows the half-float buffer -
 // becomes black, and brightness is capped), gets the bloom glow added, is tone-mapped and converted to screen colour;
 // the grade then works on that, in screen colour, so shadows never crush or shift purple.
-// Adds speed-coupled peripheral radial motion blur (>165 km/h, centre razor-sharp), subtle corner colour fringing,
+// Adds speed-coupled peripheral radial motion blur (>175 km/h, centre razor-sharp), subtle corner colour fringing,
 // warm solar lens halation and anti-banding dither.
 const BroadcastGradeShader = {
   uniforms: {
@@ -17,7 +21,9 @@ const BroadcastGradeShader = {
     tBloom: { value: null },
     uBloomOn: { value: 1.0 },
     uFast: { value: false },
+    uDetail: { value: 1.0 },
     uSpeedNorm: { value: 0.0 },
+    uWake: { value: new THREE.Vector4() },
     uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVis: { value: 0.0 },
     uTunnel: { value: 0.0 },
@@ -32,71 +38,110 @@ const BroadcastGradeShader = {
     }
   `,
   fragmentShader: /* glsl */ `
+    ${contactShader}
     uniform sampler2D tDiffuse;
     uniform float uSpeedNorm;
+    uniform float uTime;
+    uniform vec4 uWake;
     uniform vec2 uSunScreen;
     uniform float uSunVis;
     uniform float uTunnel;
     uniform float uTunnelExit;
-    uniform float uTime;
+    uniform float uDetail;
     uniform sampler2D tBloom;
     uniform float uBloomOn;
     uniform bool uFast;
     varying vec2 vUv;
-    // One finished picture sample: raw scene -> clean-up of invalid / runaway pixels -> bloom glow added ->
-    // tone mapping -> screen colour. (These used to be three separate full-screen passes before the grade.)
-    vec3 shot(vec2 uv) {
-      vec3 c = texture2D(tDiffuse, uv).rgb;
-      if (isnan(c.r) || isnan(c.g) || isnan(c.b)) c = vec3(0.0);
-      c = clamp(c, 0.0, 48.0);
-      vec4 glow = uBloomOn > 0.0 ? texture2D(tBloom, uv) : vec4(0.0);
-      c += glow.rgb * glow.a * uBloomOn; // the glow is weighted by its own alpha, exactly as the old overlay step blended it
-      #ifdef TONE_MAPPING
-        c = toneMapping(c);
-      #endif
-      return linearToOutputTexel(vec4(c, 1.0)).rgb;
+    vec3 tap(vec2 p) {
+      vec3 c = textureLod(tDiffuse, p, 0.0).rgb;
+      return any(isnan(c)) ? vec3(0.0) : clamp(c, 0.0, 48.0);
     }
+
+    // Cross in source texels, not output pixels. Fade continuously from a
+    // bounded unsharp mask into AA so small contrast changes don't pop.
+    vec3 resolveDetail(vec3 c) {
+      vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
+      vec3 l = tap(vUv - vec2(px.x, 0.0)), r = tap(vUv + vec2(px.x, 0.0));
+      vec3 t = tap(vUv - vec2(0.0, px.y)), b = tap(vUv + vec2(0.0, px.y));
+      const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+      float yl = dot(l, weights), yr = dot(r, weights);
+      float yt = dot(t, weights), yb = dot(b, weights);
+      float y = dot(c, weights);
+      float hi = max(y, max(max(yl, yr), max(yt, yb)));
+      float lo = min(y, min(min(yl, yr), min(yt, yb)));
+      float edge = smoothstep(0.16, 0.52, (hi - lo) / (hi + 0.055));
+      vec3 mean = (l + r + t + b) * 0.25;
+      vec3 delta = mean - c;
+      vec3 limit = c * 0.12 + 0.006;
+      vec3 sharp = c - clamp(delta, -limit, limit) * (0.10 + 0.035 * uDetail);
+      vec3 aa = c + delta * 0.32;
+      // Follow the edge on Quality; Ultra extends the footprint along it.
+      if (uDetail > 1.5 && edge > 0.0) {
+        vec2 tangent = vec2(yt - yb, yr - yl);
+        float span = max(abs(tangent.x), abs(tangent.y));
+        vec2 dir = px * tangent / max(span, 0.001);
+        vec3 along = (tap(vUv + dir * 0.65) + tap(vUv - dir * 0.65)) * 0.5;
+        if (uDetail > 2.5) {
+          vec3 farPair = (tap(vUv + dir * 1.4) + tap(vUv - dir * 1.4)) * 0.5;
+          along = mix(along, farPair, 0.28);
+        }
+        aa = mix(aa, along, 0.46 * smoothstep(0.0, hi - lo, span));
+      }
+      // Don't spread a hot specular sample across a dark silhouette.
+      return max(mix(sharp, min(aa, c * 1.5 + 0.14), edge), vec3(0.0));
+    }
+
     void main() {
       vec2 d = vUv - 0.5;
       float r2 = dot(d, d);
-      float dist = sqrt(r2);
-
-      // Subtle optical edge chromatic aberration (outer corners only!)
-      float ca = r2 * (0.00072 + uSpeedNorm * 0.00045);
-      vec2 caOff = d * ca;
-
-      vec3 c;
-      float blurMask = smoothstep(0.29, 0.74, dist) * uSpeedNorm;
-      if (uFast) {
-        c = shot(vUv);
-      } else if (blurMask > 0.002) {
-        // 4-tap peripheral radial velocity blur leaving center apex, steering wheel & Halo razor sharp!
-        vec2 stepDir = d * (blurMask * 0.0115);
-        vec3 acc = vec3(
-          shot(clamp(vUv + caOff, 0.001, 0.999)).r,
-          shot(vUv).g,
-          shot(clamp(vUv - caOff, 0.001, 0.999)).b
-        ) * 0.40;
-        acc += shot(clamp(vUv - stepDir * 0.55, 0.001, 0.999)).rgb * 0.27;
-        acc += shot(clamp(vUv - stepDir * 1.15, 0.001, 0.999)).rgb * 0.20;
-        acc += shot(clamp(vUv - stepDir * 1.85, 0.001, 0.999)).rgb * 0.13;
-        c = acc;
-      } else {
-        c = vec3(
-          shot(clamp(vUv + caOff, 0.001, 0.999)).r,
-          shot(vUv).g,
-          shot(clamp(vUv - caOff, 0.001, 0.999)).b
-        );
+      vec3 c = tap(vUv);
+      if (!uFast && uDetail > 0.5) {
+        c = resolveDetail(c);
+        float mask = smoothstep(0.29, 0.74, sqrt(r2)) * uSpeedNorm;
+        if (mask > 0.002) {
+          vec2 stepDir = d * (mask * 0.0115);
+          c = c * 0.40 + tap(vUv - stepDir * 0.55) * 0.27
+            + tap(vUv - stepDir * 1.15) * 0.20 + tap(vUv - stepDir * 1.85) * 0.13;
+        }
       }
-      c = clamp(c, 0.0, 1.0);
+      if (uWake.w > 0.0) {
+        vec2 dims = vec2(textureSize(tDiffuse,0));
+        vec2 delta = (vUv-uWake.xy)*dims*uWake.z/(uDepthCamera.z*vec2(0.32,0.24));
+        float r = dot(delta,delta);
+        if (r<1.0) {
+          float dep = textureLod(tSceneDepth,vUv,0.0).r;
+          float z = uDepthCamera.x*uDepthCamera.y / (uDepthCamera.y-dep*(uDepthCamera.y-uDepthCamera.x));
+          float offset = sin(delta.y*12.0-uTime*17.0+delta.x*4.0);
+          c = mix(c,tap(vUv+vec2(offset/dims.x,0.0)),uWake.w*(1.0-r)*smoothstep(-0.4,0.0,z-uWake.z));
+        }
+      }
+      if (uDetail > 1.5) c *= contactLight(vUv);
+      // Composite bloom and transform HDR to display space just once.
+      if (uBloomOn > 0.0) {
+        vec4 glow = textureLod(tBloom, vUv, 0.0);
+        c += glow.rgb * glow.a * uBloomOn;
+      }
+      #ifdef TONE_MAPPING
+        c = toneMapping(c);
+      #endif
+      c = clamp(linearToOutputTexel(vec4(c, 1.0)).rgb, 0.0, 1.0);
 
       // Warm solar broadcast lens halation + delicate anamorphic streak when facing sun azimuth
       if (uSunVis > 0.005) {
-        vec2 sd = (vUv - uSunScreen) * vec2(1.77, 1.0);
-        float sDist = length(sd);
+        vec2 sd = vUv - uSunScreen;
+        float sDist = length(sd * vec2(1.77, 1.0));
         float halo = exp(-sDist * 2.4) * 0.075 + exp(-sDist * 7.0) * 0.065;
-        float anam = exp(-abs(vUv.y - uSunScreen.y) * 32.0) * exp(-abs(vUv.x - uSunScreen.x) * 2.2) * 0.032;
-        c += vec3(1.0, 0.87, 0.66) * (halo + anam) * uSunVis;
+        float anam = exp(dot(abs(sd), vec2(-2.2, -32.0))) * 0.032;
+        float visibility = 1.0;
+        if (uDetail > 1.5 && all(lessThan(abs(uSunScreen - 0.5), vec2(0.5)))) {
+          // Blend nearby rays so a single fence wire cannot switch off the sun.
+          vec4 depths = vec4(textureLod(tSceneDepth,uSunScreen+vec2(0.003,0.0),0.0).r,
+                            textureLod(tSceneDepth,uSunScreen-vec2(0.003,0.0),0.0).r,
+                            textureLod(tSceneDepth,uSunScreen+vec2(0.0,0.005),0.0).r,
+                            textureLod(tSceneDepth,uSunScreen-vec2(0.0,0.005),0.0).r);
+          visibility = dot(smoothstep(vec4(0.9996),vec4(0.99995),depths),vec4(0.25));
+        }
+        c += vec3(1.0, 0.87, 0.66) * (halo + anam) * uSunVis * visibility;
       }
 
       // Monaco Tunnel Louis II eye-adaptation: gentle interior shadow lift + brief sunlit glare on exit
@@ -114,15 +159,15 @@ const BroadcastGradeShader = {
       // Gentle vibrance boost without oversaturating
       c = mix(vec3(luma), c, 1.06);
       // Smooth non-crushing perceptual S-curve micro-contrast
-      vec3 scurve = c * c * (3.0 - 2.0 * c);
+      vec3 scurve = smoothstep(vec3(0.0), vec3(1.0), c);
       c = mix(c, scurve, 0.14);
       // Subtle photographic lens vignette
       float vig = 1.0 - r2 * 0.19;
       c *= vig;
 
-      // Fine 35mm sensor micro-dither eliminating 8-bit sky gradient banding
-      float grain = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 37.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      c += grain * 0.0042;
+      // Screen-locked interleaved dither: no animated shimmer on sky or paint.
+      float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+      c += grain * 0.004;
 
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }
@@ -279,6 +324,7 @@ class InterlagosSim {
       this.composer.addPass(this.bloomPass);
       this.gradePass = new ShaderPass(BroadcastGradeShader);
       this.gradePass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+      setupSceneDepth(this.composer, this.gradePass, this.camera);
       this.composer.addPass(this.gradePass);
     }
 
@@ -5747,7 +5793,7 @@ class InterlagosSim {
     const d = { ...DEFAULT_SETTINGS, audioVolumes: { ...DEFAULT_AUDIO_MIX } };
     if (!this.started) Object.assign(d, { totalLaps: 5, gridSlot: 4, compound: 'soft' }); // not in the middle of a race
     this._applyCloudSettings(d);
-    this.graphics.select(this, 'auto', 60);
+    this.graphics.reset(this);
     this._setListeningKeyAction(null);
     this.keyBindings.resetDefaults();
     this._syncKeybindUI();
@@ -7586,13 +7632,14 @@ class InterlagosSim {
     }
 
     if (mode === 'COCKPIT') {
+      const motion = this.graphics.motion;
       if (isLookBack) {
         // Clear helmet-top rear glance rising cleanly above the carbon headrest & hollow airbox duct
         const pos = this._tmpCamPos.set(p.x, p.y, p.z)
           .addScaledVector(fwd, -0.34)
-          .addScaledVector(up, 1.16 + p.heave * 0.48)
-          .addScaledVector(rgt, shX * 0.32);
-        pos.y += shY * 0.32;
+          .addScaledVector(up, 1.16 + p.heave * 0.48 * motion)
+          .addScaledVector(rgt, shX * 0.32 * motion);
+        pos.y += shY * 0.32 * motion;
         const look = this._tmpCamLook.set(
           pos.x - sinY * 26,
           pos.y + Math.sin(-p.roadPitch - 0.065) * 26,
@@ -7614,9 +7661,9 @@ class InterlagosSim {
       const eye = this.carModel.driverEye || { up: 0.739, fwd: 0.235 };
       const pos = this._tmpCamPos.set(p.x, p.y, p.z)
         .addScaledVector(fwd, eye.fwd)
-        .addScaledVector(up, eye.up + p.heave * 0.48)
-        .addScaledVector(rgt, this._cockpitLatShift + shX * 0.32);
-      pos.y += shY * 0.32;
+        .addScaledVector(up, eye.up + p.heave * 0.48 * motion)
+        .addScaledVector(rgt, (this._cockpitLatShift + shX * 0.32) * motion);
+      pos.y += shY * 0.32 * motion;
 
       const velYaw = p.vLong > 8 ? Math.atan2(p.vx, p.vz) : p.yaw;
       let slipLag = velYaw - p.yaw;
@@ -7625,14 +7672,14 @@ class InterlagosSim {
       const targetGaze = -p.steerInput * 0.026 + Math.max(-0.028, Math.min(0.028, slipLag * 0.032));
       this._cockpitGaze = (this._cockpitGaze || 0) + (targetGaze - (this._cockpitGaze || 0)) * gazeAlpha;
 
-      const lookYaw = p.yaw + this._cockpitGaze;
+      const lookYaw = p.yaw + this._cockpitGaze * motion;
       const look = this._tmpCamLook.set(
         pos.x + Math.sin(lookYaw) * 26,
         pos.y + Math.sin(p.roadPitch - 0.055) * 26,
         pos.z + Math.cos(lookYaw) * 26
       );
       this.camera.position.copy(pos);
-      this.camera.up.set(rgt.x * camKerbRoll, 1, rgt.z * camKerbRoll).normalize();
+      this.camera.up.set(rgt.x * camKerbRoll * motion, 1, rgt.z * camKerbRoll * motion).normalize();
       this.camera.lookAt(look);
       return;
     }
@@ -9077,6 +9124,8 @@ class InterlagosSim {
     if (this.graphics.sample(elapsedMs, this.started && !this.paused && !this.replay?.active && !this.customCamera)) {
       this.graphics.apply(this);
     }
+    const detail = this.graphics.detail ?? 1;
+    this.carModel.detailLevel = detail;
     // Freeze simulation clock when paused mid-session so car vibration, helmet bob & clouds stop cleanly
     // (keep ticking before start so the title-screen cinematic orbit around the P1 grid stays alive!)
     if (!this.paused || !this.started) {
@@ -9235,6 +9284,8 @@ class InterlagosSim {
     }
     if (this.started) this.modeFx.update(this.paused ? 0 : rawDt, this.physics);
     this._updateCamera(this.paused && this.started ? 0 : rawDt);
+    updateCockpitMotion(this, CAMERA_MODES[this.camIndex], rawDt, this.graphics.motion);
+    updateRivalDetail(this.ai.cars, this.camera, this.composer.renderTarget1.height, detail);
     this.nameTags.update(this.ai.cars, this.camera, this.started && this.ai.visible);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;
@@ -9318,27 +9369,35 @@ class InterlagosSim {
     // Drive speed-coupled radial motion blur, tunnel eye-adaptation & solar broadcast lens halation uniforms
     if (this.gradePass) {
       const u = this.gradePass.uniforms;
-      const speedBlur = this.started && !this.customCamera && activeMode !== 'TRACKSIDE'
+      if (u.uDetail) u.uDetail.value = detail;
+      if (!this.gpu && detail >= 2) enableSceneDepth(this.composer);
+      const speedBlur = this.graphics.motionBlur && this.started && !this.customCamera && activeMode !== 'TRACKSIDE'
         ? Math.max(0, Math.min(1, (this.physics.speedKmh - 175) / 155))
         : 0;
       u.uSpeedNorm.value = speedBlur;
       if (u.uBloomOn) u.uBloomOn.value = this.bloomPass && this.bloomPass.enabled ? 1.0 : 0.0;
       u.uTime.value = this.simTime;
+      projectExhaust(this, u.uWake.value, activeMode);
 
-      const tunNow = this.audio?.tunnelFactor || 0;
-      const prevTun = this._prevTunnelFactor || 0;
-      if (prevTun > 0.35 && tunNow < 0.22 && !this.paused) this._tunnelExitGlare = 1.0;
-      this._prevTunnelFactor = tunNow;
-      if (this._tunnelExitGlare > 0 && !this.paused) {
-        this._tunnelExitGlare = Math.max(0, this._tunnelExitGlare - rawDt * 1.15);
+      // Follow the continuous tunnel ramp even when a frame advances much less
+      // than a metre. Do not flash on a reset, replay seek or camera change.
+      const onboard = this.started && !this.customCamera && !this.replay?.active && activeMode !== 'TRACKSIDE';
+      const ts = this.physics.trackS;
+      const tunNow = onboard && this.trackId === 'monaco' ? Math.max(0, Math.min(1,(ts-1520)/30,(2000-ts)/30)) : 0;
+      const inExit = onboard && this.trackId === 'monaco' && ts >= 1970 && ts < 2080;
+      if (!inExit || this._reducedMotion?.matches || detail === 0) this._tunnelExitGlare = 0;
+      else if (!this.paused) {
+        const release = Math.max(0,(this._prevTunnelFactor ?? tunNow)-tunNow);
+        this._tunnelExitGlare = Math.min(1,(this._tunnelExitGlare || 0)*Math.exp(-rawDt*3.8) + (release < 0.25 ? release : 0));
       }
-      if (u.uTunnel) u.uTunnel.value = tunNow;
-      if (u.uTunnelExit) u.uTunnelExit.value = (this._tunnelExitGlare || 0) * (this._tunnelExitGlare || 0);
+      this._prevTunnelFactor = tunNow;
+      u.uTunnel.value = tunNow;
+      u.uTunnelExit.value = this._tunnelExitGlare || 0;
 
       const sunDir = this.sky.skyUniforms.uSunDir.value;
       this.camera.getWorldDirection(this._tmpCamFwd);
       const facingSun = this._tmpCamFwd.dot(sunDir);
-      if (facingSun > 0.25 && this.sky.currentPreset !== 'overcast') {
+      if (tunNow < 0.1 && facingSun > 0.25 && this.sky.currentPreset !== 'overcast') {
         this._tmpSunProj.copy(this.camera.position).addScaledVector(sunDir, 2000).project(this.camera);
         u.uSunScreen.value.set(this._tmpSunProj.x * 0.5 + 0.5, this._tmpSunProj.y * 0.5 + 0.5);
         const goldenBoost = this.sky.currentPreset === 'golden' ? 1.45 : 0.85;

@@ -1216,7 +1216,9 @@
                 <div class="g-sound-grid" id="graphics-mode" role="group" aria-label="Rendering preset">
                   <button type="button" class="pill g-sound-card" data-val="auto"><strong>Auto</strong><span>Adjusts 3D resolution as the race gets busy. HUD text stays sharp.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="performance"><strong>Performance</strong><span>80% resolution, simpler mirrors, no bloom or speed blur.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="balanced"><strong>Balanced</strong><span>90% resolution with bloom and standard track detail.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="quality"><strong>Quality</strong><span id="quality-note">Full render scale, detailed mirrors and all lighting effects.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="ultra"><strong>Ultra</strong><span>Full resolution and the highest available scene detail.</span></button>
                 </div>
               </div>
               <div class="g-card">
@@ -1226,7 +1228,18 @@
                   <button type="button" class="pill" data-val="90">90 FPS</button>
                   <button type="button" class="pill" data-val="120">120 FPS</button>
                 </div>
-                <p class="graphics-note">Auto targets are not speed limits. Quality temporarily reduces effects during sustained slowdowns. Press F while driving to check frame times.</p>
+                <p class="graphics-note">Auto targets are not speed limits. Balanced, Quality and Ultra reduce detail during sustained slowdowns. Press F while driving to check frame times.</p>
+                <div class="graphics-switch-row graphics-check-row">
+                  <button type="button" class="tp-btn g-mini-btn" id="graphics-check">Recommend preset</button>
+                  <span id="graphics-result" role="status"></span>
+                </div>
+              </div>
+              <div class="g-card graphics-motion-row">
+                <label for="graphics-blur"><input id="graphics-blur" type="checkbox" aria-describedby="graphics-blur-note" /> Motion blur</label>
+                <span id="graphics-blur-note">Off at 80% resolution or lower.</span>
+                <label for="graphics-motion">Cockpit motion</label>
+                <input id="graphics-motion" type="range" min="0" max="1" step="0.01" />
+                <span class="mono" id="graphics-motion-value"></span>
               </div>
             </div>
           </section>

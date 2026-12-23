@@ -2,7 +2,7 @@ import { addMirrorCar, MIRROR_LAYER } from '../car/mirrorCar.js';
 import { renderChoice } from './rendererChoice.js';
 // Device-local: a phone and a desktop sharing an account should not share a resolution.
 const KEY = 'gn_graphics_v1';
-const presets = ['auto', 'performance', 'quality'];
+const presets = ['auto', 'performance', 'balanced', 'quality', 'ultra'];
 const targets = [60, 90, 120];
 
 // Rolling 30 seconds at up to 240 Hz. Sort a reusable copy once a second, not in the HUD loop.
@@ -46,12 +46,23 @@ export class Graphics {
     this.stats = new FrameStats();
     let saved;
     try { saved = JSON.parse(localStorage.getItem(KEY)); } catch { /* storage optional */ }
+    this.setMotionDefaults(saved);
     this.configure(saved?.preset, saved?.target);
+  }
+  setMotionDefaults(saved) {
+    const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    this.motionBlur = typeof saved?.motionBlur === 'boolean' ? saved.motionBlur : !reduced;
+    this.motion = Number.isFinite(saved?.motion) ? Math.max(0, Math.min(1, saved.motion)) : reduced ? 0 : 1;
+  }
+  get detail() {
+    if (this.scale <= 0.8 || this.preset === 'performance') return 0;
+    if (this.preset === 'ultra') return 3;
+    return this.preset === 'quality' ? 2 : 1;
   }
   configure(preset, target) {
     this.preset = presets.includes(preset) ? preset : 'auto';
     this.target = targets.includes(target) ? target : 60;
-    this.scale = this.preset === 'performance' ? 0.8 : 1;
+    this.scale = this.preset === 'performance' ? 0.8 : this.preset === 'balanced' ? 0.9 : 1;
     this.stats.reset();
     this.slow = this.stable = this.warm = 0;
     this.thirtyMs = this.recoveryMs = 0;
@@ -86,13 +97,14 @@ export class Graphics {
       return false;
     }
     if (this.preset === 'performance' || ms > 100) return false;
-    if (this.preset === 'quality') {
+    if (this.preset !== 'auto') {
       // Only intervene if the race stays below ~36 FPS for two seconds.
       // Don't touch saved preferences or oscillate around the threshold.
       this.slow = Math.max(0, this.slow + (ms >= 28 ? ms : -ms * 2));
       this.stable = Math.max(0, this.stable + (ms < 18 ? ms : -ms * 8));
-      if (this.scale === 1 && this.slow >= 2000) this.scale = 0.8;
-      else if (this.scale < 1 && this.stable >= 15000) this.scale = 1;
+      const normal = this.preset === 'balanced' ? 0.9 : 1;
+      if (this.scale === normal && this.slow >= 2000) this.scale = 0.8;
+      else if (this.scale < normal && this.stable >= 15000) this.scale = normal;
       else return false;
       this.slow = this.stable = 0;
       return true;
@@ -120,7 +132,7 @@ export class Graphics {
     });
   }
   syncDetail(game) {
-    const quality = this.preset === 'quality' && this.scale === 1;
+    const quality = this.detail >= 2;
     if (quality) game.camera.layers.enable(4);
     else game.camera.layers.disable(4);
     if (!game.gpu) return;
@@ -148,21 +160,43 @@ export class Graphics {
     game.gradePass.uniforms.uFast.value = game.gpu ? Number(fast) : fast;
     game.mirrorCam.layers.set(0);
     game.mirrorCam.layers.enable(MIRROR_LAYER);
-    if (this.preset === 'quality' && !fast) {
-      game.mirrorCam.layers.enable(1);
-
-    }
+    if (this.detail >= 2) game.mirrorCam.layers.enable(1);
     if (!fast && this.scale >= 0.9) game.mirrorCam.layers.enable(2);
     game._garageFreezeDirty = true;
   }
+  // Use the existing live race window, never a frozen Garage frame or a synthetic scene.
+  recommendation() {
+    const { duration, count, p50, p95 } = this.stats;
+    if (duration < 10000 || count < 100) return 'Drive for at least 10 seconds in typical traffic, then check again.';
+    // Don't recommend dropping detail just because a display can't reach 120 Hz.
+    const budget = this.preset === 'auto' ? Math.max(1000 / this.target, this.fastest) : 1000 / 60;
+    let mode = this.preset;
+    if (this.scale < 0.8) mode = 'auto'; // Performance would raise the resolution.
+    else if (this.detail === 0 || p50 > budget * 1.4) mode = 'performance';
+    else if (p50 > budget * 1.1 || p95 > budget * 1.5) mode = this.detail >= 2 ? 'balanced' : 'auto';
+    const label = mode[0].toUpperCase() + mode.slice(1);
+    return `${Math.round(duration / 1000)} s driving · median ${Math.round(1000 / p50)} FPS · p95 ${p95.toFixed(1)} ms. Recommended: ${label}.`;
+  }
+  save() {
+    const { preset, target, motionBlur, motion } = this;
+    try { localStorage.setItem(KEY, JSON.stringify({ preset, target, motionBlur, motion })); } catch { /* private browsing */ }
+  }
+  reset(game) {
+    this.setMotionDefaults();
+    this.select(game, 'auto', 60);
+  }
   select(game, preset, target) {
     this.configure(preset, target);
-    try { localStorage.setItem(KEY, JSON.stringify({preset: this.preset, target: this.target})); } catch { /* private browsing */ }
+    this.save();
     this.apply(game);
     this.sync(game);
   }
   sync(game) {
     renderChoice(game);
+    document.getElementById('graphics-blur').checked = this.motionBlur;
+    document.getElementById('graphics-motion').value = this.motion;
+    this.showMotion();
+    document.getElementById('graphics-result').textContent = 'Uses up to 30 seconds of recent driving. No settings change.';
     document.getElementById('quality-note').textContent = game.gpu
       ? 'Soft paint highlights, contact shading and trackside grass.'
       : 'Detailed foliage, mirrors and lighting. Reduces load if FPS stays low.';
@@ -176,7 +210,25 @@ export class Graphics {
     const rt = game.composer.renderTarget1;
     document.getElementById('graphics-resolution').textContent = `${Math.floor(rt.width)} × ${Math.floor(rt.height)} · ${Math.round(this.scale * 100)}%`;
   }
+  showMotion() {
+    const percent = `${Math.round(this.motion * 100)}%`;
+    document.getElementById('graphics-motion-value').textContent = percent;
+    document.getElementById('graphics-motion').setAttribute('aria-valuetext', percent);
+  }
   bind(game) {
+    document.getElementById('graphics-check').onclick = () => {
+      document.getElementById('graphics-result').textContent = this.recommendation();
+    };
+    document.getElementById('graphics-blur').onchange = e => {
+      this.motionBlur = e.target.checked;
+      this.save();
+    };
+    const slider = document.getElementById('graphics-motion');
+    slider.oninput = () => {
+      this.motion = slider.valueAsNumber;
+      this.showMotion();
+    };
+    slider.onchange = () => this.save();
     for (const {model} of game.ai.cars) addMirrorCar(model);
     game._bindPillGroup('graphics-mode', mode => this.select(game, mode, this.target));
     game._bindPillGroup('graphics-target', fps => this.select(game, this.preset, Number(fps)));

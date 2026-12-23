@@ -7311,6 +7311,13 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 @media (max-width: 640px) { #graphics-mode { grid-template-columns: 1fr; } }
 
 .graphics-switch-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: #bdc6d4; font-size: 12px; }
+.graphics-check-row { margin-top: 10px; }
+.graphics-motion-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.graphics-motion-row label { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; cursor: pointer; }
+#graphics-blur-note { color: #bdc6d4; margin-right: auto; }
+#graphics-motion { flex: 1 1 140px; min-width: 90px; max-width: 240px; height: 36px; cursor: pointer; }
+#graphics-motion-value { min-width: 5ch; text-align: right; }
+#graphics-check { min-height: 36px; }
 #graphics-switch:disabled { cursor: default; opacity: .55; }
 #gpu-loading { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center;
   background: #090d14; color: #ffc928; font: italic 800 15px system-ui; letter-spacing: .04em; }

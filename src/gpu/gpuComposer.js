@@ -1,4 +1,4 @@
-import { DepthTexture, HalfFloatType, PostProcessing, RenderTarget, Vector2 } from 'three/webgpu';
+import { DepthTexture, HalfFloatType, PostProcessing, RenderTarget, Vector2, Vector4 } from 'three/webgpu';
 import { Fn, If, exp, mix, perspectiveDepthToViewZ, renderOutput, screenCoordinate, smoothstep, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import BloomNode from 'three/addons/tsl/display/BloomNode.js';
 
@@ -45,6 +45,36 @@ function contactShade(rgb, p, depth, u) {
   });
 }
 
+// Match BroadcastGradeShader: cross-filter the source, reserving extra
+// bilinear samples along the edge for Quality and Ultra only.
+function resolveDetail(c, p, tap, u) {
+  const px = vec2(1).div(u.uSceneSize);
+  const dx = vec2(px.x, 0), dy = vec2(0, px.y);
+  const l = tap(p.sub(dx)).toVar(), r = tap(p.add(dx)).toVar();
+  const t = tap(p.sub(dy)).toVar(), b = tap(p.add(dy)).toVar();
+  const luma = color => color.dot(vec3(0.2126, 0.7152, 0.0722)).toVar();
+  const yl = luma(l), yr = luma(r), yt = luma(t), yb = luma(b), y = luma(c);
+  const hi = y.max(yl.max(yr)).max(yt.max(yb)).toVar();
+  const lo = y.min(yl.min(yr)).min(yt.min(yb)).toVar();
+  const edge = smoothstep(0.16, 0.52, hi.sub(lo).div(hi.add(0.055))).toVar();
+  const delta = l.add(r).add(t).add(b).mul(0.25).sub(c).toVar();
+  const limit = c.mul(0.12).add(0.006);
+  const sharp = c.sub(delta.clamp(limit.negate(), limit).mul(u.uDetail.mul(0.035).add(0.10)));
+  const aa = c.add(delta.mul(0.32)).toVar();
+  If(u.uDetail.greaterThan(1.5).and(edge.greaterThan(0)), () => {
+    const tangent = vec2(yt.sub(yb), yr.sub(yl));
+    const span = tangent.x.abs().max(tangent.y.abs()).toVar();
+    const dir = px.mul(tangent).div(span.max(0.001)).toVar();
+    const pair = radius => tap(p.add(dir.mul(radius))).add(tap(p.sub(dir.mul(radius)))).mul(0.5);
+    const along = pair(0.65).toVar();
+    If(u.uDetail.greaterThan(2.5), () => {
+      along.assign(mix(along, pair(1.4), 0.28));
+    });
+    aa.assign(mix(aa, along, smoothstep(0, hi.sub(lo), span).mul(0.46)));
+  });
+  c.assign(mix(sharp, aa.min(c.mul(1.5).add(0.14)), edge).max(0));
+}
+
 function grade(sceneColor, glow, depth, u) {
   return Fn(() => {
     const p = uv(); // QuadMesh UVs start at the top left, unlike the projected sun.
@@ -53,18 +83,29 @@ function grade(sceneColor, glow, depth, u) {
     const rgb = sceneColor.rgb.clamp(0, 48).toVar();
     // Explicit mip 0 keeps derivatives out of non-uniform WGSL branches.
     const tap = pos => sceneColor.sample(pos).level(0).rgb.clamp(0, 48);
-    If(u.uFast.lessThan(0.5), () => {
-      const edge = d.mul(r2).mul(u.uSpeedNorm.mul(0.00045).add(0.00072));
-      rgb.assign(vec3(tap(p.add(edge)).r, rgb.g, tap(p.sub(edge)).b));
+    If(u.uFast.lessThan(0.5).and(u.uDetail.greaterThan(0.5)), () => {
+      resolveDetail(rgb, p, tap, u);
       const mask = smoothstep(0.29, 0.74, r2.sqrt()).mul(u.uSpeedNorm);
       If(mask.greaterThan(0.002), () => {
         const step = d.mul(mask).mul(0.0115);
         const trail = t => tap(p.sub(step.mul(t)));
-        rgb.assign(rgb.mul(0.34).add(trail(0.45).mul(0.24)).add(trail(0.9).mul(0.18))
-          .add(trail(1.4).mul(0.14)).add(trail(1.95).mul(0.10)));
+        rgb.assign(rgb.mul(0.40).add(trail(0.55).mul(0.27)).add(trail(1.15).mul(0.20))
+          .add(trail(1.85).mul(0.13)));
       });
+      If(u.uWake.w.greaterThan(0), () => {
+        const delta = p.sub(vec2(u.uWake.x, u.uWake.y.oneMinus())).mul(u.uSceneSize).mul(u.uWake.z)
+          .div(vec2(0.32,-0.24).mul(u.uFocalPixels));
+        const r = delta.dot(delta);
+        If(r.lessThan(1), () => {
+          const dep = textureLoad(depth, p.mul(u.uSceneSize).floor());
+          const z = perspectiveDepthToViewZ(dep,u.uClip.x,u.uClip.y).negate();
+          const offset = delta.y.mul(12).sub(u.uTime.mul(17)).add(delta.x.mul(4)).sin();
+          const weight = u.uWake.w.mul(r.oneMinus()).mul(smoothstep(-0.4,0,z.sub(u.uWake.z)));
+          rgb.assign(mix(rgb,tap(p.add(vec2(offset.div(u.uSceneSize.x),0))),weight));
+        });
+      });
+      If(u.uQuality.greaterThan(0.5), () => contactShade(rgb, p, depth, u));
     });
-    If(u.uQuality.greaterThan(0.5), () => contactShade(rgb, p, depth, u));
     If(u.uBloomOn.greaterThan(0), () => {
       const bloom = glow.sample(p).level(0);
       rgb.addAssign(bloom.rgb.mul(bloom.a));
@@ -90,8 +131,8 @@ function grade(sceneColor, glow, depth, u) {
     const tint = mix(vec3(-0.004, -0.001, 0.006), vec3(0.01, 0.004, -0.005), smoothstep(0.18, 0.85, luma));
     const vibrant = mix(vec3(luma), c.add(tint), 1.06);
     const contrast = mix(vibrant, smoothstep(0, 1, vibrant), 0.14);
-    const grain = screenCoordinate.add(u.uTime.fract().mul(37)).dot(vec2(12.9898, 78.233))
-      .sin().mul(43758.5453).fract().sub(0.5).mul(0.0042);
+    const grain = screenCoordinate.dot(vec2(0.06711056, 0.00583715)).fract()
+      .mul(52.9829189).fract().sub(0.5).mul(0.004);
     return vec4(contrast.mul(r2.mul(0.19).oneMinus()).add(grain).clamp(), 1);
   })();
 }
@@ -110,7 +151,8 @@ export function createGpuComposer(renderer, scene, camera) {
   const bloom = new BroadcastBloom(vec4(sceneColor.rgb.clamp(0, 48), 1), 0.16, 0.26, 1.32);
   const uniforms = {
     uBloomOn: uniform(1), uFast: uniform(0, 'float'), uSpeedNorm: uniform(0),
-    uQuality: uniform(0, 'float'), uSceneSize: uniform(new Vector2()),
+    uWake: uniform(new Vector4()),
+    uDetail: uniform(1, 'float'), uQuality: uniform(0, 'float'), uSceneSize: uniform(new Vector2()),
     uClip: uniform(new Vector2(camera.near, camera.far)), uFocalPixels: uniform(1),
     uSunScreen: uniform(new Vector2(0.5, 0.5)), uSunVis: uniform(0),
     uTunnel: uniform(0), uTunnelExit: uniform(0), uTime: uniform(0),
@@ -135,8 +177,8 @@ export function createGpuComposer(renderer, scene, camera) {
       renderer.setRenderTarget(target);
       try { renderer.render(scene, camera); }
       finally { renderer.setRenderTarget(previous); }
+      uniforms.uSceneSize.value.set(target.width, target.height);
       if (uniforms.uQuality.value) {
-        uniforms.uSceneSize.value.set(target.width, target.height);
         uniforms.uClip.value.set(camera.near, camera.far);
         uniforms.uFocalPixels.value = target.height * camera.projectionMatrix.elements[5] * 0.5;
       }
