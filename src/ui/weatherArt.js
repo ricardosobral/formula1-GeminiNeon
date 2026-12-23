@@ -15,7 +15,24 @@ const SKY = (id, stops) => `
     .map(([at, colour]) => `<stop offset="${at}" stop-color="${colour}"/>`).join('')}</linearGradient></defs>
   <rect width="96" height="20" fill="url(#${id})"/>`;
 
+// Progressively darker cloud, longer streaks and denser spray across the straight.
+function rainScene(id, sky, horizon, cloud, count, length) {
+  const streaks = Array.from({ length: count }, (_, i) => {
+    const x = (i + 0.5) * 96 / count;
+    return `M${x} ${i % 2 ? 13 : 10}l${-length / 2} ${length}`;
+  }).join('');
+  return `
+    ${SKY(id, [[0, sky], [1, horizon]])}
+    <path fill="${cloud}" d="M0 9V0h96v10q-9 2-14-3-8 5-16 0-7 5-14 1-9 5-17-1-7 4-13 0Q12 12 0 9Z"/>
+    ${ROAD('#42576b', '#c6eeff', '#21494c')}
+    <path d="${streaks}" stroke="#daf7ff" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M24 23h9m32 2h10m-36 1h5m7-3h3" stroke="#a4dcf9" opacity=".7"/>`;
+}
+
 const SCENES = {
+  lightRain: id => rainScene(id, '#5686a6', '#90bcc6', '#c4d8e4', 6, 3),
+  rain: id => rainScene(id, '#324572', '#567ea5', '#8197b6', 12, 6),
+  heavyRain: id => rainScene(id, '#11182e', '#354967', '#465674', 24, 10),
   // High sun in a clear blue sky, two small clouds
   afternoon: (id) => `
     ${SKY(id, [[0, '#1f6fd0'], [1, '#a9d6f7']])}

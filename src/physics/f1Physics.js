@@ -1,3 +1,4 @@
+import { rainAmount, waterAt, wetRubber } from '../track/rain.js';
 import { CarDamage } from '../car/damage.js';
 import { SURFACE, wrapS, seatOnWheels } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
@@ -13,6 +14,8 @@ export const COMPOUNDS = {
   soft:   { id: 'soft',   label: 'C5 SOFT', peakMu: 2.08, peakAlpha: 0.102, peakKappa: 0.095, falloffE: 0.28, optTemp: 98,  wearRate: 1.00, color: '#ff2e3a' },
   medium: { id: 'medium', label: 'C4 MED',  peakMu: 1.97, peakAlpha: 0.108, peakKappa: 0.102, falloffE: 0.24, optTemp: 94,  wearRate: 0.63, color: '#ffd000' },
   hard:   { id: 'hard',   label: 'C3 HARD', peakMu: 1.87, peakAlpha: 0.115, peakKappa: 0.110, falloffE: 0.20, optTemp: 90,  wearRate: 0.45, color: '#f1f5f9' },
+  intermediate: { id: 'intermediate', label: 'INTER', peakMu: 1.74, peakAlpha: 0.118, peakKappa: 0.115, falloffE: 0.22, optTemp: 75, wearRate: 0.82, color: '#22c55e', drainage: 42, minWater: 0.28 },
+  wet: { id: 'wet', label: 'WET', peakMu: 1.54, peakAlpha: 0.128, peakKappa: 0.125, falloffE: 0.19, optTemp: 65, wearRate: 0.73, color: '#278aff', drainage: 62, minWater: 0.72 },
 };
 
 // 8-speed F1 seamless-shift gearbox tuned for Interlagos (322 km/h base, 342 km/h DRS+ERS)
@@ -48,6 +51,35 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function ramp(t) {
+  t = clamp(t, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// Water pressure rises with speed squared. Grooves raise the onset speed (m/s
+// at full depth); worn tread loses drainage. Use ground speed, even under lockup.
+function wetGrip(w, surf, compound, water, speed, dt) {
+  // A lightly loaded inside wheel rides up first. Keep the influence small:
+  // a loaded tyre also grows its footprint, so pressure isn't proportional to Fz.
+  const pressure = 1 + 0.10 * clamp(w.fz / 4200 - 1, -1, 1);
+  const onset = (compound.drainage || 23) * (1 - 0.16 * w.wear) * pressure;
+  const lift = ramp((speed * Math.sqrt(water) - onset) / 36);
+  // The wedge builds quickly but takes a few metres to drain after a pool.
+  const tau = lift > w.aquaplaning ? 0.018 : 0.095;
+  w.aquaplaning += (lift - w.aquaplaning) * (1 - Math.exp(-dt / tau));
+  const film = ramp(water / 0.43);
+  let grip;
+  if (compound.id === 'wet') grip = 1 - 0.09 * water;
+  else if (compound.id === 'intermediate') grip = 1 - 0.12 * water - 0.24 * ramp((water - 0.60) / 0.24);
+  else grip = 1 - 0.44 * film - 0.28 * water;
+
+  // White edge stripes are centred at
+  // 0.953 * half-width (asphalt UV 0.0235); blend across the contact patch.
+  const stripe = Math.abs(Math.abs(surf.lat) - 0.953 * surf.sample.hw);
+  const paint = surf.surface === SURFACE.KERB ? 1 : 1 - ramp(stripe / 0.30);
+  return grip * (1 - 0.32 * paint * film) * (1 - 0.68 * w.aquaplaning);
+}
+
 // One dial for how much the body leans under braking, power and cornering (1 = as tuned; 0.65 was tried and felt too little).
 const BODY_LEAN = 1.0;
 const BODY_PITCH_PIVOT_Z = 0.9;  // metres ahead of the car's centre: the point the body pitches about under load
@@ -75,6 +107,7 @@ export function bodyRollForAccel(ay) {
 export class F1Physics {
   constructor(track) {
     this.track = track;
+    this.setWeather('dry');
     this._applyTrackDrive();
 
     // 2025/2026 Ground-Effect F1 Physical Parameters
@@ -93,7 +126,7 @@ export class F1Physics {
     // Live tunable car setup (user-validated Interlagos F1 baseline!)
     this.setup = {
       handling: 'simfun',   // 'simfun' | 'pro'
-      compound: 'soft',     // 'soft' | 'medium' | 'hard'
+      compound: 'soft',     // key in COMPOUNDS
       frontWingPct: 45,     // 36..52% aero balance (higher = sharper turn-in / more oversteer)
       brakeBiasPct: 58,     // 50..64% front brake torque bias (keeps fronts locking before rears!)
       arbFrontPct: 54,      // 35..65% roll stiffness front share (higher = more stable rear)
@@ -129,6 +162,11 @@ export class F1Physics {
     this.powerMul = d.power ?? 1;
     this.downforceMul = d.downforce ?? 1;
     this.gripMul = d.grip ?? 1; // how much the surface itself holds (tyres on this circuit's asphalt)
+  }
+
+  setWeather(key) {
+    this.weather = key;
+    this.rain = rainAmount(key);
   }
 
   setTrack(newTrack) {
@@ -317,7 +355,8 @@ export class F1Physics {
       w.bumpY = 0;
       w.rub = 0;
       w.surface = SURFACE.ASPHALT;
-      w.temp = 93;
+      w.aquaplaning = 0;
+      w.temp = COMPOUNDS[this.setup.compound]?.drainage ? COMPOUNDS[this.setup.compound].optTemp : 93;
       w.brakeTemp = 200;
     }
     this._updateWheelWorldPositions();
@@ -327,6 +366,7 @@ export class F1Physics {
   resetTires(tempC = 92) {
     for (const w of this.wheels) {
       w.wear = 0;
+      w.aquaplaning = 0;
       w.temp = tempC;
       w.lockup = 0;
       w.wheelspin = 0;
@@ -1065,14 +1105,24 @@ export class F1Physics {
       // Gentle F1 slick load sensitivity so high aero downforce genuinely glues the car to the track!
       const fzNom = 4200;
       const loadSens = Math.pow(Math.max(450, w.fz) / fzNom, -0.062);
-      // Planted rear mechanical grip margin with a subtle nudge toward progressive low-speed slides (preserves rock-solid high-speed stability!)
-      const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 : 1.076;
+      const offset = this.rain ? surf.lat - surf.sample.racingLine : 0;
+      const water = this.rain ? waterAt(this.rain, surf.s, offset, this.track.id) : 0;
+      const wetness = water > 0 ? ramp(water / 0.75) : 0;
+      let roadGrip = surf.grip;
+      if (water > 0 && (surf.surface === SURFACE.RACING_LINE || surf.surface === SURFACE.ASPHALT)) {
+        // Replace both the discrete dry line and its abrupt last metre of marbles.
+        const edge = ramp((Math.abs(surf.lat) - surf.sample.hw + 1.3) / 0.6);
+        roadGrip = wetRubber(offset, water) * (1 - 0.04 * edge);
+      }
+      const axleTuning = w.isFront ? 1.0 : isPro ? 1.055 - 0.035 * wetness : 1.076 - 0.018 * wetness;
       const wearFactor = this._tireWearGripFactor(w.wear);
       const launchBonus = !w.isFront && this.launchQualityTimer > 0 && this.launchMuMod !== 0 && this.speed < 52
         ? clamp(1 + this.launchMuMod * Math.min(1, this.launchQualityTimer / 1.0), 0.52, 1.18)
         : 1.0;
       const flickMuScale = !w.isFront && this.flickSpinActive ? 0.44 : 1.0;
-      const mu = compound.peakMu * this.gripMul * surf.grip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
+      let mu = compound.peakMu * this.gripMul * roadGrip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
+      if (water > 0) mu *= wetGrip(w, surf, compound, water, this.speed, dt);
+      else w.aquaplaning = 0;
       if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
@@ -1095,6 +1145,14 @@ export class F1Physics {
         const lowSpeedDamp = clamp(this.speed / 1.4, 0.25, 1);
         fxTire = (uLong / uCombined) * mag;
         fyTire = -(uLat / uCombined) * mag * lowSpeedDamp;
+        if (wetness > 0) {
+          // Beyond peak combined slip, shed grip progressively. Braking also
+          // consumes lateral reserve; easing off recovers steering before lockup.
+          const slide = wetness * ramp((uCombined - 1) / 1.6) * (isPro ? 0.095 : 0.05);
+          const trail = wetness * ramp(-uLong / 1.2) * (isPro ? 0.13 : 0.075);
+          fxTire *= 1 - slide;
+          fyTire *= (1 - slide) * (1 - trail);
+        }
       }
 
       // Rolling resistance (huge in Interlagos gravel traps!)
@@ -1173,9 +1231,14 @@ export class F1Physics {
       // Tire & Brake thermal physics (worn rubber & dirty air gently raise running temperature!)
       const frictionPower = (Math.abs(w.alpha) * Math.abs(fyTire) + Math.abs(w.kappa) * Math.abs(fxTire)) * Math.min(Math.max(this.speed, Math.abs(vWheel - vxTire)), 75);
       const spinHeatFlash = !w.isFront ? w.wheelspin * 4.8 : 0;
-      const heatIn = (frictionPower * 0.000018 + spinHeatFlash) * (1 + 0.16 * (w.wear || 0));
+      let heatIn = (frictionPower * 0.000018 + spinHeatFlash) * (1 + 0.16 * (w.wear || 0));
       const wakeCoolFactor = 1 - 0.11 * this.slipstream;
-      const coolOut = (w.temp - 28) * (0.012 + this.speed * 0.00045) * wakeCoolFactor;
+      // Tread blocks flex and scrub on dry asphalt. Spray carries heat away;
+      // deeper grooves need more water to keep the rubber in its window.
+      const dryTread = compound.minWater ? clamp(1 - water / compound.minWater, 0, 1) : 0;
+      if (compound.minWater) heatIn += Math.min(this.speed / 55, 1.4) * (2 + 4 * dryTread);
+      let coolOut = (w.temp - 28) * (0.012 + this.speed * 0.00045) * wakeCoolFactor;
+      if (water > 0) coolOut += water * (w.temp - 20) * (0.006 + this.speed * 0.00048);
       w.temp = clamp(w.temp + (heatIn - coolOut) * dt, 35, 138);
 
       // Active Per-Wheel Tire Wear & Abrasion (0 = 100% fresh, 1 = 0% carcass)
@@ -1193,7 +1256,7 @@ export class F1Physics {
         const spinExcess = !w.isFront ? clamp((w.wheelspin - 0.16) / 0.84, 0, 1) : 0;
         const lockExcess = clamp((w.lockup - 0.12) / 0.88, 0, 1);
         const abuseWear = Math.pow(lockExcess, 1.45) * 0.0038 + Math.pow(spinExcess, 1.45) * 0.0034 + latSlipExcess * 0.0007;
-        const dWear = (workWear + baseRollWear + abuseWear) * compound.wearRate * surfAbrasion * overheatMult * wearRateSetting * dt;
+        const dWear = (workWear + baseRollWear + abuseWear) * compound.wearRate * surfAbrasion * overheatMult * wearRateSetting * dt * (1 + 3 * dryTread);
         w.wear = clamp((w.wear || 0) + dWear, 0, 1);
       }
 

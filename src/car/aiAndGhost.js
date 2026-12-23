@@ -1,3 +1,5 @@
+import { resetWetDriver, stepWetDriver } from './wetRacecraft.js';
+import { rainAmount, recommendedTyre, waterAt, wetRubber } from '../track/rain.js';
 import { CarDamage } from './damage.js';
 import { F1CarModel } from './carModel.js';
 import { wrapS, SOFT_GROUND } from '../track/trackSpline.js';
@@ -106,6 +108,8 @@ export class AIRivalManager {
     this.track = track;
     this.scene = scene;
     this.visible = true;
+    this.rain = 0;
+    this.rainCompound = null;
     this.difficulty = 'club'; // balanced competitive default (~1:16-1:19 Interlagos laps!)
 
     // 9 diverse F1 rival cars (10-car field with player!) with broadcast 3-letter codes & team names
@@ -125,11 +129,7 @@ export class AIRivalManager {
     // Precompute racing-line curvature & per-difficulty physics-matched speed profiles
     // so every difficulty preserves authentic F1 braking boards & straight-line aero/power behavior!
     this.lineCurv = this._computeRacingLineCurvature();
-    this.speedTables = {};
-    for (const key of Object.keys(AI_DIFFICULTY)) {
-      this.speedTables[key] = this._computeRealisticSpeedProfile(AI_DIFFICULTY[key]);
-    }
-    this.speedTable = this.speedTables[this.difficulty];
+    this._rebuildSpeedTables();
 
     const initPitCfg = resolvePitConfig(track);
     const initBoxes = initPitCfg.aiBoxS || [4184, 4202, 4220, 4238, 4282, 4300, 14, 34, 54];
@@ -206,6 +206,39 @@ export class AIRivalManager {
     this.onPitEvent = null;
   }
 
+  /** Static session weather. Never change a network driver's chosen tyres. */
+  setWeather(key) {
+    const amount = rainAmount(key);
+    if (amount === this.rain) return;
+    this.rain = amount;
+    this.rainCompound = recommendedTyre(key);
+    this._rebuildSpeedTables();
+    this.cars.forEach((c, i) => {
+      if (c.netControlled || c.isRemote) return;
+      resetWetDriver(c, i);
+      this._fitStartingTyres(c, i);
+    });
+  }
+
+  _fitStartingTyres(c, i) {
+    const strategy = this.raceTotalLaps >= 28 ? AI_STRATEGIES_36L : AI_STRATEGIES_18L;
+    const scheduled = Number.isFinite(this.raceTargetDist) && this.raceTotalLaps >= MANDATORY_PIT_MIN_LAPS;
+    const stint = scheduled ? strategy[i % strategy.length] : null;
+    c.compound = this.rainCompound || stint?.start || this.defaultSpecs[i]?.compound || 'medium';
+    c.model.setCompound(c.compound);
+    c.usedCompounds = [c.compound];
+    c.plannedNextCompound = stint ? this.rainCompound || stint.next : null;
+    return stint;
+  }
+
+  _rebuildSpeedTables() {
+    this.speedTables = {};
+    for (const key of Object.keys(AI_DIFFICULTY)) {
+      this.speedTables[key] = this._computeRealisticSpeedProfile(AI_DIFFICULTY[key]);
+    }
+    this.speedTable = this.speedTables[this.difficulty] || this.speedTables.club;
+  }
+
   /** Arrange all 9 AI cars into authentic staggered F1 starting grid boxes around the player's grid slot (0=P1 .. 9=P10) */
   /** `order` (after qualifying): for each grid box, which of our cars stands there. */
   setupStandingGrid(playerSlot = 4, totalLaps = 5, order = null) {
@@ -216,8 +249,6 @@ export class AIRivalManager {
     this.raceClock = 0;
     this.setVisible(true);
 
-    const mandatoryPit = totalLaps >= MANDATORY_PIT_MIN_LAPS;
-    const stratTable = totalLaps >= 28 ? AI_STRATEGIES_36L : AI_STRATEGIES_18L;
     const refLaps = totalLaps >= 28 ? 36 : 18;
 
     let aiIdx = 0;
@@ -225,35 +256,27 @@ export class AIRivalManager {
       if (slot === clampedPlayer) continue;
       const carIdx = order ? order[slot] : aiIdx;
       const c = this.cars[carIdx];
+      resetWetDriver(c, carIdx);
       aiIdx++;
       const backDist = 14 + slot * 8.0; // exact match with painted staggered white grid boxes!
       const gs = wrapS(total - backDist, total);
       const sp = this.track.sampleSmoothAtS(gs);
       const gridLat = slot % 2 === 0 ? -2.2 : 2.2;
 
-      // Reset & assign stint tire strategy (mandatory 1-stop >= 2 compounds on 18L / 36L races!)
+      // Retain the scheduled stop in rain, fitting a fresh set of the same tread.
       c.pitPhase = 'none';
       c.inPit = false;
       c.pitLat = 0;
       c.pitServiceTimer = 0;
       c.pitStops = 0;
       c.tireWear = 0;
-      if (mandatoryPit) {
-        const st = stratTable[carIdx % stratTable.length];
-        c.compound = st.start;
-        c.model.setCompound(st.start);
-        c.usedCompounds = [st.start];
-        c.plannedNextCompound = st.next;
+      const st = this._fitStartingTyres(c, carIdx);
+      if (st) {
         c.pitServiceDur = st.dur;
         const scaledLap = Math.round(st.pitLap * (totalLaps / refLaps));
         c.plannedPitLap = Math.max(2, Math.min(totalLaps - 2, scaledLap));
       } else {
-        const defComp = this.defaultSpecs[carIdx]?.compound || 'medium';
-        c.compound = defComp;
-        c.model.setCompound(defComp);
-        c.usedCompounds = [defComp];
         c.plannedPitLap = null;
-        c.plannedNextCompound = null;
         c.pitServiceDur = 2.55;
       }
 
@@ -327,11 +350,7 @@ export class AIRivalManager {
   setTrack(newTrack) {
     this.track = newTrack;
     this.lineCurv = this._computeRacingLineCurvature();
-    this.speedTables = {};
-    for (const key of Object.keys(AI_DIFFICULTY)) {
-      this.speedTables[key] = this._computeRealisticSpeedProfile(AI_DIFFICULTY[key]);
-    }
-    this.speedTable = this.speedTables[this.difficulty] || this.speedTables.club;
+    this._rebuildSpeedTables();
     const pitCfg = resolvePitConfig(newTrack);
     const boxes = pitCfg.aiBoxS || [0];
     this.cars.forEach((c, idx) => {
@@ -401,6 +420,7 @@ export class AIRivalManager {
     this.raceClock = 0;
     this.cars.forEach((c, i) => {
       const spSpec = this.defaultSpecs[i];
+      resetWetDriver(c, i);
       c.s = wrapS((spSpec.s / 4306.03) * total, total);
       const startIdx = Math.floor((c.s / total) * this.track.count) % this.track.count;
       c.speed = this.speedTable[startIdx] * c.relPace;
@@ -440,10 +460,7 @@ export class AIRivalManager {
       c.pitStops = 0;
       c.tireWear = 0;
       c.plannedPitLap = null;
-      c.plannedNextCompound = null;
-      c.compound = spSpec.compound;
-      c.usedCompounds = [spSpec.compound];
-      c.model.setCompound(spSpec.compound);
+      this._fitStartingTyres(c, i);
     });
   }
 
@@ -486,7 +503,7 @@ export class AIRivalManager {
         if (c.repairTime) c.damage.repair();
         c.repairTime = 0;
         const prevComp = c.compound || 'soft';
-        const nextComp = c.plannedNextCompound || (prevComp === 'soft' ? 'hard' : 'medium');
+        const nextComp = this.rainCompound || c.plannedNextCompound || (prevComp === 'soft' ? 'hard' : 'medium');
         c.compound = nextComp;
         c.model.setCompound(nextComp);
         c.tireWear = 0;
@@ -510,6 +527,7 @@ export class AIRivalManager {
     } else if (c.pitPhase === 'exit') {
       const tgt = getPitExitTarget(this.track, c.s, c.pitBoxS);
       speedRate = tgt.underLimiter ? 14.5 : (tgt.targetSpeed > c.speed ? 11.8 : 14.0);
+      if (tgt.targetSpeed > c.speed) speedRate *= this._rainGrip(c.s, c.avoidOffset);
       c.speed += Math.sign(tgt.targetSpeed - c.speed) * Math.min(Math.abs(tgt.targetSpeed - c.speed), speedRate * dt);
       const ds = Math.max(0, c.speed * dt);
       c.s = wrapS(c.s + ds, total);
@@ -590,7 +608,8 @@ export class AIRivalManager {
       c.livery = sp.livery;
       c.model.root.visible = true;
       c.model.setLivery(sp.livery);
-      c.model.setCompound(sp.compound);
+      c.compound = this.rainCompound || sp.compound;
+      c.model.setCompound(c.compound);
     });
   }
 
@@ -667,15 +686,28 @@ export class AIRivalManager {
     return Math.max(15.0 * trackBrake, brakeG * AI_G + AI_G * slope);
   }
 
+  // Reduced tyre force in all three passes, then at the car's actual offset in stepPhysics.
+  _rainGrip(s, offset, film) {
+    if (!this.rain) return 1;
+    // Approximate peak mu relative to a medium, then wet rubber and standing water.
+    // Keep the tread penalty in Monaco's tunnel even when the surface dries out.
+    const tyre = this.rainCompound === 'wet' ? 0.78 : 0.88;
+    const water = film ?? waterAt(this.rain, s, offset, this.track.id);
+    return tyre * (1 - 0.15 * smoothstep(0, 0.43, water) - 0.18 * water);
+  }
+
   _computeRealisticSpeedProfile(cfg = AI_DIFFICULTY.club) {
     const n = this.track.count;
     const stepLen = this.track.totalLength / n;
     const vTable = new Float64Array(n);
 
     // 1. Speed-dependent aero lateral grip limit (same Cl*A = 6.18 m² ground-effect curve as player!)
-    const muLat = AI_BASE_MU * cfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1);
+    const grip = new Float64Array(n);
+    const baseMu = AI_BASE_MU * cfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1);
 
     for (let i = 0; i < n; i++) {
+      grip[i] = this._rainGrip(this.track.sValues[i], 0);
+      const muLat = baseMu * grip[i];
       const absK = Math.max(0.00035, Math.abs(this.lineCurv[i]));
       // Solve m * v^2 * k = mu * (m*g + 0.5*rho*clA*v^2)
       const denom = AI_MASS * absK - 0.5 * muLat * AI_RHO * this._clA();
@@ -693,9 +725,9 @@ export class AIRivalManager {
         const v = Math.max(11, vTable[i]);
         const slope = this.track.tangents[i].y;
         const drsOpen = this.track.isInDrsZone(this.track.sValues[i]) && v > 54;
-        const longAvail = this._calcCornerLongAvail(v, Math.abs(this.lineCurv[i]), muLat, this.track.points[i].bank);
+        const longAvail = this._calcCornerLongAvail(v, Math.abs(this.lineCurv[i]), baseMu * grip[i], this.track.points[i].bank);
         const exitPowerW = cfg.powerW * (0.78 + 0.22 * longAvail);
-        const aMax = this._calcNetAccel(v, slope, drsOpen, exitPowerW, 1.26 * longAvail);
+        const aMax = this._calcNetAccel(v, slope, drsOpen, exitPowerW, 1.26 * longAvail * grip[i]);
         const vNextMax = Math.sqrt(v * v + 2 * aMax * stepLen);
         if (vTable[nextI] > vNextMax) vTable[nextI] = vNextMax;
       }
@@ -706,7 +738,7 @@ export class AIRivalManager {
       for (let i = n - 1; i >= 0; i--) {
         const nextV = vTable[(i + 1) % n];
         const slope = this.track.tangents[i].y;
-        const decel = this._calcBrakeDecel(nextV, slope, cfg.brakeScale);
+        const decel = this._calcBrakeDecel(nextV, slope, cfg.brakeScale) * grip[i];
         const maxEntry = Math.sqrt(nextV * nextV + 2 * decel * stepLen);
         if (vTable[i] > maxEntry) vTable[i] = maxEntry;
       }
@@ -928,6 +960,7 @@ export class AIRivalManager {
         const aiLap = Math.floor(Math.max(0, c.raceDist) / total) + 1;
         const planned = c.plannedPitLap !== null && c.pitStops === 0 && aiLap >= c.plannedPitLap;
         if (planned || this._worthRepairing(c, total)) {
+          if (c.wetDriver) c.wetDriver.remaining = 0;
           c.pitPhase = 'entry';
           c.inPit = true;
           c.pitLat = spPre.racingLine + c.avoidOffset;
@@ -978,9 +1011,11 @@ export class AIRivalManager {
       // Nearest car ahead / behind along the lap (for 2026 Overtake Mode eligibility and defensive Boost)
       let ersGapAhead = Infinity;
       let ersGapBehind = Infinity;
+      let alongside = false;
       const applyFollowLimit = (aheadS, aheadLat, aheadSpeed) => {
         let dsAhead = aheadS - c.s;
         if (dsAhead < 0) dsAhead += total;
+        if (dsAhead <= 0.4) alongside = true;
         if (dsAhead > 0.4 && dsAhead < 120 && dsAhead < ersGapAhead) ersGapAhead = dsAhead;
         if (dsAhead > total - 120 && total - dsAhead < ersGapBehind) ersGapBehind = total - dsAhead;
         if (dsAhead <= 0.4 || dsAhead >= 56) return;
@@ -1280,6 +1315,13 @@ export class AIRivalManager {
         c.stuckTimer = 0;
       }
 
+      const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
+      const wet = this.rain && c.wetDriver && !c.isRemote && !c.finished && c.raceDist - c.startRaceDist > 225 &&
+        c.recoveryPhase === 'none' && c.contactThrottleHold <= 0 &&
+        Math.abs(c.spinAngle) < 0.06 && Math.abs(c.latKnockVel) < 0.12
+        ? stepWetDriver(c, this.track, this.rain, spPre, dt, curvNow, isBrakingSlope, aiSlipstream, alongside ? 0 : ersGapAhead, ersGapBehind)
+        : null;
+      if (!wet && c.wetDriver?.remaining) c.wetDriver.remaining = 0;
       if (recoveryMovedManually) {
         // Position, raceDist, spin & rearSpin already integrated along actual nose/rear vector above!
       } else if (c.launchElapsed < c.launchDelay) {
@@ -1297,8 +1339,15 @@ export class AIRivalManager {
         const launchErsFade = (launchT > 0.65 && launchT < 7.8 && c.speed > 18)
           ? smoothstep(0.65, 1.35, launchT) * (1 - smoothstep(6.2, 7.8, launchT))
           : 0;
-        const curvAbsNow = Math.abs(this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac);
-        const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1), spPre.bank);
+        let grip = this._rainGrip(c.s, c.avoidOffset, wet?.water);
+        if (wet) {
+          // Speed tables already include the wet centre line. Charge only the difference.
+          const water = wet.water;
+          grip *= wetRubber(c.avoidOffset, water) / wetRubber(0, water);
+          if (!followBraking) targetV *= 1 - water * (0.014 * (0.55 - wet.skill) + 0.02 * aiSlipstream);
+        }
+        const curvAbsNow = Math.abs(curvNow);
+        const longAvail = this._calcCornerLongAvail(c.speed, curvAbsNow, AI_BASE_MU * diffCfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1) * grip, spPre.bank);
         const exitThrottleRamp = 0.78 + 0.22 * longAvail;
         let driverPowerW =
           diffCfg.powerW * (0.96 + (c.relPace - 0.945) * 0.9) * exitThrottleRamp +
@@ -1349,12 +1398,14 @@ export class AIRivalManager {
           // never more than ~4 km/h beyond this difficulty's top-speed ceiling
           targetV = Math.min(targetV + c.ersBonusV, Math.max(targetV, diffCfg.vCap + 1.1));
         }
+        if (wet?.loss) targetV *= 1 - wet.loss;
         const launchG = diffCfg.launchTractionG ?? 1.18;
         const baseTractionG = launchT < 4.0
           ? launchG + (1.26 - launchG) * smoothstep(2.6, 4.0, launchT)
           : 1.26;
-        const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail;
+        const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail * grip;
         let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
+        if (wet?.loss && maxAccel > 0) maxAccel *= 1 - 5 * wet.loss;
         const inRollout = c.recoveryPhase === 'rollout' && Math.abs(c.spinAngle) < 0.72;
         if (c.contactThrottleHold > 0 || (!inRollout && slipSin > 0.24)) {
           // Lift throttle while recovering from contact or skidding sideways — NEVER block 1st-gear 'rollout' drive-out!
@@ -1365,7 +1416,7 @@ export class AIRivalManager {
         maxAccel *= 1 - (1 - hurt.power) * 1.15; // less power at the same drag
         // Full emergency braking headroom when avoiding a slower car right ahead
         const brakeMult = followBraking ? 1.14 : 1.04;
-        const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult) * hurt.brakePace;
+        const maxBrake = this._calcBrakeDecel(c.speed, spPre.fy, diffCfg.brakeScale * brakeMult) * hurt.brakePace * grip;
         // Grass and sand hold rivals back just as they do the player
         const soft = this._softGroundAt(c.s, myLatPre, spPre.hw);
         if (soft) {
@@ -1515,7 +1566,10 @@ export class AIRivalManager {
           }
         }
       }
-      if (!passingActive) c.lastPassDir = 0;
+      if (!passingActive) {
+        c.lastPassDir = 0;
+        if (wet && !blockedBySlowObstacle) desiredAvoid = wet.offset;
+      }
       void nearestSlowLat;
 
       // Keep target line inside asphalt safeEdge (never teleporting off-track cars back inside!)
@@ -1631,12 +1685,15 @@ export class AIRivalManager {
         c.yaw = c.pathYaw + (c.spinAngle || 0);
       }
 
-      const curvNow = this.lineCurv[i0] * (1 - frac) + this.lineCurv[i1] * frac;
       c.steerTarget = recoverySteerTarget !== null
         ? recoverySteerTarget
         : Math.abs(c.spinAngle || 0) > 0.08
           ? Math.max(-0.42, Math.min(0.42, -c.spinAngle * 0.65))
           : Math.max(-0.34, Math.min(0.34, curvNow * 4.4));
+      if (wet?.yaw) {
+        c.yaw += wet.yaw;
+        c.steerTarget = Math.max(-0.36, Math.min(0.36, c.steerTarget + wet.yaw * 1.65));
+      }
       c.drsOpen = drsOpenNow;
       c.brakingVisual = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;
       const heavyDecel = Math.max(0, decelNow - 9.0);
@@ -1703,7 +1760,9 @@ export class AIRivalManager {
       if (c.pitRainLight !== null && c.pitRainLight !== undefined) {
         c.model.rainLightMat.emissiveIntensity = c.pitRainLight;
       } else {
-        c.model.rainLightMat.emissiveIntensity = c.brakingVisual && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
+        c.model.rainLightMat.emissiveIntensity = this.rain
+          ? (Math.sin(timeSec*18 + (c.gridSlot || 0)) > 0 ? 5 : 1.6)
+          : c.brakingVisual && Math.sin(timeSec * 22) > 0 ? 3.2 : 0.7;
       }
     }
   }

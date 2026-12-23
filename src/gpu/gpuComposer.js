@@ -1,4 +1,5 @@
-import { DepthTexture, HalfFloatType, PostProcessing, RenderTarget, Vector2, Vector4 } from 'three/webgpu';
+import { wetBounce } from './wetReflections.js';
+import { DataTexture, DepthTexture, HalfFloatType, LinearFilter, PostProcessing, RenderTarget, Vector2, Vector4 } from 'three/webgpu';
 import { Fn, If, exp, mix, perspectiveDepthToViewZ, renderOutput, screenCoordinate, smoothstep, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import BloomNode from 'three/addons/tsl/display/BloomNode.js';
 
@@ -104,11 +105,23 @@ function grade(sceneColor, glow, depth, u) {
           rgb.assign(mix(rgb,tap(p.add(vec2(offset.div(u.uSceneSize.x),0))),weight));
         });
       });
+      wetBounce(rgb,p,depth,tap,u);
       If(u.uQuality.greaterThan(0.5), () => contactShade(rgb, p, depth, u));
     });
     If(u.uBloomOn.greaterThan(0), () => {
       const bloom = glow.sample(p).level(0);
       rgb.addAssign(bloom.rgb.mul(bloom.a));
+    });
+
+    // Top-left UVs for both the normal field and the scene in WebGPU.
+    If(u.uLens.x.greaterThan(0), () => {
+      const bead = u.tLens.sample(p).level(0).toVar();
+      If(bead.a.greaterThan(0.01), () => {
+        const n = bead.rg.mul(2).sub(bead.a).toVar();
+        const bent = tap(p.sub(n.mul(u.uLens)));
+        const shade = n.dot(n).mul(-0.52).add(0.94);
+        rgb.assign(mix(rgb, bent.mul(shade), bead.a).add(vec3(0.86,0.95,1).mul(bead.b)));
+      });
     });
 
     // Resolve the optical taps in HDR, then pay for ACES and sRGB only once.
@@ -149,8 +162,14 @@ export function createGpuComposer(renderer, scene, camera) {
   resize();
   const sceneColor = texture(target.texture);
   const bloom = new BroadcastBloom(vec4(sceneColor.rgb.clamp(0, 48), 1), 0.16, 0.26, 1.32);
+  // A valid binding is required even when the lens branch is inactive.
+  const dryLens = new DataTexture(new Uint8Array(4), 1, 1);
+  dryLens.minFilter = dryLens.magFilter = LinearFilter;
+  dryLens.needsUpdate = true;
   const uniforms = {
+    tLens: texture(dryLens), uLens: uniform(new Vector2(0, 0)),
     uBloomOn: uniform(1), uFast: uniform(0, 'float'), uSpeedNorm: uniform(0),
+    uRain: uniform(0), uRoadPlane: uniform(new Vector4()),
     uWake: uniform(new Vector4()),
     uDetail: uniform(1, 'float'), uQuality: uniform(0, 'float'), uSceneSize: uniform(new Vector2()),
     uClip: uniform(new Vector2(camera.near, camera.far)), uFocalPixels: uniform(1),
@@ -184,7 +203,12 @@ export function createGpuComposer(renderer, scene, camera) {
       }
       post.render();
     },
-    dispose() { target.dispose(); bloom.dispose(); },
+    dispose() {
+      target.dispose();
+      bloom.dispose();
+      if (uniforms.tLens.value !== dryLens) uniforms.tLens.value.dispose();
+      dryLens.dispose();
+    },
   };
   return { composer, gradePass: { uniforms }, bloomPass };
 }

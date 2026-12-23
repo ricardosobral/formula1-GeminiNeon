@@ -420,7 +420,7 @@ export class VFXSystem {
       const churn = clamp01((phys.speed - 5) / 32) * (0.68 + 0.32 * load);
       this._mark(w, this.prevWheel[i], rgtX, rgtZ, offRoad ? churn * 0.36 : rubber, offRoad, response);
 
-      if (emitSmoke) {
+      if (emitSmoke && !phys.rain) {
         const outSign = w.lz < 0 ? -1 : 1; // -1 = left side (-rgt), +1 = right side (+rgt)
         const sx = w.worldX - fwdX * 0.34 + rgtX * (outSign * 0.22);
         const sz = w.worldZ - fwdZ * 0.34 + rgtZ * (outSign * 0.22);
@@ -492,7 +492,7 @@ export class VFXSystem {
     }
 
     // Emit billowing rear burnout smoke & curved dark doughnut skidmarks for AI rivals executing 180° flick-spins or hard skids!
-    if (aiCars && aiCars.visible && aiCars.cars) {
+    if (!phys.rain && aiCars && aiCars.visible && aiCars.cars) {
       for (let ci = 0; ci < aiCars.cars.length; ci++) {
         const c = aiCars.cars[ci];
         if (!c) continue;
@@ -523,7 +523,7 @@ export class VFXSystem {
           } else {
             c._prevSkid[rIdx] = curPt;
           }
-          if (emitSmoke) {
+          if (emitSmoke && !phys.rain) {
             const puffs = c.flickSpinActive ? 2 : 1;
             for (let pf = 0; pf < puffs; pf++) {
               this._spawnSmoke(

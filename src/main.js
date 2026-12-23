@@ -1,3 +1,7 @@
+import { wetPlane, wetShader } from './scene/wetReflections.js';
+import { rainAmount, rainTyre, recommendedTyre, shelter } from './track/rain.js';
+import { RainEffects } from './scene/rain.js';
+import { VisorRain } from './ui/visorRain.js';
 import { projectExhaust } from './scene/exhaustWake.js';
 import { updateCockpitMotion } from './car/cockpitMotion.js';
 import { setupSceneDepth, enableSceneDepth, contactShader } from './scene/contactShade.js';
@@ -19,10 +23,13 @@ const BroadcastGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
     tBloom: { value: null },
+    tLens: { value: null }, uLens: { value: new THREE.Vector2() },
     uBloomOn: { value: 1.0 },
     uFast: { value: false },
     uDetail: { value: 1.0 },
     uSpeedNorm: { value: 0.0 },
+    uRain: { value: 0 },
+    uRoadPlane: { value: new THREE.Vector4() },
     uWake: { value: new THREE.Vector4() },
     uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVis: { value: 0.0 },
@@ -40,6 +47,7 @@ const BroadcastGradeShader = {
   fragmentShader: /* glsl */ `
     ${contactShader}
     uniform sampler2D tDiffuse;
+    ${wetShader}
     uniform float uSpeedNorm;
     uniform float uTime;
     uniform vec4 uWake;
@@ -49,6 +57,8 @@ const BroadcastGradeShader = {
     uniform float uTunnelExit;
     uniform float uDetail;
     uniform sampler2D tBloom;
+    uniform sampler2D tLens;
+    uniform vec2 uLens;
     uniform float uBloomOn;
     uniform bool uFast;
     varying vec2 vUv;
@@ -115,11 +125,21 @@ const BroadcastGradeShader = {
           c = mix(c,tap(vUv+vec2(offset/dims.x,0.0)),uWake.w*(1.0-r)*smoothstep(-0.4,0.0,z-uWake.z));
         }
       }
+      if (uRain > 0.0) c = wetBounce(c, vUv);
       if (uDetail > 1.5) c *= contactLight(vUv);
       // Composite bloom and transform HDR to display space just once.
       if (uBloomOn > 0.0) {
         vec4 glow = textureLod(tBloom, vUv, 0.0);
         c += glow.rgb * glow.a * uBloomOn;
+      }
+      // The lens data starts at top left, unlike the WebGL scene target.
+      if (uLens.x > 0.0) {
+        vec4 bead = textureLod(tLens, vec2(vUv.x, 1.0 - vUv.y), 0.0);
+        if (bead.a > 0.01) {
+          vec2 n = bead.rg * 2.0 - bead.a;
+          vec3 bent = tap(vUv - n * vec2(uLens.x, -uLens.y));
+          c = mix(c, bent * (0.94 - 0.52 * dot(n,n)), bead.a) + vec3(0.86,0.95,1.0) * bead.b;
+        }
       }
       #ifdef TONE_MAPPING
         c = toneMapping(c);
@@ -177,7 +197,7 @@ import { TrackSpline } from './track/trackSpline.js';
 import { F1Physics, COMPOUNDS, bodyPitchForAccel, bodyRollForAccel } from './physics/f1Physics.js';
 import { createTrackTextures } from './scene/textures.js';
 import { SkyAndLighting } from './scene/skyAndLighting.js';
-import { buildInterlagosWorld, disposeWorld, worldSteps } from './scene/interlagosWorld.js';
+import { buildInterlagosWorld, disposeWorld, worldSteps, setRoadRain } from './scene/interlagosWorld.js';
 import { F1CarModel, LIVERIES, liveryMark, HELMET_DESIGNS, setCustomDesign, setCustomHelmetDesign } from './car/carModel.js';
 import { initTabSounds, playTabClick, setUiSoundVolume } from './ui/uiSound.js';
 import { initFullscreen } from './ui/fullscreen.js';
@@ -611,6 +631,7 @@ class InterlagosSim {
     this._bindUI();
     this._initKeybindingsUI();
     this._initMultiplayer();
+    this._useWeather(this._currentWeather);
     this.mainMenu = new MainMenu(this);
     this._applyTrackChrome();
     this._exposeDebugAPI();
@@ -840,10 +861,9 @@ class InterlagosSim {
     this.setRacingLineWorldMode = built.setRacingLineMode;
     this.updateRacingLineWorld = built.updateRacingLine;
     this.setRacingLineWorldMode?.(this.racingLineMode);
-    this._useWeather(circuitWeather(track.id));
-
     this.physics.setTrack(track);
     this.ai.setTrack(track);
+    this._useWeather(circuitWeather(track.id));
     this.hud.setTrack(track);
     this.vfx.resetMarks();
     this.vfx.clearDebris();
@@ -1120,6 +1140,7 @@ class InterlagosSim {
       } else if (evt.type === 'status' && (evt.status === 'disconnected' || evt.status === 'error') && this._mpActive) {
         this._clearMpPodiumCountdown();
         this._mpActive = false;
+        this._syncRainControls();
         this.quali.goOffline();
         this.hud.showToast('⚠ LOST CONNECTION TO GCP MULTIPLAYER SERVER — CONTINUING OFFLINE', 3.2);
       }
@@ -1135,7 +1156,7 @@ class InterlagosSim {
           teamName: d.teamName || 'Brasil GP',
           livery: this._sharedLivery() || d.livery || 'brasil',
           handling: this.physics?.setup?.handling || 'simfun',
-          compound: this.physics?.setup?.compound || 'soft',
+          compound: rainTyre(this.physics?.setup?.compound) ? 'soft' : this.physics?.setup?.compound || 'soft',
           photoURL: profileStore.user?.photoURL || d.portraitUrl || null,
         };
       },
@@ -1450,9 +1471,7 @@ class InterlagosSim {
     }
 
     // Apply room weather, AI difficulty & handling parity enforcement!
-    if (cfg.weather) {
-      this._useWeather(cfg.weather); // the room's choice, for this race only
-    }
+    this._useWeather(cfg.weather || 'afternoon'); // Online rooms use the existing dry protocol.
     if (cfg.aiDifficulty) {
       this.ai.setDifficulty?.(cfg.aiDifficulty);
       this._setAiDifficultyUI?.(cfg.aiDifficulty, false);
@@ -1472,7 +1491,7 @@ class InterlagosSim {
     this._syncPillGroup?.('start-handling', enforcedHandling);
     this._syncPillGroup?.('setup-handling', enforcedHandling);
 
-    const myComp = me?.driver?.compound || this.physics.setup.compound || 'soft';
+    const myComp = me?.driver?.compound || (rainTyre(this.physics.setup.compound) ? 'soft' : this.physics.setup.compound || 'soft');
     this.physics.setup.compound = myComp;
     this.carModel.setCompound(myComp);
     this._syncPillGroup?.('setup-compound', myComp);
@@ -1490,6 +1509,7 @@ class InterlagosSim {
     this._mpLocalContactAt.clear();
     this.sessionMode = 'race';
     this._mpActive = true;
+    this._syncRainControls();
     this._mpSendAccum = 0;
     this._mpLastSendMs = 0;
     this._mpTxTick = 0;
@@ -2565,7 +2585,7 @@ class InterlagosSim {
       this.sessionMode = 'race';
       this.race.totalLaps = 5;
       this.race.gridSlot = 4;
-      this.sky.applyWeather('golden');
+      this._useWeather(new URLSearchParams(location.search).get('w') || 'golden');
       this.startStandingRace(5);
       this.paused = true;
       this.race.lightsLit = 4;
@@ -2580,7 +2600,7 @@ class InterlagosSim {
       this.sessionMode = 'race';
       this.race.totalLaps = 5;
       this.race.gridSlot = 4;
-      this.sky.applyWeather('golden');
+      this._useWeather(new URLSearchParams(location.search).get('w') || 'golden');
       this.startStandingRace(5);
       this.paused = true;
       this.race.phase = 'finished';
@@ -2631,7 +2651,7 @@ class InterlagosSim {
     } else if (shot === 'replay') {
       // Showcase live F1 TV Broadcast Replay Director overlooking Senna S with player & AI pack!
       this.sessionMode = 'race';
-      this.sky.applyWeather('golden');
+      this._useWeather(new URLSearchParams(location.search).get('w') || 'golden');
       this.started = true;
       this.hud.setVisible(true);
       document.getElementById('title-overlay')?.classList.add('hidden');
@@ -2863,6 +2883,8 @@ class InterlagosSim {
           if (e.code === 'Digit1') this._setPitNextCompound('soft');
           if (e.code === 'Digit2') this._setPitNextCompound('medium');
           if (e.code === 'Digit3') this._setPitNextCompound('hard');
+          if (e.code === 'Digit4') this._setPitNextCompound('intermediate');
+          if (e.code === 'Digit5') this._setPitNextCompound('wet');
         }
         if (kb.matches('racingLine', e.code) && this.started) {
           const order = ['off', 'corners', 'full'];
@@ -3363,8 +3385,9 @@ class InterlagosSim {
     });
 
     const setCompound = (val) => {
+      if (this._mpActive && rainTyre(val)) return;
       this.physics.setup.compound = val;
-      this.physics.resetTires(92);
+      this.physics.resetTires(this._blanketTemp());
       this.carModel.setCompound(val);
       this._updateGarageBlueprint?.();
       this._scheduleCloudSettings();
@@ -3375,7 +3398,7 @@ class InterlagosSim {
     this._bindPillGroup('setup-compound', setCompound);
     this._bindPillGroup('menu-compound', setCompound);
     document.getElementById('btn-fresh-tires')?.addEventListener('click', () => {
-      this.physics.resetTires(92);
+      this.physics.resetTires(this._blanketTemp());
       this.hud.showToast(`FRESH ${(this.physics.setup.compound || 'soft').toUpperCase()} SET FITTED (100%)`, 1.6);
     });
     const setTireWearRate = (val, announce = false) => {
@@ -3953,12 +3976,59 @@ class InterlagosSim {
   }
 
   /** Every circuit has its own weather, which the player can change (see circuitWeather.js). */
+  _blanketTemp() {
+    const key = this.physics.setup.compound;
+    return rainTyre(key) ? COMPOUNDS[key].optTemp : 92;
+  }
+
+  _syncRainControls() {
+    for (const btn of document.querySelectorAll('#pit-comp-row [data-val], #menu-compound [data-val], #setup-compound [data-val], #start-weather [data-val]')) {
+      if (rainTyre(btn.dataset.val) || rainAmount(btn.dataset.val)) btn.classList.toggle('hidden', !!this._mpActive);
+    }
+  }
+
   _useWeather(val) {
-    if (val === this.sky.currentPreset) return;
+    if (this._mpActive && rainAmount(val)) return;
+    const previous = this._rainAmount;
     this._currentWeather = val;
-    this.sky.applyWeather(val);
+    this._rainAmount = rainAmount(val);
+    this.race.wet = this._rainAmount > 0;
+    if (val !== this.sky.currentPreset) this.sky.applyWeather(val);
+    // The track can change without the weather changing. Bind all consumers
+    // even when we can reuse the sky panorama.
+    setRoadRain(this.world, this._rainAmount);
+    this.physics.setWeather(val);
+    this.ai.setWeather(val);
     this._syncPillGroup('start-weather', val);
+    this._syncRainControls();
+    if (this._rainAmount && !this.rainEffects) {
+      this.rainEffects = new RainEffects(this.scene);
+      this.visorRain = new VisorRain();
+    }
+    // A change of conditions suggests a suitable set; manual choices after
+    // that point survive the start, including deliberately running slicks.
+    if (previous !== this._rainAmount) {
+      const current = this.physics.setup.compound;
+      if (this._rainAmount && !rainTyre(current)) this._dryCompound = current;
+      const next = recommendedTyre(val) || (previous && rainTyre(current) ? this._dryCompound || 'soft' : null);
+      if (next) {
+        this.physics.setup.compound = next;
+        this.physics.resetTires(this._blanketTemp());
+        this.carModel.setCompound(next);
+        this._syncPillGroup('setup-compound', next);
+        this._syncPillGroup('menu-compound', next);
+        this._updateGarageBlueprint?.();
+      }
+      if (!this._rainAmount) this._updateRain(0);
+    }
     if (this._garageOpen && !this.garagePreview?.isActive()) this._garageFreezeDirty = true;
+  }
+
+  _updateRain(dt) {
+    if (!this.rainEffects) return;
+    this.rainEffects.update(this, dt, this._rainAmount);
+    const exposed = 1 - shelter(this.physics.trackS, this.trackId);
+    this.visorRain.update(this, dt, this._rainAmount * exposed);
   }
 
   startDrive(opts = {}) {
@@ -4049,7 +4119,7 @@ class InterlagosSim {
     const gridLat = slot % 2 === 0 ? -2.2 : 2.2;
 
     this.physics.resetAtS(gs, 0, gridLat);
-    this.physics.resetTires(92);
+    this.physics.resetTires(this._blanketTemp());
     this.physics.gear = 1;
     this.vfx.resetMarks();
     this.vfx.clearDebris();
@@ -4122,7 +4192,7 @@ class InterlagosSim {
     this.race.launchRpm = 0;
     this.race.mandatoryRuleReminded = 0;
     this.race.mandatoryPenaltyApplied = false;
-    if (laps >= MANDATORY_PIT_MIN_LAPS && (this.physics.setup.tireWearRate ?? 1) <= 0) {
+    if (!this._rainAmount && laps >= MANDATORY_PIT_MIN_LAPS && (this.physics.setup.tireWearRate ?? 1) <= 0) {
       this.physics.setup.tireWearRate = 1;
       this._syncPillGroup('setup-wear', 1);
     }
@@ -4137,7 +4207,7 @@ class InterlagosSim {
     const rl = document.getElementById('race-lights');
     if (rl) rl.classList.remove('hidden');
     const hint = document.getElementById('rl-hint');
-    const ruleTag = laps >= MANDATORY_PIT_MIN_LAPS ? ' • 1 PIT & 2 COMPOUNDS MANDATORY' : '';
+    const ruleTag = !this._rainAmount && laps >= MANDATORY_PIT_MIN_LAPS ? ' • 1 PIT & 2 COMPOUNDS MANDATORY' : '';
     if (hint) hint.textContent = `P${slot + 1} GRID • ${laps} LAPS${ruleTag} — HOLD THROTTLE TO BUILD LAUNCH RPM`;
     this._setStartLightsVisual(0, false);
     this.carModel.syncFromPhysics(this.physics, this.simTime);
@@ -4915,7 +4985,7 @@ class InterlagosSim {
     r.raceClock += dt;
     const prevLap = r.displayLap;
     r.displayLap = Math.max(1, Math.min(r.totalLaps, Math.floor(Math.max(0, r.playerRaceDist) / total) + 1));
-    if (r.displayLap !== prevLap && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+    if (r.displayLap !== prevLap && !this._rainAmount && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
       const uniqComp = new Set(r.stints && r.stints.length ? r.stints : [p.setup.compound || 'soft']).size;
       const ruleMet = (this.pit.stops || 0) >= 1 && uniqComp >= 2;
       if (!ruleMet) {
@@ -4948,7 +5018,7 @@ class InterlagosSim {
     const avgEstSpeed = Math.max(44, total / this.ai.estimateLapTimeSec());
     // Enforce FIA mandatory 1 pit stop + 2 distinct dry compounds rule on 18L / 36L Grand Prix races!
     let ruleViolation = false;
-    if (r.isRace && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+    if (r.isRace && !this._rainAmount && r.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
       const uniq = new Set(r.stints && r.stints.length ? r.stints : [this.physics.setup.compound || 'soft']).size;
       const legal = (this.pit.stops || 0) >= 1 && uniq >= 2;
       if (!legal) {
@@ -5132,7 +5202,7 @@ class InterlagosSim {
     if (strip) {
       const stints = (r.stints && r.stints.length ? r.stints : [this.physics.setup.compound || 'soft'])
         .map((c) => {
-          const l = c === 'soft' ? 'S' : c === 'medium' ? 'M' : 'H';
+          const l = (COMPOUNDS[c]?.id || 'soft')[0].toUpperCase();
           return `<span class="res-comp sm ${c}">${l}</span>`;
         })
         .join('<span class="res-stint-arr">→</span>');
@@ -5188,7 +5258,7 @@ class InterlagosSim {
     if (tbl) {
       const header = `<div class="res-row header"><span>POS</span><span></span><span>DRV</span><span>TEAM</span><span>TYR</span><span style="text-align:center">PIT</span><span style="text-align:right">TIME / GAP</span></div>`;
       const rows = entries.map((e, i) => {
-        const letter = e.compound === 'soft' ? 'S' : e.compound === 'medium' ? 'M' : 'H';
+        const letter = (COMPOUNDS[e.compound]?.id || 'soft')[0].toUpperCase();
         const gapStr = i === 0 ? this._formatLap(e.time) : `+${(e.time - winTime).toFixed(3)}s`;
         const penBadge = e.penaltySec > 0 ? `<span class="res-tag pen">+${e.penaltySec}s</span>` : '';
         const hBadge = e.handlingTag ? `<span class="st-hbadge mono">${escapeHtml(e.handlingTag)}</span>` : '';
@@ -5235,7 +5305,7 @@ class InterlagosSim {
           if (lr.s3 > 0 && lr.s3 < runS3) runS3 = lr.s3;
           if (lr.time > 0 && lr.time < runLap) runLap = lr.time;
 
-          const compLetter = lr.compound === 'soft' ? 'S' : lr.compound === 'medium' ? 'M' : 'H';
+          const compLetter = (COMPOUNDS[lr.compound]?.id || 'soft')[0].toUpperCase();
           const tags = [];
           if (isBestLap) tags.push('<span class="res-tag fl">FL</span>');
           if (lr.pitted) {
@@ -5339,7 +5409,8 @@ class InterlagosSim {
   _updateRacingLineVisuals(dt = 0.016, instant = false, phys = this.physics) {
     if (!this.updateRacingLineWorld || this.racingLineMode === 'off' || !phys) return;
     const compKey = phys.setup?.compound || this.physics?.setup?.compound || 'medium';
-    const compoundMu = COMPOUNDS[compKey]?.peakMu ?? 1.97;
+    const compoundMu = (COMPOUNDS[compKey]?.peakMu ?? 1.97) *
+      (1 - this._rainAmount * (rainTyre(compKey) ? 0.18 : 0.58));
     const tireWear = Number.isFinite(phys.maxTireWear) ? phys.maxTireWear : (this.physics?.maxTireWear ?? 0);
     const forceStatic = !this.started || (this.race?.isRace && this.race?.phase === 'lights' && !this.replay?.active);
     this.updateRacingLineWorld(phys.trackS ?? 0, phys.speed ?? 0, dt, {
@@ -5572,7 +5643,7 @@ class InterlagosSim {
     if (bodyEl) bodyEl.setAttribute('fill', liveryColors[this._currentLivery] || '#0d6e43');
 
     // Tint 4 tire sidewall rings to match active Pirelli compound
-    const compColors = { soft: '#ef4444', medium: '#facc15', hard: '#f8fafc' };
+    const compColors = { soft: '#ef4444', medium: '#facc15', hard: '#f8fafc', intermediate: '#22c55e', wet: '#278aff' };
     const cHex = compColors[s.compound] || '#ef4444';
     document.querySelectorAll('#gcar-tires .gcar-tire').forEach((el) => el.setAttribute('stroke', cHex));
 
@@ -6150,7 +6221,7 @@ class InterlagosSim {
       } else if (d.livery && document.querySelector(`#setup-livery [data-val="${CSS.escape(String(d.livery))}"]`)) {
         this._setLiveryUI?.(d.livery);
       }
-      if (d.compound && ['soft', 'medium', 'hard'].includes(d.compound)) {
+      if (Object.hasOwn(COMPOUNDS, d.compound) && !this._mpActive && rainTyre(d.compound) === Boolean(this._rainAmount) && (!this._rainAmount || d.weather === this._currentWeather)) {
         s.compound = d.compound;
         this.carModel.setCompound(d.compound);
         this._syncPillGroup('setup-compound', d.compound);
@@ -6515,6 +6586,7 @@ class InterlagosSim {
 
   /** Recommend a fresh legal compound aligned with Interlagos 18L / 36L race strategy & mandatory 2-compound rule. */
   _suggestLegalPitCompound() {
+    if (this._rainAmount) return recommendedTyre(this._currentWeather);
     const curComp = this.physics.setup.compound || 'soft';
     const isLong = Boolean(this.race?.isRace && this.race.totalLaps >= 28);
     if (isLong) {
@@ -6590,9 +6662,9 @@ class InterlagosSim {
   }
 
   _setPitNextCompound(comp) {
-    if (!['soft', 'medium', 'hard'].includes(comp)) return;
+    if (!Object.hasOwn(COMPOUNDS, comp) || (this._mpActive && rainTyre(comp))) return;
     this.pit.nextCompound = comp;
-    const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+    const mandatory = Boolean(this.race?.isRace && !this._rainAmount && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
     const usedSet = new Set(this.race?.stints && this.race.stints.length ? this.race.stints : [this.physics.setup.compound || 'soft']);
     document.querySelectorAll('#pit-comp-row .pit-cbtn').forEach((b) => {
       const v = b.dataset.val;
@@ -6611,9 +6683,9 @@ class InterlagosSim {
       this._setPitNextCompound(this._suggestLegalPitCompound());
       document.getElementById('btn-box')?.classList.add('box-armed');
       this._renderPitOverlay();
-      const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+      const mandatory = Boolean(this.race?.isRace && !this._rainAmount && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
       const hint = mandatory ? ' (2 COMPOUNDS REQ)' : '';
-      this.hud.showToast(`📻 BOX THIS LAP — SELECT NEXT TIRE 1/2/3${hint}`, 2.4);
+      this.hud.showToast(`📻 BOX THIS LAP — SELECT NEXT TIRE ${this._mpActive ? '1–3' : '1–5'}${hint}`, 2.4);
     } else {
       // Second press of B near pit entry immediately smoothly guides into pit lane!
       const s = this.physics.trackS;
@@ -6635,7 +6707,7 @@ class InterlagosSim {
     const curComp = p.setup.compound || 'soft';
     if (!this.pit.requested && !this.pit.nextCompound) {
       this._setPitNextCompound(this._suggestLegalPitCompound());
-    } else if (manualEntry && this.pit.nextCompound === curComp && this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
+    } else if (manualEntry && this.pit.nextCompound === curComp && this.race?.isRace && !this._rainAmount && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS) {
       this._setPitNextCompound(this._suggestLegalPitCompound());
     } else {
       this._setPitNextCompound(this.pit.nextCompound || this._suggestLegalPitCompound());
@@ -6682,7 +6754,7 @@ class InterlagosSim {
     this._renderPitOverlay();
     this.hud.showToast(
       manualEntry
-        ? '🟣 PIT ENTRY — BRAKING TO 80 KM/H LINE (SELECT TIRE 1/2/3)'
+        ? `🟣 PIT ENTRY — BRAKING TO 80 KM/H LINE (SELECT TIRE ${this._mpActive ? '1–3' : '1–5'})`
         : `🟣 BOXING NOW — ENTERING ${this.track.shortName} PIT LANE TO BOX #12`,
       2.2
     );
@@ -6704,7 +6776,7 @@ class InterlagosSim {
     ov.classList.remove('hidden', 'in-pit', 'go');
     const pCfg = resolvePitConfig(this.track);
     const pSideWord = (pCfg.side ?? -1) > 0 ? 'right' : 'left';
-    const mandatory = Boolean(this.race?.isRace && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+    const mandatory = Boolean(this.race?.isRace && !this._rainAmount && this.race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
     const usedSet = new Set(this.race?.stints && this.race.stints.length ? this.race.stints : [this.physics.setup.compound || 'soft']);
     const needDiff = mandatory && usedSet.size < 2 && usedSet.has(this.pit.nextCompound);
 
@@ -6724,7 +6796,7 @@ class InterlagosSim {
       if (timer) timer.textContent = `${Math.round(this.pit.speed * 3.6)} / 80 KM/H`;
       if (sub) {
         sub.textContent = needDiff
-          ? '⚠ Same compound selected! Press 1/2/3 for 2nd legal compound:'
+          ? '⚠ Select a different dry compound (1–3):'
           : (underLim ? 'Cruising to BOX #12 Pit Stall • Next tire:' : 'Braking for white 80 km/h FIA line • Next tire:');
       }
       trackEl?.classList.add('hidden');
@@ -6737,7 +6809,7 @@ class InterlagosSim {
       const repairing = repairLeft > 0 && this.pit.serviceTimer >= 1.0;
       if (tag) tag.textContent = repairing ? `🔧 REPAIRING ${this.pit.repairing.toUpperCase()}` : '🔧 CHANGING TIRES';
       if (timer) timer.textContent = `${rem.toFixed(2)}s`;
-      if (sub) sub.textContent = `Jacks up • Swapping ${this.pit.prevCompound.toUpperCase()} → ${this.pit.nextCompound.toUpperCase()} slicks…`;
+      if (sub) sub.textContent = `Jacks up • Swapping ${this.pit.prevCompound.toUpperCase()} → ${this.pit.nextCompound.toUpperCase()} tires…`;
       trackEl?.classList.remove('hidden');
       if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
     } else if (this.pit.phase === 'exit') {
@@ -6864,7 +6936,7 @@ class InterlagosSim {
         const prevC = pit.prevCompound || p.setup.compound || 'soft';
         const nextC = pit.nextCompound || 'hard';
         p.setup.compound = nextC;
-        p.resetTires(92);
+        p.resetTires(this._blanketTemp());
         this.carModel.setCompound(nextC);
         this.carModel._pitSwappedCompound = nextC;
         this._syncPillGroup('setup-compound', nextC);
@@ -8997,7 +9069,7 @@ class InterlagosSim {
         this._updateCamera(0.016);
       },
       clearCustomCamera: () => { this.customCamera = null; },
-      setWeather: (w) => this.sky.applyWeather(w),
+      setWeather: (w) => this._useWeather(w),
       setLivery: (l) => this.carModel.setLivery(l),
       setCompound: (c) => { this.physics.setup.compound = c; this.carModel.setCompound(c); },
       setHudVisible: (v) => this.hud.setVisible(v),
@@ -9102,6 +9174,7 @@ class InterlagosSim {
     }
     // Pause and freeze the previous screen (home orbit, race, or replay) while the Garage overlay is open
     if (this._garageOpen) {
+      if (this._rainAmount) this.visorRain.update(this, 0, 0);
       this.graphics.suspended = true;
       this.lastFrameMs = nowMs;
       if (this._garageFreezeDirty) {
@@ -9121,7 +9194,7 @@ class InterlagosSim {
     this.lastFrameMs = nowMs;
     this.avgFrameMs += (Math.min(100, elapsedMs) - this.avgFrameMs) * 0.10;
     this.fps = 1000 / this.avgFrameMs;
-    if (this.graphics.sample(elapsedMs, this.started && !this.paused && !this.replay?.active && !this.customCamera)) {
+    if (this.graphics.sample(elapsedMs, this.started && !this.paused && !this.replay?.active && !this.customCamera, this._rainAmount)) {
       this.graphics.apply(this);
     }
     const detail = this.graphics.detail ?? 1;
@@ -9139,6 +9212,7 @@ class InterlagosSim {
       // Advance replay by true unclamped frame delta (up to 0.25s) so 1x playback is ALWAYS exact real-time speed!
       const realReplayDt = Math.min(0.25, elapsedMs / 1000);
       this._stepReplay(realReplayDt);
+      if (this._rainAmount) this._updateRain(realReplayDt);
       const stepMs = performance.now() - simStartMs;
       this.simMs += (stepMs - this.simMs) * 0.12;
       this.renderer.info.reset();
@@ -9213,7 +9287,7 @@ class InterlagosSim {
           }
           this.damage.update(rawDt);
           this.vfx.update(rawDt, this.physics, this.sky.currentPreset, this.ai);
-          this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
+          if (!this._rainAmount) this.vfx.emitAISmoke(rawDt, this.ai, this.sky.currentPreset);
           // 180° F1 Burnout Flick-Spin feedback & wrong-way recovery hint toast
           if (this.physics.flickSpinActive && !this._wasFlickSpin) {
             this.hud.showToast('🔥 180° FLICK SPIN', 1.2);
@@ -9285,6 +9359,7 @@ class InterlagosSim {
     if (this.started) this.modeFx.update(this.paused ? 0 : rawDt, this.physics);
     this._updateCamera(this.paused && this.started ? 0 : rawDt);
     updateCockpitMotion(this, CAMERA_MODES[this.camIndex], rawDt, this.graphics.motion);
+    if (this._rainAmount) this._updateRain(this.paused ? 0 : rawDt);
     updateRivalDetail(this.ai.cars, this.camera, this.composer.renderTarget1.height, detail);
     this.nameTags.update(this.ai.cars, this.camera, this.started && this.ai.visible);
     const stepMs = performance.now() - simStartMs;
@@ -9377,7 +9452,9 @@ class InterlagosSim {
       u.uSpeedNorm.value = speedBlur;
       if (u.uBloomOn) u.uBloomOn.value = this.bloomPass && this.bloomPass.enabled ? 1.0 : 0.0;
       u.uTime.value = this.simTime;
-      projectExhaust(this, u.uWake.value, activeMode);
+      wetPlane(this, u);
+      if (this._rainAmount) u.uWake.value.w = 0;
+      else projectExhaust(this, u.uWake.value, activeMode);
 
       // Follow the continuous tunnel ramp even when a frame advances much less
       // than a metre. Do not flash on a reset, replay seek or camera change.
@@ -9397,7 +9474,7 @@ class InterlagosSim {
       const sunDir = this.sky.skyUniforms.uSunDir.value;
       this.camera.getWorldDirection(this._tmpCamFwd);
       const facingSun = this._tmpCamFwd.dot(sunDir);
-      if (tunNow < 0.1 && facingSun > 0.25 && this.sky.currentPreset !== 'overcast') {
+      if (!this._rainAmount && tunNow < 0.1 && facingSun > 0.25 && this.sky.currentPreset !== 'overcast') {
         this._tmpSunProj.copy(this.camera.position).addScaledVector(sunDir, 2000).project(this.camera);
         u.uSunScreen.value.set(this._tmpSunProj.x * 0.5 + 0.5, this._tmpSunProj.y * 0.5 + 0.5);
         const goldenBoost = this.sky.currentPreset === 'golden' ? 1.45 : 0.85;

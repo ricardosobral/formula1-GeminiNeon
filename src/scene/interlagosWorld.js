@@ -1,3 +1,5 @@
+import { wetGuide } from '../track/wetGuide.js';
+import { runoffCentres } from '../track/rain.js';
 import { legsBehindBarriers } from '../track/barrierLine.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -38,6 +40,29 @@ import { sampleMonzaWallPoint, isInMonzaOpenChicane } from '../track/monzaChican
 let gpuTrack = null;
 export function setTrackShaders(shaders) {
   gpuTrack = shaders;
+}
+
+// Live and prewarming worlds can coexist. Keep each rain uniform and its
+// auxiliary PBR paints with the owning group, not the shared circuit textures.
+const roadWeather = new WeakMap();
+
+function wettable(world, mat, gloss, darkening) {
+  const { roughness } = mat;
+  const color = mat.color.clone();
+  const scale = mat.normalScale.clone();
+  roadWeather.get(world).surfaces.push(amount => {
+    mat.roughness = THREE.MathUtils.lerp(roughness, gloss, amount);
+    mat.color.copy(color).multiplyScalar(1 - darkening * amount);
+    mat.normalScale.copy(scale).multiplyScalar(1 - 0.56 * amount);
+  });
+}
+
+export function setRoadRain(world, amount) {
+  const state = roadWeather.get(world);
+  if (!state) return;
+  state.params.x = THREE.MathUtils.clamp(amount, 0, 1);
+  for (const apply of state.surfaces) apply(state.params.x);
+  state.updateGuide?.(state.params.x);
 }
 
 function mulberry32(seed) {
@@ -447,8 +472,13 @@ export function* worldSteps(track, tex) {
   });
   // Keep the grain in the mipmapped normal map. Broad wear + spline-aligned rubbered-in racing line &
   // braking zones shade in-place without extra transparent ribbons or sub-pixel glints.
-  if (gpuTrack) asphaltMat = gpuTrack.asphalt(asphaltMat);
+  const roadRain = new THREE.Vector3(0, track.totalLength, track.id === 'monaco' ? 1 : 0);
+  roadWeather.set(world, { params: roadRain, surfaces: [] });
+  const basins = new THREE.Vector4(...runoffCentres(track.id));
+  if (gpuTrack) asphaltMat = gpuTrack.asphalt(asphaltMat, roadRain, basins);
   else asphaltMat.onBeforeCompile = (shader) => {
+    shader.uniforms.roadRain = { value: roadRain };
+    shader.uniforms.basins = { value: basins };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 roadWear;\nvarying vec3 vWorldPosA;\nvarying vec4 vRoadWearA;\nvarying vec2 vAsphaltUv;\nvarying float vViewDistA;')
       .replace(
@@ -459,6 +489,8 @@ export function* worldSteps(track, tex) {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 roadRain;
+        uniform vec4 basins;
         varying vec3 vWorldPosA;
         varying vec4 vRoadWearA;
         varying vec2 vAsphaltUv;
@@ -489,12 +521,43 @@ export function* worldSteps(track, tex) {
         // Sunlit weathered bitumen + spline-aligned rubbered-in racing line & heavy braking zones
         diffuseColor.rgb *= (0.86 + macroA * 0.25) * (1.0 - repairA * 0.18);
         diffuseColor.rgb += vec3(0.010, 0.008, 0.004) * (macroA - 0.5);
-        diffuseColor.rgb *= (1.0 + grainA) * (1.0 - rubberA);`
+        diffuseColor.rgb *= (1.0 + grainA) * (1.0 - rubberA);
+        float filmA = 0.0, polishA = 0.0;
+        if (roadRain.x > 0.0) {
+          // Mirror rain.js waterAt before applying the optical tyre sweep.
+          float sA = vRoadWearA.z * roadRain.y;
+          float xA = vRoadWearA.x;
+          float basinA = sin(sA * 0.071 + xA * 0.58) * 0.65 + sin(sA * 0.153 - xA * 0.87) * 0.35;
+          float poolA = smoothstep(0.50, 0.92, basinA);
+          float roofA = roadRain.z * smoothstep(1520.0, 1545.0, sA) * (1.0 - smoothstep(1974.0, 2000.0, sA));
+          vec4 spans = abs(sA + vec4(0.92,-0.92,0.92,-0.92)*xA - basins);
+          float streamA = 1.0-smoothstep(1.5,9.0,min(min(spans.x,spans.y),min(spans.z,spans.w)));
+          float waterA = (1.0 - roofA) * min(1.0, roadRain.x * (0.80 + 0.20 * smoothstep(0.4, 2.6, abs(xA)) + 0.36 * poolA + 0.25 * streamA));
+          float paintA = smoothstep(0.24, 0.56, diffuseColor.g);
+          // Preserve the grip basins. Within them, water collects around the
+          // aggregate and drains into longitudinal ruts rather than round spots.
+          vec2 ruts = texture2D(roughnessMap, vec2(xA*0.043, vRoadWearA.z*floor(roadRain.y*0.011))).rb - 0.5;
+          float broken = ruts.x*0.56 + ruts.y*0.26 + (macroA-0.5)*0.35;
+          float sweep = smoothstep(0.0,1.0, wheelsA + ruts.x*0.35)*surfaceA;
+          filmA = clamp(waterA*(0.99 + broken*0.25 - 0.34*sweep), 0.0, 1.0);
+          polishA = max(paintA, smoothstep(0.04, 1.0, poolA*0.65 + streamA*0.59 + broken + 0.19 - 0.22*sweep));
+          diffuseColor.rgb *= 1.0 - filmA * mix(0.56, 0.18, paintA);
+        }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + repairA * 0.065 + (macroA - 0.5) * 0.15 - rubberA * 0.54, 0.36, 0.98);`
+        roughnessFactor = clamp(roughnessFactor + repairA * 0.065 + (macroA - 0.5) * 0.15 - rubberA * 0.54, 0.36, 0.98);
+        if (filmA > 0.0) {
+          float glossA = mix(0.34 + 0.10 * (macroA - 0.5), 0.175, polishA);
+          roughnessFactor = mix(roughnessFactor, glossA, min(1.0, filmA * 1.32));
+        }`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        // Water fills the aggregate. Keep banking and use Standard's sky IBL.
+        if (filmA > 0.0) normal = normalize(mix(normal, nonPerturbedNormal, filmA * (0.72 + 0.22 * polishA)));`
       );
   };
   if (isMonacoScene) { // ordinary city streets: paler, smoother and drier than a race track
@@ -530,6 +593,7 @@ export function* worldSteps(track, tex) {
         polygonOffsetFactor: 2,
         polygonOffsetUnits: 2,
       });
+  if (!streetPad) wettable(world, runoffMat, 0.34, 0.36);
   const isMonzaTrackEarly = (track.theme?.scenery || '') === 'monza';
   const runoffW = streetPad ? streetPad + 0.20 : 4.5;
   let monzaGrassMat = null;
@@ -547,6 +611,7 @@ export function* worldSteps(track, tex) {
       roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     });
   }
+  if (monzaStripMat) wettable(world, monzaStripMat, 0.34, 0.36);
   for (const side of [-1, 1]) {
     const rGeo = buildTrackRibbon(
       track, 0, track.totalLength, 1600,
@@ -793,6 +858,8 @@ export function* worldSteps(track, tex) {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  wettable(world, kerbMat, 0.19, 0.26);
+  wettable(world, paintedKerbMat, 0.16, 0.22);
   for (const k of track.kerbs || []) {
     const len = k.end >= k.start ? k.end - k.start : k.end + track.totalLength - k.start;
     const steps = Math.max(24, Math.round(len / 1.05));
@@ -882,6 +949,7 @@ export function* worldSteps(track, tex) {
         polygonOffsetFactor: -1,
       })
     );
+    wettable(world, pm.material, 0.34, 0.36);
     pm.receiveShadow = true;
     world.add(pm);
     for (const g of paintedGeos) g.dispose();
@@ -894,6 +962,7 @@ export function* worldSteps(track, tex) {
     sfGeo,
     new THREE.MeshStandardMaterial({ map: tex.startLineMap, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -3 })
   );
+  wettable(world, sfMesh.material, 0.16, 0.18);
   sfMesh.receiveShadow = true;
   world.add(sfMesh);
 
@@ -989,6 +1058,7 @@ export function* worldSteps(track, tex) {
       false
     );
     const dMesh = new THREE.Mesh(dGeo, drsPaintMat);
+    wettable(world, drsPaintMat, 0.16, 0.18);
     dMesh.receiveShadow = true;
     dMesh.renderOrder = 2;
     world.add(dMesh);
@@ -1074,6 +1144,7 @@ export function* worldSteps(track, tex) {
       false
     );
     const sMesh = new THREE.Mesh(sGeo, secMat);
+    wettable(world, secMat, 0.16, 0.18);
     sMesh.receiveShadow = true;
     sMesh.renderOrder = 3;
     world.add(sMesh);
@@ -1740,6 +1811,26 @@ function _buildDynamicRacingLine(world, track) {
   let smoothedSpeed = 0;
   let speedInit = false;
 
+  // Move only the optional assist. Neither the racing-line rubber deposits nor
+  // the physics spline moves with the advice. Restore the original dry vertices.
+  let guide = null;
+  const dryPositions = positions.slice();
+  roadWeather.get(world).updateGuide = amount => {
+    guide = amount ? wetGuide(track,samples,vProf,amount) : null;
+    positions.set(dryPositions);
+    if (guide) for (let i=0;i<N;i++) {
+      const sp = samples[i], shift = guide.offsets[i];
+      for (let j=i*6;j<i*6+6;j+=3) {
+        positions[j] += sp.rx*shift;
+        positions[j+1] += sp.ry*shift;
+        positions[j+2] += sp.rz*shift;
+      }
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.computeBoundingSphere();
+    speedInit = false;
+  };
+
   // Pre-allocated ring scratch buffers for silky-smooth zero-GC dynamic window updates ([-18m .. +265m])
   const BACK_M = 18;
   const AHEAD_M = 265;
@@ -1808,7 +1899,7 @@ function _buildDynamicRacingLine(world, track) {
     // Subtle compound + tire-wear grip scaling (worn Hard tires shift braking zone ~15-22 m earlier than fresh Softs!)
     const compoundMu = opts && Number.isFinite(opts.compoundMu) ? opts.compoundMu : 1.97;
     const tireWear = opts && Number.isFinite(opts.tireWear) ? clamp01(opts.tireWear) : 0;
-    const gripScale = Math.max(0.89, Math.min(1.04, Math.sqrt(compoundMu / 1.97) * (1 - tireWear * 0.08)));
+    const gripScale = Math.max(roadWeather.get(world)?.params.x ? 0.56 : 0.89, Math.min(1.04, Math.sqrt(compoundMu / 1.97) * (1 - tireWear * 0.08)));
 
     const wrappedS = ((playerS % totalLen) + totalLen) % totalLen;
     const centerIdx = Math.floor((wrappedS / totalLen) * N) % N;
@@ -1822,9 +1913,10 @@ function _buildDynamicRacingLine(world, track) {
       const idx = (centerIdx + rel + N) % N;
       winRingIdx[w] = idx;
 
-      const vSafeEff = vSafe[idx] * gripScale;
-      const vOptEff = vProf[idx] * gripScale;
-      const vApexEff = vApex[idx] * gripScale;
+      const localScale = guide ? gripScale * guide.grip[idx] : gripScale;
+      const vSafeEff = vSafe[idx] * localScale;
+      const vOptEff = vProf[idx] * localScale;
+      const vApexEff = vApex[idx] * localScale;
 
       // Positive overSafe => car is currently FASTER than the safe braking envelope at this point!
       const overSafe = vCar - vSafeEff;
@@ -1986,6 +2078,7 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
       normalScale: new THREE.Vector2(0.4, 0.4),
     })
   );
+  wettable(world, pitRoad.material, 0.32, 0.5);
   pitRoad.receiveShadow = true;
   world.add(pitRoad);
 
@@ -2092,6 +2185,7 @@ function _buildPitComplex(world, track, tex, circuitBoards) {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -3,
     });
+    wettable(world, maskMat, 0.32, 0.5);
     const entryMouthGeo = buildTrackRibbon(
       track, pitCfg.ribbonStartS + 2, goreStartS + 4, 24,
       (sp) => orderLatPair(pitSide * (sp.hw - sp.hw * 0.078), pitSide * (sp.hw + 0.08)),

@@ -197,6 +197,22 @@ export const WEATHER_PRESETS = {
   },
 };
 
+// A fixed cloud deck in all three conditions. Fog is in inverse metres;
+// rain softens the key light and lets diffuse skylight dominate the car.
+for (const [key, sun, haze, cover, top, horizon, ambient] of [
+  ['lightRain', 1.35, 0.00165, 0.90, 0x536474, 0xacbbc5, 1.42],
+  ['rain',      0.80, 0.00285, 0.95, 0x435363, 0x96a7b4, 1.48],
+  ['heavyRain', 0.42, 0.00465, 1.00, 0x334252, 0x8597a5, 1.52],
+]) {
+  WEATHER_PRESETS[key] = {
+    ...WEATHER_PRESETS.overcast, zenith: new THREE.Color(top), horizon: new THREE.Color(horizon),
+    horizonWarm: new THREE.Color(horizon), ground: new THREE.Color(0x232c29),
+    sunIntensity: sun, hemiIntensity: ambient, rimIntensity: 0.25,
+    fogColor: horizon, fogDensity: haze, cloudAmount: cover,
+  };
+}
+
+
 // A periodic field of overlapping banks, independent of the static panorama.
 // Bake once into 16 KiB; only the world-space UV offset moves during a lap.
 function cloudCookie() {

@@ -1886,9 +1886,23 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
   color: #cbd5e1;
   margin-bottom: 6px;
 }
-.pit-comp-row {
-  display: flex;
+/* Three slicks across, followed by two wider rain options offline. */
+#pit-comp-row, #setup-compound {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 5px;
+}
+:is(#pit-comp-row, #setup-compound) > button {
+  grid-column: span 2;
+  min-inline-size: 0;
+  min-block-size: 26px;
+  padding-inline: 2px;
+}
+:is(#pit-comp-row, #setup-compound) > .offline-tyre { grid-column: span 3; }
+#menu-compound { gap: 12px; }
+#menu-compound .pill { min-block-size: 24px; }
+@media (pointer: coarse) {
+  :is(#pit-comp-row, #setup-compound) > button { min-block-size: 36px; }
 }
 .pit-cbtn {
   flex: 1;
@@ -3852,6 +3866,23 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
 .t-dot.med { background: #facc15; }
 .t-dot.hard { background: #f8fafc; }
 
+/* Match the physics catalog; lighter text keeps small timing letters legible. */
+.intermediate { --tyre-ring: #22c55e; --tyre-ink: #86efac; }
+.wet { --tyre-ring: #278aff; --tyre-ink: #93c5fd; }
+.t-dot:is(.intermediate, .wet) { background: var(--tyre-ring); }
+:is(.bt-comp, .tm-compound, .st-tyre, .res-comp):is(.intermediate, .wet),
+.pit-cbtn:is(.intermediate, .wet) i,
+.compound-tag:is(.intermediate, .wet) .comp-ring {
+  border: 1.5px solid var(--tyre-ring);
+  color: var(--tyre-ink);
+}
+.compound-tag:is(.intermediate, .wet) {
+  border: 1px solid var(--tyre-ring);
+  color: var(--tyre-ink);
+  background: color-mix(in oklab, var(--tyre-ring) 18%, transparent);
+}
+.mfd-accent:is(.intermediate, .wet) { background: linear-gradient(90deg, var(--tyre-ring), transparent); }
+
 /* Live Top-Down F1 Car Blueprint */
 .g-blueprint-card {
   display: flex;
@@ -5622,7 +5653,14 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
 /* weather keeps its drawn scenes, now larger with more breathing room */
 .gm-setup-grid .gs-wx { margin: 10px 0 4px; align-items: flex-start; }
 .gm-setup-grid .gs-wx > label { padding-top: 10px; }
-.gm-setup-grid .gs-wx .pill-row { gap: 12px; flex: 1 1 auto; }
+#start-weather {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 1;
+  gap: 8px;
+}
+#start-weather .wx-name { white-space: normal; line-height: 1.2; }
+#start-weather .wx-pill { align-self: stretch; }
 .gm .gm-setup-grid .pill.wx-pill { flex: 1 1 0; height: auto; padding: 6px 6px 8px; border: 1px solid var(--gm-line); border-radius: 3px; font-size: 12.5px; gap: 6px; }
 .gm .gm-setup-grid .pill.wx-pill.active { border-color: #fff; color: #fff; font-weight: 600; background: rgba(255, 255, 255, 0.06); font-style: normal; margin: 0; }
 .gm[data-mode="race"] .drive-only-group,
@@ -6432,7 +6470,7 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 .garage-overlay .pill.wx-pill.active { border-color: #ffc928; }
 /* race setup: rows keep their height and use the extra room cleanly */
 .gm-setup-grid > * { flex-shrink: 0; }
-.gm-setup-grid .wx-art { height: 48px; }
+.gm-setup-grid .wx-art { height: 34px; }
 
 /* Choosing an option must not move anything: the chosen word keeps the weight and width it had, and is marked
    by colour and the red underline only (bold made it wider and pushed its neighbours along). */
@@ -7323,3 +7361,5 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
   background: #090d14; color: #ffc928; font: italic 800 15px system-ui; letter-spacing: .04em; }
 
 #perf-cadence { font-size: 11px; line-height: 1.35; color: #ffc928; }
+
+#start-weather button:disabled { opacity: .48; cursor: progress; }

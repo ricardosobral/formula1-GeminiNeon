@@ -572,6 +572,8 @@ const COMPOUND_HEX = {
   soft: '#ff2e3a',
   medium: '#ffd000',
   hard: '#f1f5f9',
+  intermediate: '#22c55e',
+  wet: '#278aff',
 };
 
 /** Smooth Catmull-Rom interpolation across control stations for organic automotive aero lofting */
@@ -1298,8 +1300,12 @@ function getTireSidewallTexture(compoundHex) {
     ctx.restore();
   };
   // Crisp outer sidewall markings sitting right on the peak rubber bulge (r = 216)
-  drawArcText('P ZERO', 216, -0.27, 0.108, '#f1f5f9', 22, true);
-  drawArcText('P ZERO', 216, Math.PI - 0.27, 0.108, '#f1f5f9', 22, true);
+  const rain = compoundHex === COMPOUND_HEX.intermediate || compoundHex === COMPOUND_HEX.wet;
+  const label = rain ? 'CINTURATO' : 'P ZERO';
+  const step = rain ? 0.084 : 0.108;
+  for (const angle of [0, Math.PI]) {
+    drawArcText(label, 216, angle - (label.length - 1) * step / 2, step, rain ? compoundHex : '#f1f5f9', rain ? 19 : 22);
+  }
   drawArcText('PIRELLI', 216, Math.PI * 0.5 - 0.30, 0.100, compoundHex, 21, true);
   drawArcText('PIRELLI', 216, Math.PI * 1.5 - 0.30, 0.100, compoundHex, 21, true);
   // Subtle moulded compound spec marks beside PIRELLI (like FIA 2026 C03/F1 markings)
@@ -1482,6 +1488,82 @@ function getTireTreadRoughnessTexture() {
   t.anisotropy = 4;
   _sharedTreadRoughTex = t;
   return t;
+}
+
+// A quarter turn per tile. Lathe V = 0.5 at the crown, ±2/14 at the shoulders.
+// Overlay the same cuts on each slick map so the colour, relief and sheen register.
+function groovedTreadMap(base, wet, lip, bed) {
+  const canvas = document.createElement('canvas');
+  canvas.height = base.image.height;
+  canvas.width = canvas.height / 2;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(base.image, 0, 0, canvas.width, canvas.height);
+  ctx.scale(canvas.height / 512, canvas.height / 512);
+  ctx.translate(0, 256);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const slots = wet ? 10 : 8;
+  const pitch = 256 / slots;
+  for (const side of [-1, 1]) {
+    // Full wets split the blocks with twin continuous drains on each half.
+    if (wet) for (const y of [15, 44]) {
+      ctx.moveTo(-5, side * y);
+      ctx.lineTo(261, side * y);
+    }
+    // Continue beyond both tile edges to wrap the swept cuts without a seam.
+    for (let i = -2; i <= slots; i++) {
+      const x = i * pitch;
+      if (wet) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 21, side * 44);
+        ctx.lineTo(x + 25, side * 72);
+        ctx.moveTo(x + 21 + pitch / 2, side * 44);
+        ctx.lineTo(x + 25 + pitch / 2, side * 68);
+      } else {
+        // Intermediates leave a solid centre rib between staggered curved slots.
+        const start = x + (side > 0 ? pitch / 2 : 0);
+        ctx.moveTo(start, side * 7);
+        ctx.quadraticCurveTo(start + 26, side * 29, start + 30, side * 72);
+      }
+    }
+  }
+  ctx.lineWidth = wet ? 7 : 5;
+  ctx.strokeStyle = lip;
+  ctx.stroke();
+  ctx.lineWidth -= 2;
+  ctx.strokeStyle = bed;
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = base.colorSpace;
+  tex.anisotropy = base.anisotropy;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.x = 4;
+  return tex;
+}
+
+const treadSets = new Map();
+function treadFor(key) {
+  const wet = key === 'wet';
+  const pattern = wet || key === 'intermediate' ? key : 'slick';
+  if (!treadSets.has(pattern)) {
+    const map = getTireTreadTexture();
+    const bumpMap = getTireTreadBumpTexture();
+    const roughnessMap = getTireTreadRoughnessTexture();
+    treadSets.set(pattern, pattern === 'slick' ? { map, bumpMap, roughnessMap, bumpScale: 0.0032 } : {
+      map: groovedTreadMap(map, wet, '#292c32', '#050609'),
+      bumpMap: groovedTreadMap(bumpMap, wet, '#606060', '#080808'),
+      roughnessMap: groovedTreadMap(roughnessMap, wet, '#838383', '#ededed'),
+      bumpScale: wet ? 0.010 : 0.006,
+    });
+  }
+  return treadSets.get(pattern);
+}
+
+function fitTread(mat, key) {
+  const tread = treadFor(key);
+  if (mat.map === tread.map) return;
+  Object.assign(mat, tread);
+  mat.needsUpdate = true;
 }
 
 function getBrakeRotorTexture() {
@@ -3247,10 +3329,7 @@ export class F1CarModel {
     this.tireMat = this.isGhost
       ? this.paintMat
       : new THREE.MeshPhysicalMaterial({
-          map: getTireTreadTexture(),
-          bumpMap: getTireTreadBumpTexture(),
-          bumpScale: 0.0032,
-          roughnessMap: getTireTreadRoughnessTexture(),
+          ...treadFor('soft'),
           color: 0xe6e8ec,
           roughness: 1.0,
           metalness: 0,
@@ -5069,10 +5148,9 @@ export class F1CarModel {
 
   /**
    * A copy of wheel `i` that can be carried about: the same shape and materials as the one on the car, with the
-   * markings of `compound`, and its centre at the origin. `shapes` lets a second copy share the first one's geometry.
+   * tread and markings of `compound`, and its centre at the origin. `shapes` lets a second copy share the first one's geometry.
    */
   takeWheel(i, compound, shapes = []) {
-    const hex = COMPOUND_HEX[compound] || COMPOUND_HEX.soft;
     const wheel = new THREE.Group();
     if (!shapes.length) {
       const bone = this.wheelNodes[i].spinPivot;
@@ -5107,10 +5185,10 @@ export class F1CarModel {
     const own = [];
     for (const s of shapes) {
       let mat = s.mat;
-      if (mat === this.sidewallMat || mat === this.wheelRingMat) {
+      if (mat === this.sidewallMat || mat === this.wheelRingMat || mat === this.tireMat) {
         mat = mat.clone();
         if (s.mat === this.sidewallMat) mat.opacity = 1;
-        own.push({ mat, ring: s.mat === this.wheelRingMat });
+        own.push({ mat, source: s.mat });
       }
       const mesh = new THREE.Mesh(s.geo, mat);
       mesh.castShadow = s.cast;
@@ -5119,9 +5197,11 @@ export class F1CarModel {
       wheel.add(mesh);
     }
     const setCompound = (key) => {
-      const h = COMPOUND_HEX[key] || hex;
+      const fitted = COMPOUND_HEX[key] ? key : compound;
+      const h = COMPOUND_HEX[fitted] || COMPOUND_HEX.soft;
       for (const o of own) {
-        if (o.ring) o.mat.color.set(h);
+        if (o.source === this.wheelRingMat) o.mat.color.set(h);
+        else if (o.source === this.tireMat) fitTread(o.mat, fitted);
         else o.mat.map = getTireSidewallTexture(h);
       }
     };
@@ -5235,6 +5315,7 @@ export class F1CarModel {
     // Also recognize a new set when wear is disabled (always zero).
     if (this.tireFinish) this.tireFinish.fitted = true;
     const hex = COMPOUND_HEX[key] || COMPOUND_HEX.soft;
+    fitTread(this.tireMat, key);
     this.sidewallMat.map = getTireSidewallTexture(hex);
     this.sidewallMat.needsUpdate = true;
     if (this.sidewallBlurMat) {
@@ -5390,7 +5471,7 @@ export class F1CarModel {
     }
 
     const flash = phys.brake > 0.15 || phys.ersActive ? (Math.sin(timeSec * 24) > 0 ? 3.8 : 0.45) : 0.95;
-    this.rainLightMat.emissiveIntensity = flash;
+    this.rainLightMat.emissiveIntensity = phys.rain ? (Math.sin(timeSec * 18) > 0 ? 5 : 1.6) : flash;
 
     if (this.steeringWheelSpin) {
       // Critically-damped 2nd-order visual steering spring (±64° travel): glides like an analog wheel on keyboard taps!

@@ -1,3 +1,4 @@
+import { rainTyre } from '../track/rain.js';
 import { COMPOUNDS, ERS_DRAIN } from '../physics/f1Physics.js';
 import {
   MANDATORY_PIT_MIN_LAPS,
@@ -9,6 +10,21 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const RPM_ARC_LEN = 353.26;
 const BOOST_ARC_LEN = 272.63;
 const PEDAL_ARC_LEN = 95.12;
+
+// S / M / H / I / W. Only use labels and class names from the physics catalog.
+function tyre(id) {
+  return Object.hasOwn(COMPOUNDS, id) ? COMPOUNDS[id] : COMPOUNDS.soft;
+}
+
+function compoundLetter(comp) {
+  return comp.id[0].toUpperCase();
+}
+
+function compoundName(comp) {
+  if (comp.id === 'intermediate') return 'Intermediate';
+  if (comp.id === 'wet') return 'Full Wet';
+  return comp.label;
+}
 
 function formatLapTime(sec) {
   if (!Number.isFinite(sec) || sec <= 0) return '--:--.---';
@@ -129,6 +145,8 @@ export class TelemetryHUD {
     this.elCamName = document.getElementById('hud-cam-name');
     this.elHudBtn = document.getElementById('btn-hud-mode');
     this.elCompound = document.getElementById('hud-compound-tag');
+    this.elTireInfo = document.getElementById('mfd-tire-info');
+    this._aquaWarned = false;
     this.elMfdAccent = document.getElementById('mfd-accent');
     this._lastCompoundId = '';
 
@@ -592,9 +610,11 @@ export class TelemetryHUD {
       el.classList.add('hidden');
       return;
     }
-    const c = compId === 'hard' ? 'hard' : compId === 'medium' ? 'medium' : 'soft';
-    setClass(el, `bt-comp mono ${c}`);
-    setText(el, c === 'hard' ? 'H' : c === 'medium' ? 'M' : 'S');
+    const comp = tyre(compId);
+    setClass(el, `bt-comp mono ${comp.id}`);
+    setText(el, compoundLetter(comp));
+    const name = compoundName(comp);
+    if (el.title !== name) el.title = name;
   }
 
   update(dt, timeSec, phys, timing, aiCars, camName, usingGamepad, fps, perf = null, race = null) {
@@ -792,12 +812,27 @@ export class TelemetryHUD {
     setText(this.elCornerGear, `G${corner.gear}`);
     setText(this.elCornerNote, corner.note);
 
+    // One alert per loss of contact, without replacing race-control messages.
+    if (phys.rain || this._aquaWarned) {
+      let aqua = 0;
+      for (const w of phys.wheels) aqua = Math.max(aqua, w.aquaplaning || 0);
+      if (aqua < 0.15) this._aquaWarned = false;
+      if (aqua > 0.55 && !this._aquaWarned && this.toastTimer <= 0) {
+        this.showToast('AQUAPLANING — EASE OFF', 1.4);
+        this._aquaWarned = true;
+      }
+    }
+
     // Pirelli-style Compound Ring Badge & MFD top accent color
-    const comp = COMPOUNDS[phys.setup.compound] || COMPOUNDS.soft;
+    const comp = tyre(phys.setup.compound);
     if (comp.id !== this._lastCompoundId) {
       this._lastCompoundId = comp.id;
-      const letter = comp.id === 'soft' ? 'S' : comp.id === 'medium' ? 'M' : 'H';
-      this.elCompound.innerHTML = `<i class="comp-ring">${letter}</i> ${comp.label}`;
+      const letter = compoundLetter(comp);
+      const name = compoundName(comp);
+      const isRainTyre = rainTyre(comp.id);
+      setText(this.elTireInfo, isRainTyre ? `TARGET ${comp.optTemp}°C` : 'CHASSIS & TIRES');
+      this.elTireMini.title = this.elCompound.title = `${name} · Target ${comp.optTemp}°C`;
+      this.elCompound.innerHTML = `<i class="comp-ring">${letter}</i> ${name.toUpperCase()}`;
       setClass(this.elCompound, `compound-tag ${comp.id}`);
       if (this.elMfdAccent) setClass(this.elMfdAccent, `mfd-accent ${comp.id}`);
       setText(this.elMiniCompound, letter);
@@ -1064,7 +1099,7 @@ export class TelemetryHUD {
 
     // FIA Mandatory 1 Pit Stop + 2-Compound Strategy Pill for 18L / 36L Grand Prix races!
     if (this.elStratBadge) {
-      const mandatory = Boolean(race && race.isRace && race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
+      const mandatory = Boolean(race && race.isRace && !race.wet && !phys.rain && race.totalLaps >= MANDATORY_PIT_MIN_LAPS);
       this.elStratBadge.classList.toggle('hidden', !mandatory);
       if (mandatory) {
         const stints = Array.isArray(race.stints) && race.stints.length ? race.stints : [phys.setup.compound || 'soft'];
@@ -1166,7 +1201,7 @@ export class TelemetryHUD {
 
     this.elStandingsRows.innerHTML = entries
       .map((e, idx) => {
-        const l = e.compound === 'soft' ? 'S' : e.compound === 'medium' ? 'M' : 'H';
+        const comp = tyre(e.compound);
         let gapTxt = 'LEAD';
         let gapCls = 'st-gap mono lead';
         if (e.inPit) {
@@ -1184,7 +1219,7 @@ export class TelemetryHUD {
           `<span class="st-pos mono">P${idx + 1}</span>` +
           `<span class="st-bar" style="background:${esc(e.color)}"></span>` +
           `<span class="st-code">${esc(e.code)}${hBadge}${e.hurt ? '<em class="st-hurt" title="Damaged">✚</em>' : ''}</span>` +
-          `<span class="st-tyre ${esc(e.compound)}">${l}</span>` +
+          `<span class="st-tyre ${comp.id}" title="${esc(compoundName(comp))}">${compoundLetter(comp)}</span>` +
           `<span class="${gapCls}">${e.pen ? `<em class="pen-badge mono" title="Time penalty">+${e.pen}s</em> ` : ''}${gapTxt}</span>` +
           `</div>`
         );

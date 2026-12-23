@@ -8,9 +8,9 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
 
 ## Highlights
 
-- **6 Iconic Circuits:** **Interlagos** (São Paulo), **Imola**, **Silverstone**, **Monza**, **Monaco**, and **Spa-Francorchamps** — smooth Catmull-Rom splines (with Monaco, Monza, Silverstone, and Spa derived from OpenStreetMap data; Spa's hills from surveyed heights), elevation profiles, kerbs, painted & gravel run-offs, animated pit complexes, dynamic racing line (`Off / Corners / Full`), and per-circuit weather (`Sun / Golden / Overcast`) with baked `2048×1024` HalfFloat HDR skies.
+- **6 Iconic Circuits:** **Interlagos** (São Paulo), **Imola**, **Silverstone**, **Monza**, **Monaco**, and **Spa-Francorchamps** — smooth Catmull-Rom splines (with Monaco, Monza, Silverstone, and Spa derived from OpenStreetMap data; Spa's hills from surveyed heights), elevation profiles, kerbs, painted & gravel run-offs, animated pit complexes, dynamic racing line (`Off / Corners / Full`), and per-circuit weather (`Sun / Golden / Overcast / Light Rain / Rain / Heavy Rain`) with baked `2048×1024` HalfFloat HDR skies.
 - **240 Hz Physics & 2026 FIA Regulations:**
-  - Combined-slip Pacejka tire model (`C5 Soft / C4 Medium / C3 Hard`) with thermal windows, asymmetric per-wheel wear & grip cliff (`Off / 1× / 2×`), progressive 4-wheel slide feel, and **`Sim-Fun`** / **`Pro Sim`** handling modes.
+  - Combined-slip Pacejka tire model (`C5 Soft / C4 Medium / C3 Hard / Intermediate / Full Wet`) with thermal windows, asymmetric per-wheel wear & grip cliff (`Off / 1× / 2×`), progressive 4-wheel slide feel, and **`Sim-Fun`** / **`Pro Sim`** handling modes.
   - **Active Aero (`Tab` / `/`):** Dual front + rear movable wing flaps openable on designated straights regardless of gap, auto-closing on braking or zone exit.
   - **Boost & Overtake Mode (`W` / `R-Shift`):** 350 kW MGU-K Boost deployment anywhere, plus full Overtake Mode override (`+220 kW` up to `337 km/h`, slower drain) when within `< 1.0 s` of a rival on Lap 2+.
   - **Slipstream Tow & Dirty Air:** Expanding wake cone with drag reduction, front/rear downforce loss, and wind buffeting audio.
@@ -18,7 +18,7 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
 - **Game Modes & Online Multiplayer:**
   - **Just drive around**, **Time Trial**, **Standing-Start Race** (3–36 laps, `P1–P10` grid selector, 5 red FIA start lights + Launch RPM gauge), **Full Weekend** (qualifying + race), and **Online Multiplayer** rooms (Google Cloud Run 30 Hz binary WebSockets with public/private lobbies, qualifying, adaptive AI fill, paddock chat, and podiums).
   - **4 AI Difficulty Tiers:** `Rookie`, `Club`, `Pro`, and `Legend`, with floating 3-letter driver name tags (`J`) for both AI and online rivals.
-  - **Animated Pit Stops (`B`):** Guided `80 km/h` pit limiter, jointed pit crew animation matching your car's team colours, 4 stereo wheel-gun zips, fresh tire compound swap (`1/2/3`), and wing repairs.
+  - **Animated Pit Stops (`B`):** Guided `80 km/h` pit limiter, jointed pit crew animation matching your car's team colours, 4 stereo wheel-gun zips, fresh tire compound swap (`1/2/3` for slicks, `4/5` for offline rain tyres), and wing repairs.
   - **Full-Race F1 TV Broadcast Replay (`V`):** Up to 60 min / 36 laps with trackside telephoto cameras, Helicopter, Low Kerb, T-Cam & Chase views, timeline scrubber, pit stop playback, and `0.25×–4×` speeds.
   - **Leaderboards & Cloud Sync:** Public Fastest-Laps board, experience lap counter, session/personal-best ghost car (`G`), and optional Firebase Google sign-in to sync settings, custom designs, and race history.
 - **Garage & Design Studio:**
@@ -27,6 +27,14 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
 - **Accessibility & Controls:**
   - **One-Hand Friendly** keyboard presets (`Arrows` right-hand with `R-Shift` boost & `/` aero; `WASD` left-hand), classic `Q/A + O/P` and `Q/A + ,/.`, fully custom remapping, and a live interactive visual keyboard layout in the Controls modal.
   - **Gamepad** auto-detection and **Phone / Tablet Touch Controls** (left thumb throttle/brake, right thumb steering, double-tap boost/aero).
+
+## Wet racing (offline)
+
+Choose **Race setup → Weather**. Light Rain and Rain suggest green intermediates; Heavy Rain suggests blue full wets. You can override the suggestion. In the pits press **B**, then **4** for intermediates or **5** for full wets. Rain races waive the dry two-compound requirement. Weather is fixed for the session. Online rooms keep the existing dry-weather protocol.
+
+The wet assist looks for a less rubbered line without steering into deep water. Compare braking on the usual tyre paths and slightly wider on clean asphalt. Ease off the brake as you turn, and unwind steering before accelerating. Standing water lifts lightly loaded wheels first. The road dries under cover in Monaco. AI rivals can lose time correcting slides or missing their apex; incidents are not guaranteed.
+
+`npm run check` covers wet and dry grip, weather presets, racing guidance, spray geometry and driver behaviour. `npm run test:wet-field` runs 24 five-lap fields with nine simulated rivals per race, without the renderer or player contact solver.
 
 ## Experimental WebGPU renderer
 

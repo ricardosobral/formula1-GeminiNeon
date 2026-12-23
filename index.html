@@ -177,6 +177,9 @@
                 <button class="pill" data-val="afternoon">São Paulo Sun</button>
                 <button class="pill active" data-val="golden">Golden Hour</button>
                 <button class="pill" data-val="overcast">Overcast GP</button>
+                <button class="pill" data-val="lightRain">Light Rain</button>
+                <button class="pill" data-val="rain">Rain</button>
+                <button class="pill" data-val="heavyRain">Heavy Rain</button>
               </div>
             </div>
           </div>
@@ -247,6 +250,8 @@
               <button class="pill" data-val="soft">Soft</button>
               <button class="pill" data-val="medium">Medium</button>
               <button class="pill" data-val="hard">Hard</button>
+              <button class="pill offline-tyre" data-val="intermediate"><i class="t-dot intermediate"></i>Intermediate</button>
+              <button class="pill offline-tyre" data-val="wet"><i class="t-dot wet"></i>Full Wet</button>
             </div>
           </div>
           <div class="gm-yc-row">
@@ -325,7 +330,7 @@
             </div>
             <div class="circuit-meta">
               <span class="circuit-tag"><span id="hud-circuit-name">SÃO PAULO GP</span> <em id="hud-penalty" class="pen-badge hidden mono">+5s</em></span>
-              <span class="lap-sub">LAP <strong id="hud-lap" class="mono">1</strong><span id="hud-lap-total" class="lap-total mono"> / 5</span> <em id="hud-strat-badge" class="strat-badge hidden mono" title="FIA Mandatory Rule: at least 1 pit stop &amp; 2 distinct tire compounds required on 18L/36L races">PIT 0/1 • 2 COMP</em></span>
+              <span class="lap-sub">LAP <strong id="hud-lap" class="mono">1</strong><span id="hud-lap-total" class="lap-total mono"> / 5</span> <em id="hud-strat-badge" class="strat-badge hidden mono" title="FIA Mandatory Rule: at least 1 pit stop &amp; 2 distinct tire compounds required on dry 18L/36L races">PIT 0/1 • 2 COMP</em></span>
             </div>
             <span id="hud-mode-badge" class="badge">SIM-FUN</span>
           </div>
@@ -406,6 +411,8 @@
           <button class="pit-cbtn soft active" data-val="soft"><i>S</i> SOFT (1)</button>
           <button class="pit-cbtn medium" data-val="medium"><i>M</i> MED (2)</button>
           <button class="pit-cbtn hard" data-val="hard"><i>H</i> HARD (3)</button>
+          <button class="pit-cbtn intermediate offline-tyre" data-val="intermediate"><i>I</i> INTERMEDIATE (4)</button>
+          <button class="pit-cbtn wet offline-tyre" data-val="wet"><i>W</i> FULL WET (5)</button>
         </div>
         <div class="pit-bar-track hidden" id="pit-bar-track"><div class="pit-bar-fill" id="pit-bar-fill"></div></div>
       </div>
@@ -559,7 +566,7 @@
       <div class="hud-bottomleft f1-panel" id="mfd-panel">
         <div class="mfd-accent" id="mfd-accent"></div>
         <div class="panel-title">
-          <span class="mfd-label">MFD <em>•</em> CHASSIS &amp; TIRES</span>
+          <span class="mfd-label">MFD <em>•</em> <span id="mfd-tire-info">CHASSIS &amp; TIRES</span></span>
           <span id="hud-compound-tag" class="compound-tag soft"><i class="comp-ring">S</i> C5 SOFT</span>
         </div>
 
@@ -797,6 +804,8 @@
                       <button class="pill active" data-val="soft"><i class="t-dot soft"></i>C5 Soft</button>
                       <button class="pill" data-val="medium"><i class="t-dot med"></i>C4 Med</button>
                       <button class="pill" data-val="hard"><i class="t-dot hard"></i>C3 Hard</button>
+                      <button class="pill offline-tyre" data-val="intermediate"><i class="t-dot intermediate"></i>Intermediate</button>
+                      <button class="pill offline-tyre" data-val="wet"><i class="t-dot wet"></i>Full Wet</button>
                     </div>
                   </div>
                   <div class="g-tire-col">

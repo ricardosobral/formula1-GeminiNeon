@@ -282,6 +282,9 @@ export class MainMenu {
     const btn = document.getElementById('btn-drive');
     if (!btn) return;
     const loading = Boolean(this.app._switchingTrack) || this.root.classList.contains('gm-loading');
+    // Weather is saved per circuit. Cover both the carousel debounce and
+    // async world build so a click cannot be applied to the outgoing track.
+    for (const choice of document.querySelectorAll('#start-weather button')) choice.disabled = loading;
     btn.className = 'btn-primary';
     if (loading) {
       btn.textContent = 'LOADING CIRCUIT';

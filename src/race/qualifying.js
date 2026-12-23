@@ -115,7 +115,7 @@ export class Qualifying {
     s = ((s % total) + total) % total;
     const line = track.sampleSmoothAtS(s).racingLine;
     p.resetAtS(s, this._rollSpeed(s) * 3.6, line);
-    p.resetTires(92);
+    p.resetTires(p.setup.compound === 'wet' ? 65 : p.setup.compound === 'intermediate' ? 75 : 92);
     p.ersEnergy = 1;
     app.camSmoothYaw = p.yaw;
     app.camSmoothPitch = p.roadPitch || 0;

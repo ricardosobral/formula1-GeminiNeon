@@ -71,7 +71,7 @@ export class Graphics {
     this.suspended = true;
   }
   // Don't chase a 120 Hz target on a 60 Hz display. Never react to a single stall.
-  sample(ms, racing) {
+  sample(ms, racing, rain = 0) {
     if (!racing || this.suspended) {
       this.suspended = !racing;
       this.slow = this.stable = this.thirtyMs = this.recoveryMs = 0;
@@ -98,12 +98,13 @@ export class Graphics {
     }
     if (this.preset === 'performance' || ms > 100) return false;
     if (this.preset !== 'auto') {
-      // Only intervene if the race stays below ~36 FPS for two seconds.
+      // Wet grids can saturate fill rate while several spray plumes overlap.
+      // Shed the expensive reflection and refraction paths before lights out.
       // Don't touch saved preferences or oscillate around the threshold.
-      this.slow = Math.max(0, this.slow + (ms >= 28 ? ms : -ms * 2));
+      this.slow = Math.max(0, this.slow + (ms >= (rain ? 24 : 28) ? ms : -ms * 2));
       this.stable = Math.max(0, this.stable + (ms < 18 ? ms : -ms * 8));
       const normal = this.preset === 'balanced' ? 0.9 : 1;
-      if (this.scale === normal && this.slow >= 2000) this.scale = 0.8;
+      if (this.scale === normal && this.slow >= (rain ? 950 : 2000)) this.scale = 0.8;
       else if (this.scale < normal && this.stable >= 15000) this.scale = normal;
       else return false;
       this.slow = this.stable = 0;
@@ -114,7 +115,7 @@ export class Graphics {
     if (this.warm > 0) { this.warm -= ms; return false; }
     this.slow = Math.max(0, this.slow + (ms > budget * 1.15 ? ms : -ms * 0.65));
     this.stable = ms < budget * 1.06 ? this.stable + ms : Math.max(0, this.stable - 8 * ms);
-    const step = this.slow >= 1800 && this.scale > 0.7 ? -1 : this.stable >= 10000 && this.scale < 1 ? 1 : 0;
+    const step = this.slow >= (rain ? 950 : 1800) && this.scale > 0.7 ? (rain && this.scale === 1 && ms >= 28 ? -2 : -1) : this.stable >= 10000 && this.scale < 1 ? 1 : 0;
     if (!step) return false;
     this.scale = Math.round(this.scale * 10 + step) / 10;
     this.warm = 3500;

@@ -212,6 +212,10 @@ export function createTrackTextures(maxAniso = 16) {
         pxR[idx] = pxR[idx + 1] = pxR[idx + 2] = rough;
         pxR[idx + 3] = 255;
       }
+      // Standard roughness only reads green. Supply two filtered scales of
+      // drainage variation in the unused channels, independent of lane paint.
+      pxR[idx] = 128 + 255*macro;
+      pxR[idx+2] = 128 + 255*med;
     }
   }
   rng.setState(rs);

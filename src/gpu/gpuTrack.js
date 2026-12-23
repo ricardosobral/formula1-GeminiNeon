@@ -1,7 +1,7 @@
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   attribute, dot, floor, fract, materialColor, materialOpacity, materialRoughness,
-  mix, positionView, positionWorld, sin, smoothstep, texture, uv, vec2, vec3, vec4,
+  materialNormal, mix, normalView, positionView, positionWorld, sin, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { setTrackShaders } from '../scene/interlagosWorld.js';
 
@@ -27,7 +27,7 @@ function noise(scale) {
   );
 }
 
-function asphalt(source) {
+function asphalt(source, roadRain, basins) {
   const mat = asNodes(source);
   const macro = noise(0.018).mul(0.65).add(noise(0.075).mul(0.35));
   const tint = vec3(0.010, 0.008, 0.004).mul(macro.sub(0.5));
@@ -55,9 +55,35 @@ function asphalt(source) {
 
   const base = materialColor.rgb.mul(macro.mul(0.25).add(0.86)).mul(repair.mul(0.18).oneMinus()).add(tint);
   const aggregate = grain.mul(0.43).mul(surface).add(1);
-  mat.colorNode = base.mul(aggregate).mul(rubber.oneMinus());
-  mat.roughnessNode = materialRoughness.add(repair.mul(0.065)).add(macro.sub(0.5).mul(0.15))
+  const dry = base.mul(aggregate).mul(rubber.oneMinus());
+  const rough = materialRoughness.add(repair.mul(0.065)).add(macro.sub(0.5).mul(0.15))
     .sub(rubber.mul(0.54)).clamp(0.36, 0.98);
+
+  // Mirror rain.js waterAt in lap metres, including the Monaco portal fades.
+  const rain = uniform(roadRain);
+  const s = road.z.mul(rain.y);
+  const basin = sin(s.mul(0.071).add(road.x.mul(0.58))).mul(0.65)
+    .add(sin(s.mul(0.153).sub(road.x.mul(0.87))).mul(0.35));
+  const pool = smoothstep(0.50, 0.92, basin);
+  const roof = rain.z.mul(smoothstep(1520, 1545, s)).mul(smoothstep(1974, 2000, s).oneMinus());
+  const spans = vec4(0.92,-0.92,0.92,-0.92).mul(road.x).add(s).sub(uniform(basins)).abs();
+  const stream = smoothstep(1.5,9,spans.x.min(spans.y).min(spans.z.min(spans.w))).oneMinus();
+  const water = roof.oneMinus().mul(rain.x.mul(smoothstep(0.4, 2.6, road.x.abs()).mul(0.20)
+    .add(0.80).add(pool.mul(0.36)).add(stream.mul(0.25))).min(1));
+
+  // Optical tyre sweep only. Let Standard's environment and shadows light the film.
+  const paint = smoothstep(0.24, 0.56, dry.g);
+  const ruts = texture(mat.roughnessMap,vec2(road.x.mul(0.043),road.z.mul(floor(rain.y.mul(0.011))))).rb.sub(0.5);
+  const broken = ruts.x.mul(0.56).add(ruts.y.mul(0.26)).add(macro.sub(0.5).mul(0.35));
+  const sweep = smoothstep(0,1,wheels.add(ruts.x.mul(0.35))).mul(surface);
+  const film = water.mul(broken.mul(0.25).add(0.99).sub(sweep.mul(0.34))).clamp();
+  const polish = paint.max(smoothstep(0.04,1,pool.mul(0.65).add(stream.mul(0.59)).add(broken).add(0.19).sub(sweep.mul(0.22))));
+  const gloss = mix(macro.sub(0.5).mul(0.10).add(0.34), 0.175, polish);
+  mat.colorNode = dry.mul(film.mul(mix(0.56, 0.18, paint)).oneMinus());
+  mat.roughnessNode = mix(rough, gloss, film.mul(1.32).min(1));
+  const filled = mix(materialNormal, normalView, film.mul(polish.mul(0.22).add(0.72)));
+  // Keep normal-map derivatives in uniform control flow.
+  mat.normalNode = rain.x.greaterThan(0).select(filled.normalize(), materialNormal);
   return mat;
 }
 
