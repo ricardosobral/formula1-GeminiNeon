@@ -20,6 +20,8 @@ const BroadcastGradeShader = {
     uSpeedNorm: { value: 0.0 },
     uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
     uSunVis: { value: 0.0 },
+    uTunnel: { value: 0.0 },
+    uTunnelExit: { value: 0.0 },
     uTime: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
@@ -34,6 +36,8 @@ const BroadcastGradeShader = {
     uniform float uSpeedNorm;
     uniform vec2 uSunScreen;
     uniform float uSunVis;
+    uniform float uTunnel;
+    uniform float uTunnelExit;
     uniform float uTime;
     uniform sampler2D tBloom;
     uniform float uBloomOn;
@@ -66,17 +70,16 @@ const BroadcastGradeShader = {
       if (uFast) {
         c = shot(vUv);
       } else if (blurMask > 0.002) {
-        // 5-tap peripheral radial velocity blur leaving center apex, steering wheel & Halo razor sharp!
+        // 4-tap peripheral radial velocity blur leaving center apex, steering wheel & Halo razor sharp!
         vec2 stepDir = d * (blurMask * 0.0115);
         vec3 acc = vec3(
           shot(clamp(vUv + caOff, 0.001, 0.999)).r,
           shot(vUv).g,
           shot(clamp(vUv - caOff, 0.001, 0.999)).b
-        ) * 0.34;
-        acc += shot(clamp(vUv - stepDir * 0.45, 0.001, 0.999)).rgb * 0.24;
-        acc += shot(clamp(vUv - stepDir * 0.90, 0.001, 0.999)).rgb * 0.18;
-        acc += shot(clamp(vUv - stepDir * 1.40, 0.001, 0.999)).rgb * 0.14;
-        acc += shot(clamp(vUv - stepDir * 1.95, 0.001, 0.999)).rgb * 0.10;
+        ) * 0.40;
+        acc += shot(clamp(vUv - stepDir * 0.55, 0.001, 0.999)).rgb * 0.27;
+        acc += shot(clamp(vUv - stepDir * 1.15, 0.001, 0.999)).rgb * 0.20;
+        acc += shot(clamp(vUv - stepDir * 1.85, 0.001, 0.999)).rgb * 0.13;
         c = acc;
       } else {
         c = vec3(
@@ -94,6 +97,15 @@ const BroadcastGradeShader = {
         float halo = exp(-sDist * 2.4) * 0.075 + exp(-sDist * 7.0) * 0.065;
         float anam = exp(-abs(vUv.y - uSunScreen.y) * 32.0) * exp(-abs(vUv.x - uSunScreen.x) * 2.2) * 0.032;
         c += vec3(1.0, 0.87, 0.66) * (halo + anam) * uSunVis;
+      }
+
+      // Monaco Tunnel Louis II eye-adaptation: gentle interior shadow lift + brief sunlit glare on exit
+      if (uTunnel > 0.005) {
+        c *= 1.0 + uTunnel * 0.14;
+        c += vec3(0.012, 0.008, 0.002) * uTunnel;
+      }
+      if (uTunnelExit > 0.005) {
+        c += vec3(1.0, 0.95, 0.84) * (uTunnelExit * 0.24 * (1.0 - r2 * 0.35));
       }
 
       float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -239,15 +251,15 @@ class InterlagosSim {
     if (gpu) {
       Object.assign(this, gpu.createGpuComposer(this.renderer, this.scene, this.camera));
     } else {
-      // Half-resolution HDR Bloom Post-Processing (high 1.45 threshold -> glows ONLY emissives like brake rotors & sparks, never metallic paint!)
+      // Half-resolution HDR Bloom Post-Processing (1.32 threshold -> glows brake rotors, rain lights, sparks & shift LEDs, never paint!)
       this.composer = new EffectComposer(this.renderer);
       this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(initStage.w * 0.5)), Math.max(1, Math.floor(initStage.h * 0.5))),
-        0.14,
+        0.16,
         0.26,
-        1.45
+        1.32
       );
       // The finishing chain used to copy the whole full-resolution picture four times per frame (clean-up, bloom
       // overlay, tone mapping, grade). On a large or Retina screen those copies cost as much as drawing the whole
@@ -281,8 +293,8 @@ class InterlagosSim {
     this.mirrorRT.texture.wrapS = THREE.RepeatWrapping;
     this.mirrorRT.texture.repeat.x = -1; // true horizontal optical mirror flip!
     this.mirrorRT.texture.offset.x = 1;
-    this.mirrorCam = new THREE.PerspectiveCamera(50, 160 / 80, 0.35, 420);
-    this.mirrorCam.userData.detailScale = 0.12; // the mirror picture is only 80 pixels tall: rivals in it use their light model
+    this.mirrorCam = new THREE.PerspectiveCamera(50, 160 / 80, 0.35, 240);
+    this.mirrorCam.userData.detailScale = 0.05; // the mirror picture is only 80 pixels tall: rivals in it use their light model sooner
     this._mirrorFrame = 0;
     this._tmpSunProj = new THREE.Vector3();
     this._tmpCamFwd = new THREE.Vector3();
@@ -1974,6 +1986,16 @@ class InterlagosSim {
       this.ai.setVisible(false);
       api.teleport(at, Number(q.get('v')) || 200, Number(q.get('lat')) || 0);
       if (shot === 'look') {
+        // Reproducible hand and cuff inspection, using the normal steering and
+        // animation paths without advancing the car or the race clock.
+        const steer = Number(q.get('steer'));
+        if (Number.isFinite(steer) && steer !== 0) {
+          const controls = { steer: THREE.MathUtils.clamp(steer, -1, 1) };
+          for (let i = 0; i < 60; i++) {
+            for (let k = 0; k < 4; k++) this.physics.steerOnly(this.fixedDt, controls);
+            this.carModel.syncFromPhysics(this.physics, this.simTime);
+          }
+        }
         this.hud.elToast.classList.remove('show');
         this.hud.toastTimer = 0;
         api.setCameraMode(q.get('cam') || 'COCKPIT');
@@ -9232,7 +9254,7 @@ class InterlagosSim {
           frameMs: Math.min(100, elapsedMs),
           avgFrameMs: this.avgFrameMs,
           low1Fps: stats.p99 ? 1000 / stats.p99 : 0,
-          stats, scale: this.graphics.scale,
+          stats, scale: this.graphics.scale, fixedCadence: this.graphics.fixedCadence,
           mirrorCalls: this.mirrorCalls, mirrorTriangles: this.mirrorTriangles,
           simMs: this.simMs,
           calls: this.lastCalls,
@@ -9242,13 +9264,14 @@ class InterlagosSim {
       );
     }
 
-    // Update live HDR rearview wing mirrors every 3rd frame in T-CAM / COCKPIT (and always on frame 0 for paused shots!)
+    // Update live HDR rearview wing mirrors every 3rd frame (4th at reduced scale) in T-CAM / COCKPIT (always on frame 0 for paused shots!)
     const activeMode = CAMERA_MODES[this.camIndex];
+    const mirrorStep = this.graphics.scale <= 0.8 ? 4 : 3;
     const shouldRenderMirror =
       this.started &&
       !this.customCamera &&
       (activeMode === 'T-CAM' || activeMode === 'T-CAM HI' || activeMode === 'COCKPIT') &&
-      (this._mirrorFrame % 3 === 0);
+      (this._mirrorFrame % mirrorStep === 0);
     this._mirrorFrame++;
 
     this.renderer.info.reset();
@@ -9292,15 +9315,25 @@ class InterlagosSim {
       this.shadowUpdates.autoUpdate = prevShadowAuto;
     }
 
-    // Drive speed-coupled radial motion blur & solar broadcast lens halation uniforms
+    // Drive speed-coupled radial motion blur, tunnel eye-adaptation & solar broadcast lens halation uniforms
     if (this.gradePass) {
       const u = this.gradePass.uniforms;
       const speedBlur = this.started && !this.customCamera && activeMode !== 'TRACKSIDE'
-        ? Math.max(0, Math.min(1, (this.physics.speedKmh - 165) / 165))
+        ? Math.max(0, Math.min(1, (this.physics.speedKmh - 175) / 155))
         : 0;
       u.uSpeedNorm.value = speedBlur;
       if (u.uBloomOn) u.uBloomOn.value = this.bloomPass && this.bloomPass.enabled ? 1.0 : 0.0;
       u.uTime.value = this.simTime;
+
+      const tunNow = this.audio?.tunnelFactor || 0;
+      const prevTun = this._prevTunnelFactor || 0;
+      if (prevTun > 0.35 && tunNow < 0.22 && !this.paused) this._tunnelExitGlare = 1.0;
+      this._prevTunnelFactor = tunNow;
+      if (this._tunnelExitGlare > 0 && !this.paused) {
+        this._tunnelExitGlare = Math.max(0, this._tunnelExitGlare - rawDt * 1.15);
+      }
+      if (u.uTunnel) u.uTunnel.value = tunNow;
+      if (u.uTunnelExit) u.uTunnelExit.value = (this._tunnelExitGlare || 0) * (this._tunnelExitGlare || 0);
 
       const sunDir = this.sky.skyUniforms.uSunDir.value;
       this.camera.getWorldDirection(this._tmpCamFwd);

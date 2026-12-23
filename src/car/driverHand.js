@@ -39,8 +39,8 @@ export const WHEEL_FINGER_HOLE = { x0: 0.107, x1: 0.1275, y0: -0.048, y1: 0.036 
 
 // The wrist, and the way the forearm leaves it (it comes up from below and behind: the wheel is close to the driver)
 const WRIST = [0.1720, GRIP_Y - 0.034, -0.0800];
-// (measured from the arm with the wheel straight: if the cuff points another way, the sleeve comes out through its side)
-const FOREARM = [0.160, -0.880, -0.440]; // (measured with the elbow low in the tub; measure again if the arm changes)
+// Rest orientation of the glove's rounded wrist. The sleeve follows its own IK axis.
+const FOREARM = [0.160, -0.880, -0.440];
 const BACK = [0.90, 0.0, -0.40];     // out of the back of the hand, roughly
 const WIDE = (() => {                // across the wrist, towards the thumb's side
   const w = [BACK[1] * FOREARM[2] - BACK[2] * FOREARM[1], BACK[2] * FOREARM[0] - BACK[0] * FOREARM[2], BACK[0] * FOREARM[1] - BACK[1] * FOREARM[0]];
@@ -50,10 +50,38 @@ const WIDE = (() => {                // across the wrist, towards the thumb's si
 /** The middle of the wrist: the arm, whose end is the glove's cuff, is steered to this point. */
 export const HAND_WRIST = [WRIST[0] + FOREARM[0] * 0.004, WRIST[1] + FOREARM[1] * 0.004, WRIST[2] + FOREARM[2] * 0.004];
 
+// Two corrective poses for the heel of the glove. In the wheel frame the
+// raised wrist tucks in; the lowered one turns out and back towards the elbow.
+// Rotate about the metacarpals, leaving the gripping surface immobile.
+const hinge = new THREE.Vector3(0.167, -0.014, -0.036);
+function wristPose(x, y, z) {
+  const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  const offset = new THREE.Vector3(...HAND_WRIST).sub(hinge);
+  const shift = offset.clone().applyQuaternion(rotation).sub(offset);
+  const wide = new THREE.Vector3(...WIDE).applyQuaternion(rotation);
+  return { rotation, shift, wide };
+}
+const lowered = wristPose(0.43, -0.36, 0.24);
+const raised = wristPose(-0.11, 0.43, -0.20);
+
+/** Quadratic through the two lock poses and neutral. Both the IK target and
+ * the cuff's broad axis follow the same blend as the skin, even on reversals. */
+export function poseDriverWrist(arm, steer, wide) {
+  const t = steer * arm.side;
+  const lo = t * (t - 1) * 0.5, hi = t * (t + 1) * 0.5;
+  const weights = arm.hand.morphTargetInfluences;
+  weights[weights.length - 2] = lo;
+  weights[weights.length - 1] = hi;
+  const joint = arm.wristAnchor.position;
+  joint.fromArray(HAND_WRIST).addScaledVector(lowered.shift, lo).addScaledVector(raised.shift, hi);
+  joint.x *= arm.side;
+  wide.fromArray(WIDE).multiplyScalar(1 - t * t).addScaledVector(lowered.wide, lo).addScaledVector(raised.wide, hi);
+  wide.x *= arm.side;
+}
 
 /**
  * The boost button on the wheel's face, above the opening beside the grip (given for the +x hand; mirror x for the
- * other). The geometry carries one morph target, "thumb on the boost button": the thumb leaves its rest on the grip and
+ * other). The right hand’s first morph target is "thumb on the boost button": the thumb leaves its rest on the grip and
  * its tip goes to this button. carModel.js adds the button and drives the morph on the driver's right hand.
  */
 export const BOOST_BUTTON = [0.121, 0.053];
@@ -218,33 +246,73 @@ export function buildDriverHandGeometry(side = 1) {
   for (let t = 0; t < index.length; t += 3) {
     if (side < 0) cloth.push(index[t], index[t + 2], index[t + 1]); else cloth.push(index[t], index[t + 1], index[t + 2]);
   }
-  // Morph target: how far each point moves when the thumb goes to the boost button. Only the thumb's own skin moves,
-  // more the nearer it is to the tip; where the thumb grows out of the hand it stays put.
-  const B = handBones(), press = new Float32Array(n * 3);
-  const move = [THUMB_ON_BUTTON[0] - B.thumbTip[0], THUMB_ON_BUTTON[1] - B.thumbTip[1], THUMB_ON_BUTTON[2] - B.thumbTip[2]];
-  const ax = [B.thumbTip[0] - B.thumbJoint[0], B.thumbTip[1] - B.thumbJoint[1], B.thumbTip[2] - B.thumbJoint[2]];
-  const axLen2 = ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2];
   const step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-  for (let i = 0; i < n; i++) {
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    const dThumb = Math.min(bone(B.thumb[1], x, y, z), bone(B.thumb[2], x, y, z));
-    if (dThumb > 0.006) continue;
-    let dOther = 1;
-    for (const list of B.fingers) for (const c of list) dOther = Math.min(dOther, bone(c, x, y, z));
-    for (const c of B.palm) dOther = Math.min(dOther, bone(c, x, y, z));
-    const along = ((x - B.thumbJoint[0]) * ax[0] + (y - B.thumbJoint[1]) * ax[1] + (z - B.thumbJoint[2]) * ax[2]) / axLen2;
-    const w = (1 - step(0.002, 0.006, dThumb)) * step(0, 0.004, dOther - dThumb) * step(0.0, 0.85, along);
-    press[i * 3] = move[0] * w * side;
-    press[i * 3 + 1] = move[1] * w;
-    press[i * 3 + 2] = move[2] * w;
+  function boostMorph() {
+    // Morph target: how far each point moves when the thumb goes to the boost button. Only the thumb's own skin moves,
+    // more the nearer it is to the tip; where the thumb grows out of the hand it stays put.
+    const B = handBones(), press = new Float32Array(n * 3);
+    const move = [THUMB_ON_BUTTON[0] - B.thumbTip[0], THUMB_ON_BUTTON[1] - B.thumbTip[1], THUMB_ON_BUTTON[2] - B.thumbTip[2]];
+    const ax = [B.thumbTip[0] - B.thumbJoint[0], B.thumbTip[1] - B.thumbJoint[1], B.thumbTip[2] - B.thumbJoint[2]];
+    const axLen2 = ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2];
+    for (let i = 0; i < n; i++) {
+      const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+      const dThumb = Math.min(bone(B.thumb[1], x, y, z), bone(B.thumb[2], x, y, z));
+      if (dThumb > 0.006) continue;
+      let dOther = 1;
+      for (const list of B.fingers) for (const c of list) dOther = Math.min(dOther, bone(c, x, y, z));
+      for (const c of B.palm) dOther = Math.min(dOther, bone(c, x, y, z));
+      const along = ((x - B.thumbJoint[0]) * ax[0] + (y - B.thumbJoint[1]) * ax[1] + (z - B.thumbJoint[2]) * ax[2]) / axLen2;
+      const w = (1 - step(0.002, 0.006, dThumb)) * step(0, 0.004, dOther - dThumb) * step(0.0, 0.85, along);
+      press[i * 3] = move[0] * w * side;
+      press[i * 3 + 1] = move[1] * w;
+      press[i * 3 + 2] = move[2] * w;
+    }
+    return new THREE.BufferAttribute(press, 3);
   }
   const geo = new THREE.BufferGeometry();
-  geo.morphAttributes.position = [new THREE.BufferAttribute(press, 3)];
+  function heelMorph(pose) {
+    const delta = new Float32Array(P.length);
+    const point = new THREE.Vector3(), turn = new THREE.Quaternion();
+    for (let i = 0; i < P.length; i += 3) {
+      // Oblique falloff along the palm keeps the thumb base, boost morph
+      // and all points near the rim stationary, without a hard skin seam.
+      const depth = -pos[i+2];
+      const weight = step(0.052, 0.093, depth - 0.4 * pos[i+1]) * step(0.036, 0.050, depth);
+      if (!weight) continue;
+      turn.identity().slerp(pose.rotation, weight);
+      point.fromArray(pos, i).sub(hinge).applyQuaternion(turn).add(hinge);
+      delta[i] = (point.x - pos[i]) * side;
+      delta[i+1] = point.y - pos[i+1];
+      delta[i+2] = point.z - pos[i+2];
+    }
+    return new THREE.BufferAttribute(delta, 3);
+  }
+  // Only the driver's right hand (-X) operates boost. Keep this asymmetry:
+  // r172 WebGPU keys the node pipeline by morph count, not geometry identity.
+  // With three on both sides it can bind the opposite glove's delta texture,
+  // reversing X and pulling the raised heel away from the cuff. The two wrist
+  // poses always come last, and boost remains at index zero on the right.
+  const targets = [heelMorph(lowered), heelMorph(raised)];
+  if (side < 0) targets.unshift(boostMorph());
+  geo.morphAttributes.position = targets;
   geo.morphTargetsRelative = true;
   geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(cloth);
   geo.computeVertexNormals();
+  // Match the shading to each bent pose. Bake once per shared hand, never
+  // update the vertex buffers during steering or boost.
+  const posed = new THREE.BufferGeometry();
+  posed.setIndex(geo.index);
+  const positions = P.slice();
+  posed.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.morphAttributes.normal = geo.morphAttributes.position.map(({ array }) => {
+    for (let i = 0; i < P.length; i++) positions[i] = P[i] + array[i];
+    posed.computeVertexNormals();
+    const delta = posed.attributes.normal.array.slice();
+    for (let i = 0; i < P.length; i++) delta[i] -= geo.attributes.normal.array[i];
+    return new THREE.BufferAttribute(delta, 3);
+  });
   _hands.set(side, geo);
   return geo;
 }

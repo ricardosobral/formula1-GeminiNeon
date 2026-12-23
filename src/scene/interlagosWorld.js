@@ -399,7 +399,7 @@ export function* worldSteps(track, tex) {
     () => [0, 0],
     0.072,
     true,
-    !!gpuTrack
+    true
   );
   let asphaltMat = new THREE.MeshStandardMaterial({
     map: tex.asphaltMap,
@@ -408,21 +408,29 @@ export function* worldSteps(track, tex) {
     roughnessMap: tex.asphaltRough,
     roughness: 0.95,
     metalness: 0,
+    envMapIntensity: 1.15,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
   });
-  // Keep the grain in the mipmapped normal map. Broad wear changes the sheen without sub-pixel glints.
+  // Keep the grain in the mipmapped normal map. Broad wear + spline-aligned rubbered-in racing line &
+  // braking zones shade in-place without extra transparent ribbons or sub-pixel glints.
   if (gpuTrack) asphaltMat = gpuTrack.asphalt(asphaltMat);
   else asphaltMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosA;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosA = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 roadWear;\nvarying vec3 vWorldPosA;\nvarying vec3 vRoadWearA;\nvarying vec2 vAsphaltUv;\nvarying float vViewDistA;')
+      .replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvWorldPosA = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadWearA = roadWear;\nvAsphaltUv = uv;\nvViewDistA = -(modelViewMatrix * vec4(transformed, 1.0)).z;'
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vWorldPosA;
+        varying vec3 vRoadWearA;
+        varying vec2 vAsphaltUv;
+        varying float vViewDistA;
         float hashA(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float noiseA(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p);
@@ -435,15 +443,29 @@ export function* worldSteps(track, tex) {
         `#include <color_fragment>
         float macroA = noiseA(vWorldPosA.xz * 0.018) * 0.65 + noiseA(vWorldPosA.xz * 0.075) * 0.35;
         float patchA = noiseA(vWorldPosA.xz * 0.0055);
-        // Subtle sunlit weathered bitumen patches & tonal variation across 4.3 km
+        float uA = vAsphaltUv.x;
+        float dL = (uA - 0.41) / 0.085;
+        float dR = (uA - 0.59) / 0.085;
+        float bakedA = exp(-(dL * dL)) + exp(-(dR * dR));
+        float surfaceA = smoothstep(0.032, 0.065, min(uA, 1.0 - uA));
+        float latA = abs(vRoadWearA.x + (macroA - 0.5) * 0.38);
+        float brakeA = vRoadWearA.y;
+        float pathA = 1.0 - smoothstep(0.9, 3.1, latA);
+        float wheelsA = 1.0 - smoothstep(0.09, 0.81, abs(latA - 0.83));
+        float densityA = pathA * (brakeA * 0.14 + 0.11) + wheelsA * (brakeA * 0.12 + 0.12);
+        float scuffA = noiseA(vec2(vRoadWearA.x * 0.85, vRoadWearA.z * 320.0)) - 0.5;
+        float rubberA = densityA * (scuffA * 0.52 + macroA * 0.38 + 0.81) * surfaceA;
+        float nearA = 1.0 - smoothstep(5.0, 24.0, vViewDistA);
+        float grainA = (noiseA(vWorldPosA.xz * 3.8) - 0.5) * nearA * 0.16 * surfaceA;
+        // Sunlit weathered bitumen + spline-aligned rubbered-in racing line & heavy braking zones
         diffuseColor.rgb *= (0.86 + macroA * 0.25) * (0.94 + patchA * 0.12);
-        // Fine warm quartz / cool granite aggregate tint
-        diffuseColor.rgb += vec3(0.010, 0.008, 0.004) * (macroA - 0.5);`
+        diffuseColor.rgb += vec3(0.010, 0.008, 0.004) * (macroA - 0.5);
+        diffuseColor.rgb *= (1.0 + bakedA * 0.37) * (1.0 + grainA) * (1.0 - rubberA);`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + (macroA - 0.5) * 0.15, 0.46, 0.98);`
+        roughnessFactor = clamp(roughnessFactor + bakedA * 0.16 + (macroA - 0.5) * 0.15 - rubberA * 0.54, 0.36, 0.98);`
       );
   };
   if (isMonacoScene) { // ordinary city streets: paler, smoother and drier than a race track
@@ -454,77 +476,6 @@ export function* worldSteps(track, tex) {
   const asphaltMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   asphaltMesh.receiveShadow = true;
   world.add(asphaltMesh);
-
-  // GPU asphalt shades deposits in-place instead of drawing transparent ribbons.
-  if (!gpuTrack) {
-    // Heavy dark braking-zone rubber deposits approaching the circuit's hardest stops!
-    if (tex.brakingRubberMap) {
-      const bzMat = new THREE.MeshStandardMaterial({
-        map: tex.brakingRubberMap,
-        transparent: true,
-        opacity: 0.72,
-        roughness: 0.36,
-        metalness: 0.10,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-      });
-      const brakePairs = isInterlagos
-        ? [[155, 295], [1215, 1345], [2565, 2675], [3085, 3195]]
-        : (track.brakingZones || []).map((bz) => [wrapS(bz.turnInS - 115, track.totalLength), wrapS(bz.turnInS + 10, track.totalLength)]);
-      for (const [bStart, bEnd] of brakePairs) {
-        const bzGeo = buildTrackRibbon(
-          track, bStart, bEnd, 22,
-          (sp) => [sp.racingLine - 2.6, sp.racingLine + 2.6],
-          () => [0.019, 0.019],
-          0.008,
-          false
-        );
-        const bzm = new THREE.Mesh(bzGeo, bzMat);
-        bzm.receiveShadow = true;
-        world.add(bzm);
-      }
-    }
-
-    yield;
-    // 2. Smooth Feathered Rubbered-In Ideal Racing Line Overlay (ZERO sharp longitudinal seam!)
-    const rubberGeo = buildTrackRibbon(
-      track, 0, track.totalLength, 1400,
-      (sp) => [sp.racingLine - 3.2, sp.racingLine + 3.2],
-      () => [0.015, 0.015],
-      0.05,
-      true
-    );
-    const rubberCanvas = document.createElement('canvas');
-    rubberCanvas.width = 256;
-    rubberCanvas.height = 16;
-    const rctx = rubberCanvas.getContext('2d');
-    const rgrad = rctx.createLinearGradient(0, 0, 256, 0);
-    rgrad.addColorStop(0.0, 'rgba(10,12,16,0)');
-    rgrad.addColorStop(0.18, 'rgba(10,12,16,0.06)');
-    rgrad.addColorStop(0.36, 'rgba(10,12,16,0.28)');
-    rgrad.addColorStop(0.50, 'rgba(10,12,16,0.14)');
-    rgrad.addColorStop(0.64, 'rgba(10,12,16,0.28)');
-    rgrad.addColorStop(0.82, 'rgba(10,12,16,0.06)');
-    rgrad.addColorStop(1.0, 'rgba(10,12,16,0)');
-    rctx.fillStyle = rgrad;
-    rctx.fillRect(0, 0, 256, 16);
-    const rubberTex = new THREE.CanvasTexture(rubberCanvas);
-    rubberTex.wrapS = THREE.ClampToEdgeWrapping;
-    rubberTex.wrapT = THREE.RepeatWrapping;
-    const rubberMat = new THREE.MeshStandardMaterial({
-      map: rubberTex,
-      transparent: true,
-      roughness: 0.44,
-      metalness: 0.08,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
-    const rubberMesh = new THREE.Mesh(rubberGeo, rubberMat);
-    rubberMesh.receiveShadow = true;
-    world.add(rubberMesh);
-  }
 
   yield;
   // 3. Asphalt-Grained Painted FIA Emerald Runoff Aprons (pushed strictly below asphalt & kerbs so green NEVER bleeds onto kerbs!)
@@ -3482,12 +3433,15 @@ function _buildTrees(world, track, rng, tex) {
     trunks.setMatrixAt(i, dummy.matrix);
 
     // Vary crown aspect and shade without changing planting positions or instance count.
-    const spread = 0.76 + crownRandom() * 0.29;
+    const stand = Math.sin(c.x * 0.031 + c.z * 0.018) * Math.cos(c.z * 0.042);
+    const spread = 0.76 + crownRandom() * 0.29 + stand * 0.09;
     const height = 1.86 - spread + crownRandom() * 0.16;
     const leaf = leafPalette[Math.floor(crownRandom() * leafPalette.length)];
+    const fork = c.rot + (crownRandom() - 0.5) * 1.9;
+    const reach = 0.68 + crownRandom() * 0.96;
     const layers = [
       [0, 5.1, 0, 1.16 * spread, 1.06 * height],
-      [Math.cos(c.rot) * 1.15, 3.65 + crownRandom() * 0.65, Math.sin(c.rot) * 1.15, 0.92 * spread, 0.84],
+      [Math.cos(fork) * reach, 3.52 + crownRandom() * 1.12, Math.sin(fork) * reach, 0.92 * spread, 0.84],
     ];
     for (let k = 0; k < 2; k++) {
       const [ox, oy, oz, sx, sy] = layers[k];
@@ -3497,7 +3451,7 @@ function _buildTrees(world, track, rng, tex) {
       dummy.updateMatrix();
       const pi = i * 2 + k;
       canopies.setMatrixAt(pi, dummy.matrix);
-      cTmp.setHex(c.isIpe ? 0xffd54a : leaf).multiplyScalar(k ? 0.78 : 1);
+      cTmp.setHex(c.isIpe ? 0xffd54a : leaf).multiplyScalar((k ? 0.78 : 1) * (1 + 0.17 * stand));
       canopies.setColorAt(pi, cTmp);
     }
   });

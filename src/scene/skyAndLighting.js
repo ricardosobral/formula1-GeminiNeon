@@ -99,13 +99,17 @@ const SKY_FRAG = /* glsl */ `
       vec3 cirrusCol = mix(vec3(0.96, 0.98, 1.0), uSunColor * 1.08, 0.25 + 0.55 * uGolden);
       col = mix(col, cirrusCol, cirrus);
 
-      float selfShade = clamp((c - cEdge) * 4.2 + 0.60, 0.0, 1.0);
+      // Dense cores absorb more skylight. Keep the sparse edges bright and
+      // fade low banks into the same air as the distant terrain.
+      float core = smoothstep(thresh + 0.09, thresh + 0.37, c);
+      float selfShade = clamp((c - cEdge) * 3.6 + 0.76 - 0.38 * core, 0.0, 1.0);
       vec3 cloudLit = mix(vec3(1.0, 1.0, 1.02), uSunColor * 1.18, 0.22 + 0.48 * uGolden) * (1.0 + 0.55 * (uHdrBoost - 1.0));
       vec3 cloudDark = mix(uZenith * 0.68 + vec3(0.16), vec3(0.28, 0.32, 0.44), 0.52);
       // The thickest cloud cores and a high overcast layer soften the highlights.
       float direct = (1.0 - 0.86 * veil) * (1.0 - 0.76 * cMask);
       vec3 cloudCol = mix(cloudDark, cloudLit, selfShade * (1.0 - 0.22 * veil));
       cloudCol += uSunColor * pow(sunCos, 6.0) * (1.0 - c * 0.72) * 0.58 * direct;
+      cloudCol = mix(cloudCol, horizon, 0.56 * exp(-y * 6.0));
       col = mix(col, cloudCol, cMask * (0.64 + uCloudAmount * 0.30));
 
       // Broad scattered light, a tighter aureole and a small sun behind thin clouds.
@@ -141,7 +145,7 @@ export const WEATHER_PRESETS = {
     rimColor: 0x8ec0f5,
     rimIntensity: 0.56,
     fogColor: 0xcbe0f2,
-    fogDensity: 0.00054,
+    fogDensity: 0.00065,
     cloudAmount: 0.42,
     golden: 0.0,
     exposure: 1.02,
@@ -160,7 +164,7 @@ export const WEATHER_PRESETS = {
     rimColor: 0x7ca2e0,
     rimIntensity: 0.60,
     fogColor: 0xdca97a,
-    fogDensity: 0.00063,
+    fogDensity: 0.00073,
     cloudAmount: 0.46,
     golden: 1.0,
     exposure: 1.03,
@@ -179,7 +183,7 @@ export const WEATHER_PRESETS = {
     rimColor: 0xb0c4d8,
     rimIntensity: 0.44,
     fogColor: 0xb0becd,
-    fogDensity: 0.00077,
+    fogDensity: 0.00091,
     cloudAmount: 0.86,
     golden: 0.0,
     exposure: 1.02,
@@ -335,7 +339,7 @@ export class SkyAndLighting {
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
 
-    // Squared falloff keeps even overcast haze below 2.4% at the 200 m board.
+    // Squared falloff keeps even overcast haze below 3.3% at the 200 m board.
     this.scene.fog ??= new THREE.FogExp2(p.fogColor, p.fogDensity);
     this.scene.fog.color.setHex(p.fogColor);
     this.scene.fog.density = p.fogDensity;

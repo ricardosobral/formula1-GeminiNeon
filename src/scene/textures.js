@@ -707,49 +707,53 @@ export function createTrackTextures(maxAniso = 16) {
   drawSoftEllipse(128, 98, 70, 44, 0.88);
   const carAoMap = new THREE.CanvasTexture(aoC);
 
-  // 16. Botanical 512x512 Alpha-Masked Atlantic Forest Leaf Cluster Texture (replaces low-poly crystal trees!)
+  // 16. Forked broadleaf crown. Keep the centre dense for the coarser mips,
+  // but let shafts of sky through between the outer sprays. Draw shaded wood
+  // first, then overlapping tufts from the underside to the sunlit top.
   const folC = makeCanvas(512, 512);
   const fc = folC.getContext('2d');
-  fc.clearRect(0, 0, 512, 512);
   const leafRng = mulberry32(8842);
-  // Subtle dark interior twigs so gaps feel genuinely botanical
-  fc.strokeStyle = 'rgba(42, 30, 18, 0.75)';
-  fc.lineWidth = 4;
-  for (let b = 0; b < 9; b++) {
-    const ba = (b / 9) * Math.PI * 2 + leafRng() * 0.35;
+  const tufts = [];
+  fc.strokeStyle = '#382f22';
+  fc.lineCap = 'round';
+  for (let b = 0; b < 13; b++) {
+    const angle = b * 2.4 + leafRng() * 0.3;
+    const reach = 143 + leafRng() * 51;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const forkX = 256 + dx * reach * 0.54, forkY = 270 + dy * reach * 0.52;
+    fc.lineWidth = 7;
     fc.beginPath();
-    fc.moveTo(256, 265);
-    fc.lineTo(256 + Math.cos(ba) * (120 + leafRng() * 70), 256 + Math.sin(ba) * (115 + leafRng() * 65));
+    fc.moveTo(256, 315);
+    fc.quadraticCurveTo(252, 276, forkX, forkY);
     fc.stroke();
-  }
-  // 420 overlapping organic leaves shaded bottom-dark to sunlit-crown-bright!
-  for (let i = 0; i < 420; i++) {
-    const ang = leafRng() * Math.PI * 2;
-    const rad = Math.pow(leafRng(), 0.62) * 204;
-    const lx = 256 + Math.cos(ang) * rad;
-    const ly = 256 + Math.sin(ang) * rad * 0.96;
-    const edgeFactor = Math.min(1, rad / 204);
-    const sunGrad = 1.0 - ly / 512; // brighter top crown, deeper shaded base
-    const lw = (16 + leafRng() * 20) * (1.12 - edgeFactor * 0.32);
-    const lh = lw * (0.48 + leafRng() * 0.36);
-    const r = Math.round(52 + sunGrad * 68 + leafRng() * 24);
-    const g = Math.round(84 + sunGrad * 94 + leafRng() * 28);
-    const b = Math.round(38 + sunGrad * 42 + leafRng() * 18);
-    fc.save();
-    fc.translate(lx, ly);
-    fc.rotate(leafRng() * Math.PI * 2);
-    fc.fillStyle = `rgb(${Math.min(240, r)},${Math.min(248, g)},${Math.min(200, b)})`;
-    fc.beginPath();
-    fc.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
-    fc.fill();
-    // Crisp specular leaf highlight vein on sunlit upper leaves
-    if (sunGrad > 0.45 && leafRng() > 0.55) {
-      fc.fillStyle = 'rgba(232, 248, 195, 0.22)';
+    for (let j = 0; j < 5; j++) {
+      const offset = (leafRng() - 0.5) * 82;
+      const r = reach * (0.19 + j * 0.197);
+      const x = 256 + dx * r - dy * offset, y = 256 + dy * r + dx * offset;
+      fc.lineWidth = 2.7;
       fc.beginPath();
-      fc.ellipse(-lw * 0.16, -lh * 0.18, lw * 0.55, lh * 0.38, 0, 0, Math.PI * 2);
+      fc.moveTo(forkX, forkY);
+      fc.lineTo(x, y);
+      fc.stroke();
+      tufts.push({ x, y, light: 0.75 + leafRng() * 0.34 });
+    }
+  }
+  tufts.sort((a, b) => b.y - a.y);
+  for (const { x, y, light } of tufts) {
+    const sun = (1 - y / 512) * light;
+    for (let layer = 0; layer < 3; layer++) {
+      const k = 0.68 + layer * 0.22;
+      fc.fillStyle = `rgb(${Math.round((46 + sun * 95) * k)},${Math.round((80 + sun * 110) * k)},${Math.round((45 + sun * 54) * k)})`;
+      fc.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = leafRng() * Math.PI * 2, radius = Math.sqrt(leafRng()) * 39;
+        const lx = x + Math.cos(a) * radius, ly = y + Math.sin(a) * radius * 0.74 + (1 - layer) * 10;
+        const w = 7 + leafRng() * 9;
+        fc.moveTo(lx, ly);
+        fc.ellipse(lx, ly, w, w * 0.6, a, 0, Math.PI * 2);
+      }
       fc.fill();
     }
-    fc.restore();
   }
   const foliageMap = new THREE.CanvasTexture(folC);
   foliageMap.colorSpace = THREE.SRGBColorSpace;

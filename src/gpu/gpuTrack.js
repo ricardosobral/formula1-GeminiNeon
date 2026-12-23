@@ -62,7 +62,7 @@ function asphalt(source) {
   const aggregate = grain.mul(0.43).mul(surface).add(1);
   mat.colorNode = base.mul(baked.mul(0.37).add(1)).mul(aggregate).mul(rubber.oneMinus());
   mat.roughnessNode = materialRoughness.add(baked.mul(0.16)).add(macro.sub(0.5).mul(0.15))
-    .sub(rubber.mul(0.46)).clamp(0.46, 0.98);
+    .sub(rubber.mul(0.54)).clamp(0.36, 0.98);
   return mat;
 }
 

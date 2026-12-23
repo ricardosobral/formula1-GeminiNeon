@@ -1717,18 +1717,22 @@ export function buildFia2026Halo() {
 export function buildFia2026WheelCover(width, outSide) {
   const xRim = width * 0.452;
   // Listed from the rim inwards so the faces look OUT of the wheel (the old order faced inwards and was culled).
-  // Near-flat disc filling the rim, shallow dish towards a recessed hub that holds the compound ring.
+  // Sculpted FIA 2026 aero cover: crisp beveled outer rim lip, subtle outer aero step, smooth concave dish
+  // sweeping into a deep recessed hub cup that frames the compound ring and center-lock nut.
   const pts = [
-    new THREE.Vector2(0.2365, xRim - 0.034),
-    new THREE.Vector2(0.2365, xRim - 0.005),
-    new THREE.Vector2(0.2300, xRim + 0.000),
-    new THREE.Vector2(0.2000, xRim + 0.000),
-    new THREE.Vector2(0.1250, xRim - 0.004),
-    new THREE.Vector2(0.1030, xRim - 0.007),
-    new THREE.Vector2(0.0950, xRim - 0.022),
-    new THREE.Vector2(0.0000, xRim - 0.022),
+    new THREE.Vector2(0.2375, xRim - 0.032),
+    new THREE.Vector2(0.2375, xRim - 0.004),
+    new THREE.Vector2(0.2325, xRim + 0.002),
+    new THREE.Vector2(0.2220, xRim + 0.002),
+    new THREE.Vector2(0.2120, xRim - 0.002),
+    new THREE.Vector2(0.1750, xRim - 0.004),
+    new THREE.Vector2(0.1320, xRim - 0.008),
+    new THREE.Vector2(0.1050, xRim - 0.011),
+    new THREE.Vector2(0.0955, xRim - 0.028),
+    new THREE.Vector2(0.0680, xRim - 0.031),
+    new THREE.Vector2(0.0000, xRim - 0.031),
   ];
-  const geo = new THREE.LatheGeometry(pts, 44);
+  const geo = new THREE.LatheGeometry(pts, 32);
   geo.rotateZ(outSide > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;

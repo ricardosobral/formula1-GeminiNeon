@@ -53,6 +53,8 @@ export class Graphics {
     this.scale = this.preset === 'performance' ? 0.8 : 1;
     this.stats.reset();
     this.slow = this.stable = this.warm = 0;
+    this.thirtyMs = this.recoveryMs = 0;
+    this.fixedCadence = false;
     this.fastest = 1000 / 60;
     this.suspended = true;
   }
@@ -60,11 +62,40 @@ export class Graphics {
   sample(ms, racing) {
     if (!racing || this.suspended) {
       this.suspended = !racing;
-      this.slow = this.stable = 0;
+      this.slow = this.stable = this.thirtyMs = this.recoveryMs = 0;
+      this.fixedCadence = false;
       return false;
     }
     this.stats.record(ms);
-    if (this.preset !== 'auto' || ms > 100) return false;
+    // A stable 33.3 ms cadence that survives a lighter render path may be
+    // the browser/display clock. Flag the observation, not a presumed cause.
+    const near30 = Math.abs(ms - 1000 / 30) < 1.25;
+    this.thirtyMs = Math.max(0, this.thirtyMs + (near30 ? ms : -4 * ms));
+    if (this.fixedCadence) {
+      this.recoveryMs = near30 ? Math.max(0, this.recoveryMs - ms) : this.recoveryMs + ms;
+      if (this.recoveryMs < 1000) return false;
+      this.fixedCadence = false;
+      this.thirtyMs = this.recoveryMs = 0;
+    }
+    if (this.thirtyMs >= 7500 && this.scale < 1) {
+      this.fixedCadence = true;
+      this.slow = this.stable = 0;
+      // No improvement after trying the lighter path: avoid permanent blur.
+      this.scale = this.preset === 'performance' ? 0.8 : 1;
+      return true;
+    }
+    if (this.preset === 'performance' || ms > 100) return false;
+    if (this.preset === 'quality') {
+      // Only intervene if the race stays below ~36 FPS for two seconds.
+      // Don't touch saved preferences or oscillate around the threshold.
+      this.slow = Math.max(0, this.slow + (ms >= 28 ? ms : -ms * 2));
+      this.stable = Math.max(0, this.stable + (ms < 18 ? ms : -ms * 8));
+      if (this.scale === 1 && this.slow >= 2000) this.scale = 0.8;
+      else if (this.scale < 1 && this.stable >= 15000) this.scale = 1;
+      else return false;
+      this.slow = this.stable = 0;
+      return true;
+    }
     this.fastest = Math.min(this.fastest, ms);
     const budget = Math.max(1000 / this.target, this.fastest);
     if (this.warm > 0) { this.warm -= ms; return false; }
@@ -88,26 +119,26 @@ export class Graphics {
     });
   }
   syncDetail(game) {
+    const quality = this.preset === 'quality' && this.scale === 1;
+    if (quality) game.camera.layers.enable(4);
+    else game.camera.layers.disable(4);
     if (!game.gpu) return;
-    const quality = this.preset === 'quality';
     game.gradePass.uniforms.uQuality.value = Number(quality);
-    if (quality) {
-      game.camera.layers.enable(4);
-      if (game.world && !game.world.userData.grassBuilt) {
-        game.gpu.addGpuGrass(game);
-        game.world.userData.grassBuilt = true;
-      }
-    } else {
-      game.camera.layers.disable(4);
+    if (quality && game.world && !game.world.userData.grassBuilt) {
+      game.gpu.addGpuGrass(game);
+      game.world.userData.grassBuilt = true;
     }
   }
   apply(game) {
     this.syncDetail(game);
-    const fast = this.preset === 'performance';
-    const ratio = game.renderer.getPixelRatio() * this.scale;
+    const fast = this.scale <= 0.8;
+    this.nativeRatio ??= game.renderer.getPixelRatio();
+    const ratio = this.nativeRatio * this.scale;
     // Keep the WebGPU shadow attachment stable across live preset switches.
     // r172 retains bindings to it in the already-compiled material pipelines.
-    // Only the offscreen scene changes size. Text, menu and final output stay native.
+    // The final optical shader used to run at full Retina resolution even
+    // after dropping scene detail. Scale the canvas too; the HUD is HTML.
+    if (game.renderer.getPixelRatio() !== ratio) game.renderer.setPixelRatio(ratio);
     game.composer.setPixelRatio(ratio);
     game.bloomPass.setSize(Math.max(1, Math.floor(game.viewportW / 2)), Math.max(1, Math.floor(game.viewportH / 2)));
     if (game.replay?.active) game.replay.prevBloomEnabled = !fast;
@@ -115,7 +146,7 @@ export class Graphics {
     game.gradePass.uniforms.uBloomOn.value = game.bloomPass.enabled ? 1 : 0;
     game.gradePass.uniforms.uFast.value = game.gpu ? Number(fast) : fast;
     game.mirrorCam.layers.set(0);
-    if (this.preset === 'quality') {
+    if (this.preset === 'quality' && !fast) {
       game.mirrorCam.layers.enable(1);
       game.mirrorCam.layers.enable(3);
     }
@@ -132,7 +163,7 @@ export class Graphics {
     renderChoice(game);
     document.getElementById('quality-note').textContent = game.gpu
       ? 'Soft paint highlights, contact shading and trackside grass.'
-      : 'Full render scale, detailed mirrors and all lighting effects.';
+      : 'Detailed foliage, mirrors and lighting. Reduces load if FPS stays low.';
     for (const [id, value] of [['graphics-mode', this.preset], ['graphics-target', this.target]]) {
       game._syncPillGroup(id, value);
       for (const button of document.querySelectorAll(`#${id} button`)) {

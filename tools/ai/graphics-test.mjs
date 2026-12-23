@@ -18,6 +18,14 @@ run(3000, 16.67); assert.equal(g.scale, 1);
 g.configure('auto',120); run(1000, 1000/60); assert.equal(g.scale,1);
 g.configure('performance',60); run(1000, 8); assert.equal(g.scale,0.8);
 g.configure('quality',90); run(1000, 25); assert.equal(g.scale,1);
+run(45, 1000/30); assert.equal(g.scale, 1);
+run(30, 1000/30); assert.equal(g.scale, 0.8);
+run(950, 16.67); assert.equal(g.scale, 1);
+for (const preset of ['auto','quality']) {
+  g.configure(preset,60);
+  run(250, 1000/30); assert.equal(g.fixedCadence,true); assert.equal(g.scale,1);
+  run(150, 1000/60); assert.equal(g.fixedCadence,false);
+}
 console.log('Frame percentiles, rolling expiry, pause, adaptive scale, display cadence and fixed modes passed');
 
 // A request for WebGPU isn't proof the browser gave us a WebGPU device.

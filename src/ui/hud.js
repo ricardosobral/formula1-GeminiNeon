@@ -184,6 +184,7 @@ export class TelemetryHUD {
     this.elMirrorInfo = document.getElementById('hud-mirror');
     this.elTimes = document.getElementById('hud-times');
     this.elScale = document.getElementById('hud-scale');
+    this.elCadence = document.getElementById('perf-cadence');
     this.elGpuInfo = document.getElementById('hud-gpuinfo');
     this.fpsCanvas = document.getElementById('fps-canvas');
     this.fpsCtx = this.fpsCanvas ? this.fpsCanvas.getContext('2d') : null;
@@ -1033,6 +1034,7 @@ export class TelemetryHUD {
           setText(this.elSimMs, `${perf.simMs.toFixed(2)} ms`);
         }
         if (perf.stats) {
+          this.elCadence.classList.toggle('hidden', !perf.fixedCadence);
           const {p50, p95, p99, hitches} = perf.stats;
           setText(this.elTimes, p99 ? `${p50.toFixed(1)} / ${p95.toFixed(1)} / ${p99.toFixed(1)}` : '—');
           setText(this.elScale, `${hitches} / ${Math.round(perf.scale * 100)}%`);

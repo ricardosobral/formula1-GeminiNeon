@@ -1,7 +1,7 @@
 import { buildWheelFace } from './steeringWheel.js';
 import * as THREE from 'three';
 import { buildDriverBodyGeometry, buildStrapsGeometry, bodySurfacePoint, CHEST_OUT } from './driverBody.js';
-import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, HAND_WRIST } from './driverHand.js';
+import { buildDriverHandGeometry, getGloveClothTexture, WHEEL_FINGER_HOLE, poseDriverWrist } from './driverHand.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WheelTravel, wheelTarget } from './wheelTravel.js';
@@ -747,34 +747,74 @@ function createAirfoilWingGeo(
   return geo;
 }
 
-/** High-resolution 18-inch Pirelli P Zero F1 slick tire with softly crowned tread & bulging rounded sidewalls! */
+/** Shared outer sidewall profile (radius fraction -> half-width fraction) so sidewall decals hug the real 3D bulge! */
+const TIRE_SIDEWALL_CURVE = [
+  [0.648, 0.920],
+  [0.755, 1.016],
+  [0.865, 1.046],
+  [0.935, 0.996],
+];
+
+/** High-resolution 18-inch Pirelli P Zero F1 slick tire with softly crowned tread, rim-protector bead & bulging rounded sidewalls! */
 function createTireProfileGeometry(radius, width) {
   const hw = width * 0.5;
   const rRim = radius * 0.625;
   const pts = [
-    new THREE.Vector2(rRim, -hw * 0.86),
-    new THREE.Vector2(radius * 0.70, -hw * 0.96),
-    new THREE.Vector2(radius * 0.80, -hw * 1.036),
-    new THREE.Vector2(radius * 0.880, -hw * 1.048),
-    new THREE.Vector2(radius * 0.938, -hw * 0.992),
-    new THREE.Vector2(radius * 0.976, -hw * 0.855),
-    new THREE.Vector2(radius * 0.994, -hw * 0.62),
+    new THREE.Vector2(rRim, -hw * 0.875),
+    ...TIRE_SIDEWALL_CURVE.map(([rf, wf]) => new THREE.Vector2(radius * rf, -hw * wf)),
+    new THREE.Vector2(radius * 0.972, -hw * 0.885),
+    new THREE.Vector2(radius * 0.994, -hw * 0.620),
     new THREE.Vector2(radius * 1.005, 0),
-    new THREE.Vector2(radius * 0.994, hw * 0.62),
-    new THREE.Vector2(radius * 0.976, hw * 0.855),
-    new THREE.Vector2(radius * 0.938, hw * 0.992),
-    new THREE.Vector2(radius * 0.880, hw * 1.048),
-    new THREE.Vector2(radius * 0.80, hw * 1.036),
-    new THREE.Vector2(radius * 0.70, hw * 0.96),
-    new THREE.Vector2(rRim, hw * 0.86),
+    new THREE.Vector2(radius * 0.994, hw * 0.620),
+    new THREE.Vector2(radius * 0.972, hw * 0.885),
+    ...TIRE_SIDEWALL_CURVE.slice().reverse().map(([rf, wf]) => new THREE.Vector2(radius * rf, hw * wf)),
+    new THREE.Vector2(rRim, hw * 0.875),
   ];
-  const geo = new THREE.LatheGeometry(pts, 52);
+  const geo = new THREE.LatheGeometry(pts, 40);
   geo.rotateZ(Math.PI * 0.5);
+  return geo;
+}
+
+/** Curved 3D sidewall decal shell hugging the real tire bulge (replaces flat plane stickers). */
+function createTireSidewallGeometry(radius, width, side, offset = 0.0018) {
+  const hw = width * 0.5;
+  // Listed outer shoulder -> inner bead so normals face +Y before rotateZ, then outward along +/-X.
+  const pts = TIRE_SIDEWALL_CURVE.slice().reverse().map(([rf, wf]) => new THREE.Vector2(radius * rf, hw * wf + offset));
+  const geo = new THREE.LatheGeometry(pts, 28);
+  geo.rotateZ(side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  const span = radius * 1.94;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, 0.5 + (side > 0 ? -pos.getZ(i) : pos.getZ(i)) / span, 0.5 + pos.getY(i) / span);
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Sculpted stepped F1 center-lock wheel nut with flanged retaining collar, spline crown & recessed axle bore. */
+function createCenterLockNutGeometry(outSide) {
+  const pts = [
+    new THREE.Vector2(0.048, -0.014),
+    new THREE.Vector2(0.048, -0.004),
+    new THREE.Vector2(0.041,  0.000),
+    new THREE.Vector2(0.039,  0.012),
+    new THREE.Vector2(0.032,  0.017),
+    new THREE.Vector2(0.026,  0.017),
+    new THREE.Vector2(0.022,  0.002),
+    new THREE.Vector2(0.000,  0.002),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 12);
+  geo.rotateZ(outSide > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+  geo.computeVertexNormals();
   return geo;
 }
 
 /** Shared static caches across all 10 F1 cars (fast startup + low VRAM!) */
 let _sharedTreadTex = null;
+let _sharedTreadBumpTex = null;
+let _sharedTreadRoughTex = null;
 let _sharedRotorTex = null;
 let _sharedRadCoreTex = null;
 let _sharedWheelAoTex = null;
@@ -784,6 +824,7 @@ const _helmetTexCache = new Map();
 let _cockpitWellUV = null; // filled in when the body is built
 let _sharedCoamingTex = null;
 let _sharedWheelCoverTex = null;
+let _sharedWheelCoverBumpTex = null;
 const _sidewallCache = new Map();
 const _sidewallBlurCache = new Map();
 const _liveryTexCache = new Map();
@@ -1200,7 +1241,7 @@ function getCoamingDecalTexture() {
   return t;
 }
 
-/** 512x512 Pirelli P Zero sidewall decal sized strictly onto the rubber ring OUTSIDE the 18" alloy rim lip! */
+/** 512x512 Pirelli P Zero sidewall markings mapped onto the curved 3D sidewall shell (transparent background lets real rubber shading show through!). */
 function getTireSidewallTexture(compoundHex) {
   if (_sidewallCache.has(compoundHex)) return _sidewallCache.get(compoundHex);
   const c = document.createElement('canvas');
@@ -1209,27 +1250,39 @@ function getTireSidewallTexture(compoundHex) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, 512, 512);
 
-  // Subtle dark ribbed rubber sidewall band (inner rim edge at r=164, outer shoulder at r=246)
-  ctx.strokeStyle = 'rgba(18, 20, 25, 0.94)';
-  ctx.lineWidth = 74;
-  ctx.beginPath();
-  ctx.arc(256, 256, 206, 0, Math.PI * 2);
-  ctx.stroke();
+  // Subtle dark molded sidewall bead groove & shoulder rib so the sidewall reads as sculpted rubber
+  ctx.strokeStyle = 'rgba(8, 9, 12, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(256, 256, 174, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(256, 256, 178, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(8, 9, 12, 0.42)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(256, 256, 240, 0, Math.PI * 2); ctx.stroke();
 
-  // Crisp signature compound color twin arc brackets right on mid-sidewall (r=196)
+  // Crisp signature FIA 2026 compound color twin arc brackets along the inner-mid sidewall (r = 192)
   ctx.strokeStyle = compoundHex;
-  ctx.lineWidth = 12;
-  ctx.lineCap = 'round';
-  for (const [a0, a1] of [[0.32, 1.24], [1.89, 2.82], [3.46, 4.38], [5.03, 5.96]]) {
+  ctx.lineWidth = 10.5;
+  ctx.lineCap = 'butt';
+  for (const [a0, a1] of [[0.30, 1.24], [1.88, 2.82], [3.44, 4.38], [5.02, 5.96]]) {
     ctx.beginPath();
-    ctx.arc(256, 256, 194, a0, a1);
+    ctx.arc(256, 256, 192, a0, a1);
+    ctx.stroke();
+  }
+  // Thin inner accent hairline parallel to the compound brackets
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.6;
+  for (const [a0, a1] of [[0.30, 1.24], [1.88, 2.82], [3.44, 4.38], [5.02, 5.96]]) {
+    ctx.beginPath();
+    ctx.arc(256, 256, 183, a0, a1);
     ctx.stroke();
   }
 
-  const drawArcText = (str, radius, startAng, step, color, size = 21) => {
+  const drawArcText = (str, radius, startAng, step, color, size = 21, italic = true) => {
     ctx.save();
     ctx.fillStyle = color;
-    ctx.font = `900 ${size}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.font = `${italic ? 'italic ' : ''}900 ${size}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let i = 0; i < str.length; i++) {
@@ -1242,11 +1295,14 @@ function getTireSidewallTexture(compoundHex) {
     }
     ctx.restore();
   };
-  // Positioned cleanly in the 4 gaps between the red arcs (r = 219 — safely on outer rubber!)
-  drawArcText('P ZERO', 220, -0.28, 0.112, '#ffffff', 22);
-  drawArcText('P ZERO', 220, Math.PI - 0.28, 0.112, '#ffffff', 22);
-  drawArcText('PIRELLI', 220, Math.PI * 0.5 - 0.31, 0.104, compoundHex, 21);
-  drawArcText('PIRELLI', 220, Math.PI * 1.5 - 0.31, 0.104, compoundHex, 21);
+  // Crisp outer sidewall markings sitting right on the peak rubber bulge (r = 216)
+  drawArcText('P ZERO', 216, -0.27, 0.108, '#f1f5f9', 22, true);
+  drawArcText('P ZERO', 216, Math.PI - 0.27, 0.108, '#f1f5f9', 22, true);
+  drawArcText('PIRELLI', 216, Math.PI * 0.5 - 0.30, 0.100, compoundHex, 21, true);
+  drawArcText('PIRELLI', 216, Math.PI * 1.5 - 0.30, 0.100, compoundHex, 21, true);
+  // Subtle moulded compound spec marks beside PIRELLI (like FIA 2026 C03/F1 markings)
+  drawArcText('F1 18"', 216, 0.62, 0.052, 'rgba(226, 232, 240, 0.42)', 11, false);
+  drawArcText('F1 18"', 216, Math.PI + 0.62, 0.052, 'rgba(226, 232, 240, 0.42)', 11, false);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1255,7 +1311,7 @@ function getTireSidewallTexture(compoundHex) {
   return tex;
 }
 
-/** High-speed rotational shutter-blurred Pirelli sidewall ring (crossfaded above ~45 km/h to eliminate strobing!) */
+/** High-speed rotational shutter-blurred Pirelli sidewall ring (transparent background, crossfaded above ~45 km/h to eliminate strobing!) */
 function getTireSidewallBlurTexture(compoundHex) {
   if (_sidewallBlurCache.has(compoundHex)) return _sidewallBlurCache.get(compoundHex);
   const c = document.createElement('canvas');
@@ -1264,28 +1320,28 @@ function getTireSidewallBlurTexture(compoundHex) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, 512, 512);
 
-  // Dark satin rubber sidewall base
-  ctx.strokeStyle = 'rgba(18, 20, 25, 0.94)';
-  ctx.lineWidth = 74;
-  ctx.beginPath();
-  ctx.arc(256, 256, 206, 0, Math.PI * 2);
-  ctx.stroke();
-
   // Continuous silky motion-blurred compound stripe ring (exact high-speed onboard shutter look!)
   ctx.save();
-  ctx.globalAlpha = 0.88;
+  ctx.globalAlpha = 0.82;
   ctx.strokeStyle = compoundHex;
-  ctx.lineWidth = 11;
+  ctx.lineWidth = 10;
   ctx.beginPath();
-  ctx.arc(256, 256, 194, 0, Math.PI * 2);
+  ctx.arc(256, 256, 192, 0, Math.PI * 2);
   ctx.stroke();
 
   // Soft outer ghosted lettering streak ring
-  ctx.globalAlpha = 0.24;
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 9;
+  ctx.globalAlpha = 0.20;
+  ctx.strokeStyle = '#f1f5f9';
+  ctx.lineWidth = 8;
   ctx.beginPath();
-  ctx.arc(256, 256, 220, 0, Math.PI * 2);
+  ctx.arc(256, 256, 216, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.14;
+  ctx.strokeStyle = compoundHex;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(256, 256, 216, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
@@ -1299,22 +1355,24 @@ function getTireSidewallBlurTexture(compoundHex) {
 function getTireTreadTexture() {
   if (_sharedTreadTex) return _sharedTreadTex;
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d');
-  // Deep satin-matte charcoal Pirelli F1 slick rubber (matches FIA 2026 studio & trackside realism!)
-  ctx.fillStyle = '#14171d';
-  ctx.fillRect(0, 0, 256, 256);
-  const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0.00, 'rgba(6,8,12,0.52)');
-  g.addColorStop(0.24, 'rgba(32,36,42,0.18)');
-  g.addColorStop(0.50, 'rgba(40,44,52,0.16)');
-  g.addColorStop(0.76, 'rgba(32,36,42,0.18)');
-  g.addColorStop(1.00, 'rgba(6,8,12,0.52)');
+  // Deep authentic charcoal Pirelli slick rubber with subtle rim-bead AO & velvety contact-patch tonal shift
+  ctx.fillStyle = '#11141a';
+  ctx.fillRect(0, 0, 512, 512);
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0.00, 'rgba(3,4,6,0.72)');    // rim-bead crease AO
+  g.addColorStop(0.14, 'rgba(12,14,18,0.34)'); // lower sidewall
+  g.addColorStop(0.28, 'rgba(26,29,35,0.22)'); // shoulder round-over
+  g.addColorStop(0.50, 'rgba(34,37,44,0.20)'); // scrubbed center contact patch
+  g.addColorStop(0.72, 'rgba(26,29,35,0.22)');
+  g.addColorStop(0.86, 'rgba(12,14,18,0.34)');
+  g.addColorStop(1.00, 'rgba(3,4,6,0.72)');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-  // Lathe U runs around the tyre. Scrub lines follow it; the shoulders collect
-  // more loose rubber than the polished centre. Bake once for all four wheels.
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle circumferential mold seam + scrubbed tread streaks + fine shoulder rubber marbles
   let seed = 173;
   const noise = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -1322,24 +1380,96 @@ function getTireTreadTexture() {
   };
   const rubber = ctx.getImageData(0, 0, c.width, c.height);
   for (let y = 0; y < c.height; y++) {
-    const edge = Math.abs((y + 0.5) / c.height - 0.5);
-    const tread = 1 - THREE.MathUtils.smoothstep(edge, 0.14, 0.22);
-    const shoulder = THREE.MathUtils.smoothstep(edge, 0.055, 0.14);
-    const streak = (noise() - 0.5) * 5 + 1.5 * Math.sin(y * 0.65);
+    const v = (y + 0.5) / c.height;
+    const edge = Math.abs(v - 0.5);
+    const tread = 1 - THREE.MathUtils.smoothstep(edge, 0.16, 0.25);
+    const shoulder = THREE.MathUtils.smoothstep(edge, 0.065, 0.165);
+    const streak = (noise() - 0.5) * 4.5 + 1.6 * Math.sin(y * 0.42) + 0.9 * Math.sin(y * 1.15);
+    // Faint factory mold centerline seam
+    const seam = Math.exp(-Math.pow((v - 0.5) * 160, 2)) * -4.0;
     for (let x = 0; x < c.width; x++) {
-      const grain = (noise() - 0.5) * (6 + shoulder * 5);
-      const pickup = noise() < shoulder * 0.045 ? 10 : 0;
-      const value = tread * (streak + grain + pickup);
+      const grain = (noise() - 0.5) * (5.5 + shoulder * 5.5);
+      const pickup = noise() < shoulder * 0.032 ? 9 : 0;
+      const value = tread * (streak + grain + pickup + seam) + (1 - tread) * (noise() - 0.5) * 2.5;
       const i = (y * c.width + x) * 4;
-      for (let k = 0; k < 3; k++) rubber.data[i + k] += value;
+      for (let k = 0; k < 3; k++) rubber.data[i + k] = Math.max(0, Math.min(255, rubber.data[i + k] + value));
     }
   }
   ctx.putImageData(rubber, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   _sharedTreadTex = t;
+  return t;
+}
+
+/** Shared linear micro-grain bump map for Pirelli slick rubber (kills the smooth plastic cylinder look). */
+function getTireTreadBumpTexture() {
+  if (_sharedTreadBumpTex) return _sharedTreadBumpTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(512, 512);
+  let seed = 919;
+  const noise = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let y = 0; y < 512; y++) {
+    const v = (y + 0.5) / 512;
+    const edge = Math.abs(v - 0.5);
+    const tread = 1 - THREE.MathUtils.smoothstep(edge, 0.16, 0.25);
+    const rib = (1 - tread) * Math.sin(edge * 220) * 12;
+    const band = tread * (Math.sin(y * 0.55) * 10 + (noise() - 0.5) * 14);
+    for (let x = 0; x < 512; x++) {
+      const fine = (noise() - 0.5) * (tread ? 36 : 16);
+      const val = Math.max(0, Math.min(255, 128 + band + rib + fine));
+      const i = (y * 512 + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = val;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  _sharedTreadBumpTex = t;
+  return t;
+}
+
+/** Shared linear roughness map: scrubbed contact patch has a realistic satin-rubber sheen (~0.56), shoulders & sidewalls stay matte (~0.84). */
+function getTireTreadRoughnessTexture() {
+  if (_sharedTreadRoughTex) return _sharedTreadRoughTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(256, 256);
+  let seed = 431;
+  const noise = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let y = 0; y < 256; y++) {
+    const edge = Math.abs((y + 0.5) / 256 - 0.5);
+    // Center contact patch ~0.56 (144), shoulder ~0.72 (184), sidewall ~0.85 (218)
+    const treadBlend = THREE.MathUtils.smoothstep(edge, 0.05, 0.24);
+    const baseRough = 144 + treadBlend * 74;
+    const streak = (noise() - 0.5) * 12;
+    for (let x = 0; x < 256; x++) {
+      const val = Math.max(115, Math.min(242, baseRough + streak + (noise() - 0.5) * 14));
+      const i = (y * 256 + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = val;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  _sharedTreadRoughTex = t;
   return t;
 }
 
@@ -1391,7 +1521,8 @@ function getRadiatorCoreTexture() {
 }
 
 /**
- * Smooth FIA 2026 aerodynamic matte-charcoal wheel cover texture with subtle recessed vent slots!
+ * Sculpted FIA 2026 aerodynamic carbon-composite wheel cover texture with beveled cooling slots,
+ * subtle spun-composite radial ribs, recessed hub AO and machined outer rim highlight.
  */
 function getWheelCoverTexture() {
   if (_sharedWheelCoverTex) return _sharedWheelCoverTex;
@@ -1399,37 +1530,111 @@ function getWheelCoverTexture() {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
-  // Radial satin charcoal-to-graphite metallic dish gradient
-  const rg = ctx.createRadialGradient(256, 256, 48, 256, 256, 252);
-  rg.addColorStop(0.0, '#0b0d11');
-  rg.addColorStop(0.32, '#101216');
-  rg.addColorStop(0.68, '#15181d');
-  rg.addColorStop(0.88, '#111318');
-  rg.addColorStop(1.0, '#0c0e12');
+  // Radial satin charcoal-composite dish gradient with realistic hub-well & rim-crease AO
+  const rg = ctx.createRadialGradient(256, 256, 36, 256, 256, 254);
+  rg.addColorStop(0.00, '#07090c');
+  rg.addColorStop(0.30, '#090b0f'); // deep recessed hub cup AO
+  rg.addColorStop(0.42, '#14171d'); // hub lip rise
+  rg.addColorStop(0.68, '#191d24'); // main satin composite dish
+  rg.addColorStop(0.87, '#12151b'); // outer step crease
+  rg.addColorStop(0.94, '#242933'); // machined outer rim flange catch-light
+  rg.addColorStop(1.00, '#0a0c10');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle concentric machined ridge grooves
-  for (const r of [112, 168, 218, 238]) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 2;
+  // Subtle 5-spoke structural aero ribs radiating across the cover
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.rotate(a);
+    const ribG = ctx.createLinearGradient(0, -14, 0, 14);
+    ribG.addColorStop(0.0, 'rgba(0,0,0,0)');
+    ribG.addColorStop(0.35, 'rgba(255,255,255,0.035)');
+    ribG.addColorStop(0.65, 'rgba(0,0,0,0.22)');
+    ribG.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = ribG;
+    ctx.fillRect(108, -14, 118, 28);
+    ctx.restore();
+  }
+
+  // Crisp concentric machined/molded step grooves
+  for (const [r, col, w] of [
+    [106, 'rgba(0,0,0,0.48)', 3],
+    [110, 'rgba(255,255,255,0.06)', 1.5],
+    [188, 'rgba(0,0,0,0.34)', 2.5],
+    [224, 'rgba(0,0,0,0.45)', 3],
+    [235, 'rgba(255,255,255,0.09)', 1.8],
+  ]) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
     ctx.beginPath(); ctx.arc(256, 256, r, 0, Math.PI * 2); ctx.stroke();
   }
-  // 10 crisp small recessed brake-ventilation holes around r=154 (matches FIA 2026 wheel covers!)
+
+  // 10 recessed aero brake-extraction pill slots with realistic inner bevel shadow (replaces flat dots)
   for (let k = 0; k < 10; k++) {
-    const a = (k / 10) * Math.PI * 2;
-    const vx = 256 + Math.cos(a) * 142;
-    const vy = 256 + Math.sin(a) * 142;
-    ctx.fillStyle = '#06080c';
-    ctx.beginPath(); ctx.arc(vx, vy, 7, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    const a = (k / 10) * Math.PI * 2 + Math.PI / 10;
+    ctx.save();
+    ctx.translate(256 + Math.cos(a) * 150, 256 + Math.sin(a) * 150);
+    ctx.rotate(a + Math.PI * 0.5);
+    // Outer chamfer highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.beginPath(); ctx.roundRect(-11, -5.5, 22, 11, 5.5); ctx.fill();
+    // Recessed dark brake-duct cavity
+    const slotG = ctx.createLinearGradient(0, -4.5, 0, 4.5);
+    slotG.addColorStop(0, '#030406');
+    slotG.addColorStop(1, '#101319');
+    ctx.fillStyle = slotG;
+    ctx.beginPath(); ctx.roundRect(-9.5, -4.2, 19, 8.4, 4.2); ctx.fill();
+    ctx.restore();
   }
+
+  // 5 tiny recessed titanium retention fasteners around the hub collar
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    const fx = 256 + Math.cos(a) * 118;
+    const fy = 256 + Math.sin(a) * 118;
+    ctx.fillStyle = '#050609';
+    ctx.beginPath(); ctx.arc(fx, fy, 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(195,205,220,0.42)';
+    ctx.beginPath(); ctx.arc(fx, fy, 2.0, 0, Math.PI * 2); ctx.fill();
+  }
+
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   _sharedWheelCoverTex = t;
+  return t;
+}
+
+/** Matching linear bump map for the FIA 2026 wheel cover (gives real light-catching depth to ribs, grooves & cooling slots). */
+function getWheelCoverBumpTexture() {
+  if (_sharedWheelCoverBumpTex) return _sharedWheelCoverBumpTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle concentric grooves
+  for (const [r, col, w] of [[108, '#404040', 4], [188, '#555555', 3], [224, '#383838', 4], [236, '#b0b0b0', 3]]) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.beginPath(); ctx.arc(256, 256, r, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Recessed cooling slots
+  for (let k = 0; k < 10; k++) {
+    const a = (k / 10) * Math.PI * 2 + Math.PI / 10;
+    ctx.save();
+    ctx.translate(256 + Math.cos(a) * 150, 256 + Math.sin(a) * 150);
+    ctx.rotate(a + Math.PI * 0.5);
+    ctx.fillStyle = '#181818';
+    ctx.beginPath(); ctx.roundRect(-10, -4.5, 20, 9, 4.5); ctx.fill();
+    ctx.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 4;
+  _sharedWheelCoverBumpTex = t;
   return t;
 }
 
@@ -2608,6 +2813,17 @@ function getSharedGeos() {
   // 7. Muscular FIA 2026 Pirelli Slick Tires (r=0.376m -> ~4.79:1 WB/TD ratio, wider 0.375m F / 0.475m R!)
   const frontTire = createTireProfileGeometry(0.376, FRONT_TYRE.w);
   const rearTire  = createTireProfileGeometry(0.376, REAR_TYRE.w);
+  // Conforming 3D curved sidewall decal shells (hug the real tire bulge instead of flat stickers)
+  const swFrontPos = createTireSidewallGeometry(0.376, FRONT_TYRE.w,  1, 0.0018);
+  const swFrontNeg = createTireSidewallGeometry(0.376, FRONT_TYRE.w, -1, 0.0018);
+  const swRearPos  = createTireSidewallGeometry(0.376, REAR_TYRE.w,   1, 0.0018);
+  const swRearNeg  = createTireSidewallGeometry(0.376, REAR_TYRE.w,  -1, 0.0018);
+  const swBlurFrontPos = createTireSidewallGeometry(0.376, FRONT_TYRE.w,  1, 0.0028);
+  const swBlurFrontNeg = createTireSidewallGeometry(0.376, FRONT_TYRE.w, -1, 0.0028);
+  const swBlurRearPos  = createTireSidewallGeometry(0.376, REAR_TYRE.w,   1, 0.0028);
+  const swBlurRearNeg  = createTireSidewallGeometry(0.376, REAR_TYRE.w,  -1, 0.0028);
+  const wheelNutPos = createCenterLockNutGeometry(1);
+  const wheelNutNeg = createCenterLockNutGeometry(-1);
 
   // 8. Butterfly carbon F1 steering wheel
   const swShape = new THREE.Shape();
@@ -2725,6 +2941,16 @@ function getSharedGeos() {
     halo,
     frontTire,
     rearTire,
+    swFrontPos,
+    swFrontNeg,
+    swRearPos,
+    swRearNeg,
+    swBlurFrontPos,
+    swBlurFrontNeg,
+    swBlurRearPos,
+    swBlurRearNeg,
+    wheelNutPos,
+    wheelNutNeg,
     swPlate,
     diffStrakes,
     mirrorShell,
@@ -2794,6 +3020,25 @@ function withoutBrokenParts(whole, key, toCar) {
 
 /** How far the steering wheel turns on screen at full lock, radians. */
 export const SW_SHOWN_LOCK = 1.12;
+
+function softLimit(value, limit) {
+  const delta = value - limit;
+  return limit + (delta - Math.hypot(delta, 0.012)) * 0.5;
+}
+
+function sleeveRadius(t) {
+  // (The arm is 25% thicker than it first was, at the owner's wish; only the wrist end kept its size.)
+  if (t < 0.25) return 0.0588 - (t / 0.25) * 0.0063;           // shoulder -> bicep
+  if (t < 0.50) return 0.0525 - ((t - 0.25) / 0.25) * 0.0063;  // bicep -> elbow
+  if (t < 0.68) return 0.0462 - ((t - 0.50) / 0.18) * 0.0012;  // upper forearm
+  // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
+  // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
+  // (It narrows to the wrist's own size. Wider, it stood open round the wrist as a bulge before the hand,
+  // plainest at full lock.)
+  if (t > 0.86) return 0.0320 - ((t - 0.86) / 0.14) * 0.0135;
+  const u = (t - 0.68) / 0.32;
+  return 0.045 - u * 0.0213;                                   // forearm taper
+}
 
 export class F1CarModel {
   constructor(carbonMap, options = {}) {
@@ -2909,12 +3154,14 @@ export class F1CarModel {
       });
       this.wheelCoverMat = new THREE.MeshPhysicalMaterial({
         map: getWheelCoverTexture(),
+        bumpMap: getWheelCoverBumpTexture(),
+        bumpScale: 0.0036,
         color: 0xffffff,
-        metalness: 0.24,
-        roughness: 0.42,
-        clearcoat: 0.25,
-        clearcoatRoughness: 0.35,
-        envMapIntensity: 0.55,
+        metalness: 0.30,
+        roughness: 0.38,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.78,
       });
       this.wheelRingMat = new THREE.MeshStandardMaterial({
         color: COMPOUND_HEX.soft,
@@ -2982,17 +3229,20 @@ export class F1CarModel {
       });
     }
 
-    // Deep satin-matte Pirelli F1 slick rubber (authentic charcoal black, zero pale silvery plastic glare!)
+    // Deep satin-matte Pirelli F1 slick rubber with scrubbed contact-patch roughness & micro-grain bump!
     this.tireMat = this.isGhost
       ? this.paintMat
       : new THREE.MeshPhysicalMaterial({
           map: getTireTreadTexture(),
+          bumpMap: getTireTreadBumpTexture(),
+          bumpScale: 0.0032,
+          roughnessMap: getTireTreadRoughnessTexture(),
           color: 0xe6e8ec,
-          roughness: 0.74,
+          roughness: 1.0,
           metalness: 0,
-          clearcoat: 0.04,
-          clearcoatRoughness: 0.65,
-          envMapIntensity: 0.26,
+          clearcoat: 0.08,
+          clearcoatRoughness: 0.55,
+          envMapIntensity: 0.42,
           side: THREE.DoubleSide,
         });
 
@@ -3012,11 +3262,14 @@ export class F1CarModel {
           map: getTireSidewallTexture(COMPOUND_HEX.soft),
           transparent: true,
           opacity: 1.0,
-          alphaTest: 0.06,
-          roughness: 0.65,
-          metalness: 0.06,
-          envMapIntensity: 0.8,
-          side: THREE.DoubleSide,
+          alphaTest: 0.04,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          roughness: 0.72,
+          metalness: 0.02,
+          envMapIntensity: 0.45,
+          side: THREE.FrontSide,
         });
 
     this.sidewallBlurMat = this.isGhost
@@ -3026,10 +3279,12 @@ export class F1CarModel {
           transparent: true,
           opacity: 0.0,
           depthWrite: false,
-          roughness: 0.60,
-          metalness: 0.06,
-          envMapIntensity: 0.85,
-          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          roughness: 0.68,
+          metalness: 0.02,
+          envMapIntensity: 0.45,
+          side: THREE.FrontSide,
         });
 
     this.rainLightMat = new THREE.MeshStandardMaterial({
@@ -4411,14 +4666,15 @@ export class F1CarModel {
           swSpin.add(handGrp);
           this.driverGloves.push(handGrp);
 
-          // The whole gloved hand is one mesh (src/car/driverHand.js): cloth, dark grip palm, team panel
-          const hand = new THREE.Mesh(buildDriverHandGeometry(s), handCloth);
+          // Different morph counts (only the right thumb presses boost). Keep one
+          // material per hand so WebGL doesn't reselect its program every draw.
+          // Cloning the material shares the same fabric and normal textures.
+          const hand = new THREE.Mesh(buildDriverHandGeometry(s), s < 0 ? handCloth : handCloth.clone());
           if (s < 0) this.boostThumbHand = hand; // the driver's right hand (+x is the driver's left): its thumb presses boost
           handGrp.add(hand);
 
           // Wrist IK target tucked smoothly inside the rear of the gauntlet!
           const wristAnchor = new THREE.Object3D();
-          wristAnchor.position.set(s * HAND_WRIST[0], HAND_WRIST[1], HAND_WRIST[2]);
           swSpin.add(wristAnchor);
 
           // 5. Continuous single-mesh 20-ring x 16-seg organic deforming Nomex racing-suit arm!
@@ -4440,7 +4696,7 @@ export class F1CarModel {
             // (where the bodywork hides the upper arm anyway), and the forearm rises at about 35 degrees.
             upperLen: 0.235,
             foreLen: 0.275,
-            wristAnchor,
+            hand, wristAnchor,
             armMesh,
             armGeo,
           });
@@ -4462,25 +4718,13 @@ export class F1CarModel {
     this.swTiltPivot.updateMatrix();
     this.steeringWheelSpin.updateMatrix();
 
-    // Lean athletic arm in a race suit (radius: shoulder 47 mm -> bicep 42 -> elbow 37 -> forearm 36 -> wrist 29)
-    const evalRadius = (t) => {
-      // (The arm is 25% thicker than it first was, at the owner's wish; only the wrist end kept its size.)
-      if (t < 0.25) return 0.0588 - (t / 0.25) * 0.0063;           // shoulder -> bicep
-      if (t < 0.50) return 0.0525 - ((t - 0.25) / 0.25) * 0.0063;  // bicep -> elbow
-      if (t < 0.68) return 0.0462 - ((t - 0.50) / 0.18) * 0.0012;  // upper forearm
-      // The last 8 cm are the glove's cuff (drawn in the glove's material, see CUFF_RINGS): it closes over the
-      // sleeve, then narrows to the wrist, where the hand's rounded wrist sits inside it.
-      // (It narrows to the wrist's own size. Wider, it stood open round the wrist as a bulge before the hand,
-      // plainest at full lock.)
-      if (t > 0.86) return 0.0320 - ((t - 0.86) / 0.14) * 0.0135;
-      const u = (t - 0.68) / 0.32;
-      return 0.045 - u * 0.0213;                                   // forearm taper
-    };
-
+    const steer = this.steeringWheelSpin.rotation.z / SW_SHOWN_LOCK;
     for (let i = 0; i < this.driverArms.length; i++) {
       const arm = this.driverArms[i];
       if (!arm.armGeo) continue;
 
+      poseDriverWrist(arm, steer, this._tmpSide);
+      this._tmpSide.transformDirection(this.steeringWheelSpin.matrix).transformDirection(this.swTiltPivot.matrix);
       this._tmpWrist
         .copy(arm.wristAnchor.position)
         .applyMatrix4(this.steeringWheelSpin.matrix)
@@ -4502,11 +4746,11 @@ export class F1CarModel {
       this._tmpBend.normalize();
 
       this._tmpElbow.copy(arm.shoulder).addScaledVector(toW, a).addScaledVector(this._tmpBend, h);
-      // (the elbow stays far enough in for the whole sleeve to be inside the cockpit's lining)
-      if (Math.abs(this._tmpElbow.x) > 0.215) {
-        this._tmpElbow.x = arm.side * 0.215;
-      }
-      if (this._tmpElbow.y < 0.355) this._tmpElbow.y = 0.355; // (and above the lining's floor)
+      // Ease into the lining and floor limits rather than abruptly locking
+      // either elbow coordinate as the wheel passes through a corner.
+      const elbow = this._tmpElbow;
+      elbow.x = arm.side * softLimit(elbow.x * arm.side, 0.196);
+      elbow.y = -softLimit(-elbow.y, -0.355);
 
       const RINGS = arm.rings;
       const SEGS = arm.segs;
@@ -4530,9 +4774,14 @@ export class F1CarModel {
       const t1 = len1 / lenAll, t2 = (len1 + len2) / lenAll;
       const tElbow = (t1 + t2) / 2;
 
+      // Project chassis X onto the cross section (stable even on a vertical
+      // forearm). Roll the sleeve gradually from the elbow to the glove.
+      const axis = this._tmpDir.subVectors(this._tmpWrist, this._tmpElbow).normalize();
+      const up = this._tmpBend.set(-1, 0, 0).cross(axis).normalize();
+      const across = this._tmpOuter.crossVectors(axis, up);
+      const roll = Math.atan2(-this._tmpSide.dot(across), this._tmpSide.dot(up));
       for (let r = 0; r <= RINGS; r++) {
         const t = r / RINGS;
-        const omt = 1 - t;
         // Where this ring is: on the upper arm, in the bend, or on the forearm
         let cx, cy, cz, tx, ty, tz;
         if (t <= t1) {
@@ -4552,43 +4801,41 @@ export class F1CarModel {
           cx = bX + (wX - bX) * f; cy = bY + (wY - bY) * f; cz = bZ + (wZ - bZ) * f;
           tx = wX - eX; ty = wY - eY; tz = wZ - eZ;
         }
+        // Seat the sleeve root just inside the shoulder pad. At high lock the
+        // outer seam would otherwise reach through the flared cockpit wall.
+        if (t < tElbow) {
+          const along = t / tElbow;
+          cx -= arm.side * 0.013 * (1 - along * along * (3 - 2 * along));
+        }
         const tl = Math.hypot(tx, ty, tz) || 1;
         tx /= tl; ty /= tl; tz /= tl;
 
-        // Twist-free orthogonal cross-section frame aligned to world up
-        let bx = ty * 0 - tz * 1;
-        let by = tz * 0 - tx * 0;
-        let bz = tx * 1 - ty * 0;
-        // side = cross(tangent, up(0,1,0)) = (-tz, 0, tx)
-        bx = -tz; by = 0; bz = tx;
-        const bl = Math.hypot(bx, bz) || 1;
-        bx /= bl; bz /= bl;
-        // local up = cross(side, tangent)
-        const ux = -bz * ty;
-        const uy = bz * tx - bx * tz;
-        const uz = bx * ty;
-
-        // Anatomical radius + subtle organic fabric-fold pleats around elbow & cuff!
-        // (the sleeve's width is given along an arm whose elbow is half way: u is that measure)
+        const inv = 1 / Math.hypot(ty, tz);
+        const uy = tz * inv, uz = -ty * inv;
+        const bx = ty * uz - tz * uy, by = -tx * uz, bz = tx * uy;
+        const f = Math.max(0, (t - t2) / (1 - t2));
+        const twist = roll * f * f * (3 - 2 * f);
         const u = t < tElbow ? (0.5 * t) / tElbow : 0.5 + (0.5 * (t - tElbow)) / (1 - tElbow);
-        const elbowFold = 0; // (no pleats: a smooth sleeve)
-        const baseR = (t > 0.86 ? evalRadius(t) : evalRadius(Math.min(u, 0.86))) + elbowFold;
-
+        const baseR = t > 0.86 ? sleeveRadius(t) : sleeveRadius(Math.min(u, 0.86));
+        const cuff = Math.max(0, (t - 0.85) / 0.15);
+        const radiusX = baseR * (1.07 - 0.37 * cuff);
+        const radiusY = baseR * (0.90 + 0.035 * cuff);
+        const cos = Math.cos(twist), sin = Math.sin(twist);
         for (let k = 0; k <= SEGS; k++) {
           const ang = (k / SEGS) * 6.2831853;
           const ca = Math.cos(ang);
           const sa = Math.sin(ang);
-          const clothRipple = 1.0;
-          const rx = baseR * 1.07 * clothRipple * ca;
-          const ry = baseR * 0.90 * clothRipple * sa;
-
-          const nx = bx * ca + ux * sa;
-          const ny = by * ca + uy * sa;
-          const nz = bz * ca + uz * sa;
+          const rx = radiusX * ca * cos - radiusY * sa * sin;
+          const ry = radiusX * ca * sin + radiusY * sa * cos;
+          const normalX = radiusY * ca * cos - radiusX * sa * sin;
+          const normalY = radiusY * ca * sin + radiusX * sa * cos;
+          const nx = bx * normalX;
+          const ny = by * normalX + uy * normalY;
+          const nz = bz * normalX + uz * normalY;
           const nl = Math.hypot(nx, ny, nz) || 1;
 
           const vi = (r * (SEGS + 1) + k) * 3;
-          pArr[vi] = cx + bx * rx + ux * ry;
+          pArr[vi] = cx + bx * rx;
           pArr[vi + 1] = cy + by * rx + uy * ry;
           pArr[vi + 2] = cz + bz * rx + uz * ry;
           nArr[vi] = nx / nl;
@@ -4710,38 +4957,37 @@ export class F1CarModel {
         spinPivot.add(hubRing);
       }
 
-      // Recessed metallic center-lock wheel nut
-      const nutGeo = new THREE.CylinderGeometry(0.034, 0.044, 0.048, 8);
-      nutGeo.rotateZ(Math.PI * 0.5);
+      // Sculpted stepped metallic center-lock wheel nut sitting inside the recessed hub ring
       const nut = new THREE.Mesh(
-        nutGeo,
-        this.isGhost ? this.paintMat : new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.88, roughness: 0.22, envMapIntensity: 1.4 })
+        outSide > 0 ? this.geos.wheelNutPos : this.geos.wheelNutNeg,
+        this.isGhost ? this.paintMat : new THREE.MeshStandardMaterial({ color: 0xa8b0bd, metalness: 0.90, roughness: 0.20, envMapIntensity: 1.5 })
       );
-      nut.position.x = outSide * (sp.w * 0.452 - 0.026);
+      nut.position.x = outSide * (sp.w * 0.452 - 0.024);
       spinPivot.add(nut);
 
-      // 512px Pirelli P Zero sidewall decal sized cleanly to r=0.376m rubber shoulder + high-speed blur overlay!
-      const swGeo = new THREE.PlaneGeometry(0.720, 0.720);
-      const swOuter = new THREE.Mesh(swGeo, this.sidewallMat);
-      swOuter.rotation.y = outSide > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-      swOuter.position.x = outSide * (sp.w * 0.506);
-      spinPivot.add(swOuter);
-
-      const swInner = new THREE.Mesh(swGeo, this.sidewallMat);
-      swInner.rotation.y = outSide > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-      swInner.position.x = -outSide * (sp.w * 0.500);
-      spinPivot.add(swInner);
+      // 3D curved Pirelli P Zero sidewall decals conforming to the real rubber bulge (+ high-speed blur shell!)
+      const swOuterGeo = sp.isFront
+        ? (outSide > 0 ? this.geos.swFrontPos : this.geos.swFrontNeg)
+        : (outSide > 0 ? this.geos.swRearPos : this.geos.swRearNeg);
+      spinPivot.add(new THREE.Mesh(swOuterGeo, this.sidewallMat));
+      if (!this.isAI) {
+        const swInnerGeo = sp.isFront
+          ? (outSide > 0 ? this.geos.swFrontNeg : this.geos.swFrontPos)
+          : (outSide > 0 ? this.geos.swRearNeg : this.geos.swRearPos);
+        spinPivot.add(new THREE.Mesh(swInnerGeo, this.sidewallMat));
+      }
 
       if (this.sidewallBlurMat) {
-        const bOuter = new THREE.Mesh(swGeo, this.sidewallBlurMat);
-        bOuter.rotation.y = swOuter.rotation.y;
-        bOuter.position.x = outSide * (sp.w * 0.508);
-        spinPivot.add(bOuter);
-
-        const bInner = new THREE.Mesh(swGeo, this.sidewallBlurMat);
-        bInner.rotation.y = swInner.rotation.y;
-        bInner.position.x = -outSide * (sp.w * 0.502);
-        spinPivot.add(bInner);
+        const bOuterGeo = sp.isFront
+          ? (outSide > 0 ? this.geos.swBlurFrontPos : this.geos.swBlurFrontNeg)
+          : (outSide > 0 ? this.geos.swBlurRearPos : this.geos.swBlurRearNeg);
+        spinPivot.add(new THREE.Mesh(bOuterGeo, this.sidewallBlurMat));
+        if (!this.isAI) {
+          const bInnerGeo = sp.isFront
+            ? (outSide > 0 ? this.geos.swBlurFrontNeg : this.geos.swBlurFrontPos)
+            : (outSide > 0 ? this.geos.swBlurRearNeg : this.geos.swBlurRearPos);
+          spinPivot.add(new THREE.Mesh(bInnerGeo, this.sidewallBlurMat));
+        }
       }
 
       // Cross-drilled Carbon-Ceramic Brake Rotor tucked cleanly on inboard side (never pokes wheel cover!)

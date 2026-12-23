@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Pieces, spot } from './silverstoneScenery.js';
 import { barrierOffsets } from '../track/barrierLine.js';
+import { spruceAtlas } from './spruceAtlas.js';
 import { IS_PHONE } from '../phone.js';
 
 // Installed only after the optional WebGPU renderer has successfully initialized.
@@ -192,48 +193,69 @@ function addCrane(track, P, open) {
   open.push([base.pos.x, base.pos.z, 24]);
 }
 
-/** Overlapping whorls of drooping boughs. Each rim alternates long hanging tips with short,
- * lifted notches. Twist successive whorls so the gaps reveal the darker foliage below. */
-function spruceGeometry(distant = false) {
-  const positions = [], colours = [], indices = [];
-  const point = (x, y, z, r, g, b) => {
-    positions.push(x, y, z);
-    colours.push(r, g, b);
-    return positions.length / 3 - 1;
-  };
-  // The instance tint is green; compensate for it in the bark.
-  for (let i = 0; i < 3; i++) {
-    const angle = i * Math.PI * 2 / 3;
-    const x = Math.cos(angle), z = Math.sin(angle);
-    const v = point(x * 0.43, 0, z * 0.43, 0.94, 0.23, 0.29);
-    const next = (v + 2) % 6;
-    point(x * 0.22, 8, z * 0.22, 0.53, 0.15, 0.19);
-    indices.push(v, v + 1, next, next, v + 1, next + 1);
-  }
-  const count = distant ? 5 : IS_PHONE ? 6 : 8;
-  // Radius, lowest branch, branch origin. Uneven vertical intervals avoid horizontal bands.
-  const whorls = distant ? [[4.5, 2.4, 17], [3.3, 9.2, 24]] : [[4.1, 2.8, 11.4], [4.4, 5.7, 14.8], [3.6, 9.5, 17.3],
-    [3.25, 12.1, 20.4], [2.4, 15.9, 22.5], [1.45, 19, 24]];
-  whorls.forEach(([radius, base, top], tier) => {
-    const light = 0.65 + tier * (distant ? 0.38 : 0.097);
-    const centre = point(0, top, 0, light, light, light * 0.88);
-    for (let i = 0; i < count; i++) {
-      const phase = tier * 4.7 + i * 2.3;
-      const angle = tier * 0.92 + i * Math.PI * 2 / count + 0.12 * Math.sin(phase);
-      const tip = i % 2 === 0;
-      const r = radius * ((tip ? 1 : 0.56) + 0.11 * Math.cos(phase));
-      const y = base + radius * ((tip ? 0 : 0.63) + 0.19 * Math.sin(phase));
-      const k = light * ((tip ? 1.12 : 0.49) + 0.13 * Math.sin(phase));
-      point(r * Math.cos(angle), y, r * Math.sin(angle), k, k, k * 1.06);
-      indices.push(centre, centre + 1 + (i + 1) % count, centre + 1 + i);
-    }
+function* staticForest() {
+  const { geometry, backdrop, map } = yield* spruceAtlas();
+  const material = new THREE.MeshLambertMaterial({
+    map, color: new THREE.Color(1.32, 1.32, 1.32), side: THREE.DoubleSide, alphaTest: 0.28, emissive: 0x0d1710,
   });
+  return { geometry, backdrop, material };
+}
+
+// Behind the first row in Auto/Performance, opaque boughs can reject hidden
+// pixels before shading. Single-sided, no alpha discard, texture fetch or wind.
+function solidSpruce() {
+  const positions = [], colours = [], indices = [];
+  function tier(n, radius, base, top, twist, light, bark = false) {
+    const apex = positions.length / 3;
+    positions.push(0, top, 0);
+    colours.push(light, light, light * 0.93);
+    for (let j = 0; j < n; j++) {
+      const a = twist + j * 2 * Math.PI / n;
+      const r = radius * (1 + 0.11 * Math.sin(j * 4));
+      const rise = (j % 2) * radius * 0.44;
+      positions.push(r * Math.cos(a), base + rise, r * Math.sin(a));
+      const value = light * (j % 2 ? 0.48 : 0.76);
+      if (bark) colours.push(0.82, 0.22, 0.27);
+      else colours.push(value, value, value * 1.07);
+      indices.push(apex, apex + 1 + (j + 1) % n, apex + 1 + j);
+    }
+  }
+  tier(3, 0.51, -1, 12, 0, 0.35, true);
+  tier(5, 4.2, 2.1, 18, 0.77, 0.79);
+  tier(4, 3.05, 9.8, 24, 0.12, 1.04);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
   g.setIndex(indices);
   g.computeVertexNormals();
   return g;
+}
+
+// Three updates LOD before traversing children, separately for the mirror and
+// main camera. Switch the whole tier, never drop or swap a tree at a distance.
+class ForestDetail extends THREE.LOD {
+  update(camera) {
+    const quality = camera.layers.isEnabled(4);
+    this.children[0].visible = !quality;
+    this.children[1].visible = quality;
+  }
+}
+
+// Sample the actual triangles of the rotated PlaneGeometry, not the underlying
+// survey: a coarse slope can otherwise leave roots hanging above the hillside.
+function forestFloor(terrain) {
+  const { width, height, widthSegments: nx, heightSegments: nz } = terrain.geometry.parameters;
+  const pos = terrain.geometry.attributes.position;
+  return (x, z) => {
+    const u = THREE.MathUtils.clamp((x / width + 0.5) * nx, 0, nx);
+    const v = THREE.MathUtils.clamp((z / height + 0.5) * nz, 0, nz);
+    const i = Math.min(nx - 1, Math.floor(u)), j = Math.min(nz - 1, Math.floor(v));
+    const a = j * (nx + 1) + i, b = a + nx + 1;
+    const dx = u - i, dz = v - j;
+    return dx + dz <= 1
+      ? pos.getY(a) * (1 - dx - dz) + pos.getY(a + 1) * dx + pos.getY(b) * dz
+      : pos.getY(b + 1) * (dx + dz - 1) + pos.getY(a + 1) * (1 - dz) + pos.getY(b) * (1 - dx);
+  };
 }
 
 /**
@@ -305,18 +327,16 @@ function* addForest(world, track, open, terrain) {
   }
   yield;
 
-  // Only the front row needs individual branch tiers. Batch the rest as one
-  // backdrop: a fixed silhouette never pops as the player turns or in replay.
-  const { geometry, backdrop, material } = gpuForest ? yield* gpuForest(trees, terrain) : {
-    geometry: spruceGeometry(),
-    backdrop: spruceGeometry(true),
-    material: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, emissive: 0x0e1810 }),
-  };
+  // Keep both renderers on the same fixed tiers, with wind only on WebGPU.
+  const { geometry, backdrop, material } = yield* (gpuForest || staticForest)(trees, terrain);
+  const groundAt = forestFloor(terrain);
+  const solids = solidSpruce();
+  const solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x0d1710 });
   const cells = [[], []];
   trees.forEach((tree, i) => cells[tree[3] ? 0 : 1].push(i));
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  const greens = [0x355c3c, 0x3f6e46, 0x4a7a4c, 0x2f5337, 0x558652, 0x447450, 0x5c8a5e, 0x3b6640, 0x4d7343, 0x628b59];
+  const shade = new THREE.Color(0x355946), fresh = new THREE.Color(0x708f4f);
   for (const [id, indices] of cells.entries()) {
     if (!indices.length) continue;
     const mesh = new THREE.InstancedMesh(id ? backdrop : geometry, material, indices.length);
@@ -324,22 +344,32 @@ function* addForest(world, track, open, terrain) {
     for (const [slot, i] of indices.entries()) {
       if (slot % 900 === 899) yield;
       const [x, z, k] = trees[i];
-      dummy.position.set(x, track.sampleTerrainElevation(x, z) - 0.4, z);
-      // Subtle organic lean & yaw variation so hills look natural from aerial/replay cameras
-      const leanX = (((i * 17) % 11) - 5) * 0.008;
-      const leanZ = (((i * 29) % 11) - 5) * 0.008;
-      dummy.rotation.set(leanX, i * 2.4, leanZ);
-      const wScale = 0.84 + ((i * 7) % 9) * 0.04;
-      const hScale = 0.90 + ((i * 13) % 7) * 0.04;
-      dummy.scale.set(k * wScale, k * hScale, k * (wScale * (0.94 + (i % 3) * 0.06)));
+      dummy.position.set(x, groundAt(x, z) - 0.18, z);
+      // Stands of similar age form irregular canopy ridges. Younger trees fill
+      // the gaps underneath; independent jitter breaks the old repeating rows.
+      const age = 0.5 + 0.26 * Math.sin(0.032 * x + 0.018 * z) + 0.24 * Math.cos(0.056 * z - 0.014 * x);
+      const spread = k * (0.82 + rnd() * 0.35);
+      const height = k * (0.72 + 0.36 * age + rnd() * 0.19) * (rnd() < 0.14 ? 0.61 : 1);
+      dummy.rotation.set((rnd() - 0.5) * 0.08, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.08);
+      dummy.scale.set(spread, height, spread * (0.91 + rnd() * 0.18));
       dummy.updateMatrix();
       mesh.setMatrixAt(slot, dummy.matrix);
-      // Related colours in local groves, rather than repeating the palette down each row.
-      const grove = Math.sin(x * 0.044) * Math.cos(z * 0.051);
-      mesh.setColorAt(slot, col.setHex(greens[Math.floor(rnd() * greens.length)]).multiplyScalar(1 + grove * 0.24));
+      const grove = 0.5 + 0.27 * Math.sin(x * 0.044 + z * 0.012) + 0.23 * Math.cos(z * 0.051);
+      col.copy(shade).lerp(fresh, grove * 0.67 + rnd() * 0.33);
+      mesh.setColorAt(slot, col.multiplyScalar((0.7 + 0.55 * rnd()) * (0.86 + 0.24 * age)));
     }
     mesh.computeBoundingSphere();
-    world.add(mesh);
+    // Both presets reference the same instance buffers. The fast front row
+    // keeps the needle texture on two cards instead of three folded ones.
+    const fast = new THREE.InstancedMesh(id ? solids : backdrop, id ? solidMat : material, 0);
+    fast.name = mesh.name;
+    fast.count = mesh.count;
+    fast.instanceMatrix = mesh.instanceMatrix;
+    fast.instanceColor = mesh.instanceColor;
+    fast.computeBoundingSphere();
+    const detail = new ForestDetail();
+    detail.add(fast, mesh);
+    world.add(detail);
     yield;
   }
 }

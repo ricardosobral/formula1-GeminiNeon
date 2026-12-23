@@ -79,6 +79,13 @@ function grade(sceneColor, glow, depth, u) {
       const streak = exp(delta.abs().dot(vec2(-2.2, -32))).mul(0.032);
       c.addAssign(vec3(1, 0.87, 0.66).mul(halo.add(streak)).mul(u.uSunVis));
     });
+    If(u.uTunnel.greaterThan(0.005), () => {
+      c.mulAssign(u.uTunnel.mul(0.14).add(1));
+      c.addAssign(vec3(0.012, 0.008, 0.002).mul(u.uTunnel));
+    });
+    If(u.uTunnelExit.greaterThan(0.005), () => {
+      c.addAssign(vec3(1, 0.95, 0.84).mul(u.uTunnelExit.mul(0.24)).mul(r2.mul(0.35).oneMinus()));
+    });
     const luma = c.dot(vec3(0.2126, 0.7152, 0.0722)).toVar();
     const tint = mix(vec3(-0.004, -0.001, 0.006), vec3(0.01, 0.004, -0.005), smoothstep(0.18, 0.85, luma));
     const vibrant = mix(vec3(luma), c.add(tint), 1.06);
@@ -100,12 +107,13 @@ export function createGpuComposer(renderer, scene, camera) {
   const resize = () => target.setSize(Math.max(1, Math.floor(size.x * ratio)), Math.max(1, Math.floor(size.y * ratio)));
   resize();
   const sceneColor = texture(target.texture);
-  const bloom = new BroadcastBloom(vec4(sceneColor.rgb.clamp(0, 48), 1), 0.14, 0.26, 1.45);
+  const bloom = new BroadcastBloom(vec4(sceneColor.rgb.clamp(0, 48), 1), 0.16, 0.26, 1.32);
   const uniforms = {
     uBloomOn: uniform(1), uFast: uniform(0, 'float'), uSpeedNorm: uniform(0),
     uQuality: uniform(0, 'float'), uSceneSize: uniform(new Vector2()),
     uClip: uniform(new Vector2(camera.near, camera.far)), uFocalPixels: uniform(1),
-    uSunScreen: uniform(new Vector2(0.5, 0.5)), uSunVis: uniform(0), uTime: uniform(0),
+    uSunScreen: uniform(new Vector2(0.5, 0.5)), uSunVis: uniform(0),
+    uTunnel: uniform(0), uTunnelExit: uniform(0), uTime: uniform(0),
   };
   const bloomPass = {
     get enabled() { return bloom.enabled; },

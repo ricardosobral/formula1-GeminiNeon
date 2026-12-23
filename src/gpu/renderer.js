@@ -12,7 +12,20 @@ export async function prepareWebGPU(canvas) {
   // select WebGL2; in that case we want our original, tested WebGL pipeline.
   const candidate = canvas.cloneNode(false);
   const renderer = new WebGPURenderer({canvas: candidate, powerPreference: 'high-performance', alpha: false});
-  await renderer.init();
+  let timer;
+  try {
+    await Promise.race([
+      renderer.init(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('WebGPU init timed out')), 8000);
+      }),
+    ]);
+  } catch (err) {
+    clearTimeout(timer);
+    try { renderer.dispose(); } catch {}
+    throw err;
+  }
+  clearTimeout(timer);
   if (!renderer.backend.isWebGPUBackend) {
     renderer.dispose();
     throw new Error('No native WebGPU adapter');
