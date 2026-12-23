@@ -58,7 +58,11 @@ for (const handling of ['simfun', 'pro']) {
   const wet = turn(0);
   const mid = turn(0.65);
   const hard = turn(1);
-  assert.ok(wet.rate < 0 && Math.abs(wet.rate) < 0.8 * Math.abs(dry.rate), 'wet understeer');
-  assert.ok(hard.rate < mid.rate && mid.rate < dry.rate && hard.beta < mid.beta && mid.beta < wet.beta, 'wet power oversteer');
+  // More steering washout than dry without the old requirement that even
+  // a partial pedal must rotate the car faster than the dry entry.
+  const response = wet.rate/dry.rate;
+  assert.ok(response > 0.68 && response < 0.88, 'controlled wet understeer');
+  assert.ok(hard.rate < mid.rate - 0.05 && hard.beta < mid.beta && mid.beta < wet.beta, 'wet power oversteer');
+  assert.ok(Math.abs(hard.beta) < 0.09 && Math.abs(hard.rate) < 1.1 * Math.abs(dry.rate), 'no violent power snap');
   console.log(`${handling} yaw rad/s (dry, wet, wet 65%, wet 100%):`, [dry, wet, mid, hard].map(t => t.rate.toFixed(3)));
 }
