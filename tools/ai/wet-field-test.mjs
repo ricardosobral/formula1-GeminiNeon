@@ -23,7 +23,7 @@ for (const id of tracks) {
     assert.equal(runoffAt(s,0,id),1);
     assert.equal(runoffAt(s+15,0,id),0);
   }
-  const ai=Object.assign(Object.create(AIRivalManager.prototype),{cars:spec.map(makeCar),defaultSpecs:spec,difficulty:'club',rain:0,visible:true});
+  const ai=Object.assign(Object.create(AIRivalManager.prototype),{cars:spec.map(makeCar),defaultSpecs:spec,difficulty:process.argv.includes('--legend') ? 'legend' : 'club',rain:0,visible:true});
   ai.setTrack(track);
   const speeds=samples.map((_,i)=>ai.speedTable[Math.floor(i*track.count/samples.length)]);
   for (const amount of [0,0.32,0.64,1]) {

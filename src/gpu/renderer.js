@@ -1,4 +1,4 @@
-// This whole module, including Three's node library, is lazy-loaded on explicit request only.
+// This whole module, including Three's node library, is lazy-loaded only when the browser is going to try WebGPU.
 import { WebGPURenderer, PMREMGenerator, RenderTarget } from 'three/webgpu';
 import { createGpuComposer } from './gpuComposer.js';
 import { installGpuSky } from './gpuSky.js';

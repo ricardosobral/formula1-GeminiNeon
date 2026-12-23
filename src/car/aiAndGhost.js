@@ -73,25 +73,25 @@ const AI_BASE_MU = 1.98;          // C4 Medium baseline lateral grip
 export const AI_DIFFICULTY = {
   rookie: {
     name: 'Rookie', label: 'Rookie (~1:22)', desc: 'Accessible GP pace',
-    mult: 1.0, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0, ersUse: 0.55,
+    mult: 1.0, wetSkill: 0.12, muScale: 0.68, brakeScale: 0.94, powerW: 495000, vCap: 90.0, ersUse: 0.55,
     launchDelayMin: 0.16, launchDelaySpread: 0.18, launchSpoolStart: 0.58, launchSpoolTime: 0.46,
     launchTractionG: 1.15, launchErsW: 98000, launchSpreadMin: 0.94, launchSpreadGain: 1.00,
   },
   club: {
     name: 'Club', label: 'Club (~1:15)', desc: 'Real F1 race pace',
-    mult: 1.0, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5, ersUse: 0.75,
+    mult: 1.0, wetSkill: 0.43, muScale: 0.86, brakeScale: 1.00, powerW: 518000, vCap: 92.5, ersUse: 0.75,
     launchDelayMin: 0.10, launchDelaySpread: 0.12, launchSpoolStart: 0.68, launchSpoolTime: 0.36,
     launchTractionG: 1.24, launchErsW: 145000, launchSpreadMin: 0.96, launchSpreadGain: 0.78,
   },
   pro: {
     name: 'Pro', label: 'Pro (~1:11)', desc: 'Front-row qualifying pace',
-    mult: 1.0, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5, ersUse: 0.90,
+    mult: 1.0, wetSkill: 0.74, muScale: 1.00, brakeScale: 1.02, powerW: 538000, vCap: 94.5, ersUse: 0.90,
     launchDelayMin: 0.05, launchDelaySpread: 0.08, launchSpoolStart: 0.78, launchSpoolTime: 0.26,
     launchTractionG: 1.32, launchErsW: 190000, launchSpreadMin: 0.98, launchSpreadGain: 0.52,
   },
   legend: {
     name: 'Legend', label: 'Legend (~1:07)', desc: 'Elite Q3 pole & full ERS attack',
-    mult: 1.0, muScale: 1.16, brakeScale: 1.10, powerW: 592000, vCap: 98.5, ersUse: 1.00,
+    mult: 1.0, wetSkill: 1.00, muScale: 1.16, brakeScale: 1.10, powerW: 592000, vCap: 98.5, ersUse: 1.00,
     launchDelayMin: 0.02, launchDelaySpread: 0.05, launchSpoolStart: 0.85, launchSpoolTime: 0.19,
     launchTractionG: 1.40, launchErsW: 240000, launchSpreadMin: 0.99, launchSpreadGain: 0.36,
   },
@@ -686,14 +686,32 @@ export class AIRivalManager {
     return Math.max(15.0 * trackBrake, brakeG * AI_G + AI_G * slope);
   }
 
-  // Reduced tyre force in all three passes, then at the car's actual offset in stepPhysics.
-  _rainGrip(s, offset, film) {
+  // The dry-line centre is not the only path through a wet corner. Estimate
+  // how much of the cleaner surface a driver can exploit, then use actual
+  // wheel-path grip in live traffic. Keep wet tread cost under a dry roof.
+  _rainGrip(s, offset, film, cfg = AI_DIFFICULTY[this.difficulty]) {
     if (!this.rain) return 1;
-    // Approximate peak mu relative to a medium, then wet rubber and standing water.
-    // Keep the tread penalty in Monaco's tunnel even when the surface dries out.
-    const tyre = this.rainCompound === 'wet' ? 0.78 : 0.88;
+    const wet = this.rainCompound === 'wet';
     const water = film ?? waterAt(this.rain, s, offset, this.track.id);
-    return tyre * (1 - 0.15 * smoothstep(0, 0.43, water) - 0.18 * water);
+    const skill = cfg.wetSkill;
+    const tread = wet ? 1.54 / AI_BASE_MU : 1.74 / AI_BASE_MU;
+    const drainage = wet ? 0.09 : 0.12;
+    const filmLoss = water * drainage + (wet ? 0 : 0.10 * smoothstep(0.60,0.88,water));
+    const rubber = wetRubber(offset,water);
+    const line = rubber + (1 - rubber) * skill * 0.50;
+    // Less experienced drivers leave a safety margin in standing water.
+    return tread * line * (1 - filmLoss) * (1 - water * (1-skill) * 0.085);
+  }
+
+  _tractionGrip(grip, speed, cfg) {
+    if (!this.rain) return 1;
+    // The old constant wet traction cap held the car back even at 250 km/h.
+    // Restore a fraction of the driven axle's aero load, still capped by power.
+    const aero = 0.5 * AI_RHO * this._clA() * speed * speed / (AI_MASS * AI_G);
+    // Water limits how much of that load the tyre can use. Retain a
+    // real penalty through fast puddles, especially on intermediates.
+    const use = (0.16 + 0.24 * cfg.wetSkill) * (1 - 0.48 * this.rain);
+    return Math.min(1, grip * (1 + aero * use));
   }
 
   _computeRealisticSpeedProfile(cfg = AI_DIFFICULTY.club) {
@@ -706,7 +724,7 @@ export class AIRivalManager {
     const baseMu = AI_BASE_MU * cfg.muScale * (this.track.def?.drive?.grip ?? 1) * (this.track.def?.drive?.rivalGrip ?? 1);
 
     for (let i = 0; i < n; i++) {
-      grip[i] = this._rainGrip(this.track.sValues[i], 0);
+      grip[i] = this._rainGrip(this.track.sValues[i], 0, undefined, cfg);
       const muLat = baseMu * grip[i];
       const absK = Math.max(0.00035, Math.abs(this.lineCurv[i]));
       // Solve m * v^2 * k = mu * (m*g + 0.5*rho*clA*v^2)
@@ -727,7 +745,7 @@ export class AIRivalManager {
         const drsOpen = this.track.isInDrsZone(this.track.sValues[i]) && v > 54;
         const longAvail = this._calcCornerLongAvail(v, Math.abs(this.lineCurv[i]), baseMu * grip[i], this.track.points[i].bank);
         const exitPowerW = cfg.powerW * (0.78 + 0.22 * longAvail);
-        const aMax = this._calcNetAccel(v, slope, drsOpen, exitPowerW, 1.26 * longAvail * grip[i]);
+        const aMax = this._calcNetAccel(v, slope, drsOpen, exitPowerW, 1.26 * longAvail * this._tractionGrip(grip[i],v,cfg));
         const vNextMax = Math.sqrt(v * v + 2 * aMax * stepLen);
         if (vTable[nextI] > vNextMax) vTable[nextI] = vNextMax;
       }
@@ -1319,7 +1337,7 @@ export class AIRivalManager {
       const wet = this.rain && c.wetDriver && !c.isRemote && !c.finished && c.raceDist - c.startRaceDist > 225 &&
         c.recoveryPhase === 'none' && c.contactThrottleHold <= 0 &&
         Math.abs(c.spinAngle) < 0.06 && Math.abs(c.latKnockVel) < 0.12
-        ? stepWetDriver(c, this.track, this.rain, spPre, dt, curvNow, isBrakingSlope, aiSlipstream, alongside ? 0 : ersGapAhead, ersGapBehind)
+        ? stepWetDriver(c, this.track, this.rain, spPre, dt, curvNow, isBrakingSlope, aiSlipstream, alongside ? 0 : ersGapAhead, ersGapBehind, this.difficulty)
         : null;
       if (!wet && c.wetDriver?.remaining) c.wetDriver.remaining = 0;
       if (recoveryMovedManually) {
@@ -1339,11 +1357,9 @@ export class AIRivalManager {
         const launchErsFade = (launchT > 0.65 && launchT < 7.8 && c.speed > 18)
           ? smoothstep(0.65, 1.35, launchT) * (1 - smoothstep(6.2, 7.8, launchT))
           : 0;
-        let grip = this._rainGrip(c.s, c.avoidOffset, wet?.water);
+        const grip = this._rainGrip(c.s, c.avoidOffset, wet?.water);
         if (wet) {
-          // Speed tables already include the wet centre line. Charge only the difference.
           const water = wet.water;
-          grip *= wetRubber(c.avoidOffset, water) / wetRubber(0, water);
           if (!followBraking) targetV *= 1 - water * (0.014 * (0.55 - wet.skill) + 0.02 * aiSlipstream);
         }
         const curvAbsNow = Math.abs(curvNow);
@@ -1403,7 +1419,7 @@ export class AIRivalManager {
         const baseTractionG = launchT < 4.0
           ? launchG + (1.26 - launchG) * smoothstep(2.6, 4.0, launchT)
           : 1.26;
-        const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail * grip;
+        const tractionCapG = baseTractionG * clutchSpool * startSpread * longAvail * this._tractionGrip(grip,c.speed,diffCfg);
         let maxAccel = this._calcNetAccel(c.speed, spPre.fy, drsOpenNow, driverPowerW, tractionCapG, aiSlipstream);
         if (wet?.loss && maxAccel > 0) maxAccel *= 1 - 5 * wet.loss;
         const inRollout = c.recoveryPhase === 'rollout' && Math.abs(c.spinAngle) < 0.72;
@@ -1690,9 +1706,9 @@ export class AIRivalManager {
         : Math.abs(c.spinAngle || 0) > 0.08
           ? Math.max(-0.42, Math.min(0.42, -c.spinAngle * 0.65))
           : Math.max(-0.34, Math.min(0.34, curvNow * 4.4));
-      if (wet?.yaw) {
+      if (wet?.yaw || wet?.counterSteer) {
         c.yaw += wet.yaw;
-        c.steerTarget = Math.max(-0.36, Math.min(0.36, c.steerTarget + wet.yaw * 1.65));
+        c.steerTarget = Math.max(-0.36, Math.min(0.36, c.steerTarget + wet.counterSteer));
       }
       c.drsOpen = drsOpenNow;
       c.brakingVisual = decelNow > 10.5 || targetV < c.speed - 1.8 || slipSin > 0.22;

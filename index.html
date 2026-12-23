@@ -31,9 +31,50 @@
       })();
     </script>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/ui/boot.css" />
   </head>
   <body>
-    <div id="game-stage">
+    <section id="gpu-loading" aria-label="Loading simulator">
+      <div class="boot-art" aria-hidden="true">
+        <img src="/orbital-grid.jpg" fetchpriority="high" alt="" />
+        <div class="boot-glare"></div>
+      </div>
+      <div class="boot-streaks" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="boot-identity">
+        <div class="boot-series"><b aria-hidden="true"></b>Formula 1 <span>2026</span></div>
+        <svg class="boot-logo" viewBox="0 0 610 60" role="img" aria-label="Gemini Neon">
+          <defs>
+            <path id="boot-e" d="M0 0H56L48 12H15V22H49L42 34H15V45H56L48 57H0Z"/>
+            <path id="boot-n" d="M0 57V0H16L45 35V0H60V57H44L15 22V57Z"/>
+          </defs>
+          <g transform="translate(16 1) skewX(-15)" fill="currentColor">
+            <path d="M65 0L56 12H23L16 19V45H45V35H26L33 23H60V57H0V14L14 0Z"/>
+            <use href="#boot-e" x="67"/>
+            <path transform="translate(128)" d="M0 57V0H19L38 30 58 0H76V57H61V20L42 49H34L15 20V57Z"/>
+            <path d="M212 0H228V57H212ZM304 0H320V57H304Z"/>
+            <use href="#boot-n" x="236"/>
+            <g fill="#ff392b">
+              <use href="#boot-n" x="335"/><use href="#boot-e" x="402"/>
+              <path transform="translate(462)" fill-rule="evenodd" d="M12 0H63V44L50 57H0V12ZM20 13L16 17V44H43L47 40V13Z"/>
+              <use href="#boot-n" x="532"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="boot-circuit">
+        <svg viewBox="0 0 140 80" fill="none" aria-hidden="true">
+          <path id="boot-route" pathLength="100" stroke="#b6c5d6" stroke-width="2.4" stroke-linejoin="round"/>
+          <use href="#boot-route" class="boot-trace"/>
+        </svg>
+        <div><strong class="boot-track"></strong><span class="boot-distance"></span></div>
+      </div>
+      <div class="boot-dashboard">
+        <div class="boot-readout"><span class="boot-step" role="status">Starting simulator</span><span class="boot-count">00 / 05</span></div>
+        <progress aria-label="Startup stages" max="5" value="0"></progress>
+        <div class="boot-meta"><span class="boot-renderer"></span><span class="boot-lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
+      </div>
+    </section>
+    <div id="game-stage" inert>
     <canvas id="sim-canvas" aria-label="Interlagos F1 3D Driving Simulator"></canvas>
     <div id="speed-rush" aria-hidden="true"></div>
     <div id="aero-glow" class="mode-edge-glow aero-green" aria-hidden="true"></div>
@@ -318,6 +359,11 @@
       </div>
     </div>
 
+    <aside id="fps-advice" aria-label="Graphics suggestion" hidden>
+      <span id="fps-message" role="status"></span>
+      <button id="fps-apply" type="button">Lower graphics</button>
+      <button id="fps-keep" type="button" aria-label="Keep current graphics" title="Keep current graphics">Keep</button>
+    </aside>
     <!-- Live F1 2026 Broadcast Racing HUD -->
     <div id="hud" class="hud hidden">
       <!-- Top-Left: F1 2026 Broadcast Timing Tower, Proximity & Corner Strip -->
@@ -1218,12 +1264,17 @@
             <div class="g-audio-wrap">
               <div class="g-card">
                 <div class="g-card-head"><span class="g-card-title">Renderer</span><strong id="graphics-backend" class="mono g-card-sub">WebGL</strong></div>
-                <div class="graphics-switch-row"><button class="tp-btn g-mini-btn" id="graphics-switch" type="button">Try WebGPU</button><span id="graphics-reload"></span></div>
+                <div class="graphics-switch-row"><div class="pill-row" id="graphics-switch" role="group" aria-label="Rendering engine">
+                  <button class="pill" type="button" data-val="auto">Auto</button>
+                  <button class="pill" type="button" data-val="webgpu">WebGPU</button>
+                  <button class="pill" type="button" data-val="webgl">WebGL</button>
+                </div><span id="graphics-reload"></span></div>
               </div>
               <div class="g-card">
                 <div class="g-card-head"><span class="g-card-title">Rendering preset</span><strong id="graphics-resolution" class="mono g-card-sub"></strong></div>
                 <div class="g-sound-grid" id="graphics-mode" role="group" aria-label="Rendering preset">
                   <button type="button" class="pill g-sound-card" data-val="auto"><strong>Auto</strong><span>Adjusts 3D resolution as the race gets busy. HUD text stays sharp.</span></button>
+                  <button type="button" class="pill g-sound-card" data-val="lite"><strong>Lite</strong><span>65% resolution and minimal effects for slower devices.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="performance"><strong>Performance</strong><span>80% resolution, simpler mirrors, no bloom or speed blur.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="balanced"><strong>Balanced</strong><span>90% resolution with bloom and standard track detail.</span></button>
                   <button type="button" class="pill g-sound-card" data-val="quality"><strong>Quality</strong><span id="quality-note">Full render scale, detailed mirrors and all lighting effects.</span></button>

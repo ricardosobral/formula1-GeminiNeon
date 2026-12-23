@@ -7356,10 +7356,23 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 #graphics-motion { flex: 1 1 140px; min-width: 90px; max-width: 240px; height: 36px; cursor: pointer; }
 #graphics-motion-value { min-width: 5ch; text-align: right; }
 #graphics-check { min-height: 36px; }
-#graphics-switch:disabled { cursor: default; opacity: .55; }
-#gpu-loading { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center;
-  background: #090d14; color: #ffc928; font: italic 800 15px system-ui; letter-spacing: .04em; }
-
+#graphics-switch button:disabled { cursor: default; opacity: .55; }
+#graphics-switch .pill { min-height: 36px; padding-inline: 14px; }
 #perf-cadence { font-size: 11px; line-height: 1.35; color: #ffc928; }
 
 #start-weather button:disabled { opacity: .48; cursor: progress; }
+
+/* Stay in the top HUD strip, clear of the apex and touch pedals. */
+#fps-advice:not([hidden]) {
+  position: absolute; z-index: 80; inset: 10px auto auto 50%; transform: translateX(-50%);
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center;
+  width: max-content; max-width: min(460px, 55%); padding: 7px 9px;
+  border: 1px solid #35455c; border-left: 3px solid #ffce44; border-radius: 4px 12px;
+  background: #080e19f5; color: #f6f8ff; font: 600 13px/1.35 system-ui,sans-serif;
+}
+#fps-message { flex: 1 1 145px; }
+#fps-advice button { font: inherit; font-weight: 750; color: #f6f8ff; background: #273347;
+  border: 0; border-radius: 5px; padding: 7px 10px; cursor: pointer; min-height: 36px; }
+#fps-advice #fps-apply { color: #07101c; background: #ffce44; }
+#fps-advice button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.touch-mode #fps-advice { top: 4px; font-size: 12px; gap: 5px; padding: 4px 6px; }

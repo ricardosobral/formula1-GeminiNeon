@@ -1123,6 +1123,16 @@ export class F1Physics {
       let mu = compound.peakMu * this.gripMul * roadGrip * tempFactor * wearFactor * loadSens * axleTuning * launchBonus * flickMuScale * (1 - 0.5 * (w.rub || 0)) * hurt.grip[i];
       if (water > 0) mu *= wetGrip(w, surf, compound, water, this.speed, dt);
       else w.aquaplaning = 0;
+      if (surf.surface === SURFACE.KERB && (this.throttle > 0 || this.brake > 0)) {
+        // Raised teeth interrupt contact under longitudinal load. Relate axle
+        // demand (after TC, before differential/ABS) to this tyre's capacity;
+        // the wheel integrator and unequal contact forces produce slip and yaw.
+        const drive = w.isFront ? 0 : Math.max(0, (inReverse ? -1 : 1) * totalRearDriveTorque * 0.5);
+        const demand = Math.max(drive, w.isFront ? baseBrakeF : baseBrakeR);
+        const usage = demand / Math.max(100, mu * w.fz * WHEEL_RADIUS);
+        const roughness = clamp(5 * w.bumpY + 0.8 * w.rumble, 0, 1);
+        mu *= 1 - 0.46 * roughness * ramp((usage - 0.14) / 0.72) * ramp(this.speed / 16);
+      }
       if (w.rub) w.rub = w.rub < 0.01 ? 0 : w.rub * Math.exp(-4.5 * dt);
 
       // Combined normalized slip circle with slightly broader post-peak progressive slip plateau
@@ -1151,7 +1161,10 @@ export class F1Physics {
           const slide = wetness * ramp((uCombined - 1) / 1.6) * (isPro ? 0.095 : 0.05);
           const trail = wetness * ramp(-uLong / 1.2) * (isPro ? 0.13 : 0.075);
           fxTire *= 1 - slide;
-          fyTire *= (1 - slide) * (1 - trail);
+          // The fronts wash wide first in standing water. At the driven
+          // axle rising wheelspin progressively spends the remaining reserve.
+          const balance = w.isFront ? 0.12 : ramp(uLong) * (isPro ? 0.29 : 0.24);
+          fyTire *= (1 - slide) * (1 - trail) * (1 - wetness * balance);
         }
       }
 

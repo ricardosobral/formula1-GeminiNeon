@@ -216,8 +216,10 @@ import { Qualifying } from './race/qualifying.js';
 import { Stewards, PENALTY_LEVELS, DEFAULT_PENALTIES } from './race/stewards.js';
 import { Crossfade } from './ui/crossfade.js';
 import { circuitWeather, forgetWeather, rememberWeather } from './track/circuitWeather.js';
-import { chooseRenderer, rendererUrl } from './ui/rendererChoice.js';
+import { bootCircuit, bootStage, finishBoot, abortBoot } from './ui/boot.js';
+import { chooseRenderer, rendererUrl, wantsWebGPU, gpuFailure } from './ui/rendererChoice.js';
 import { Graphics } from './ui/graphics.js';
+import { bindFrameAdvice } from './ui/frameAdvice.js';
 import { NameTags } from './net/nameTags.js';
 import { ModeFx } from './car/modeFx.js';
 import { F1Audio, DEFAULT_AUDIO_MIX, ENGINE_SOUNDS } from './audio/f1Audio.js';
@@ -699,6 +701,7 @@ class InterlagosSim {
       this.camera.updateMatrixWorld();
       this.scene.updateMatrixWorld(true);
     }
+    bootStage(4, gpu ? 'WebGPU' : fallback ? 'WebGL fallback' : 'WebGL', this.track.shortName);
     this._shadersReady = false;
     this._drewFirstFrame = false;
     const bootStart = bootPrev - Object.values(this.bootMs).reduce((a, b) => a + b, 0);
@@ -946,16 +949,16 @@ class InterlagosSim {
     const startSun = document.querySelector('#start-weather .pill[data-val="afternoon"]');
     setWeatherPillName(startSun, sunLbl);
 
-    // Update AI difficulty lap-time chip labels dynamically from real physics speed tables
+    this._refreshRivalPace();
+  }
+
+  _refreshRivalPace() {
     for (const key of Object.keys(AI_DIFFICULTY)) {
-      const est = this.ai.estimateLapTimeSec(key);
-      const m = Math.floor(est / 60);
-      const s = Math.round(est - m * 60);
-      const chipTxt = tr.theme?.aiLabels?.[key] || `~${m}:${String(s).padStart(2, '0')}`;
-      const b1 = document.querySelector(`#start-ai .pill[data-val="${key}"] .pill-sub`);
-      if (b1) b1.textContent = chipTxt;
+      const seconds = Math.round(this.ai.estimateLapTimeSec(key));
+      const pill = document.querySelector(`#start-ai .pill[data-val="${key}"] .pill-sub`);
+      if (pill) pill.textContent = `~${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
     }
-    this._setAiDifficultyUI?.(this.ai.difficulty, false);
+    this._setAiDifficultyUI?.(this.ai.difficulty, false, false);
   }
 
   _initKeybindingsUI() {
@@ -2765,6 +2768,7 @@ class InterlagosSim {
     // Efficient background processing: pause animation accumulation when tab hidden
     document.addEventListener('visibilitychange', () => {
       this.docHidden = document.hidden;
+      if (this.docHidden) this.frameAdvice?.(0);
       this.graphics.suspended = true;
       if (!document.hidden) this.lastFrameMs = performance.now();
     });
@@ -3458,12 +3462,14 @@ class InterlagosSim {
       this.physics.setup.absLevel = Number(val);
       this._saveSetupToStorage();
     });
-    const setAiDifficulty = (val, announce = false) => {
+    const setAiDifficulty = (val, announce = false, save = true) => {
       const key = AI_DIFFICULTY[val] ? val : 'club';
       this.ai.setDifficulty(key);
       this._syncPillGroup('start-ai', key);
-      try { localStorage.setItem('interlagos_ai_level_v1', key); } catch {}
-      this._scheduleCloudSettings();
+      if (save) {
+        try { localStorage.setItem('interlagos_ai_level_v1', key); } catch {}
+        this._scheduleCloudSettings();
+      }
       const cfg = AI_DIFFICULTY[key];
       const est = this.ai.estimateLapTimeSec(key);
       const m = Math.floor(est / 60);
@@ -3999,6 +4005,7 @@ class InterlagosSim {
     setRoadRain(this.world, this._rainAmount);
     this.physics.setWeather(val);
     this.ai.setWeather(val);
+    this._refreshRivalPace();
     this._syncPillGroup('start-weather', val);
     this._syncRainControls();
     if (this._rainAmount && !this.rainEffects) {
@@ -5533,6 +5540,7 @@ class InterlagosSim {
 
   _initGarageHub() {
     this.graphics.bind(this);
+    this.frameAdvice = bindFrameAdvice(this);
     const order = ['car', 'assists', 'livery', 'helmet', 'audio', 'graphics'];
     this.garagePreview?.attachCanvas('livery', document.getElementById('garage-livery-canvas'), document.getElementById('g-liv-views'));
     this.garagePreview?.attachCanvas('helmet', document.getElementById('garage-helmet-canvas'), document.getElementById('g-hlm-views'));
@@ -9137,8 +9145,9 @@ class InterlagosSim {
   _gpuError(err) {
     if (this._gpuFailed) return;
     this._gpuFailed = true;
+    gpuFailure();
     console.error('WebGPU rendering failed:', err);
-    const fallback = rendererUrl(location.href, false, true);
+    const fallback = rendererUrl(location.href, 'auto', true);
     if (!this._drewFirstFrame || !this.started) {
       location.replace(fallback);
       return;
@@ -9152,6 +9161,7 @@ class InterlagosSim {
 
   _loop(nowMs) {
     requestAnimationFrame(this._nextRender);
+    if (this.docHidden || this._studioFrame || this._garageOpen) this.frameAdvice(0);
     if (this.docHidden || this._studioFrame) return; // (the design studio covers the game: one 3D picture at a time)
     const driving = Boolean(this.touch?.active && this.started && !this.paused && !this.menuOpen && !this.replay?.active);
     if (driving !== this._touchShown) {
@@ -9197,6 +9207,7 @@ class InterlagosSim {
     if (this.graphics.sample(elapsedMs, this.started && !this.paused && !this.replay?.active && !this.customCamera, this._rainAmount)) {
       this.graphics.apply(this);
     }
+    this.frameAdvice(elapsedMs);
     const detail = this.graphics.detail ?? 1;
     this.carModel.detailLevel = detail;
     // Freeze simulation clock when paused mid-session so car vibration, helmet bob & clouds stop cleanly
@@ -9495,7 +9506,8 @@ class InterlagosSim {
     if (!this._drewFirstFrame) {
       // the first picture: every model and texture is sent to the graphics card here (a second, shorter freeze)
       this._drewFirstFrame = true;
-      document.getElementById('gpu-loading')?.remove();
+      bootStage(5, this.gpu ? 'WebGPU' : this.gpuFallback ? 'WebGL fallback' : 'WebGL', this.track.shortName);
+      finishBoot();
       const now = performance.now();
       this.bootMs.firstFrame = +(now - firstFrameT0).toFixed(1);
       this.bootMs.pictureAt = +(now - this._bootStart).toFixed(1); // from the start of loading to the first picture
@@ -9522,37 +9534,38 @@ InterlagosSim.CAR_COLLIDER_PARTS = [
     const st = localStorage.getItem('f1_gn_active_track_v1');
     if (st) savedTrack = st;
   } catch {}
-  const initialId = getTrackCatalogEntry(urlTrack || savedTrack).id;
-  const initialDef = await loadTrackDefinition(initialId);
-  if (new URL(location.href).searchParams.get('renderer') === 'webgpu') {
-    const notice = document.createElement('div');
-    notice.id = 'gpu-loading';
-    notice.setAttribute('role', 'status');
-    notice.textContent = 'Preparing WebGPU graphics…';
-    document.body.appendChild(notice);
-  }
+  const entry = getTrackCatalogEntry(urlTrack || savedTrack);
+  const preferred = wantsWebGPU(location.href, !!navigator.gpu) ? 'WebGPU' : 'WebGL';
+  bootStage(1, preferred, entry.shortName);
+  const initialDef = await loadTrackDefinition(entry.id);
+  bootCircuit(entry, initialDef.samples);
+  bootStage(2, preferred, entry.shortName);
   const choice = await chooseRenderer(location.href, !!navigator.gpu, async () => {
     const {prepareWebGPU} = await import('./gpu/renderer.js');
     return prepareWebGPU(document.getElementById('sim-canvas'));
   });
+  bootStage(3, choice.gpu ? 'WebGPU' : choice.fallback ? 'WebGL fallback' : 'WebGL', entry.shortName);
+  // Let the browser paint the scene-building stage before synchronous geometry work.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (!choice.gpu) {
-    document.getElementById('gpu-loading')?.remove();
     new InterlagosSim(initialDef, choice);
     return;
   }
   try {
     choice.gpu.activate();
     let game;
-    const fail = err => game ? game._gpuError(err) : location.replace(rendererUrl(location.href, false, true));
+    const fail = err => game ? game._gpuError(err) : location.replace(rendererUrl(location.href, 'auto', true));
     choice.gpu.renderer.onDeviceLost = fail;
     choice.gpu.renderer.backend.device.addEventListener('uncapturederror', event => fail(event.error));
     game = new InterlagosSim(initialDef, choice);
   } catch (err) {
     // Once TSL materials are installed, reset all GPU-bound resources on a clean WebGL page.
+    gpuFailure();
     console.error('WebGPU startup failed:', err);
-    location.replace(rendererUrl(location.href, false, true));
+    location.replace(rendererUrl(location.href, 'auto', true));
   }
 })().catch((err) => {
+  abortBoot();
   console.error(err);
   showProblem(String(err?.message || err));
 });

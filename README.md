@@ -36,9 +36,9 @@ The wet assist looks for a less rubbered line without steering into deep water. 
 
 `npm run check` covers wet and dry grip, weather presets, racing guidance, spray geometry and driver behaviour. `npm run test:wet-field` runs 24 five-lap fields with nine simulated rivals per race, without the renderer or player contact solver.
 
-## Experimental WebGPU renderer
+## Renderer and frame rate
 
-From Home, open **Garage → Graphics → Try WebGPU**, or open `http://127.0.0.1:5173/?track=spa&renderer=webgpu`. Use HTTPS or localhost in a WebGPU-capable browser. Switching reloads the game. Press **F** while driving to confirm the actual renderer and compare frame times. Use **Use WebGL** from Home or remove the `renderer` parameter to return. WebGL remains the default and startup fallback. The separate Design Studio uses WebGL in both modes. WebGPU Quality adds near-road grass where appropriate and contact shading. Paint uses soft, weather-based reflections. Both renderers include live wheel speed, gear, brake bias, energy and shift lights.
+Auto tries WebGPU first on supported browsers and falls back to WebGL. **Garage → Graphics → Renderer** saves Auto, WebGPU or WebGL on this device and reloads the game. Explicit `?renderer=webgl` or `?renderer=webgpu` overrides the preference for testing; `?profile=1` defaults to WebGL for the readback benchmark. Press **F** for the actual backend and frame times. After sustained low FPS the game offers a lower preset without interrupting driving. **Keep** dismisses the offer for this page visit. Lite renders at 65% scale with reduced effects. The separate Design Studio uses WebGL in both modes. WebGPU Quality adds near-road grass where appropriate and contact shading. Paint uses soft, weather-based reflections. Both renderers include live wheel speed, gear, brake bias, energy and shift lights.
 
 ## Default Controls
 

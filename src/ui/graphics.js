@@ -2,7 +2,7 @@ import { addMirrorCar, MIRROR_LAYER } from '../car/mirrorCar.js';
 import { renderChoice } from './rendererChoice.js';
 // Device-local: a phone and a desktop sharing an account should not share a resolution.
 const KEY = 'gn_graphics_v1';
-const presets = ['auto', 'performance', 'balanced', 'quality', 'ultra'];
+const presets = ['auto', 'lite', 'performance', 'balanced', 'quality', 'ultra'];
 const targets = [60, 90, 120];
 
 // Rolling 30 seconds at up to 240 Hz. Sort a reusable copy once a second, not in the HUD loop.
@@ -62,7 +62,7 @@ export class Graphics {
   configure(preset, target) {
     this.preset = presets.includes(preset) ? preset : 'auto';
     this.target = targets.includes(target) ? target : 60;
-    this.scale = this.preset === 'performance' ? 0.8 : this.preset === 'balanced' ? 0.9 : 1;
+    this.scale = this.preset === 'lite' ? 0.65 : this.preset === 'performance' ? 0.8 : this.preset === 'balanced' ? 0.9 : 1;
     this.stats.reset();
     this.slow = this.stable = this.warm = 0;
     this.thirtyMs = this.recoveryMs = 0;
@@ -96,7 +96,7 @@ export class Graphics {
       // Keep the lighter effects until we actually measure recovery.
       return false;
     }
-    if (this.preset === 'performance' || ms > 100) return false;
+    if (this.preset === 'lite' || this.preset === 'performance' || ms > 100) return false;
     if (this.preset !== 'auto') {
       // Wet grids can saturate fill rate while several spray plumes overlap.
       // Shed the expensive reflection and refraction paths before lights out.
@@ -172,7 +172,7 @@ export class Graphics {
     // Don't recommend dropping detail just because a display can't reach 120 Hz.
     const budget = this.preset === 'auto' ? Math.max(1000 / this.target, this.fastest) : 1000 / 60;
     let mode = this.preset;
-    if (this.scale < 0.8) mode = 'auto'; // Performance would raise the resolution.
+    if (this.scale < 0.8) mode = this.preset === 'lite' || p50 > budget * 1.4 ? 'lite' : 'auto';
     else if (this.detail === 0 || p50 > budget * 1.4) mode = 'performance';
     else if (p50 > budget * 1.1 || p95 > budget * 1.5) mode = this.detail >= 2 ? 'balanced' : 'auto';
     const label = mode[0].toUpperCase() + mode.slice(1);

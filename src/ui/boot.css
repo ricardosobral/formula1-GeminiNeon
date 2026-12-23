@@ -1,0 +1,90 @@
+#gpu-loading {
+  --red: #ff392b;
+  --gutter: clamp(22px, 5.8vw, 150px);
+  --edge: max(6dvh, env(safe-area-inset-bottom, 0px));
+  position: fixed; inset: 0; z-index: 9000; isolation: isolate; overflow: hidden;
+  color: #fff; background: radial-gradient(ellipse at 62% 54%, #184069, #02050c 64%);
+  text-transform: uppercase; font: 700 clamp(11px,1.15vw,17px)/1.3 ui-monospace, monospace;
+  letter-spacing: .13em;
+}
+.boot-art, .boot-art::after, .boot-streaks { position: absolute; inset: 0; }
+.boot-art { z-index: -2; }
+.boot-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 55%; }
+.boot-art::after {
+  content: ''; background: linear-gradient(180deg,#01050a75, transparent 37%, transparent 68%,#020408ec),
+    radial-gradient(ellipse 54% 42% at 5% 7%,#02050b99,transparent);
+}
+.boot-glare { position: absolute; left: 71%; top: 28%; width: 52%; height: 12%;
+  background: radial-gradient(ellipse,#fff9dc96, #89baff35 24%,transparent 67%); transform: translate(-50%,-50%); }
+.boot-identity { position: absolute; left: var(--gutter); top: 9%; width: min(52vw,94dvh,1000px); }
+.boot-series { display:flex; align-items:center; gap:1em; font: italic 900 clamp(12px,1.5vw,24px)/1 Arial,sans-serif; letter-spacing:.22em; }
+.boot-series span { color:#96b5d1; font-weight:600; }
+.boot-series b { width:1.9em; height:.68em; transform:skew(-27deg); background: repeating-linear-gradient(90deg,var(--red) 0 25%,transparent 25% 36%); }
+.boot-logo { display:block; width:100%; margin-top:1.1em; }
+.boot-circuit, .boot-dashboard { position:absolute; bottom:var(--edge); }
+.boot-circuit { display:flex; align-items:center; gap:1.6em; left:var(--gutter); }
+.boot-circuit svg { width:clamp(75px,10vw,172px); }
+.boot-trace { stroke-dasharray: 13 87; filter: drop-shadow(0 0 2px #ff4324); }
+#boot-route { stroke:inherit; stroke-width:inherit; }
+.boot-circuit svg { stroke:#b4cbdf; stroke-width:2.5; }
+.boot-circuit .boot-trace { stroke:#ff4836; stroke-width:4; }
+.boot-track { display:block; letter-spacing:-.04em; font:italic 950 clamp(20px,2.75vw,49px)/1 Arial,sans-serif; }
+.boot-distance { display:block; margin-top:.55em; font-size:.85em; color:#c3d6e7; }
+.boot-dashboard { right:var(--gutter); width:clamp(270px,32vw,680px); }
+.boot-readout, .boot-meta, .boot-lights { display:flex; align-items:center; justify-content:space-between; }
+.boot-count { color:#c6d7ea; letter-spacing:.08em; }
+.boot-dashboard progress { display:block; appearance:none; width:100%; height:4px; margin:.95em 0; border:none; background:#ffffff38; }
+.boot-dashboard progress::-webkit-progress-bar { background:transparent; }
+.boot-dashboard progress::-webkit-progress-value { background:linear-gradient(90deg,#d90318,#ff4827 94%,#fff); }
+.boot-dashboard progress::-moz-progress-bar { background:linear-gradient(90deg,#d90318,#ff4827 94%,#fff); }
+.boot-meta { font-size:.82em; letter-spacing:.18em; color:#bbd1e9; }
+.boot-lights { gap: .64em; }
+.boot-lights i { display:block; background:#475266; border-radius:50%; width:.76em; aspect-ratio:1; }
+#gpu-loading[data-stage="1"] .boot-lights i:nth-child(-n+1), #gpu-loading[data-stage="2"] .boot-lights i:nth-child(-n+2),
+#gpu-loading[data-stage="3"] .boot-lights i:nth-child(-n+3), #gpu-loading[data-stage="4"] .boot-lights i:nth-child(-n+4),
+#gpu-loading[data-stage="5"] .boot-lights i { background:#ff3725; box-shadow:0 0 .9em #ff220c; }
+.boot-streaks { z-index:-1; pointer-events:none; overflow:hidden; }
+.boot-streaks i { position:absolute; top:74%; height:2px; width:32vw; left:-36vw; background:linear-gradient(90deg,transparent,#ff2400aa 72%,#ffdaa5,transparent); }
+.boot-streaks i:nth-child(2) { top:80%; width:17vw; background:linear-gradient(90deg,transparent,#77bbff9c,transparent); }
+.boot-streaks i:nth-child(3) { top:65%; width:8vw; }
+@media (max-aspect-ratio: 3/2) {
+  .boot-art { inset: auto 0; top:50%; height:min(100%,66vw); transform:translateY(-50%); }
+  .boot-art::after { background:linear-gradient(#02050c,transparent 19%,transparent 74%,#02050c); }
+  #gpu-loading { background:#02050c; }
+  .boot-identity { width:62vw; top:7%; }
+}
+@media (max-aspect-ratio: 1/1) {
+  .boot-identity { top:13%; width:calc(100% - 2 * var(--gutter)); }
+  .boot-art { height:65vw; }
+  .boot-circuit { bottom:calc(19% + 12px); }
+  .boot-dashboard { width:auto; left:var(--gutter); bottom:7%; }
+  .boot-streaks { inset: 23% 0; }
+}
+@media (max-height:480px) and (orientation:landscape) {
+  .boot-identity { top:6%; width:45vw; }
+  .boot-logo { margin-top:.65em; }
+  .boot-circuit { gap:.9em; }
+  .boot-circuit svg { width:65px; }
+  .boot-dashboard { width:42vw; }
+  .boot-dashboard progress { margin:.6em 0; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .boot-art img { animation: orbital-push 8s cubic-bezier(.22,.6,.2,1) both; }
+  .boot-identity { animation: orbital-title .65s cubic-bezier(.2,.75,.22,1) both; }
+  .boot-glare { animation: orbital-glint 3s ease-in-out alternate infinite; }
+  .boot-trace { animation: orbital-lap 2.9s linear infinite; }
+  .boot-streaks i { animation: orbital-sparks 1.65s -.2s cubic-bezier(.46,0,.86,.48) infinite; }
+  .boot-streaks i:nth-child(2) { animation-delay:-1.1s; animation-duration:1.2s; }
+  .boot-streaks i:nth-child(3) { animation-delay:-.8s; animation-duration:2.1s; }
+}
+@keyframes orbital-push { from {transform:scale(1.065) translateX(0.7%);} to {transform:scale(1);} }
+@keyframes orbital-title { from {opacity:0; transform:translateX(-4vw);} to {opacity:1; transform:none;} }
+@keyframes orbital-lap { to {stroke-dashoffset:-100;} }
+@keyframes orbital-glint { from {opacity:.25; transform:translate(-50%,-50%) scaleX(.66);} to {opacity:.82; transform:translate(-50%,-50%) scaleX(1.1);} }
+@keyframes orbital-sparks { 0% {transform:translateX(0) rotate(-5deg);} 76%,100% {transform:translateX(141vw) translateY(-4vh) rotate(-5deg);} }
+
+@media (min-aspect-ratio: 2/1) {
+  .boot-art { width: 200dvh; left: 50%; transform: translateX(-50%); }
+  .boot-art::after { background: linear-gradient(90deg,#02050c, transparent 15%, transparent 85%, #02050c),linear-gradient(0deg,#02050ce0,transparent 28%); }
+  #gpu-loading { background:#02050c; }
+}
