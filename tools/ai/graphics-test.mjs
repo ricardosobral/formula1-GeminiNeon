@@ -23,7 +23,7 @@ run(30, 1000/30); assert.equal(g.scale, 0.8);
 run(950, 16.67); assert.equal(g.scale, 1);
 for (const preset of ['auto','quality']) {
   g.configure(preset,60);
-  run(250, 1000/30); assert.equal(g.fixedCadence,true); assert.equal(g.scale,1);
+  run(250, 1000/30); assert.equal(g.fixedCadence,true); assert.ok(g.scale <= 0.8);
   run(150, 1000/60); assert.equal(g.fixedCadence,false);
 }
 console.log('Frame percentiles, rolling expiry, pause, adaptive scale, display cadence and fixed modes passed');
@@ -43,3 +43,17 @@ assert.equal((await chooseRenderer(request, true, load)).gpu.renderer.backend.is
 assert.equal(imports, 1);
 assert.equal((await chooseRenderer(request, true, async () => ({renderer:{backend:{isWebGLBackend:true}}}))).fallback, true);
 console.log('Renderer opt-in, WebGL fallback, lazy loading and URL preservation passed');
+
+import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three';
+import { addMirrorCar, MIRROR_LAYER } from '../../src/car/mirrorCar.js';
+const model = {root:new Group(), solidPaintMat:new MeshBasicMaterial()};
+const original = new Mesh();
+model.root.add(original);
+addMirrorCar(model);
+const main = new PerspectiveCamera(), mirror = new PerspectiveCamera();
+main.layers.enable(3); mirror.layers.enable(MIRROR_LAYER);
+const seen = camera => model.root.children.filter(o => camera.layers.test(o.layers));
+assert.deepEqual(seen(main), [original]);
+assert.equal(seen(mirror).length, 2);
+assert.ok(!seen(mirror).includes(original));
+assert.ok(seen(mirror).reduce((n,o) => n + o.geometry.index.count / 3, 0) < 300);

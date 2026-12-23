@@ -1,3 +1,4 @@
+import { addMirrorCar, MIRROR_LAYER } from '../car/mirrorCar.js';
 import { renderChoice } from './rendererChoice.js';
 // Device-local: a phone and a desktop sharing an account should not share a resolution.
 const KEY = 'gn_graphics_v1';
@@ -80,9 +81,9 @@ export class Graphics {
     if (this.thirtyMs >= 7500 && this.scale < 1) {
       this.fixedCadence = true;
       this.slow = this.stable = 0;
-      // No improvement after trying the lighter path: avoid permanent blur.
-      this.scale = this.preset === 'performance' ? 0.8 : 1;
-      return true;
+      // A regular 30 Hz cadence can also mean missing every other refresh.
+      // Keep the lighter effects until we actually measure recovery.
+      return false;
     }
     if (this.preset === 'performance' || ms > 100) return false;
     if (this.preset === 'quality') {
@@ -146,9 +147,10 @@ export class Graphics {
     game.gradePass.uniforms.uBloomOn.value = game.bloomPass.enabled ? 1 : 0;
     game.gradePass.uniforms.uFast.value = game.gpu ? Number(fast) : fast;
     game.mirrorCam.layers.set(0);
+    game.mirrorCam.layers.enable(MIRROR_LAYER);
     if (this.preset === 'quality' && !fast) {
       game.mirrorCam.layers.enable(1);
-      game.mirrorCam.layers.enable(3);
+
     }
     if (!fast && this.scale >= 0.9) game.mirrorCam.layers.enable(2);
     game._garageFreezeDirty = true;
@@ -175,15 +177,7 @@ export class Graphics {
     document.getElementById('graphics-resolution').textContent = `${Math.floor(rt.width)} × ${Math.floor(rt.height)} · ${Math.round(this.scale * 100)}%`;
   }
   bind(game) {
-    // In an 80-pixel-tall rear view keep the moving tyre, body and wing
-    // silhouettes, not decals, brake discs, trim or suspension fasteners.
-    for (const {model} of game.ai.cars) {
-      const body = new Set([model.paintMat, model.solidPaintMat, model.wingSolidMat,
-        model.tireMat, model.carbonMat, model.fwMainMat, model.rwFlapMat, model.rainLightMat]);
-      model.root.traverse(o => {
-        if (o.isMesh && !body.has(o.material)) o.layers.set(3);
-      });
-    }
+    for (const {model} of game.ai.cars) addMirrorCar(model);
     game._bindPillGroup('graphics-mode', mode => this.select(game, mode, this.target));
     game._bindPillGroup('graphics-target', fps => this.select(game, this.preset, Number(fps)));
     this.apply(game);
