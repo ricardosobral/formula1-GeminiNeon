@@ -28,12 +28,10 @@ A 3D browser Formula 1 driving simulator built with **Three.js**, **Vite**, a **
   - **One-Hand Friendly** keyboard presets (`Arrows` right-hand with `R-Shift` boost & `/` aero; `WASD` left-hand), classic `Q/A + O/P` and `Q/A + ,/.`, fully custom remapping, and a live interactive visual keyboard layout in the Controls modal.
   - **Gamepad** auto-detection and **Phone / Tablet Touch Controls** (left thumb throttle/brake, right thumb steering, double-tap boost/aero).
 
-## Race, practise and review
+## Race and review
 
 - **Championship** on Home starts a six-round, device-local season. Choose laps and AI strength, then race Interlagos through Spa. Finish to bank points; leaving a round unfinished lets you retry it. Results use the same penalty-adjusted order as the regular race. The championship does not post to multiplayer or cloud standings.
-- **Corner practice** on Home uses the selected circuit and car. Start from a rolling approach, cross the timing gate 110 m before the corner, then compare entry, apex and exit speeds. Retry or select another corner. Practice bests are separate from race records.
 - **Lap Lab** in the Escape menu or results compares recorded speed, gear, throttle and braking by distance. Drag the trace to inspect a section. It keeps the last and best valid reference on this device, separated by circuit, handling and wet conditions. Partial traces work before your first complete lap.
-- **Highlights** in Replay selects up to ten clips from the recording, with a jump list and camera cuts. You can seek, skip, switch cameras or return to full playback. No video is uploaded.
 - **Garage → Audio → Track ambience** adjusts spray, tyre hiss, wind buffeting, kerb impacts and passing cars. The slider is saved on this device.
 
 Run `npm run test:race-features` to check these systems in isolation.

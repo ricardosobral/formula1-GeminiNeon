@@ -285,7 +285,6 @@ export class MainMenu {
     // Weather is saved per circuit. Cover both the carousel debounce and
     // async world build so a click cannot be applied to the outgoing track.
     for (const choice of document.querySelectorAll('#start-weather button')) choice.disabled = loading;
-    document.getElementById('btn-corner-practice').disabled = loading;
     btn.className = 'btn-primary';
     if (loading) {
       btn.textContent = 'LOADING CIRCUIT';

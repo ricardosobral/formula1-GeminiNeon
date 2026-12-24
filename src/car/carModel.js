@@ -4478,7 +4478,11 @@ export class F1CarModel {
           if (this.isAI) {
             const shellMat = makeHelmetShellMaterial(parts.lod.maps);
             this.stlHelmetMats = [shellMat];
-            stlHelmetGrp.add(new THREE.Mesh(parts.lod.geometry, shellMat));
+            // The helmet arrives after mirror registration. Keep it on the
+            // same race-only layer as the rest of the rival in the game.
+            const shell = new THREE.Mesh(parts.lod.geometry, shellMat);
+            shell.layers.mask = helmet.layers.mask;
+            stlHelmetGrp.add(shell);
           } else {
             // Reserve the 100,000-triangle shell for close exterior views and the showroom.
             // The small copy casts the shadow even when the detailed shell is visible.

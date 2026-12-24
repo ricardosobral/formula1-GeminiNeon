@@ -1,27 +1,26 @@
 import assert from 'node:assert/strict';
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three';
-import { addMirrorCar, updateRivalDetail, MIRROR_LAYER } from '../../src/car/mirrorCar.js';
-const model = {root:new Group(), solidPaintMat:new MeshBasicMaterial()};
-const original = new Mesh();
-model.root.add(original);
+import { Group, LOD, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three';
+import { addMirrorCar, MIRROR_LAYER } from '../../src/car/mirrorCar.js';
+const model = { root:new Group(), solidPaintMat:new MeshBasicMaterial() };
+const original = new Mesh(), switcher = new LOD();
+model.root.add(original, switcher);
 addMirrorCar(model);
-const camera = new PerspectiveCamera(60, 16/9, 0.12, 4800);
-camera.layers.enable(3);
+addMirrorCar(model);
+const race = new PerspectiveCamera(60,16/9,0.12,4800);
+race.layers.enable(3);
 const mirror = new PerspectiveCamera();
 mirror.layers.enable(MIRROR_LAYER);
-const update = (distance,detail=1) => {
+const visible = camera => model.root.children.filter(o => camera.layers.test(o.layers));
+const proxies = visible(mirror);
+assert.equal(proxies.length,2);
+for (const part of proxies) assert.equal(part.layers.mask, 1 << MIRROR_LAYER);
+// The last race frame can be hundreds of metres away, then replay zooms
+// straight into that car. No visibility state may carry over from the mirror.
+for (const [distance,zoom] of [[10,1],[250,1],[70,3],[5,1]]) {
   model.root.position.z = -distance;
-  updateRivalDetail([{model}],camera,1080,detail);
-  assert.equal(model.root.children.filter(o=>mirror.layers.test(o.layers)).length,2);
-  return camera.layers.test(original.layers);
-};
-assert.ok(update(10));
-assert.ok(!update(65));
-assert.ok(!update(55)); // hysteresis
-assert.ok(update(45));
-assert.ok(update(70,3));
-assert.ok(!update(70,0));
-camera.zoom = 3;
-camera.updateProjectionMatrix();
-assert.ok(update(70,0));
-console.log('Distance detail, stable transitions, zoom and mirror isolation passed');
+  race.zoom = zoom;
+  race.updateProjectionMatrix();
+  assert.deepEqual(visible(race),[original,switcher]);
+  assert.deepEqual(visible(mirror),proxies);
+}
+console.log('Race and replay keep native cars and LOD; mirror models stay isolated');

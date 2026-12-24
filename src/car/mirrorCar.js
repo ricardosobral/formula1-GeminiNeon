@@ -26,41 +26,19 @@ const trim = mergeGeometries([
 ]);
 const rubber = new MeshLambertMaterial({color:0x15171b});
 export const MIRROR_LAYER = 5;
-const representations = new WeakMap();
+// Never promote mirror silhouettes into the race layer, even at long range.
+// The original car already has its own camera-aware, livery-preserving LOD.
+const registered = new WeakSet();
 export function addMirrorCar(model) {
-  if (representations.has(model)) return;
-  const full = [], proxy = [];
+  if (registered.has(model)) return;
+  registered.add(model);
   model.root.traverse(o => {
-    if (o.isMesh || o.isLOD) { o.layers.set(3); full.push(o); }
+    if (o.isMesh || o.isLOD) o.layers.set(3);
   });
-  representations.set(model, {full, proxy, distant:false});
   const paint = new MeshLambertMaterial();
   paint.color = model.solidPaintMat.color; // follow livery changes without a frame callback
   for (const part of [new Mesh(body, paint), new Mesh(trim, rubber)]) {
     part.layers.set(MIRROR_LAYER);
-    proxy.push(part);
     model.root.add(part);
-  }
-}
-
-// Only trade detail when a car spans a few dozen pixels. Use actual projected
-// width, so a telephoto replay still resolves the full car. Never change visible:
-// damage, pit stops and multiplayer all manage that state independently.
-const pixelLimits = [48, 32, 19, 12];
-export function updateRivalDetail(cars, camera, height, detail) {
-  const focal = height * camera.projectionMatrix.elements[5]; // 2 m wide vehicle
-  for (const {model} of cars) {
-    const parts = representations.get(model);
-    if (!parts || !model.root.visible) continue;
-    const threshold = pixelLimits[detail] * (parts.distant ? 1.18 : 1);
-    const far = camera.isPerspectiveCamera &&
-      model.root.position.distanceToSquared(camera.position) * threshold * threshold > focal * focal;
-    if (far === parts.distant) continue;
-    parts.distant = far;
-    for (const o of parts.full) o.layers.set(far ? 6 : 3);
-    for (const o of parts.proxy) {
-      if (far) o.layers.enable(3);
-      else o.layers.disable(3);
-    }
   }
 }

@@ -1,11 +1,7 @@
 import { Championship } from './race/championship.js';
-import { CornerPractice } from './race/cornerPractice.js';
 import { LapLab } from './ui/lapLab.js';
-import { Highlights } from './ui/highlights.js';
 import './race/championship.css';
-import './race/cornerPractice.css';
 import './ui/lapLab.css';
-import './ui/highlights.css';
 import { SurfaceRain } from './car/surfaceRain.js';
 import { wetPlane, wetShader } from './scene/wetReflections.js';
 import { rainAmount, rainTyre, recommendedTyre, shelter } from './track/rain.js';
@@ -14,7 +10,6 @@ import { VisorRain } from './ui/visorRain.js';
 import { projectExhaust } from './scene/exhaustWake.js';
 import { updateCockpitMotion } from './car/cockpitMotion.js';
 import { setupSceneDepth, enableSceneDepth, contactShader } from './scene/contactShade.js';
-import { updateRivalDetail } from './car/mirrorCar.js';
 import { decorateWeatherPills, setWeatherPillName } from './ui/weatherArt.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -647,9 +642,7 @@ class InterlagosSim {
     this._useWeather(this._currentWeather);
     this.mainMenu = new MainMenu(this);
     this.championship = new Championship(this);
-    this.cornerPractice = new CornerPractice(this);
     this.lapLab = new LapLab(this);
-    this.highlights = new Highlights(this);
     this._applyTrackChrome();
     this._exposeDebugAPI();
 
@@ -1482,7 +1475,6 @@ class InterlagosSim {
   /** Into the race, or into the qualifying lap before it (room.status 'quali'). */
   async _enterMultiplayerRace(room) {
     this.championship.abandon();
-    this.cornerPractice.leave();
     if (!room) return;
     const qualifying = room.status === 'quali';
     const cfg = room.config || {};
@@ -3689,7 +3681,7 @@ class InterlagosSim {
     this._initGarageHub();
     this._initAccountAndCloudSync();
 
-    // Corner practice teleports (both interactive SVG circuit pins & quick corner chip buttons!)
+    // Circuit map teleports (both interactive SVG circuit pins & quick corner chip buttons!)
     const teleportToS = (s, label) => {
       if (this.pit.phase !== 'none' || this.race.inPitLane) this._resetPitState();
       this.physics.resetAtS(s, s === 4260 ? 0 : 190, 0);
@@ -3821,7 +3813,6 @@ class InterlagosSim {
 
   /** Pause the active simulation & open the main menu overlay (bound to Esc) */
   openPauseMenu() {
-    if (this.cornerPractice.active) return this.cornerPractice.open();
     if (!this.started) return;
     this.paused = true;
     this._pausedBySetup = false;
@@ -3984,8 +3975,6 @@ class InterlagosSim {
   exitToMainMenu() {
     if (!this.started) return;
     this.championship.abandon();
-    if (this.cornerPractice.active) this._syncTimingAfterJump(this.physics.trackS);
-    this.cornerPractice.leave();
     this._leaveMultiplayerToSinglePlayer();
     this.quali.close(true);
     this.started = false;
@@ -4087,7 +4076,6 @@ class InterlagosSim {
   }
 
   startDrive(opts = {}) {
-    if (!opts.cornerPractice) this.cornerPractice.leave();
     this.championship.abandon();
     this.lapLab.reset();
     slimTextures(this.scene); // a newly chosen livery
@@ -4154,7 +4142,6 @@ class InterlagosSim {
   /** Line up all 10 F1 cars on the staggered Interlagos grid & run the official FIA 5-red-lights countdown! */
   startStandingRace(totalLaps = this.race.totalLaps, plan = null) {
     this.championship.abandon();
-    this.cornerPractice.leave();
     this.lapLab.reset();
     this.quali.close(!plan);
     this.audio.init();
@@ -5197,7 +5184,6 @@ class InterlagosSim {
     entries.sort((a, b) => a.time - b.time);
     const seasonResult = this.championship.onResults(entries);
     document.getElementById('btn-res-again').classList.toggle('hidden', seasonResult || !!this.championship.run?.scored);
-    document.getElementById('btn-res-highlights').classList.toggle('hidden', this._mpActive || this.replay.count < 12);
 
     if (this._mpActive && this.mp?.status === 'connected') {
       this.mp.sendRaceFinish(r.finishTime, penSec, myBestLap);
@@ -5444,7 +5430,6 @@ class InterlagosSim {
   }
 
   resetOnTrack() {
-    if (this.cornerPractice.active) return this.cornerPractice.retry();
     if (this.quali.autoDrive) return;
     if (this.pit.phase !== 'none' || this.race.inPitLane) {
       this._resetPitState();
@@ -5521,7 +5506,6 @@ class InterlagosSim {
     const overlay = document.getElementById('title-overlay');
     const menuBtn = document.getElementById('btn-menu-setup');
     const wasOpen = drawer ? !drawer.classList.contains('hidden') : false;
-    if (open && this.cornerPractice?.active) return;
     const isOpen = Boolean(open);
     this._garageOpen = isOpen;
     if (drawer) drawer.classList.toggle('hidden', !isOpen);
@@ -6255,7 +6239,7 @@ class InterlagosSim {
   }
 
   _scheduleCloudSettings() {
-    if (this._applyingCloudSettings || this.championship?.pending || this.championship?.active || this.cornerPractice?.active) return;
+    if (this._applyingCloudSettings || this.championship?.pending || this.championship?.active) return;
     profileStore.scheduleSettingsSync(this._collectAllSettings());
   }
 
@@ -6745,7 +6729,6 @@ class InterlagosSim {
   }
 
   _togglePitRequest() {
-    if (this.cornerPractice.active) return;
     if (this.quali.active) return;
     if (this.race.isRace && this.race.phase === 'lights') return;
     if (this.pit.phase !== 'none') return; // already actively inside pit lane!
@@ -7294,7 +7277,6 @@ class InterlagosSim {
   }
 
   _toggleSetupDrawer() {
-    if (this.cornerPractice.active) return;
     const drawer = document.getElementById('setup-drawer');
     if (!drawer) return;
     this._setSetupDrawerOpen(drawer.classList.contains('hidden'));
@@ -8291,7 +8273,6 @@ class InterlagosSim {
   }
 
   enterReplay(opts = {}) {
-    if (this.cornerPractice.active) return;
     const rp = this.replay;
     if (!rp || rp.active) return;
     if (rp.count < 12) {
@@ -8380,13 +8361,11 @@ class InterlagosSim {
     this._syncReplayDockUI();
     this.audio.setPaused(!rp.playing);
     this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
-    this.highlights.enter();
   }
 
   exitReplay() {
     const rp = this.replay;
     if (!rp || !rp.active) return;
-    this.highlights.exit();
     rp.active = false;
     if (this.bloomPass) this.bloomPass.enabled = rp.prevBloomEnabled ?? true;
     this.shadowUpdates.autoUpdate = rp.prevShadowAuto ?? true;
@@ -8849,9 +8828,14 @@ class InterlagosSim {
       slug = `CAM ${tc.id} • ${tc.name.toUpperCase()} (${Math.round(teleFov)}° TELE)`;
     } else if (rp.camMode === 'heli') {
       const orbitAng = clamped * 0.14;
-      const ox = Math.sin(focus.yaw + 0.68 + orbitAng) * 34;
-      const oz = Math.cos(focus.yaw + 0.68 + orbitAng) * 34;
-      this.camera.position.set(focus.x + ox, focus.y + 25.5, focus.z + oz);
+      // Keep the sight line above the Interlagos garages, blending into
+      // the normal orbit either side of the pit straight, including lap wrap.
+      const pitDistance = Math.min(focus.trackS, total - focus.trackS);
+      const overhead = this.trackId === 'interlagos' ? 1 - THREE.MathUtils.smoothstep(pitDistance, 225, 360) : 0;
+      const radius = 34 - overhead * 25;
+      const ox = Math.sin(focus.yaw + 0.68 + orbitAng) * radius;
+      const oz = Math.cos(focus.yaw + 0.68 + orbitAng) * radius;
+      this.camera.position.set(focus.x + ox, focus.y + 25.5 + overhead * 8, focus.z + oz);
       this.camera.fov += (42 - this.camera.fov) * Math.min(1, dt * 8);
       this.camera.updateProjectionMatrix();
       this.camera.lookAt(focus.x + sinY * 4.5, focus.y + 0.6, focus.z + cosY * 4.5);
@@ -9291,7 +9275,6 @@ class InterlagosSim {
       // Advance replay by true unclamped frame delta (up to 0.25s) so 1x playback is ALWAYS exact real-time speed!
       const realReplayDt = Math.min(0.25, elapsedMs / 1000);
       this._stepReplay(realReplayDt);
-      this.highlights.update(realReplayDt);
       if (this._rainAmount) this._updateRain(realReplayDt);
       const stepMs = performance.now() - simStartMs;
       this.simMs += (stepMs - this.simMs) * 0.12;
@@ -9300,6 +9283,7 @@ class InterlagosSim {
       this.renderer.render(this.scene, this.camera);
       this.lastCalls = (this.renderer.info.render.drawCalls ?? this.renderer.info.render.calls);
       this.lastTriangles = this.renderer.info.render.triangles;
+      if (!this._drewFirstFrame) this._finishFirstFrame(firstFrameT0);
       return;
     }
 
@@ -9313,9 +9297,9 @@ class InterlagosSim {
       }
 
       const holdingGrid = this.started && this.race.isRace && this.race.phase === 'lights';
-      const inPitActive = this.started && !this.cornerPractice.active && !holdingGrid && this._stepPitSequence(rawDt);
-      const inCooldown = this.started && !this.cornerPractice.active && !holdingGrid && !inPitActive && this._stepCooldownAutoDrive(rawDt);
-      const rollingIn = this.started && !this.cornerPractice.active && this.quali.step(rawDt);
+      const inPitActive = this.started && !holdingGrid && this._stepPitSequence(rawDt);
+      const inCooldown = this.started && !holdingGrid && !inPitActive && this._stepCooldownAutoDrive(rawDt);
+      const rollingIn = this.started && this.quali.step(rawDt);
       const playerAutoDriven = inPitActive || inCooldown || rollingIn;
       if (this._mpActive && this.started) {
         this._applyMultiplayerSnapshots(rawDt);
@@ -9351,13 +9335,9 @@ class InterlagosSim {
 
       if (this.started) {
         if (!holdingGrid) {
-          if (this.cornerPractice.active) {
-            this.cornerPractice.update(substeps * this.fixedDt);
-          } else {
-            this._updateLapTiming(rawDt);
-            this.lapLab.update(rawDt);
-            this._updateRaceProgress(rawDt);
-          }
+          this._updateLapTiming(rawDt);
+          this.lapLab.update(rawDt);
+          this._updateRaceProgress(rawDt);
           const wall = this.physics.wallStrike;
           if (wall?.fresh) {
             wall.fresh = false;
@@ -9418,13 +9398,13 @@ class InterlagosSim {
         }
         this.audio.tunnelFactor = Math.max(0, tun);
         this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
-        if (!this.cornerPractice.active) this._tickTeamRadio(rawDt);
+        this._tickTeamRadio(rawDt);
       }
       this.ai.syncVisuals(rawDt, this.simTime);
       if (this._mpActive && this.started) {
         this._sendMultiplayerTelemetry();
       }
-      if (this.started && !this.cornerPractice.active && !holdingGrid) {
+      if (this.started && !holdingGrid) {
         this._recordReplayFrame(rawDt);
       }
     }
@@ -9445,7 +9425,6 @@ class InterlagosSim {
     this._updateCamera(this.paused && this.started ? 0 : rawDt);
     updateCockpitMotion(this, CAMERA_MODES[this.camIndex], rawDt, this.graphics.motion);
     if (this._rainAmount) this._updateRain(this.paused ? 0 : rawDt);
-    updateRivalDetail(this.ai.cars, this.camera, this.composer.renderTarget1.height, detail);
     this.nameTags.update(this.ai.cars, this.camera, this.started && this.ai.visible);
     const stepMs = performance.now() - simStartMs;
     this.simMs += (stepMs - this.simMs) * 0.12;
@@ -9577,15 +9556,17 @@ class InterlagosSim {
     }
     this.lastCalls = (this.renderer.info.render.drawCalls ?? this.renderer.info.render.calls);
     this.lastTriangles = this.renderer.info.render.triangles;
-    if (!this._drewFirstFrame) {
-      // the first picture: every model and texture is sent to the graphics card here (a second, shorter freeze)
-      this._drewFirstFrame = true;
-      bootStage(5, this.gpu ? 'WebGPU' : this.gpuFallback ? 'WebGL fallback' : 'WebGL', this.track.shortName);
-      finishBoot();
-      const now = performance.now();
-      this.bootMs.firstFrame = +(now - firstFrameT0).toFixed(1);
-      this.bootMs.pictureAt = +(now - this._bootStart).toFixed(1); // from the start of loading to the first picture
-    }
+    if (!this._drewFirstFrame) this._finishFirstFrame(firstFrameT0);
+  }
+
+  _finishFirstFrame(firstFrameT0) {
+    // Both normal and direct replay startup must release the loading overlay.
+    this._drewFirstFrame = true;
+    bootStage(5, this.gpu ? 'WebGPU' : this.gpuFallback ? 'WebGL fallback' : 'WebGL', this.track.shortName);
+    finishBoot();
+    const now = performance.now();
+    this.bootMs.firstFrame = +(now - firstFrameT0).toFixed(1);
+    this.bootMs.pictureAt = +(now - this._bootStart).toFixed(1);
   }
 }
 
