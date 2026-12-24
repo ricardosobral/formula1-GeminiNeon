@@ -1,3 +1,4 @@
+import { SurfaceRain } from './car/surfaceRain.js';
 import { wetPlane, wetShader } from './scene/wetReflections.js';
 import { rainAmount, rainTyre, recommendedTyre, shelter } from './track/rain.js';
 import { RainEffects } from './scene/rain.js';
@@ -415,7 +416,9 @@ class InterlagosSim {
       carAoMap: this.textures.carAoMap,
     };
     this.physics = new F1Physics(this.track);
+    this.surfaceRain = new SurfaceRain(gpu?.coatSurface);
     this.carModel = new F1CarModel(this.textures.carbonMap, {
+      surfaceRain: this.surfaceRain,
       livery: 'silver',
       mirrorTex: this.mirrorRT.texture,
       ...carExtra,
@@ -2412,7 +2415,7 @@ class InterlagosSim {
     } else if (shot === 'car_front' || shot === 'car_side' || shot === 'car_top' || shot === 'car_rear') {
       api.start();
       api.setPaused(true);
-      api.setWeather('afternoon');
+      api.setWeather(new URLSearchParams(location.search).get('w') || 'afternoon');
       api.setHudVisible(false);
       api.teleport(4240, 0, 0);
       this.ai.setVisible(false);
@@ -4034,7 +4037,12 @@ class InterlagosSim {
   _updateRain(dt) {
     if (!this.rainEffects) return;
     this.rainEffects.update(this, dt, this._rainAmount);
-    const exposed = 1 - shelter(this.physics.trackS, this.trackId);
+    const replay = this.replay?.active;
+    const car = replay ? this.replay.proxyPhys : this.physics;
+    const exposed = 1 - shelter(car.trackS, this.trackId);
+    const moving = replay ? this.replay.playing : !this.paused;
+    this.surfaceRain.update(moving ? dt : 0, this._rainAmount * exposed,
+      car.speed || 0, car.vLat || 0, this.graphics.detail, this._reducedMotion?.matches);
     this.visorRain.update(this, dt, this._rainAmount * exposed);
   }
 

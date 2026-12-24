@@ -3138,6 +3138,7 @@ export class F1CarModel {
     this.isGhost = Boolean(options.ghost);
     this.isAI = Boolean(options.isAI);
     this.detailLevel = 1;
+    this.surfaceRain = options.surfaceRain;
     this.carbonNormal = options.carbonNormal || null;
     this.flakeNormal = options.flakeNormal || null;
     this.mirrorTex = options.mirrorTex || null;
@@ -3297,6 +3298,11 @@ export class F1CarModel {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -2,
       });
+      if (this.surfaceRain) {
+        for (const key of ['paintMat','solidPaintMat','wingSolidMat','fwMainMat','fwFlap2Mat','fwFlap3Mat','rwFlapMat','secMat','accentMat']) {
+          this[key] = this.surfaceRain.coat(this[key]);
+        }
+      }
       this._applyPaintCoat(liv);
       const fabricNorm = getFabricNormalMap();
       this.gloveMat = new THREE.MeshStandardMaterial({
@@ -4397,7 +4403,8 @@ export class F1CarModel {
         envMapIntensity: 1.45,
       });
       // Sculpted angular Bell HP77-style FIA 8860 F1 helmet (bold chinbar, faceted cheeks, recessed eyeport, rear spoiler!)
-      const helmet = this._shadow(new THREE.Mesh(this.geos.helmetGeos.shell, hMat));
+      if (this.surfaceRain) this.helmetMat = this.surfaceRain.coat(hMat,true);
+      const helmet = this._shadow(new THREE.Mesh(this.geos.helmetGeos.shell, this.helmetMat));
       procHelmetGrp.add(helmet);
 
       // Recessed wrap-around iridescent mirror polycarbonate visor
@@ -4475,8 +4482,12 @@ export class F1CarModel {
           } else {
             // Reserve the 100,000-triangle shell for close exterior views and the showroom.
             // The small copy casts the shadow even when the detailed shell is visible.
-            const fullMat = makeHelmetShellMaterial(parts.full.maps);
-            const liteMat = makeHelmetShellMaterial(parts.lod.maps);
+            const shell = maps => {
+              const mat = makeHelmetShellMaterial(maps);
+              return this.surfaceRain ? this.surfaceRain.coat(mat,true) : mat;
+            };
+            const fullMat = shell(parts.full.maps);
+            const liteMat = shell(parts.lod.maps);
             this.stlHelmetMats = [fullMat, liteMat];
             const full = new THREE.Mesh(parts.full.geometry, fullMat);
             const lite = new THREE.Mesh(parts.lod.geometry, liteMat);
@@ -4528,7 +4539,7 @@ export class F1CarModel {
           clearcoatRoughness: 0.14,
           envMapIntensity: 1.05,
         });
-    const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, haloMat));
+    const haloMesh = this._shadow(new THREE.Mesh(this.geos.halo, this.surfaceRain ? this.surfaceRain.coat(haloMat) : haloMat));
     haloMesh.position.set(0, 0.0145, 0.034); // sits a touch higher at the front and lower at the back
     haloMesh.rotation.x = -0.04;
     this.chassis.add(haloMesh);

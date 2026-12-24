@@ -5,7 +5,7 @@ import { installGpuSky } from './gpuSky.js';
 import { installGpuTrack } from './gpuTrack.js';
 import { installGpuForest } from './gpuForest.js';
 import { addGpuGrass } from './gpuGrass.js';
-import { installGpuCar } from './gpuCar.js';
+import { installGpuCar, coatSurface } from './gpuCar.js';
 
 export async function prepareWebGPU(canvas) {
   // Keep the real canvas unclaimed until init succeeds. Three can internally
@@ -31,7 +31,7 @@ export async function prepareWebGPU(canvas) {
     throw new Error('No native WebGPU adapter');
   }
   return {
-    renderer, createGpuComposer, RenderTarget, PMREMGenerator, addGpuGrass,
+    renderer, coatSurface, createGpuComposer, RenderTarget, PMREMGenerator, addGpuGrass,
     activate() {
       installGpuForest();
       installGpuCar();

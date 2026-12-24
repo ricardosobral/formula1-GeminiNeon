@@ -1,6 +1,7 @@
 // Only imported by the WebGPU boot path. Geometry and animation stay in the car modules.
 import { MeshPhysicalNodeMaterial, NodeMaterial } from 'three/webgpu';
 import {
+  Fn, If, output, normalGeometry, normalView, positionView, vec2,
   attribute, cameraProjectionMatrix, float, fwidth, materialColor, mix, modelViewMatrix,
   positionGeometry, select, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl';
@@ -81,5 +82,33 @@ function helmetMaterial(options, u) {
   const panel = mix(vec3(0.68, 0.78, 0.86), pc, 0.62);
   const col = pc.mul(mask.r).add(panel.mul(mask.g)).add(mask.b.pow(2.2));
   mat.colorNode = select(pattern.lessThan(0.5), materialColor, vec4(uniform(mat.color).mul(col), 1));
+  return mat;
+}
+
+// Mirror SurfaceRain's local-space projection after the livery and helmet
+// artwork have been shaded. The entire sampling branch is skipped in dry races.
+export function coatSurface(source, rain, helmet) {
+  const mat = source.isNodeMaterial ? source : source.copy.call(new MeshPhysicalNodeMaterial(),source);
+  const strength = uniform(rain.strength);
+  const film = texture(rain.map);
+  mat.outputNode = Fn(() => {
+    const rgb = output.rgb.toVar();
+    If(strength.x.greaterThan(0), () => {
+      const p = positionGeometry.mul(helmet ? 3.65 : 2.45);
+      const n = normalGeometry.normalize();
+      const weights = n.abs().pow2().pow2();
+      const w = weights.div(weights.dot(vec3(1)).max(0.001));
+      const bead = film.sample(p.xz).mul(w.y)
+        .add(film.sample(p.yz.add(vec2(0.33,0.58))).mul(w.x))
+        .add(film.sample(p.xy.add(vec2(0.63,0.19))).mul(w.z)).toVar();
+      const amount = strength.x.mul(smoothstep(2,6.5,positionView.z.negate()).oneMinus())
+        .mul(smoothstep(-0.4,0.2,normalGeometry.y));
+      const rim = normalView.dot(positionView.normalize().negate()).clamp().oneMinus();
+      rgb.mulAssign(amount.mul(bead.r).mul(0.76).oneMinus());
+      const glint = helmet ? 1 : smoothstep(0.02,0.48,rgb.dot(vec3(0.21,0.72,0.07))).mul(0.48).add(0.32);
+      rgb.addAssign(vec3(0.77,0.89,1).mul(amount).mul(glint).mul(bead.g.mul(rim.add(0.85)).add(bead.b.mul(0.48))));
+    });
+    return vec4(rgb,output.a);
+  })();
   return mat;
 }
