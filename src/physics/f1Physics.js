@@ -1,4 +1,4 @@
-import { rainAmount, waterAt, wetRubber, shelter } from '../track/rain.js';
+import { rainAmount, waterAt, wetRubber } from '../track/rain.js';
 import { CarDamage } from '../car/damage.js';
 import { SURFACE, wrapS, seatOnWheels } from '../track/trackSpline.js';
 import { isInPitWallSpan, getPitWallOffset, resolvePitConfig, isInPitWrapSpan } from '../track/pitLanePath.js';
@@ -265,7 +265,6 @@ export class F1Physics {
     this.shiftCooldown = 0;
     this.manualHoldTimer = 0;
     this.upshiftTimer = 0;
-    this.fourthHandover = 0;
     this.downshiftTimer = 0;
     this.backfireTimer = 0;
     this.reverseHoldTimer = 0;
@@ -828,7 +827,6 @@ export class F1Physics {
       ? clamp(Math.max(this._rpmFromWheelSpeed(shiftOmega, -1), 4400 + Math.abs(this.vLong) * 260 + this.brake * 800), 4200, 10400)
       : clamp(this._rpmFromWheelSpeed(driveOmega, this.gear) + this.slideRpmFlare, 4200, 13400);
 
-    const gearBeforeShift = this.gear;
     // Classic GP2 Spacebar Gear Shift:
     // - Holding brake (A) or coasting below 9,200 RPM with no throttle -> DOWNSHIFT (with over-rev protection!)
     // - Accelerating (Q) or high RPM -> UPSHIFT (great for short-shifting out of Pinheirinho / Juncao!)
@@ -861,12 +859,7 @@ export class F1Physics {
         // In hybrid mode, hold gear cleanly during a powerslide (use baseShiftRpm so rev flare doesn't prematurely short-shift!)
         const hitRedline = baseShiftRpm > 12880 || this.rpm > 13220;
         const holdingDrift = slideMag > 0.42;
-        // With TC already cutting power in third, short-shift before a flare
-        // becomes a sideways slide. Respect manual gear overrides and Pro.
-        const wetShortShift = this.gear === 3 && this.rain && !isPro && this.setup.tcLevel > 0 &&
-          this.manualHoldTimer <= 0 && this.tcCut > 0.12 && this.vLong > 30 && !holdingDrift &&
-          this._rpmFromWheelSpeed(this.vLong / WHEEL_RADIUS, 4) > 7200 && shelter(this.trackS, this.track.id) < 0.5;
-        if ((((baseShiftRpm > 12350 && !holdingDrift) && this.manualHoldTimer <= 0) || hitRedline || wetShortShift) && this.gear < 8 && this.throttle > 0.4) {
+        if ((((baseShiftRpm > 12350 && !holdingDrift) && this.manualHoldTimer <= 0) || hitRedline) && this.gear < 8 && this.throttle > 0.4) {
           this.gear++;
           this.shiftCooldown = 0.14;
           this.upshiftTimer = 0.055; // crisp seamless ignition-cut "BRAP!"
@@ -963,40 +956,6 @@ export class F1Physics {
       if (this.launchQualityTimer > 0 && this.launchGripBonus < -0.10 && this.speed < 36) {
         const bogFade = Math.min(1, this.launchQualityTimer / 0.95);
         ersPowerW *= clamp(1 + this.launchGripBonus * 1.15 * bogFade, 0.32, 1.0);
-      }
-    }
-    if (gearBeforeShift === 3 && this.gear === 4 && this.rain) {
-      // A clean shift needs no extra intervention. Let an already flaring
-      // engine unload the rear axle longer before restoring drive.
-      const excess = rearOmegaAvg * WHEEL_RADIUS / Math.max(1, this.vLong) - 1;
-      this.fourthHandover = 0.23 * ramp((excess - 0.09) / 0.17);
-    } else {
-      this.fourthHandover = this.gear === 4 ? Math.max(0, this.fourthHandover - dt) : 0;
-    }
-    // Fourth gear only: taper high pedal demand until rear downforce builds.
-    // A fixed wet engine map, independent of wheel slip, steering and TC.
-    // Leave braking, part throttle, low-gear slides and the tyre model alone.
-    if (this.gear === 4 && this.rain && !this.flickSpinActive && (iceTorque > 0 || ersPowerW > 0)) {
-      const exposure = 1 - shelter(this.trackS, this.track.id);
-      const v = Math.max(0, this.vLong);
-      const load = this.mass * this.g * this.a / this.wheelbase + 1.76 * this.downforceMul * v * v;
-      const limit = WHEEL_RADIUS * load * (1.43 - 0.22 * this.rain);
-      const ratio = totalGearRatio * 0.92;
-      const motorSpeed = Math.max(32, Math.abs(rearOmegaAvg));
-      const requested = Math.max(0, iceTorque) * ratio + ersPowerW / motorSpeed;
-      // The ignition cut unloads the axle during the 3 → 4 handover. Never
-      // set wheel speed directly: the contact patch must spin it back down.
-      const handover = 1 - 0.88 * ramp(this.fourthHandover / 0.16);
-      // Smooth knee above 80% of the map limit so a partial lift remains useful.
-      const over = Math.max(0, requested - 0.8 * limit);
-      const softened = requested - over * over / Math.max(1, over + 0.2 * limit);
-      const share = softened / requested * handover;
-      const delivery = 1 - exposure * (1 - share);
-      if (iceTorque > 0) iceTorque *= delivery;
-      if (ersPowerW > 0) {
-        const drain = this.overtakeActive ? ERS_DRAIN.overtake : ERS_DRAIN.boost;
-        this.ersEnergy = Math.min(1, this.ersEnergy + dt * drain * (1 - delivery));
-        ersPowerW *= delivery;
       }
     }
     this.ersDeployKw = ersPowerW * 0.001;

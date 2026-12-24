@@ -9,7 +9,7 @@
     "preview": "vite preview --port 4173",
     "test:wet-pace": "node tools/ai/wet-pace-test.mjs",
     "test:wet-field": "node tools/ai/wet-field-test.mjs --races",
-    "check": "node tools/ai/driver-arm-test.mjs && node tools/ai/graphics-test.mjs && node tools/ai/distant-car-test.mjs && node tools/ai/kerb-test.mjs && node tools/ai/fourth-gear-test.mjs && node tools/ai/wet-snap-test.mjs && node tools/ai/rain-physics-test.mjs && node tools/ai/rain-ai-test.mjs && node tools/ai/rain-visual-test.mjs && node tools/ai/surface-rain-test.mjs && node tools/ai/wet-field-test.mjs && node tools/ai/stewards-test.mjs && node tools/ai/track-fingerprint.mjs > /dev/null && node --check api/designer.js && node --check api/radio.js && npm run build"
+    "check": "node tools/ai/driver-arm-test.mjs && node tools/ai/graphics-test.mjs && node tools/ai/distant-car-test.mjs && node tools/ai/kerb-test.mjs && node tools/ai/wet-snap-test.mjs && node tools/ai/rain-physics-test.mjs && node tools/ai/rain-ai-test.mjs && node tools/ai/rain-visual-test.mjs && node tools/ai/surface-rain-test.mjs && node tools/ai/wet-field-test.mjs && node tools/ai/stewards-test.mjs && node tools/ai/track-fingerprint.mjs > /dev/null && node --check api/designer.js && node --check api/radio.js && npm run build"
   },
   "dependencies": {
     "firebase": "^11.9.1",
