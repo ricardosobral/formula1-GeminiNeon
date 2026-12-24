@@ -5231,6 +5231,21 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
   color: #fff;
 }
 .gm-brand-name span { color: var(--gm-accent); }
+.game-version {
+  display: block;
+  color: #c0cede;
+  font: 600 12px/1.3 ui-monospace, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.gm-brand .game-version { margin-top: 4px; }
+#gpu-loading .boot-version {
+  position: absolute;
+  top: max(3dvh, env(safe-area-inset-top, 0px));
+  right: var(--gutter);
+  font-size: clamp(10px, 1vw, 15px);
+}
 .gm-top .account-bar {
   margin: 0;
   padding: 0;

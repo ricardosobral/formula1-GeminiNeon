@@ -52,8 +52,17 @@ function designerDevApi() {
   };
 }
 
+// Stamp once per build (or dev server start), never from the player's clock.
+const buildTime = new Date().toISOString().slice(0, 16);
+const buildVersion = buildTime.replace(/[-:]/g, '').replace('T', '.');
+
 export default defineConfig({
-  plugins: [designerDevApi()],
+  plugins: [designerDevApi(), {
+    name: 'game-build-version',
+    transformIndexHtml(html) {
+      return html.replaceAll('__GAME_BUILD__', buildVersion);
+    },
+  }],
   server: {
     host: '127.0.0.1',
     port: 5173,
