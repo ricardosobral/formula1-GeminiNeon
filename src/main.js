@@ -2823,6 +2823,10 @@ class InterlagosSim {
         return;
       }
 
+      // Before a session these keys belong to the carousel, not steering.
+      // Don't prevent their default here or leave them in the driving key set.
+      if (!this.started && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return;
+
       const kb = this.keyBindings;
       if (kb.shouldPreventDefault(e.code)) {
         e.preventDefault();

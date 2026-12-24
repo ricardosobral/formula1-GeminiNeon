@@ -124,6 +124,7 @@ export class MainMenu {
       if (el) el.textContent = text;
     };
     const hero = document.getElementById('title-main')?.parentElement;
+    document.title = `${t.shortName} F1 — ${t.gpName} Driving Simulator`;
     set('title-main', t.shortName);
     set('title-sub', circuitLine(t));
     hero?.getAnimations().forEach((a) => a.cancel());
@@ -356,7 +357,7 @@ export class MainMenu {
     document.getElementById('btn-start-custom-keys')?.addEventListener('click', () => this.setControlsOpen(false));
 
     window.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || document.querySelector('.exp-panel:not(.hidden)')) return;
+      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || this._controlsOpen() || document.querySelector('.exp-panel:not(.hidden)')) return;
       if (this.app.started || this.app._listeningKeyAction || !this._menuHasFocus()) return;
       if (this.view === 'home') {
         if (e.code === 'ArrowLeft') {

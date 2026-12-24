@@ -5282,7 +5282,10 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
   height: 140px;
 }
 .gm-car-arrow {
-  width: 36px;
+  position: relative;
+  z-index: 5; /* Stay above cards travelling into the carousel. */
+  flex: 0 0 44px;
+  width: 44px;
   height: 56px;
   border: 0;
   background: none;
@@ -5293,7 +5296,7 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
   cursor: pointer;
   transition: color 0.14s ease;
 }
-.gm-car-arrow:hover { color: #fff; }
+.gm-car-arrow:hover, .gm-car-arrow:focus-visible { color: #fff; background: #10192599; border-radius: 8px; }
 .gm-card {
   position: absolute;
   left: 50%;
