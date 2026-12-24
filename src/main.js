@@ -1,3 +1,11 @@
+import { Championship } from './race/championship.js';
+import { CornerPractice } from './race/cornerPractice.js';
+import { LapLab } from './ui/lapLab.js';
+import { Highlights } from './ui/highlights.js';
+import './race/championship.css';
+import './race/cornerPractice.css';
+import './ui/lapLab.css';
+import './ui/highlights.css';
 import { SurfaceRain } from './car/surfaceRain.js';
 import { wetPlane, wetShader } from './scene/wetReflections.js';
 import { rainAmount, rainTyre, recommendedTyre, shelter } from './track/rain.js';
@@ -638,6 +646,10 @@ class InterlagosSim {
     this._initMultiplayer();
     this._useWeather(this._currentWeather);
     this.mainMenu = new MainMenu(this);
+    this.championship = new Championship(this);
+    this.cornerPractice = new CornerPractice(this);
+    this.lapLab = new LapLab(this);
+    this.highlights = new Highlights(this);
     this._applyTrackChrome();
     this._exposeDebugAPI();
 
@@ -1469,6 +1481,8 @@ class InterlagosSim {
 
   /** Into the race, or into the qualifying lap before it (room.status 'quali'). */
   async _enterMultiplayerRace(room) {
+    this.championship.abandon();
+    this.cornerPractice.leave();
     if (!room) return;
     const qualifying = room.status === 'quali';
     const cfg = room.config || {};
@@ -2777,6 +2791,7 @@ class InterlagosSim {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (document.querySelector('.exp-panel:not(.hidden)')) return;
       // 1. Keybinding capture mode inside Garage Setup Hub -> Assists & Keys
       if (this._listeningKeyAction) {
         e.preventDefault();
@@ -3369,6 +3384,7 @@ class InterlagosSim {
       });
     });
     document.getElementById('btn-res-continue')?.addEventListener('click', () => {
+      this.championship.abandon();
       document.getElementById('race-results')?.classList.add('hidden');
       this.race.isRace = false;
       this.race.phase = 'free';
@@ -3376,6 +3392,7 @@ class InterlagosSim {
       this.hud.showToast('FREE LAPPING — KEEP PUSHING!', 1.6);
     });
     document.getElementById('btn-res-menu')?.addEventListener('click', () => {
+      this.championship.abandon();
       document.getElementById('race-results')?.classList.add('hidden');
       document.getElementById('race-lights')?.classList.add('hidden');
       this._leaveMultiplayerToSinglePlayer();
@@ -3621,10 +3638,23 @@ class InterlagosSim {
         this._scheduleCloudSettings();
       });
     }
+    const ambience = document.getElementById('track-audio-level');
+    const setAmbience = (level, save = true) => {
+      const value = this.audio.setTrackAudioLevel(level);
+      ambience.value = String(value);
+      document.getElementById('track-audio-value').textContent = `${Math.round(value * 100)}%`;
+      if (save) try { localStorage.setItem('gn_track_audio_v1', String(value)); } catch { /* device-only */ }
+    };
+    let level = 0.7;
+    try { level = Number(localStorage.getItem('gn_track_audio_v1') ?? 0.7); } catch { /* optional */ }
+    setAmbience(level,false);
+    this.resetAmbience = () => setAmbience(0.7);
+    ambience.addEventListener('input', () => setAmbience(ambience.valueAsNumber));
     const resetMixBtn = document.getElementById('btn-reset-mix');
     if (resetMixBtn) {
       resetMixBtn.addEventListener('click', () => {
         this.audio.resetVolumes();
+        this.resetAmbience();
         syncAudioSliders();
         this._scheduleCloudSettings();
         this.hud.showToast('AUDIO MIX RESET TO DEFAULT', 1.4);
@@ -3693,6 +3723,12 @@ class InterlagosSim {
       this.startDrive();
     });
     document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+      if (this.championship.active && !this.championship.run.scored) {
+        const track = this.trackId;
+        this.startStandingRace(this.race.totalLaps);
+        this.championship.run = { track, laps: this.race.lapRecords, scored: false };
+        return;
+      }
       this._leaveMultiplayerToSinglePlayer();
       this.startDrive({ restart: true });
     });
@@ -3785,6 +3821,7 @@ class InterlagosSim {
 
   /** Pause the active simulation & open the main menu overlay (bound to Esc) */
   openPauseMenu() {
+    if (this.cornerPractice.active) return this.cornerPractice.open();
     if (!this.started) return;
     this.paused = true;
     this._pausedBySetup = false;
@@ -3946,6 +3983,9 @@ class InterlagosSim {
   /** Leave the current session from the pause menu and return to the main menu (circuit carousel + session cards). */
   exitToMainMenu() {
     if (!this.started) return;
+    this.championship.abandon();
+    if (this.cornerPractice.active) this._syncTimingAfterJump(this.physics.trackS);
+    this.cornerPractice.leave();
     this._leaveMultiplayerToSinglePlayer();
     this.quali.close(true);
     this.started = false;
@@ -4047,6 +4087,9 @@ class InterlagosSim {
   }
 
   startDrive(opts = {}) {
+    if (!opts.cornerPractice) this.cornerPractice.leave();
+    this.championship.abandon();
+    this.lapLab.reset();
     slimTextures(this.scene); // a newly chosen livery
     const instant = Boolean(opts && opts.instant);
     this.audio.init();
@@ -4110,6 +4153,9 @@ class InterlagosSim {
 
   /** Line up all 10 F1 cars on the staggered Interlagos grid & run the official FIA 5-red-lights countdown! */
   startStandingRace(totalLaps = this.race.totalLaps, plan = null) {
+    this.championship.abandon();
+    this.cornerPractice.leave();
+    this.lapLab.reset();
     this.quali.close(!plan);
     this.audio.init();
     this.audio.setPaused(false);
@@ -5026,6 +5072,7 @@ class InterlagosSim {
   }
 
   _showRaceResults() {
+    document.querySelector('#race-results .results-eyebrow').textContent = `🏁 CHEQUERED FLAG • ${this.track.name.toUpperCase()}`;
     const r = this.race;
     const t = this.timing;
     const total = this.track.totalLength;
@@ -5148,6 +5195,9 @@ class InterlagosSim {
         }),
     ];
     entries.sort((a, b) => a.time - b.time);
+    const seasonResult = this.championship.onResults(entries);
+    document.getElementById('btn-res-again').classList.toggle('hidden', seasonResult || !!this.championship.run?.scored);
+    document.getElementById('btn-res-highlights').classList.toggle('hidden', this._mpActive || this.replay.count < 12);
 
     if (this._mpActive && this.mp?.status === 'connected') {
       this.mp.sendRaceFinish(r.finishTime, penSec, myBestLap);
@@ -5164,7 +5214,7 @@ class InterlagosSim {
     const bestShown = Number.isFinite(bestRaceLap) ? bestRaceLap : t.bestLap;
     const bestStr = Number.isFinite(bestShown) ? this._formatLap(bestShown) : '--:--.---';
 
-    if (!this._isShotPreview) {
+    if (!this._isShotPreview && !this.championship.active) {
       profileStore.recordCompletedRace({
         trackId: this.trackId,
         trackName: this.track.name,
@@ -5394,6 +5444,7 @@ class InterlagosSim {
   }
 
   resetOnTrack() {
+    if (this.cornerPractice.active) return this.cornerPractice.retry();
     if (this.quali.autoDrive) return;
     if (this.pit.phase !== 'none' || this.race.inPitLane) {
       this._resetPitState();
@@ -5408,6 +5459,7 @@ class InterlagosSim {
   }
 
   _syncTimingAfterJump(newS) {
+    this.lapLab?.reset();
     const t = this.timing;
     if (this.race) this.race.excursion = null;
     this.hud.hideSplit();
@@ -5469,6 +5521,7 @@ class InterlagosSim {
     const overlay = document.getElementById('title-overlay');
     const menuBtn = document.getElementById('btn-menu-setup');
     const wasOpen = drawer ? !drawer.classList.contains('hidden') : false;
+    if (open && this.cornerPractice?.active) return;
     const isOpen = Boolean(open);
     this._garageOpen = isOpen;
     if (drawer) drawer.classList.toggle('hidden', !isOpen);
@@ -5793,7 +5846,7 @@ class InterlagosSim {
         ghost: this.ghost.exportBestFrames(),
       };
       localStorage.setItem(this._pbKey(), JSON.stringify(payload));
-      profileStore.saveTrackRecord(this.trackId, this.physics.setup.handling, payload);
+      if (!this.championship.active) profileStore.saveTrackRecord(this.trackId, this.physics.setup.handling, payload);
     } catch {}
   }
 
@@ -5881,6 +5934,7 @@ class InterlagosSim {
     if (!this.started) Object.assign(d, { totalLaps: 5, gridSlot: 4, compound: 'soft' }); // not in the middle of a race
     this._applyCloudSettings(d);
     this.graphics.reset(this);
+    this.resetAmbience();
     this._setListeningKeyAction(null);
     this.keyBindings.resetDefaults();
     this._syncKeybindUI();
@@ -6201,7 +6255,7 @@ class InterlagosSim {
   }
 
   _scheduleCloudSettings() {
-    if (this._applyingCloudSettings) return;
+    if (this._applyingCloudSettings || this.championship?.pending || this.championship?.active || this.cornerPractice?.active) return;
     profileStore.scheduleSettingsSync(this._collectAllSettings());
   }
 
@@ -6691,6 +6745,7 @@ class InterlagosSim {
   }
 
   _togglePitRequest() {
+    if (this.cornerPractice.active) return;
     if (this.quali.active) return;
     if (this.race.isRace && this.race.phase === 'lights') return;
     if (this.pit.phase !== 'none') return; // already actively inside pit lane!
@@ -7239,6 +7294,7 @@ class InterlagosSim {
   }
 
   _toggleSetupDrawer() {
+    if (this.cornerPractice.active) return;
     const drawer = document.getElementById('setup-drawer');
     if (!drawer) return;
     this._setSetupDrawerOpen(drawer.classList.contains('hidden'));
@@ -7467,6 +7523,7 @@ class InterlagosSim {
       const remainderDt = dt * (1 - Math.max(0, Math.min(1, frac)));
 
       const isCompleteLap = crossLapTime > 38 && t.sectorsHit >= 2;
+      this.lapLab.onLine(crossLapTime, isCompleteLap, t.lapValid);
       if (isCompleteLap) {
         const s3 = crossLapTime - t.sectorStartTime;
         t.lastSectors[2] = s3;
@@ -7523,7 +7580,7 @@ class InterlagosSim {
         const isNewSessionBest = t.lapValid && crossLapTime < t.sessionBestLap;
         if (isNewSessionBest) t.sessionBestLap = crossLapTime;
         t.sessionLapsCompleted = (t.sessionLapsCompleted || 0) + 1;
-        profileStore.countLap(this.trackId);
+        if (!this.championship.active) profileStore.countLap(this.trackId);
         this.ghost.commitLap(isNewBest, isNewSessionBest);
         if (isNewBest) this._savePersonalBest();
         const wasValid = t.lapValid;
@@ -8234,6 +8291,7 @@ class InterlagosSim {
   }
 
   enterReplay(opts = {}) {
+    if (this.cornerPractice.active) return;
     const rp = this.replay;
     if (!rp || rp.active) return;
     if (rp.count < 12) {
@@ -8322,11 +8380,13 @@ class InterlagosSim {
     this._syncReplayDockUI();
     this.audio.setPaused(!rp.playing);
     this._applyReplayAtCursor(rp.cursorSec, 0.016, true);
+    this.highlights.enter();
   }
 
   exitReplay() {
     const rp = this.replay;
     if (!rp || !rp.active) return;
+    this.highlights.exit();
     rp.active = false;
     if (this.bloomPass) this.bloomPass.enabled = rp.prevBloomEnabled ?? true;
     this.shadowUpdates.autoUpdate = rp.prevShadowAuto ?? true;
@@ -8484,7 +8544,7 @@ class InterlagosSim {
             isReplay: true,
           };
         }
-        this.audio.update(rp.activeFocusPhys || rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai, camListener);
+        this.audio.update(rp.activeFocusPhys || rp.proxyPhys, audCam, Math.min(0.05, realDt), this.ai, camListener, rp);
       } catch (_e) {
         // Never allow WebAudio parameter edge cases to stall replay rendering!
       }
@@ -9231,6 +9291,7 @@ class InterlagosSim {
       // Advance replay by true unclamped frame delta (up to 0.25s) so 1x playback is ALWAYS exact real-time speed!
       const realReplayDt = Math.min(0.25, elapsedMs / 1000);
       this._stepReplay(realReplayDt);
+      this.highlights.update(realReplayDt);
       if (this._rainAmount) this._updateRain(realReplayDt);
       const stepMs = performance.now() - simStartMs;
       this.simMs += (stepMs - this.simMs) * 0.12;
@@ -9252,9 +9313,9 @@ class InterlagosSim {
       }
 
       const holdingGrid = this.started && this.race.isRace && this.race.phase === 'lights';
-      const inPitActive = this.started && !holdingGrid && this._stepPitSequence(rawDt);
-      const inCooldown = this.started && !holdingGrid && !inPitActive && this._stepCooldownAutoDrive(rawDt);
-      const rollingIn = this.started && this.quali.step(rawDt);
+      const inPitActive = this.started && !this.cornerPractice.active && !holdingGrid && this._stepPitSequence(rawDt);
+      const inCooldown = this.started && !this.cornerPractice.active && !holdingGrid && !inPitActive && this._stepCooldownAutoDrive(rawDt);
+      const rollingIn = this.started && !this.cornerPractice.active && this.quali.step(rawDt);
       const playerAutoDriven = inPitActive || inCooldown || rollingIn;
       if (this._mpActive && this.started) {
         this._applyMultiplayerSnapshots(rawDt);
@@ -9290,8 +9351,13 @@ class InterlagosSim {
 
       if (this.started) {
         if (!holdingGrid) {
-          this._updateLapTiming(rawDt);
-          this._updateRaceProgress(rawDt);
+          if (this.cornerPractice.active) {
+            this.cornerPractice.update(substeps * this.fixedDt);
+          } else {
+            this._updateLapTiming(rawDt);
+            this.lapLab.update(rawDt);
+            this._updateRaceProgress(rawDt);
+          }
           const wall = this.physics.wallStrike;
           if (wall?.fresh) {
             wall.fresh = false;
@@ -9352,13 +9418,13 @@ class InterlagosSim {
         }
         this.audio.tunnelFactor = Math.max(0, tun);
         this.audio.update(this.physics, liveCamMode, rawDt, this.ai, liveCamListener);
-        this._tickTeamRadio(rawDt);
+        if (!this.cornerPractice.active) this._tickTeamRadio(rawDt);
       }
       this.ai.syncVisuals(rawDt, this.simTime);
       if (this._mpActive && this.started) {
         this._sendMultiplayerTelemetry();
       }
-      if (this.started && !holdingGrid) {
+      if (this.started && !this.cornerPractice.active && !holdingGrid) {
         this._recordReplayFrame(rawDt);
       }
     }

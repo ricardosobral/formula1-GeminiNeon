@@ -7376,3 +7376,33 @@ body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highl
 #fps-advice #fps-apply { color: #07101c; background: #ffce44; }
 #fps-advice button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
 .touch-mode #fps-advice { top: 4px; font-size: 12px; gap: 5px; padding: 4px 6px; }
+
+/* The two extended offline modes share a row beneath quick sessions. */
+.gm-modes { bottom: 46px; }
+.gm-mode { min-height: 84px; padding-block: 9px; }
+.gm-extra-modes { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.gm-extra-modes > div { position:relative; display:flex; align-items:center; gap:11px;
+  min-height:46px; padding:0 16px; border:1px solid #ffffff2e; border-radius:4px 12px 4px 4px;
+  color:var(--feature); background:linear-gradient(115deg,#131b29f5,#0b111df2); }
+.gm-extra-season { --feature:#ffd365; }
+.gm-extra-corner { --feature:#51e6dc; }
+.gm-extra-modes svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; }
+.gm-extra-modes button { background:none; border:none; font-size:16px; font-weight:800; color:white; cursor:pointer; }
+.gm-extra-modes button::after { content:''; position:absolute; inset:0; }
+.gm-extra-modes > div:hover, .gm-extra-modes > div:focus-within { border-color:currentColor; }
+.gm-extra-modes small, #btn-lap-lab span { margin-left:auto; text-transform:uppercase; font:700 10px/1.2 ui-monospace,monospace; letter-spacing:.1em; }
+#btn-lap-lab span { color:#51e6dc; }
+.gm-extra-modes button:disabled { opacity:.55; cursor:progress; }
+.results-actions { flex-wrap:wrap; }
+.results-actions .res-sec-btn { flex:1 0 auto; min-height:37px; }
+#btn-res-highlights, #btn-res-lab { color:#65f2e2; }
+#btn-res-championship { color:#ffda80; }
+.track-audio-row { grid-column:1/-1; margin-bottom:0; }
+#track-audio-value { color:#65f2e2; }
+#game-stage.cp-driving :is(#btn-pause-mp,#btn-lap-lab,#btn-box) { display:none !important; }
+.exp-panel button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+.results-card .results-actions {
+  position: sticky; bottom: -16px; z-index: 3; background: #0b101a;
+  margin: 8px -22px -16px; padding: 10px 22px 14px;
+  border-top: 1px solid #ffffff29;
+}

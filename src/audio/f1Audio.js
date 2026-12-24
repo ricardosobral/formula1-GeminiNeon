@@ -1,3 +1,5 @@
+import { TrackAudio } from './trackAudio.js';
+
 // Sample-Accurate 48 kHz Physical-Modeling AudioWorklet Formula 1 Power-Unit & Chassis Foley DSP Engine
 // Replaces simple additive sine waves with:
 //   - Sharp asymmetric Rosenberg-style cylinder blowdown pressure shocks + stochastic per-cycle timing/pressure jitter
@@ -604,6 +606,8 @@ export const ENGINE_SOUNDS = {
   v10: { name: 'CLASSIC V10', short: 'V10', v10: true, pitch: 1, whine: 1, warm: 3550, exhaust: 1120, q: 1.55, body: 0.58 },
 };
 
+const gearTops = [0, 108, 148, 186, 224, 260, 294, 326, 360];
+
 export class F1Audio {
   constructor() {
     this.ctx = null;
@@ -642,6 +646,17 @@ export class F1Audio {
     this.prevTrackS = null;
     this.prevSpeed = 0;
     this.rivalVoices = [];
+    this.trackAudioLevel = 0.7;
+    this.trackAudio = null;
+  }
+
+  setTrackAudioLevel(value) {
+    const level = Number(value);
+    if (Number.isFinite(level)) {
+      this.trackAudioLevel = Math.min(1, Math.max(0, level));
+      this.trackAudio?.setLevel(this.trackAudioLevel);
+    }
+    return this.trackAudioLevel;
   }
 
   getVolumes() {
@@ -1046,6 +1061,8 @@ export class F1Audio {
 
     // --- 3-VOICE SPATIALIZED STEREO DOPPLER AI RIVAL ENGINE POOL ---
     this._initRivalVoices(ctx, noiseBuf);
+    this.nearest = this.rivalVoices.map(() => ({ idx: -1, dx: 0, dz: 0, dSq: Infinity }));
+    this.trackAudio = new TrackAudio(ctx, this, noiseBuf, this.trackAudioLevel);
 
     this.ready = true;
     this.initializing = false;
@@ -1368,7 +1385,7 @@ export class F1Audio {
     }
   }
 
-  update(phys, camMode = 'T-CAM', dt = 0.016, aiManager = null, camListener = null) {
+  update(phys, camMode = 'T-CAM', dt = 0.016, aiManager = null, camListener = null, replay = null) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const snd = ENGINE_SOUNDS[this.profile];
@@ -1581,8 +1598,9 @@ export class F1Audio {
       if (!isTrackside && this.prevTrackS !== null && this.drsBeepCooldown <= 0 && (phys.vLong ?? phys.speed ?? 0) > 2.0) {
         const ds = curS - this.prevTrackS;
         if (ds > 0 && ds < 80) {
-          const drsZones = phys.track?.drsZones || [];
-          for (const dz of drsZones) {
+          const drsZones = phys.track?.drsZones;
+          for (let i = 0; i < (drsZones?.length ?? 0); i++) {
+            const dz = drsZones[i];
             if (!dz || dz.start <= 0) continue;
             if (this.prevTrackS < dz.start && curS >= dz.start) {
               this._triggerDrsBeep();
@@ -1596,14 +1614,16 @@ export class F1Audio {
     }
 
     // --- 3-Voice Spatialized Stereo Doppler AI Rival Car Engine Pass-Bys (heard from TV camera when trackside!) ---
-    this._updateRivals(t, phys, aiManager, snd, useCamMic ? camListener : null);
+    this.trackAudio.update(t, phys, aiManager, camMode, playerDistAtten, playerPan, playerDoppler);
+    this._updateRivals(t, phys, aiManager, snd, useCamMic ? camListener : null, replay);
   }
 
-  _updateRivals(t, phys, aiManager, snd, camListener = null) {
+  _updateRivals(t, phys, aiManager, snd, camListener = null, replay = null) {
     const isV10 = snd.v10;
     if (!this.rivalVoices.length) return;
     if (!aiManager || !aiManager.visible || !aiManager.cars || !aiManager.cars.length || this.volumes.rivals <= 0.001) {
-      for (const rv of this.rivalVoices) rv.gain.gain.setTargetAtTime(0, t, 0.05);
+      this.trackAudio.finishRivals(t, 0);
+      for (let i = 0; i < this.rivalVoices.length; i++) this.rivalVoices[i].gain.gain.setTargetAtTime(0, t, 0.05);
       return;
     }
 
@@ -1613,7 +1633,10 @@ export class F1Audio {
     const listenZ = camListener ? camListener.z : (phys.z || 0);
     const listenVx = camListener ? (Number.isFinite(camListener.vx) ? camListener.vx : 0) : (Number.isFinite(phys.vx) ? phys.vx : 0);
     const listenVz = camListener ? (Number.isFinite(camListener.vz) ? camListener.vz : 0) : (Number.isFinite(phys.vz) ? phys.vz : 0);
-    const isReplay = Boolean(camListener && camListener.isReplay);
+    const isReplay = Boolean(replay || camListener?.isReplay);
+    // Following a rival? The player becomes an opponent in the vacated slot.
+    const focusIdx = replay?.activeFocusPhys === phys && replay.proxyPhys !== phys ? replay.targetIdx : -1;
+    const player = replay?.proxyPhys;
 
     let lRgtX, lRgtZ;
     if (camListener) {
@@ -1627,35 +1650,47 @@ export class F1Audio {
       lRgtZ = sinY;
     }
 
-    const near = [];
+    // Insertion into three reusable slots avoids sorting/allocating the whole grid.
+    const near = this.nearest;
+    let count = 0;
     for (let i = 0; i < aiManager.cars.length; i++) {
       const c = aiManager.cars[i];
-      const cx = isReplay ? c.model.root.position.x : c.worldX;
-      const cz = isReplay ? c.model.root.position.z : c.worldZ;
-      const dx = cx - listenX;
-      const dz = cz - listenZ;
+      const root = c.model?.root;
+      const swap = i === focusIdx;
+      if (swap ? !player : root?.visible === false) continue;
+      const dx = (swap ? player.x : isReplay ? root?.position.x : c.worldX) - listenX;
+      const dz = (swap ? player.z : isReplay ? root?.position.z : c.worldZ) - listenZ;
       const dSq = dx * dx + dz * dz;
-      if (dSq < maxRangeSq) {
-        near.push({ car: c, dx, dz, dist: Math.sqrt(dSq), idx: i });
-      }
+      if (!(dSq < maxRangeSq)) continue;
+      let slot = count;
+      while (slot > 0 && near[slot - 1].dSq > dSq) slot--;
+      if (slot === near.length) continue;
+      const end = Math.min(count, near.length - 1);
+      const item = near[end];
+      for (let j = end; j > slot; j--) near[j] = near[j - 1];
+      near[slot] = item;
+      item.idx = i;
+      item.dx = dx;
+      item.dz = dz;
+      item.dSq = dSq;
+      if (count < near.length) count++;
     }
-    near.sort((a, b) => a.dist - b.dist);
-
     for (let v = 0; v < this.rivalVoices.length; v++) {
       const rv = this.rivalVoices[v];
-      const item = near[v];
-      if (!item) {
+      if (v >= count) {
         rv.gain.gain.setTargetAtTime(0, t, 0.06);
         continue;
       }
-      const { car, dx, dz, dist, idx } = item;
+      const { dx, dz, dSq, idx } = near[v];
+      const car = aiManager.cars[idx];
+      const dist = Math.sqrt(dSq);
       const invD = 1 / Math.max(1.5, dist);
       const dirX = dx * invD;
       const dirZ = dz * invD;
 
       // Realistic Doppler shift relative to active listener (TV camera tower vs driver's seat!)
-      const rYaw = isReplay ? car.model.root.rotation.y : (car.yaw ?? 0);
-      const rSpd = isReplay ? (car._replaySpeed ?? car.speed ?? 0) : (car.speed ?? 0);
+      const rYaw = idx === focusIdx ? player.yaw : isReplay ? car.model.root.rotation.y : (car.yaw ?? 0);
+      const rSpd = idx === focusIdx ? player.speed : isReplay ? (car._replaySpeed ?? car.speed ?? 0) : (car.speed ?? 0);
       const rVx = Math.sin(rYaw) * rSpd;
       const rVz = Math.cos(rYaw) * rSpd;
       const vRel = (rVx - listenVx) * dirX + (rVz - listenVz) * dirZ; // + receding, - approaching
@@ -1664,7 +1699,6 @@ export class F1Audio {
 
       // Warm realistic external F1 pitch (subtly lower & warmer than onboard cockpit mic!)
       const spdKmh = rSpd * 3.6;
-      const gearTops = [0, 108, 148, 186, 224, 260, 294, 326, 360];
       let g = 1;
       while (g < 8 && spdKmh > gearTops[g]) g++;
       const gLo = gearTops[g - 1] * 0.72;
@@ -1678,6 +1712,11 @@ export class F1Audio {
       const amp = (1 / (1 + Math.pow(dist / 26.0, 1.28))) * edgeFade * baseGain;
       const panScale = Math.max(0.30, 1 - dist / 280);
       const pan = Math.max(-0.90, Math.min(0.90, (dirX * lRgtX + dirZ * lRgtZ) * panScale));
+      // Total relative speed keeps the air displacement audible at closest
+      // approach, where radial Doppler crosses unity.
+      const relativeSpeed = Math.hypot(rVx - listenVx, rVz - listenVz);
+      this.trackAudio.rival(t, v, dist, pan, doppler, rSpd, relativeSpeed,
+        Boolean(camListener) || dx * lRgtZ - dz * lRgtX > 0);
       const airCutoff = Math.max(420, (isV10 ? 1750 : 1280) / (1 + dist / 58));
 
       rv.osc1.frequency.setTargetAtTime(Math.max(70, Math.min(2200, fireHz)), t, 0.04);
@@ -1688,5 +1727,6 @@ export class F1Audio {
       rv.gain.gain.setTargetAtTime(amp, t, 0.045);
       if (rv.panner) rv.panner.pan.setTargetAtTime(pan, t, 0.04);
     }
+    this.trackAudio.finishRivals(t, count);
   }
 }
