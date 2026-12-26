@@ -327,8 +327,8 @@ export class SkyAndLighting {
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4200, 44, 26), skyMat);
     scene.add(this.skyDome);
 
-    // Forward-biased ±34m texel-snapped 3072x3072 Follow-Cam Directional Sun Light (~2.2cm/texel — 1.83x sharper shadow density!)
-    this.shadowHalfSize = 34;
+    // Forward-biased ±30m texel-snapped 3072x3072 Follow-Cam Directional Sun Light (~1.95cm/texel on desktop WebGPU & WebGL)
+    this.shadowHalfSize = 30;
     this.shadowRight = new THREE.Vector3();
     this.shadowUp = new THREE.Vector3();
     this.shadowCenter = new THREE.Vector3();
@@ -339,7 +339,7 @@ export class SkyAndLighting {
     if (gpu) installCookie(this.sunLight, cookie, this.cloudDrift);
     else installCloudReceivers(scene, cookie, this.cloudDrift);
     const maxTex = renderer?.capabilities?.maxTextureSize || renderer.backend?.device?.limits.maxTextureDimension2D || 2048;
-    const smSize = IS_PHONE ? 1536 : maxTex >= 4096 && !gpu ? 3072 : 2048;
+    const smSize = IS_PHONE ? 1536 : maxTex >= 4096 ? 3072 : 2048;
     this.shadowMapRes = smSize;
     this.sunLight.shadow.mapSize.set(smSize, smSize);
     this.sunLight.shadow.camera.near = 10;
@@ -349,9 +349,9 @@ export class SkyAndLighting {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00018;
-    this.sunLight.shadow.normalBias = 0.005; // glues tire & wing cast shadows tightly onto asphalt with zero gap!
-    this.sunLight.shadow.radius = 1.25;     // crisp realistic direct-sunlight penumbra (never blurry grey smudge!)
+    this.sunLight.shadow.bias = -0.00014;
+    this.sunLight.shadow.normalBias = 0.004; // glues tire & wing cast shadows tightly onto asphalt with zero gap!
+    this.sunLight.shadow.radius = 1.15;     // crisp realistic direct-sunlight penumbra (never blurry grey smudge!)
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 

@@ -55,9 +55,12 @@ function asphalt(source, roadRain, basins) {
 
   const base = materialColor.rgb.mul(macro.mul(0.25).add(0.86)).mul(repair.mul(0.18).oneMinus()).add(tint);
   const aggregate = grain.mul(0.43).mul(surface).add(1);
-  const dry = base.mul(aggregate).mul(rubber.oneMinus());
+  // Subtle quartz aggregate micro-glint on dry tarmac at close/grazing angles (distance-faded to avoid shimmer)
+  const graze = normalView.dot(positionView.normalize().negate()).clamp().oneMinus().pow2();
+  const quartz = smoothstep(0.90, 0.995, hash(floor(positionWorld.xz.mul(16.5)))).mul(near).mul(graze).mul(surface);
+  const dry = base.mul(aggregate).mul(rubber.oneMinus()).add(vec3(0.16, 0.155, 0.145).mul(quartz).mul(rubber.oneMinus()));
   const rough = materialRoughness.add(repair.mul(0.065)).add(macro.sub(0.5).mul(0.15))
-    .sub(rubber.mul(0.54)).clamp(0.36, 0.98);
+    .sub(rubber.mul(0.58)).sub(quartz.mul(0.18)).clamp(0.32, 0.98);
 
   // Mirror rain.js waterAt in lap metres, including the Monaco portal fades.
   const rain = uniform(roadRain);
@@ -78,9 +81,11 @@ function asphalt(source, roadRain, basins) {
   const sweep = smoothstep(0,1,wheels.add(ruts.x.mul(0.35))).mul(surface);
   const film = water.mul(broken.mul(0.25).add(0.99).sub(sweep.mul(0.34))).clamp();
   const polish = paint.max(smoothstep(0.04,1,pool.mul(0.65).add(stream.mul(0.59)).add(broken).add(0.19).sub(sweep.mul(0.22))));
-  const gloss = mix(macro.sub(0.5).mul(0.10).add(0.34), 0.175, polish);
-  mat.colorNode = dry.mul(film.mul(mix(0.56, 0.18, paint)).oneMinus());
-  mat.roughnessNode = mix(rough, gloss, film.mul(1.32).min(1));
+  const gloss = mix(macro.sub(0.5).mul(0.10).add(0.30), 0.145, polish);
+  // Damp transition edge darkens porous tarmac before glossy standing water takes over
+  const dampEdge = smoothstep(0.04, 0.28, film).mul(smoothstep(0.55, 0.85, film).oneMinus()).mul(0.14);
+  mat.colorNode = dry.mul(film.mul(mix(0.58, 0.18, paint)).add(dampEdge).min(0.76).oneMinus());
+  mat.roughnessNode = mix(rough, gloss, film.mul(1.36).min(1));
   const filled = mix(materialNormal, normalView, film.mul(polish.mul(0.22).add(0.72)));
   // Keep normal-map derivatives in uniform control flow.
   mat.normalNode = rain.x.greaterThan(0).select(filled.normalize(), materialNormal);
