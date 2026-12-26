@@ -104,6 +104,16 @@ rules_version = '2';
 //   - bestLap:      number (required, > 38 && < 600; on update must be <= resource.data.bestLap)
 //   - bestSectors:  list (required, size == 3; each item null or number > 0 && < 600)
 //   - laps:         int (optional, 0..1000000) - laps driven on this circuit ("experience")
+//   - setup:        map | null (optional, <= 10 keys, allowed keys only) - car setup snapshot
+//                   Allowed optional keys validated when present:
+//                     frontWingPct (number 30..60), brakeBiasPct (number 45..70),
+//                     arbFrontPct (number 30..70), diffLockPct (number 30..100),
+//                     compound ('soft'|'medium'|'hard'|'intermediate'|'wet'),
+//                     tcLevel (int 0..2), absLevel (int 0..1),
+//                     gearbox ('hybrid'|'manual'), weather (string 1..24 chars)
+//   - lapTrace:     list | null (optional, 12..2400 items, size % 6 == 0;
+//                   boundary items numbers) - downsampled Lap Lab telemetry trace
+//                   [s, t, kmh, throttle, brake, gear, ...]
 //   - updatedAt:    timestamp (required)
 //
 // ===============================================================
@@ -408,10 +418,51 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Precondition: caller verified `s is map`
+    function isValidLeaderboardSetup(s) {
+      let fw = s.get('frontWingPct', null);
+      let bb = s.get('brakeBiasPct', null);
+      let arb = s.get('arbFrontPct', null);
+      let diffLock = s.get('diffLockPct', null);
+      let comp = s.get('compound', null);
+      let tc = s.get('tcLevel', null);
+      let absLvl = s.get('absLevel', null);
+      let gb = s.get('gearbox', null);
+      let wx = s.get('weather', null);
+      return s.size() <= 10 &&
+        s.keys().hasOnly([
+          'frontWingPct', 'brakeBiasPct', 'arbFrontPct', 'diffLockPct',
+          'compound', 'tcLevel', 'absLevel', 'gearbox', 'weather'
+        ]) &&
+        (fw == null || (fw is number && fw >= 30 && fw <= 60)) &&
+        (bb == null || (bb is number && bb >= 45 && bb <= 70)) &&
+        (arb == null || (arb is number && arb >= 30 && arb <= 70)) &&
+        (diffLock == null || (diffLock is number && diffLock >= 30 && diffLock <= 100)) &&
+        (comp == null ||
+          (comp is string && comp in ['soft', 'medium', 'hard', 'intermediate', 'wet'])) &&
+        (tc == null || (tc is int && tc >= 0 && tc <= 2)) &&
+        (absLvl == null || (absLvl is int && absLvl >= 0 && absLvl <= 1)) &&
+        (gb == null || (gb is string && gb in ['hybrid', 'manual'])) &&
+        (wx == null || (wx is string && wx.size() >= 1 && wx.size() <= 24));
+    }
+
+    // Precondition: caller verified `trace is list`
+    function isValidLapTrace(trace) {
+      let n = trace.size();
+      return n >= 12 &&
+        n <= 2400 &&
+        n % 6 == 0 &&
+        trace[0] is number &&
+        trace[n - 1] is number;
+    }
+
     function isValidLeaderboardEntry(data, boardId, uid) {
+      let setup = data.get('setup', null);
+      let trace = data.get('lapTrace', null);
       return hasOnlyAllowedFields(data, [
           'uid', 'driverName', 'driverCode', 'driverNumber', 'photoURL',
-          'livery', 'trackId', 'handling', 'bestLap', 'bestSectors', 'updatedAt', 'laps'
+          'livery', 'trackId', 'handling', 'bestLap', 'bestSectors',
+          'updatedAt', 'laps', 'setup', 'lapTrace'
         ]) &&
         isValidIntInRange(data.get('laps', 0), 0, 1000000) &&
         hasRequiredFields(data, [
@@ -432,6 +483,8 @@ service cloud.firestore {
         boardId == (data.trackId + '_' + data.handling) &&
         isValidNumberOpen(data.bestLap, 38, 600) &&
         isValidBestSectors(data.bestSectors, 600) &&
+        (setup == null || (setup is map && isValidLeaderboardSetup(setup))) &&
+        (trace == null || (trace is list && isValidLapTrace(trace))) &&
         data.updatedAt is timestamp;
     }
 

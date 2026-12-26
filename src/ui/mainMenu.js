@@ -2,6 +2,7 @@
 // session mode cards (Just Drive / Race / Full weekend), step-2 session setup, and the in-session pause menu.
 // All game state still lives in the app; this module only drives the menu views and calls existing app hooks.
 import { FastestLaps } from './fastestLaps.js';
+import { BoardInspector } from './boardInspector.js';
 import { TRACK_CATALOG, loadTrackDefinition } from '../track/trackRegistry.js';
 
 const MENU_PREF_KEY = 'f1_gn_menu_v1';
@@ -42,10 +43,12 @@ export class MainMenu {
       // ignore corrupt menu prefs
     }
     if (!this.root || !this.stage) return;
+    this.inspector = new BoardInspector(app);
     this.board = new FastestLaps(document.getElementById('gm-board'), {
       tracks: this.tracks,
       handling: () => (app.physics?.setup?.handling === 'pro' ? 'pro' : 'simfun'),
       pickTrack: (i) => this.goTo(i),
+      onInspect: (row, meta) => this.inspector.open(row, meta),
     });
     this._buildCarousel();
     this._bind();
@@ -357,7 +360,7 @@ export class MainMenu {
     document.getElementById('btn-start-custom-keys')?.addEventListener('click', () => this.setControlsOpen(false));
 
     window.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || this._controlsOpen() || document.querySelector('.exp-panel:not(.hidden)')) return;
+      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || this._controlsOpen() || document.querySelector('.exp-panel:not(.hidden), dialog[open]')) return;
       if (this.app.started || this.app._listeningKeyAction || !this._menuHasFocus()) return;
       if (this.view === 'home') {
         if (e.code === 'ArrowLeft') {

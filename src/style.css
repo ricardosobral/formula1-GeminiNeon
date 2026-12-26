@@ -5428,8 +5428,19 @@ html:not(.touch-mode) .hud-topright:has(#perf-panel:not(.hidden)) + .hud-radio {
 .gm-board-row.is-head { height: 20px; font-size: 10.5px; color: var(--gm-dim); }
 .gm-board-row.is-me { background: rgba(255, 255, 255, 0.08); }
 .gm-board-row.is-apart { margin-top: 4px; }
-.gm-board-row.is-link { cursor: pointer; }
-.gm-board-row.is-link:hover { background: rgba(255, 255, 255, 0.08); }
+.gm-board-row.is-link { cursor: pointer; border-radius: 2px; }
+.gm-board-row.is-link:hover,
+.gm-board-row.is-link:focus-visible { background: rgba(255, 255, 255, 0.11); outline: none; }
+.gm-board-row.has-lab .gm-board-time::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #51e6dc;
+  vertical-align: 1px;
+}
 .gm-board-pos { font-weight: 800; color: var(--gm-dim); }
 .gm-board-row:nth-child(2) .gm-board-pos { color: #fff; }
 .gm-board-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

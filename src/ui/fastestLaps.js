@@ -38,11 +38,12 @@ function el(tag, cls, text) {
 }
 
 export class FastestLaps {
-  constructor(root, { tracks, handling, pickTrack }) {
+  constructor(root, { tracks, handling, pickTrack, onInspect }) {
     this.root = root;
     this.tracks = tracks;
     this.handling = handling;
     this.pickTrack = pickTrack;
+    this.onInspect = onInspect;
     this.index = 0;
     this.all = false; // false: the selected circuit, true: the record on every circuit
     this.mode = null; // 'simfun' | 'pro' once picked here; until then the driver's own handling model
@@ -147,13 +148,37 @@ export class FastestLaps {
     const uid = profileStore.user?.uid;
     const lapsOf = (r) => (r.uid === uid ? profileStore.getExperience(track.id) : r.laps) || '–';
     const out = [this._row(' is-head', '', 'Driver', 'Experience', 'Lap')];
+    const makeRow = (r, rank, extraCls = '') => {
+      const hasData = Boolean(r.setup || (Array.isArray(r.lapTrace) && r.lapTrace.length >= 12));
+      const rowEl = this._row(
+        `${uid && r.uid === uid ? ' is-me' : ''}${extraCls} is-link${hasData ? ' has-lab' : ''}`,
+        String(rank),
+        driverOf(r),
+        String(lapsOf(r)),
+        fmtLap(r.bestLap),
+      );
+      if (this.onInspect) {
+        rowEl.setAttribute('role', 'button');
+        rowEl.tabIndex = 0;
+        rowEl.title = `${rowEl.title} — View lap splits, setup & telemetry`;
+        const open = () => this.onInspect(r, { track, mode, rank });
+        rowEl.addEventListener('click', open);
+        rowEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            open();
+          }
+        });
+      }
+      return rowEl;
+    };
     rows.slice(0, SHOWN).forEach((r, i) => {
-      out.push(this._row(uid && r.uid === uid ? ' is-me' : '', String(i + 1), driverOf(r), String(lapsOf(r)), fmtLap(r.bestLap)));
+      out.push(makeRow(r, i + 1));
     });
     const mine = uid ? rows.findIndex((r) => r.uid === uid) : -1;
     const own = this._ownBest(track.id, mode);
     if (mine >= SHOWN) {
-      out.push(this._row(' is-me is-apart', String(mine + 1), driverOf(rows[mine]), String(lapsOf(rows[mine])), fmtLap(rows[mine].bestLap)));
+      out.push(makeRow(rows[mine], mine + 1, ' is-apart'));
     } else if (mine < 0 && own) {
       out.push(this._row(' is-me is-apart', '', uid ? 'You' : 'You (not posted)', String(profileStore.getExperience(track.id) || '–'), fmtLap(own)));
     }

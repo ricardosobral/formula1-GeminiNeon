@@ -4112,8 +4112,38 @@ class InterlagosSim {
     // Track Day / Time Trial / instant debug preset start
     this.race.isRace = false;
     this.race.phase = 'free';
-    this.timing.sessionLapsCompleted = 0;
-    this.timing.sessionBestLap = Infinity;
+    this.race.excursion = null;
+    this.race.trackLimitWarnings = 0;
+    this.race.penaltySec = 0;
+    if (this.pit.phase !== 'none' || this.race.inPitLane) {
+      this._resetPitState();
+    }
+    const t = this.timing;
+    t.sessionLapsCompleted = 0;
+    t.sessionBestLap = Infinity;
+    if (!instant) {
+      const startS = this.track.defaultTeleportS ?? 0;
+      this.physics.resetAtS(startS, 0, 0);
+      this.physics.resetTires(this._blanketTemp());
+      this.physics.gear = 1;
+      this.vfx.resetMarks();
+      this.vfx.clearDebris();
+      t.lap = 1;
+      t.lapTime = 0;
+      t.lapValid = true;
+      t.nextLapInvalid = false;
+      t.currentSector = 0;
+      t.sectorsHit = 0;
+      t.sectorStartTime = 0;
+      t.lastSectors = [0, 0, 0];
+      t.curSplitsByS.fill(0);
+      t.liveDelta = NaN;
+      t.lastTrackS = startS;
+      t.recentLaps = [];
+      t.historyVersion = (t.historyVersion || 0) + 1;
+      this.carModel.syncFromPhysics(this.physics, this.simTime);
+      this.hud.hideSplit();
+    }
     this.ghost.resetSession();
     this.damage.repairAll();
     this._clearReplayBuffer();
@@ -4127,6 +4157,7 @@ class InterlagosSim {
       }
     }
     this.camSmoothYaw = this.physics.yaw;
+    this.camSmoothPitch = this.physics.roadPitch || 0;
     for (const lm of this.startLightMats) {
       lm.emissiveIntensity = 0.0;
     }
@@ -5823,15 +5854,68 @@ class InterlagosSim {
     return tid === 'interlagos' ? `interlagos_pb_${mode}_v1` : `f1_pb_${tid}_${mode}_v1`;
   }
 
+  _snapshotCarSetup() {
+    const s = this.physics.setup;
+    return {
+      frontWingPct: s.frontWingPct,
+      brakeBiasPct: s.brakeBiasPct,
+      arbFrontPct: s.arbFrontPct,
+      diffLockPct: s.diffLockPct,
+      compound: s.compound || 'soft',
+      tcLevel: s.tcLevel,
+      absLevel: s.absLevel,
+      gearbox: s.gearbox,
+      weather: this._currentWeather || 'sunny',
+    };
+  }
+
+  applyLeaderboardSetup(setup) {
+    if (!setup || typeof setup !== 'object') return false;
+    const s = this.physics.setup;
+    if (Number.isFinite(setup.frontWingPct)) s.frontWingPct = Math.max(36, Math.min(52, Math.round(setup.frontWingPct)));
+    if (Number.isFinite(setup.brakeBiasPct)) s.brakeBiasPct = Math.max(50, Math.min(64, Math.round(setup.brakeBiasPct)));
+    if (Number.isFinite(setup.arbFrontPct)) s.arbFrontPct = Math.max(35, Math.min(65, Math.round(setup.arbFrontPct)));
+    if (Number.isFinite(setup.diffLockPct)) s.diffLockPct = Math.max(40, Math.min(95, Math.round(setup.diffLockPct)));
+    if (typeof setup.compound === 'string' && COMPOUNDS[setup.compound]) {
+      s.compound = setup.compound;
+      this.physics.resetTires(this._blanketTemp());
+      this.carModel.setCompound(setup.compound);
+      this._syncPillGroup('menu-compound', setup.compound);
+      this._syncPillGroup('setup-compound', setup.compound);
+    }
+    if ([0, 1, 2].includes(setup.tcLevel)) {
+      s.tcLevel = setup.tcLevel;
+      this._syncPillGroup('setup-tc', s.tcLevel);
+    }
+    if ([0, 1].includes(setup.absLevel)) {
+      s.absLevel = setup.absLevel;
+      this._syncPillGroup('setup-abs', s.absLevel);
+    }
+    if (setup.gearbox === 'hybrid' || setup.gearbox === 'manual') {
+      s.gearbox = setup.gearbox;
+      this._syncPillGroup('setup-gearbox', s.gearbox);
+    }
+    this._syncSetupSlidersFromPhysics();
+    this._saveSetupToStorage();
+    this._updateGarageBlueprint?.();
+    this.hud?.showToast('LEADERBOARD SETUP APPLIED', 1.8);
+    return true;
+  }
+
   _savePersonalBest() {
     const t = this.timing;
     if (!Number.isFinite(t.bestLap) || t.bestLap > 240) return;
     try {
+      const lapTrace = this.lapLab?.best?.points?.length >= 2
+        ? this.lapLab.best.points
+        : (this.lapLab?.last?.valid && this.lapLab.last.points?.length >= 2 ? this.lapLab.last.points : null);
       const payload = {
         bestLap: Math.round(t.bestLap * 1000) / 1000,
         bestSectors: t.bestSectors.map((v) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null)),
         splits: t.bestSplitsByS ? Array.from(t.bestSplitsByS, (v) => Math.round(v * 100) / 100) : null,
         ghost: this.ghost.exportBestFrames(),
+        setup: this._snapshotCarSetup(),
+        lapTrace,
       };
       localStorage.setItem(this._pbKey(), JSON.stringify(payload));
       if (!this.championship.active) profileStore.saveTrackRecord(this.trackId, this.physics.setup.handling, payload);

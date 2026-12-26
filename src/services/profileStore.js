@@ -228,10 +228,71 @@ function unflattenGhostFrames(ghost) {
   return out;
 }
 
+const VALID_COMPOUNDS = new Set(['soft', 'medium', 'hard', 'intermediate', 'wet']);
+
+export function sanitizeLapSetup(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  if (Number.isFinite(raw.frontWingPct)) out.frontWingPct = Math.round(sanitizeNumber(raw.frontWingPct, 30, 60, 44));
+  if (Number.isFinite(raw.brakeBiasPct)) out.brakeBiasPct = Math.round(sanitizeNumber(raw.brakeBiasPct, 45, 70, 56));
+  if (Number.isFinite(raw.arbFrontPct)) out.arbFrontPct = Math.round(sanitizeNumber(raw.arbFrontPct, 30, 70, 50));
+  if (Number.isFinite(raw.diffLockPct)) out.diffLockPct = Math.round(sanitizeNumber(raw.diffLockPct, 30, 100, 65));
+  if (typeof raw.compound === 'string' && VALID_COMPOUNDS.has(raw.compound)) out.compound = raw.compound;
+  if (Number.isFinite(raw.tcLevel)) out.tcLevel = sanitizeInt(raw.tcLevel, 0, 2, 1);
+  if (Number.isFinite(raw.absLevel)) out.absLevel = sanitizeInt(raw.absLevel, 0, 1, 1);
+  if (raw.gearbox === 'hybrid' || raw.gearbox === 'manual') out.gearbox = raw.gearbox;
+  if (typeof raw.weather === 'string' && raw.weather.trim()) out.weather = raw.weather.trim().slice(0, 24);
+  return Object.keys(out).length ? out : null;
+}
+
+/** Downsample & flatten Lap Lab points [[s, t, kmh, thr, brk, gear], ...] into a compact 1D numeric array for Firestore. */
+export function flattenLapTrace(trace) {
+  if (!Array.isArray(trace) || trace.length < 2) return null;
+  let pts;
+  if (Array.isArray(trace[0])) {
+    const valid = trace.filter((p) => Array.isArray(p) && p.length >= 6 && p.every(Number.isFinite));
+    if (valid.length < 2) return null;
+    // Keep step ~24m (<= MAX_GAP 32m in LapLab) and cap at 360 points (2160 numbers <= 2400 rule limit)
+    const minStep = Math.max(20, (valid.at(-1)[0] - valid[0][0]) / 320);
+    pts = [valid[0]];
+    for (let i = 1; i < valid.length - 1; i++) {
+      if (valid[i][0] - pts.at(-1)[0] >= minStep) pts.push(valid[i]);
+    }
+    if (pts.at(-1)[0] !== valid.at(-1)[0]) pts.push(valid.at(-1));
+    if (pts.length > 400) return null;
+    const flat = [];
+    for (const p of pts) {
+      flat.push(
+        Math.round(p[0] * 10) / 10,
+        Math.round(p[1] * 1000) / 1000,
+        Math.round(p[2]),
+        Math.round(Math.max(0, Math.min(100, p[3]))),
+        Math.round(Math.max(0, Math.min(100, p[4]))),
+        Math.round(Math.max(-1, Math.min(8, p[5]))),
+      );
+    }
+    return flat.length >= 12 && flat.length <= 2400 ? flat : null;
+  }
+  const flat = trace.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+  return flat.length >= 12 && flat.length <= 2400 && flat.length % 6 === 0 ? flat : null;
+}
+
+export function unflattenLapTrace(flat) {
+  if (!Array.isArray(flat) || flat.length < 12) return null;
+  if (Array.isArray(flat[0])) return flat;
+  if (flat.length % 6 !== 0) return null;
+  const out = [];
+  for (let i = 0; i + 5 < flat.length; i += 6) {
+    out.push([flat[i], flat[i + 1], flat[i + 2], flat[i + 3], flat[i + 4], flat[i + 5]]);
+  }
+  return out;
+}
+
 /** Firestore's web format wraps every value in its type: { bestLap: { doubleValue: 72.3 } } → { bestLap: 72.3 }. */
 function plainValue(v) {
   if ('integerValue' in v || 'doubleValue' in v) return Number(v.integerValue ?? v.doubleValue);
   if ('arrayValue' in v) return (v.arrayValue.values || []).map(plainValue);
+  if ('mapValue' in v) return plainFields(v.mapValue.fields);
   return v.stringValue ?? v.timestampValue ?? v.booleanValue ?? null;
 }
 
@@ -688,6 +749,8 @@ export class ProfileStore {
       ? payload.splits.map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 600 ? Math.round(v * 100) / 100 : 0))
       : null;
     const cleanGhost = flattenGhostFrames(payload.ghost);
+    const cleanSetup = sanitizeLapSetup(payload.setup);
+    const cleanTrace = flattenLapTrace(payload.lapTrace);
 
     this.trackRecords[recId] = {
       trackId: safeTrackId,
@@ -728,11 +791,19 @@ export class ProfileStore {
           bestSectors: cleanSectors,
           updatedAt: serverTimestamp(),
         };
+        const richEntry = { ...entry, laps: this.getExperience(safeTrackId) };
+        if (cleanSetup) richEntry.setup = cleanSetup;
+        if (cleanTrace) richEntry.lapTrace = cleanTrace;
         try {
-          await setDoc(lbRef, { ...entry, laps: this.getExperience(safeTrackId) });
+          await setDoc(lbRef, richEntry);
         } catch (err) {
           if (err?.code !== 'permission-denied') throw err;
-          await setDoc(lbRef, entry); // database rules without lap counts: the time still counts
+          try {
+            await setDoc(lbRef, { ...entry, laps: this.getExperience(safeTrackId) });
+          } catch (err2) {
+            if (err2?.code !== 'permission-denied') throw err2;
+            await setDoc(lbRef, entry); // database rules without lap counts/setup: the time still counts
+          }
         }
         this._boards.delete(recId);
       }
