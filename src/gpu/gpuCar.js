@@ -2,8 +2,8 @@
 import { MeshPhysicalNodeMaterial, NodeMaterial } from 'three/webgpu';
 import {
   Fn, If, output, normalGeometry, normalView, positionView, vec2,
-  attribute, cameraProjectionMatrix, dot, float, floor, fract, fwidth, materialColor, mix, modelViewMatrix,
-  positionGeometry, select, sin, smoothstep, texture, uniform, varying, vec3, vec4,
+  attribute, cameraProjectionMatrix, float, fwidth, materialColor, mix, modelViewMatrix,
+  positionGeometry, select, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl';
 import { setHelmetMaterialFactory } from '../car/carModel.js';
 import { setTrailMaterialFactory } from '../car/modeFx.js';
@@ -86,24 +86,13 @@ function helmetMaterial(options, u) {
 }
 
 // Mirror SurfaceRain's local-space projection after the livery and helmet
-// artwork have been shaded, plus subtle automotive clearcoat metallic micro-flake
-// at close range. The rain sampling branch is skipped in dry races.
+// artwork have been shaded. The entire sampling branch is skipped in dry races.
 export function coatSurface(source, rain, helmet) {
   const mat = source.isNodeMaterial ? source : source.copy.call(new MeshPhysicalNodeMaterial(),source);
   const strength = uniform(rain.strength);
   const film = texture(rain.map);
   mat.outputNode = Fn(() => {
     const rgb = output.rgb.toVar();
-    const viewDist = positionView.z.negate();
-    const rim = normalView.dot(positionView.normalize().negate()).clamp().oneMinus();
-    // Subtle physical automotive metallic flake & clearcoat grazing sheen (close range only)
-    const flakeFade = smoothstep(2.5, 11.0, viewDist).oneMinus();
-    If(flakeFade.greaterThan(0.01), () => {
-      const cell = floor(positionGeometry.mul(helmet ? 310 : 210));
-      const sparkle = smoothstep(0.86, 0.99, fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))).mul(43758.5453)));
-      const lit = smoothstep(0.04, 0.55, rgb.dot(vec3(0.21, 0.72, 0.07)));
-      rgb.addAssign(rgb.mul(0.55).add(vec3(0.14, 0.16, 0.19)).mul(sparkle).mul(lit).mul(flakeFade).mul(rim.pow2().mul(0.65).add(0.35)).mul(0.26));
-    });
     If(strength.x.greaterThan(0), () => {
       const p = positionGeometry.mul(helmet ? 3.65 : 2.45);
       const n = normalGeometry.normalize();
@@ -112,8 +101,9 @@ export function coatSurface(source, rain, helmet) {
       const bead = film.sample(p.xz).mul(w.y)
         .add(film.sample(p.yz.add(vec2(0.33,0.58))).mul(w.x))
         .add(film.sample(p.xy.add(vec2(0.63,0.19))).mul(w.z)).toVar();
-      const amount = strength.x.mul(smoothstep(2,6.5,viewDist).oneMinus())
+      const amount = strength.x.mul(smoothstep(2,6.5,positionView.z.negate()).oneMinus())
         .mul(smoothstep(-0.4,0.2,normalGeometry.y));
+      const rim = normalView.dot(positionView.normalize().negate()).clamp().oneMinus();
       rgb.mulAssign(amount.mul(bead.r).mul(0.76).oneMinus());
       const glint = helmet ? 1 : smoothstep(0.02,0.48,rgb.dot(vec3(0.21,0.72,0.07))).mul(0.48).add(0.32);
       rgb.addAssign(vec3(0.77,0.89,1).mul(amount).mul(glint).mul(bead.g.mul(rim.add(0.85)).add(bead.b.mul(0.48))));

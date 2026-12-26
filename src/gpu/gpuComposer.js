@@ -1,6 +1,6 @@
 import { wetBounce } from './wetReflections.js';
 import { DataTexture, DepthTexture, HalfFloatType, LinearFilter, PostProcessing, RenderTarget, Vector2, Vector4 } from 'three/webgpu';
-import { Fn, If, cos, exp, float, mix, perspectiveDepthToViewZ, renderOutput, screenCoordinate, sin, smoothstep, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, exp, mix, perspectiveDepthToViewZ, renderOutput, screenCoordinate, smoothstep, texture, textureLoad, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import BloomNode from 'three/addons/tsl/display/BloomNode.js';
 
 // r172 resizes bloom from the native drawing buffer on each update. Use the
@@ -18,97 +18,31 @@ class BroadcastBloom extends BloomNode {
   }
 }
 
-// Dual-scale interleaved-noise horizon ambient occlusion without a normal buffer.
-// Paired depth differences cancel linear slope on grazing asphalt, grounding
-// tyres, wings, halo struts, kerbs, and trackside barriers cleanly.
+// Three opposite pairs approximate local occlusion without a normal buffer.
+// Device depth is affine on a plane: paired differences cancel even on a
+// grazing road. Convert differences to approximate metres at the centre only.
 function contactShade(rgb, p, depth, u) {
   const size = u.uSceneSize;
   const pixel = p.mul(size).floor();
   const read = pos => textureLoad(depth, pos.clamp(vec2(0), size.sub(1)));
   const centre = read(pixel).toVar();
   const z = perspectiveDepthToViewZ(centre, u.uClip.x, u.uClip.y).negate().toVar();
-  If(z.lessThan(48), () => {
-    // Interleaved gradient noise rotates the sampling ring per pixel to avoid banding.
-    const angle = screenCoordinate.dot(vec2(0.06711056, 0.00583715)).fract()
-      .mul(52.9829189).fract().mul(6.2831853);
-    const ca = cos(angle), sa = sin(angle);
-    const rot = dir => vec2(dir.x.mul(ca).sub(dir.y.mul(sa)), dir.x.mul(sa).add(dir.y.mul(ca)));
-
-    // Ring 1: tight micro-contact (cockpit crevices, fingers/wheel, tyre contact patch)
-    const rNear = z.mul(0.013).min(0.09);
-    const pxNear = rNear.mul(u.uFocalPixels).div(z).clamp(1.2, 13);
-    const scaleNear = z.mul(z).div(u.uClip.x).div(rNear).toVar();
-    const pairNear = dir => {
-      const offset = rot(dir).mul(pxNear).round();
-      const a = centre.sub(read(pixel.add(offset))).mul(scaleNear);
-      const b = centre.sub(read(pixel.sub(offset))).mul(scaleNear);
-      const local = smoothstep(1.2, 3.0, a.abs().max(b.abs())).oneMinus();
-      return smoothstep(0.06, 0.70, a.add(b)).mul(local);
+  If(z.lessThan(32), () => {
+    // Bound near-camera reach (hands/halo) and far reach (track furniture).
+    const radius = z.mul(0.014).min(0.085);
+    const pixels = radius.mul(u.uFocalPixels).div(z).clamp(1, 12);
+    const scale = z.mul(z).div(u.uClip.x).div(radius).toVar();
+    const pair = dir => {
+      const offset = dir.mul(pixels).round();
+      const a = centre.sub(read(pixel.add(offset))).mul(scale);
+      const b = centre.sub(read(pixel.sub(offset))).mul(scale);
+      // Reject silhouettes, sky and large depth breaks on either side.
+      const local = smoothstep(1.25, 3, a.abs().max(b.abs())).oneMinus();
+      return smoothstep(0.08, 0.75, a.add(b)).mul(local);
     };
-    const occNear = pairNear(vec2(1, 0))
-      .add(pairNear(vec2(0.5, 0.866)))
-      .add(pairNear(vec2(-0.5, 0.866))).toVar();
-
-    // Ring 2 (Quality / Ultra): macro ground-contact & underfloor bounce occlusion
-    const occMacro = float(0).toVar();
-    If(u.uDetail.greaterThan(1.5), () => {
-      const rFar = z.mul(0.042).min(0.36);
-      const pxFar = rFar.mul(u.uFocalPixels).div(z).clamp(3, 28);
-      const scaleFar = z.mul(z).div(u.uClip.x).div(rFar).toVar();
-      const pairFar = dir => {
-        const offset = rot(dir).mul(pxFar).round();
-        const a = centre.sub(read(pixel.add(offset))).mul(scaleFar);
-        const b = centre.sub(read(pixel.sub(offset))).mul(scaleFar);
-        const local = smoothstep(1.4, 3.6, a.abs().max(b.abs())).oneMinus();
-        return smoothstep(0.09, 0.82, a.add(b)).mul(local);
-      };
-      occMacro.assign(
-        pairFar(vec2(0.866, 0.5))
-          .add(pairFar(vec2(0, 1)))
-          .add(pairFar(vec2(-0.866, 0.5))),
-      );
-    });
-
-    const fade = smoothstep(22, 48, z).oneMinus();
-    const shade = occNear.mul(0.088).add(occMacro.mul(0.058)).mul(fade).min(0.46);
-    rgb.mulAssign(shade.oneMinus());
-  });
-}
-
-// Depth-aware atmospheric aerial perspective + sun-aligned volumetric god rays.
-function atmosphereAndRays(rgb, p, depth, u) {
-  const size = u.uSceneSize;
-  const pixel = p.mul(size).clamp(vec2(0), size.sub(1)).floor();
-  const z = perspectiveDepthToViewZ(textureLoad(depth, pixel), u.uClip.x, u.uClip.y).negate().toVar();
-  // Subtle sunlit aerial depth separation on distant grandstands, hills & forests (never foreground)
-  If(z.greaterThan(70).and(z.lessThan(900)), () => {
-    const sunUV = vec2(u.uSunScreen.x, u.uSunScreen.y.oneMinus());
-    const sunAlign = smoothstep(0.95, 0.0, p.sub(sunUV).mul(vec2(1.77, 1)).length());
-    const hazeAmt = smoothstep(70, 360, z).mul(0.11).mul(u.uRain.mul(0.45).add(1));
-    const scatterCol = mix(vec3(0.46, 0.62, 0.86), vec3(1.0, 0.88, 0.68), sunAlign.mul(0.75).mul(u.uSunVis.clamp(0.15, 1)));
-    rgb.assign(mix(rgb, scatterCol.mul(rgb.dot(vec3(0.21, 0.72, 0.07)).max(0.32)), hazeAmt));
-  });
-
-  // Depth-masked crepuscular sun shafts streaming past halo, fences, and trees
-  If(u.uSunVis.greaterThan(0.025).and(u.uDetail.greaterThan(1.5)), () => {
-    const sunUV = vec2(u.uSunScreen.x, u.uSunScreen.y.oneMinus());
-    const toSun = sunUV.sub(p);
-    const dist = toSun.mul(vec2(1.77, 1)).length();
-    If(dist.lessThan(0.82), () => {
-      const jitter = screenCoordinate.dot(vec2(0.06711056, 0.00583715)).fract()
-        .mul(52.9829189).fract();
-      const shafts = float(0).toVar();
-      for (let i = 0; i < 6; i++) {
-        const t = jitter.add(i).div(6).mul(0.62);
-        const sp = p.add(toSun.mul(t));
-        const sPx = sp.mul(size).clamp(vec2(0), size.sub(1)).floor();
-        const sz = perspectiveDepthToViewZ(textureLoad(depth, sPx), u.uClip.x, u.uClip.y).negate();
-        const isSky = smoothstep(140, 260, sz);
-        shafts.addAssign(isSky.mul(1 - i * 0.11));
-      }
-      const falloff = exp(dist.mul(-2.8)).mul(u.uSunVis).mul(0.036);
-      rgb.addAssign(vec3(1.0, 0.86, 0.62).mul(shafts.div(6)).mul(falloff));
-    });
+    const occlusion = pair(vec2(0, 1)).add(pair(vec2(0.866, 0.5))).add(pair(vec2(0.866, -0.5)));
+    const fade = smoothstep(14, 32, z).oneMinus();
+    rgb.mulAssign(occlusion.mul(fade).mul(0.045).oneMinus());
   });
 }
 
@@ -171,16 +105,8 @@ function grade(sceneColor, glow, depth, u) {
           rgb.assign(mix(rgb,tap(p.add(vec2(offset.div(u.uSceneSize.x),0))),weight));
         });
       });
-      wetBounce(rgb, p, depth, tap, u);
-      contactShade(rgb, p, depth, u);
-      atmosphereAndRays(rgb, p, depth, u);
-      // Ultra-subtle broadcast lens edge dispersion (zero in center, <0.7px at corners)
-      If(u.uDetail.greaterThan(1.5).and(r2.greaterThan(0.08)), () => {
-        const caShift = d.mul(r2.sub(0.08).max(0)).mul(0.0022);
-        const rEdge = tap(p.add(caShift)).r;
-        const bEdge = tap(p.sub(caShift)).b;
-        rgb.assign(vec3(mix(rgb.r, rEdge, 0.55), rgb.g, mix(rgb.b, bEdge, 0.55)));
-      });
+      wetBounce(rgb,p,depth,tap,u);
+      If(u.uQuality.greaterThan(0.5), () => contactShade(rgb, p, depth, u));
     });
     If(u.uBloomOn.greaterThan(0), () => {
       const bloom = glow.sample(p).level(0);
@@ -271,7 +197,7 @@ export function createGpuComposer(renderer, scene, camera) {
       try { renderer.render(scene, camera); }
       finally { renderer.setRenderTarget(previous); }
       uniforms.uSceneSize.value.set(target.width, target.height);
-      if (uniforms.uDetail.value > 0.5 || uniforms.uQuality.value) {
+      if (uniforms.uQuality.value) {
         uniforms.uClip.value.set(camera.near, camera.far);
         uniforms.uFocalPixels.value = target.height * camera.projectionMatrix.elements[5] * 0.5;
       }
